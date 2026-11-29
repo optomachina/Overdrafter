@@ -582,6 +582,8 @@ export type WorkerConfig = {
    * process (see ProviderDispatchCapMode).
    */
   providerDurableDispatchCap?: "off" | "on";
+  /** Claim tasks only inside POST /drain requests (scale-to-zero, request-based CPU). */
+  drainOnRequest?: boolean;
   titleBlockApprovalEnabled: boolean;
   drawingExtractionModel: string;
   drawingExtractionEnableModelFallback: boolean;

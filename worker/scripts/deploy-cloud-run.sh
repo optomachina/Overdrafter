@@ -50,6 +50,9 @@ PLAYWRIGHT_DISABLE_DEV_SHM_USAGE="${PLAYWRIGHT_DISABLE_DEV_SHM_USAGE:-true}"
 XOMETRY_BROWSER_ENGINE="${XOMETRY_BROWSER_ENGINE:-playwright}"
 CLOUD_RUN_SERVICE_ACCOUNT="${CLOUD_RUN_SERVICE_ACCOUNT:-}"
 CLOUD_RUN_MIN_INSTANCES="${CLOUD_RUN_MIN_INSTANCES:-1}"
+# on: the worker claims tasks only inside POST /drain (Cloud Scheduler), so the
+# service runs with request-based CPU and scales to zero between drains.
+WORKER_DRAIN_ON_REQUEST="${WORKER_DRAIN_ON_REQUEST:-off}"
 CLOUD_RUN_MAX_INSTANCES="${CLOUD_RUN_MAX_INSTANCES:-1}"
 CLOUD_RUN_NETWORK="${CLOUD_RUN_NETWORK:-}"
 CLOUD_RUN_SUBNET="${CLOUD_RUN_SUBNET:-}"
@@ -357,6 +360,23 @@ if [[ -n "$WORKER_PROVIDER_SESSION_LEASE" ]]; then
   env_vars+=("WORKER_PROVIDER_SESSION_LEASE=${WORKER_PROVIDER_SESSION_LEASE}")
 fi
 
+cloud_run_concurrency=1
+cloud_run_cpu_flag=--no-cpu-throttling
+case "$WORKER_DRAIN_ON_REQUEST" in
+  off) ;;
+  on)
+    env_vars+=("WORKER_DRAIN_ON_REQUEST=on")
+    # A drain holds its request open, so CPU is allocated for the whole drain.
+    # Concurrency above 1 lets an overlapping wake join the running drain.
+    cloud_run_concurrency=4
+    cloud_run_cpu_flag=--cpu-throttling
+    ;;
+  *)
+    echo "WORKER_DRAIN_ON_REQUEST must be on or off." >&2
+    exit 1
+    ;;
+esac
+
 if (( ${#vendor_storage_state_paths[@]} > 0 )); then
   env_vars+=("QUOTE_VENDOR_STORAGE_STATE_PATHS={$(IFS=,; echo "${vendor_storage_state_paths[*]}")}")
 fi
@@ -386,11 +406,11 @@ deploy_cmd=(
   --execution-environment gen2
   --min-instances "$CLOUD_RUN_MIN_INSTANCES"
   --max-instances "$CLOUD_RUN_MAX_INSTANCES"
-  --concurrency 1
+  --concurrency "$cloud_run_concurrency"
   --cpu 2
   --memory 2Gi
   --timeout 3600
-  --no-cpu-throttling
+  "$cloud_run_cpu_flag"
   --no-allow-unauthenticated
   --set-env-vars "$set_env_vars_arg"
   --update-secrets "$(IFS=,; echo "${secret_vars[*]}")"
