@@ -23,6 +23,15 @@ These fields are stored for a later change. This migration does not change who c
 - `quote_requests.free_quote_item_id` is the item, not the version. A later meter can count one allowance per item, so a new version of that item does not consume another free quote. Null leaves the current job meter alone.
 - `quote_requests.free_quote_unlimited` defaults to false. Authenticated callers cannot set it. A later change sets it from the beta allowlist through `service_role`. This migration does not grant unlimited quotes to any account.
 
+### Beta allowlist (plan PR 5, `20261129233000_free_quote_unlimited_beta.sql`)
+
+- `private.free_quote_unlimited_users` lists the user ids that get unlimited free quotes. Only `service_role` (and the table owner) can read or change it. The migration seeds no rows, because the repository is public. Accounts are added as data after the migration is applied.
+- When an allowlisted user is admitted on the free path, `record_quote_access_admission` skips the `completed_limit` check and sets `free_quote_unlimited = true` on that quote request.
+- Marked requests never count against a bucket, so the meter does not go down for them, even if the user is later removed from the allowlist.
+- `private.free_quote_capacity` returns `unlimited: true` and `remaining: null` for an allowlisted caller, so a counter can be hidden. No client screen shows a free-quote counter today.
+- Everyone else is unchanged: at the limit, admission still fails with `free_allowance_unavailable`. Removing a user's allowlist row restores the limit for that user's new requests.
+- Rollback: delete the allowlist rows. To restore the functions, re-create them from `20261101130000` and `20261002182714`.
+
 ## Backfill
 
 `pdm_backfill_legacy_placements` runs at the end of the migration and can be run again. It is idempotent.
