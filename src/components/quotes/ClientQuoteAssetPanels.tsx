@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { AlertCircle, Box, Download, Expand, FileText, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { CadModelThumbnail } from "@/components/CadModelThumbnail";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import {
   createCadPreviewSourceFromJobFile,
@@ -12,6 +14,8 @@ import type { StoredFileViewerMode } from "@/lib/file-viewer";
 import { resolveStoredFileViewerMode } from "@/lib/file-viewer";
 import { downloadStoredFileBlob, loadStoredDrawingPreviewPages } from "@/lib/stored-file";
 import { cn } from "@/lib/utils";
+
+const AssemblyViewer = lazy(() => import("@/features/assembly-viewer/AssemblyViewer"));
 
 type DownloadableFile = Pick<JobFileRecord, "storage_bucket" | "storage_path" | "original_name">;
 export type DrawingPreviewPage = {
@@ -291,6 +295,7 @@ export function ClientCadPreviewPanel({
   cadFile: JobFileRecord | null;
   className?: string;
 }) {
+  const [viewerOpen, setViewerOpen] = useState(false);
   const previewSource = useMemo(
     () => (cadFile ? createCadPreviewSourceFromJobFile(cadFile) : null),
     [cadFile],
@@ -302,6 +307,8 @@ export function ClientCadPreviewPanel({
       <div className="flex items-center gap-3">
         <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
       </div>
+      {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
         {!cadFile ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
@@ -333,6 +340,7 @@ export function ClientCadPreviewPanel({
             <p className="mt-4 text-sm font-medium text-foreground">{cadFile.original_name}</p>
             <p className="mt-2 max-w-[18rem] text-sm text-muted-foreground">
               Interactive preview currently supports `.step` and `.stp`. Other CAD formats remain downloadable.
+              {/\.(sldasm|sldprt|asm)$/i.test(cadFile.original_name) && <span className="mt-2 block">3D view needs a STEP export of this file. Native SolidWorks conversion is coming.</span>}
             </p>
           </div>
         )}
