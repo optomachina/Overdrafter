@@ -158,10 +158,11 @@ class OverdrafterSwConvert
                 object[] components = ((AssemblyDoc)doc).GetComponents(false) as object[];
                 if (components != null) foreach (object entry in components) {
                     Component2 component = (Component2)entry;
-                    // Suppressed and lightweight components have no ModelDoc; only a file that cannot be found is missing.
-                    if (component.IsSuppressed()) continue;
+                    // Only a file that cannot be found is missing. SOLIDWORKS silently suppresses components whose file is
+                    // missing, so a suppressed component still counts when its file does not exist.
                     string reference = component.GetPathName();
                     if (String.IsNullOrEmpty(reference)) continue;
+                    if (component.IsSuppressed() && File.Exists(reference)) continue;
                     if (File.Exists(reference)) {
                         // Safety net for the isolation above: never export geometry loaded from outside the job folder.
                         if (!Inside(reference, folder)) throw new InvalidOperationException("A reference resolved outside the job folder");
