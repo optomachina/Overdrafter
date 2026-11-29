@@ -1,6 +1,6 @@
-import { OPERATIONS_MAX_BYTES, type OperationsErrorCode } from "../../src/features/operations/contract";
-import { withinBudget } from "./budget";
-import { projectOperations, type SourceName, type SourceObservation } from "./projection";
+import { OPERATIONS_MAX_BYTES, type OperationsErrorCode } from "../../src/features/operations/contract.js";
+import { withinBudget } from "./budget.js";
+import { projectOperations, type SourceName, type SourceObservation } from "./projection.js";
 
 export type AdminOperationsRuntime = Readonly<{
   authenticate: (token: string, signal: AbortSignal) => Promise<{ userId: string } | null>;
