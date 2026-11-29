@@ -5,6 +5,7 @@ import { CadModelThumbnail } from "@/components/CadModelThumbnail";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
+import { useNativeConversion } from "@/features/native-conversion/use-native-conversion";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import {
   createCadPreviewSourceFromJobFile,
@@ -296,17 +297,24 @@ export function ClientCadPreviewPanel({
   className?: string;
 }) {
   const [viewerOpen, setViewerOpen] = useState(false);
+  const isNative = Boolean(cadFile && /\.(sldasm|sldprt)$/i.test(cadFile.original_name));
+  const conversion = useNativeConversion(cadFile?.id ?? null, isNative);
+  const conversionStatus = conversion.data?.conversion?.status;
+  const convertedFile = conversionStatus === "succeeded" ? conversion.data?.derivedFile ?? null : null;
+  const previewFile = isNative ? convertedFile : cadFile;
+  const converting = conversion.isLoading || conversionStatus === "queued" || conversionStatus === "claimed";
   const previewSource = useMemo(
-    () => (cadFile ? createCadPreviewSourceFromJobFile(cadFile) : null),
-    [cadFile],
+    () => (previewFile ? createCadPreviewSourceFromJobFile(previewFile) : null),
+    [previewFile],
   );
-  const previewable = cadFile ? isStepPreviewableFile(cadFile.original_name) : false;
+  const previewable = previewFile ? isStepPreviewableFile(previewFile.original_name) : false;
 
   return (
     <section className={cn("rounded-[26px] border border-border bg-ws-card p-5", className)}>
       <div className="flex items-center gap-3">
         <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
       </div>
+      {isNative && previewable && previewSource && <p className="mt-2 text-xs text-muted-foreground">Converted by SOLIDWORKS</p>}
       {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
       <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
@@ -320,13 +328,19 @@ export function ClientCadPreviewPanel({
               Upload a STEP or native CAD file to review geometry beside the drawing.
             </p>
           </div>
-        ) : previewable && previewSource ? (
+        ) : isNative && !previewable ? (
+          <div className="flex min-h-[320px] items-center justify-center px-6 text-center text-sm text-muted-foreground">
+            {converting
+              ? "Converting to 3D… (usually under a minute when the converter is online)"
+              : "Couldn't convert this file. Upload a STEP export to see it in 3D."}
+          </div>
+        ) : previewable && previewSource && previewFile ? (
           <CadModelThumbnail
             source={previewSource}
             className="h-[320px] w-full"
-            fallbackActionLabel={`Download ${cadFile.original_name}`}
+            fallbackActionLabel={`Download ${previewFile.original_name}`}
             onFallbackAction={() => {
-              void downloadStoredFile(cadFile).catch((error) => {
+              void downloadStoredFile(previewFile).catch((error) => {
                 console.error("Failed to download CAD file", error);
                 toast.error("Failed to download CAD file.");
               });
@@ -340,7 +354,6 @@ export function ClientCadPreviewPanel({
             <p className="mt-4 text-sm font-medium text-foreground">{cadFile.original_name}</p>
             <p className="mt-2 max-w-[18rem] text-sm text-muted-foreground">
               Interactive preview currently supports `.step` and `.stp`. Other CAD formats remain downloadable.
-              {/\.(sldasm|sldprt|asm)$/i.test(cadFile.original_name) && <span className="mt-2 block">3D view needs a STEP export of this file. Native SolidWorks conversion is coming.</span>}
             </p>
           </div>
         )}

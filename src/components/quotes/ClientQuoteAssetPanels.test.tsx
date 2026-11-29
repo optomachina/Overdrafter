@@ -5,6 +5,9 @@ import { ClientCadPreviewPanel, ClientDrawingPreviewPanel } from "./ClientQuoteA
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import { downloadStoredFileBlob } from "@/lib/stored-file";
 
+const conversionMock = vi.hoisted(() => vi.fn(() => ({ data: null, isLoading: false })));
+vi.mock("@/features/native-conversion/use-native-conversion", () => ({ useNativeConversion: conversionMock }));
+
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 
 vi.mock("@/features/assembly-viewer/AssemblyViewer", () => ({ default: () => <div>Mock assembly viewer</div> }));
@@ -225,7 +228,31 @@ describe("ClientCadPreviewPanel", () => {
     unmount();
     render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldasm" }} />);
     expect(screen.queryByRole("button", { name: "Open 3D viewer" })).not.toBeInTheDocument();
-    expect(screen.getByText(/3D view needs a STEP export/)).toBeInTheDocument();
+    expect(screen.getByText(/Couldn.t convert this file/)).toBeInTheDocument();
+  });
+  it("shows conversion progress for queued and claimed files", () => {
+    for (const status of ["queued", "claimed"]) {
+      conversionMock.mockReturnValueOnce({ data: { conversion: { status }, derivedFile: null }, isLoading: false } as never);
+      const { unmount } = render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldprt" }} />);
+      expect(screen.getByText(/Converting to 3D/)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("opens the derived STEP preview after conversion", async () => {
+    conversionMock.mockReturnValue({ data: { conversion: { status: "succeeded" }, derivedFile: cadFile }, isLoading: false } as never);
+    render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldasm" }} />);
+    expect(screen.getByText("Converted by SOLIDWORKS")).toBeInTheDocument();
+    expect(screen.getByText("CAD Preview")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
+    expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
+    conversionMock.mockReturnValue({ data: null, isLoading: false });
+  });
+
+  it("shows STEP export guidance on failure", () => {
+    conversionMock.mockReturnValueOnce({ data: { conversion: { status: "failed" }, derivedFile: null }, isLoading: false } as never);
+    render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldprt" }} />);
+    expect(screen.getByText(/Couldn't convert this file/)).toBeInTheDocument();
   });
   it("keeps only the preview fallback CAD download inside the panel", async () => {
     vi.mocked(downloadStoredFileBlob).mockImplementation(() => new Promise(() => {}));

@@ -1,0 +1,34 @@
+# SolidWorks native → STEP converter (plan PR 11, Workstation edition)
+
+Blaine (Nov 29, 1:05/1:06 PM): use his licensed SOLIDWORKS on the Windows Workstation via the SolidWorks API, and reuse the Jarvis runner pattern (a folder under C:\Users\blain with run.cmd, started by a Windows scheduled task in his interactive session). Users never change formats: uploading .sldprt/.sldasm automatically produces a STEP the viewer uses (the browser viewer already parses STEP).
+
+## Facts on the Workstation (read-only check, Nov 29)
+- SOLIDWORKS 2022 installed at C:\Program Files\SOLIDWORKS 2022\SOLIDWORKS\SLDWORKS.exe (the 2025 folder has no SLDWORKS.exe). Interop DLLs: ...\SOLIDWORKS 2022\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll and swconst.dll. COM ProgID SldWorks.Application.30.
+- .NET Framework csc at C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe (C# 5: no `out var`, no string interpolation).
+- Jarvis pattern: C:\Users\blain\jarvis-overnight\run.cmd (cd, title, run, log to files). SolidWorks automation must run in the interactive user session; launch SW with `SLDWORKS.exe /r` and attach via Marshal.GetActiveObject. SaveAs with swSaveAsOptions_Silent|Copy to .step (AP214 via swStepAP=214).
+
+## Flow
+1. Upload: a job_files row with original_name ending .sldprt/.sldasm (file_kind 'cad') is inserted → AFTER INSERT trigger inserts a `native_cad_conversions` row (status 'queued', one per source file, idempotent on source_job_file_id).
+2. Workstation runner (OverdrafterSwConvert.exe, long-running poll loop every 20 s, started by run.cmd from a scheduled task "OverdrafterSwConvert" at logon, interactive only):
+   - POST /api/native-conversion?action=claim with `Authorization: Bearer <NATIVE_CONVERTER_TOKEN>` → server (service role) atomically claims the oldest queued row (lease 10 min) via RPC `native_conversion_claim(p_worker text)` and returns: conversion id, source file name, a signed download URL for the source, and signed download URLs for sibling native files in the same project (and same job if no project) so an assembly's referenced parts resolve from the same folder; plus a signed upload URL (Supabase storage createSignedUploadUrl) for the STEP output under bucket job-files path `derived/<conversion id>/`.
+   - Runner downloads into a fresh temp folder, OpenDoc6 (silent, read-only; assemblies resolve refs from the same folder), SaveAs STEP AP214, closes the doc, uploads it, then POST action=complete {id, worker, stepPath, stepSha256, stepBytes, swVersion, missingReferences[]} or action=fail {id, error}.
+   - Server complete: verifies the STEP object exists, inserts a job_files row for the STEP (file_kind 'cad', original_name '<stem>.step', derived_from_job_file_id = source) and records the output path on the conversion row, status 'succeeded'. fail: attempts+1, back to queued until 3 attempts, then 'failed'.
+   - Expired leases are re-claimable.
+3. Preview: the client CAD preview panel, when the part's CAD file is native, looks up the succeeded conversion for that file (readable via RLS to users who can access the job) and previews/opens the derived STEP in the viewer, labeled "Converted by SOLIDWORKS". While queued/claimed: "Converting to 3D… (usually under a minute when the converter is online)". Failed: "Couldn't convert this file. Upload a STEP export to see it in 3D."
+4. Vendors: derived STEP rows are excluded from job_part_file_set (they never become the part's CAD file), so vendor dispatch is unchanged in this PR. Whether to send SOLIDWORKS-exported STEP to STEP-only vendors is a later decision for Blaine.
+
+## Security
+- The Workstation never holds the Supabase service-role key. It holds only NATIVE_CONVERTER_TOKEN (random 32+ bytes); Vercel compares a SHA-256 of it in constant time. Signed URLs are short-lived (10 min) and scoped to one object.
+- Runner runs as Blaine in his interactive session (SOLIDWORKS requirement); it only opens files it downloaded into its temp folder, opens read-only, deletes the temp folder after each job, and never executes macros from inputs.
+- Licensing caveat: SOLIDWORKS EULAs generally restrict use as a service for third parties. Blaine should confirm his license allows converting customer files.
+
+## Prereqs
+- The /api ESM import fix (#1062) is live in prod.
+- Vercel needs `SUPABASE_SERVICE_ROLE_KEY` and `NATIVE_CONVERTER_TOKEN` (production). `SUPABASE_URL` falls back to `VITE_SUPABASE_URL`.
+
+## Decision (Nov 29): STEP only in v1
+v1 exports STEP only; completion requires the STEP output.
+
+## Workstation setup
+
+Prerequisites are the production migration and Vercel `NATIVE_CONVERTER_TOKEN`. After Blaine approves the workstation operation, the bot copies `tools/sw-converter/` to the Workstation and runs `install.ps1 -TokenFile <file> -RemoveTokenFile` through machine access. The installer builds and starts the interactive scheduled task; see [the runner README](../tools/sw-converter/README.md) for verification and removal.
