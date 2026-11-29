@@ -30,6 +30,10 @@ What `install.ps1` does:
 - `logs\runner.log` has one line per job (time, conversion id, file, ms, result). `logs\runner.err` has runner errors. Neither file contains tokens or URLs.
 - End to end: upload a `.sldprt` to a test job. Its `native_cad_conversions` row should move from queued to succeeded, and the part's CAD panel should show "Converted by SOLIDWORKS".
 
+## One-off check
+
+`OverdrafterSwConvert.exe --once` claims and converts at most one queued job, then exits. Exit code 0 means success or an empty queue. Use it to verify an install before starting the task. `logs\runner.err` lines include the error type and an HTTP status or COM HRESULT, never URLs or paths.
+
 ## Stop
 
 `install.ps1 -Uninstall` unregisters the task. It leaves the installed files and the user token in place.

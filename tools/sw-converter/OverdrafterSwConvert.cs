@@ -60,6 +60,15 @@ class OverdrafterSwConvert
         }
         throw new InvalidOperationException("SOLIDWORKS did not start");
     }
+    // Diagnostic detail without URLs, tokens or paths: HTTP status, COM HRESULT, or the message of our own errors.
+    static string Describe(Exception ex)
+    {
+        WebException web = ex as WebException;
+        if (web != null) { HttpWebResponse r = web.Response as HttpWebResponse; return r != null ? "http " + (int)r.StatusCode : web.Status.ToString(); }
+        if (ex is COMException) return "hresult 0x" + ex.HResult.ToString("X8");
+        if (ex is InvalidOperationException) return ex.Message;
+        return "";
+    }
     static string HashFile(string path)
     {
         using (SHA256 sha = SHA256.Create()) using (Stream stream = File.OpenRead(path))
@@ -98,14 +107,18 @@ class OverdrafterSwConvert
                 object[] components = ((AssemblyDoc)doc).GetComponents(false) as object[];
                 if (components != null) foreach (object entry in components) {
                     Component2 component = (Component2)entry;
-                    if (component.GetModelDoc2() == null) {
-                        string reference = component.GetPathName();
-                        if (!String.IsNullOrEmpty(reference)) missing.Add(Path.GetFileName(reference));
-                    }
+                    // Suppressed and lightweight components have no ModelDoc; only a file that cannot be found is missing.
+                    if (component.IsSuppressed()) continue;
+                    string reference = component.GetPathName();
+                    if (String.IsNullOrEmpty(reference) || File.Exists(reference)) continue;
+                    string referenceName = Path.GetFileName(reference);
+                    if (!missing.Contains(referenceName)) missing.Add(referenceName);
                 }
             }
             sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swStepAP, 214);
-            string step = Path.Combine(folder, "output.step"); errors = 0; warnings = 0;
+            // SOLIDWORKS names the STEP product after the output file, so keep the part's own name (the viewer shows it).
+            string outFolder = Path.Combine(folder, "out"); Directory.CreateDirectory(outFolder);
+            string step = Path.Combine(outFolder, Path.GetFileNameWithoutExtension(name) + ".step"); errors = 0; warnings = 0;
             bool saved = doc.Extension.SaveAs(step, (int)swSaveAsVersion_e.swSaveAsCurrentVersion, (int)swSaveAsOptions_e.swSaveAsOptions_Silent | (int)swSaveAsOptions_e.swSaveAsOptions_Copy, null, ref errors, ref warnings);
             if (!saved || !File.Exists(step) || new FileInfo(step).Length == 0) throw new InvalidOperationException("STEP export failed");
             sw.CloseDoc(doc.GetTitle()); doc = null;
@@ -116,6 +129,7 @@ class OverdrafterSwConvert
             result = "succeeded";
         } catch (Exception ex) {
             string message = ex is WebException ? "Network request failed" : ex is COMException ? "SOLIDWORKS operation failed" : ex is IOException ? "File operation failed" : "Conversion failed";
+            Console.Error.WriteLine("{0:o} {1} job error: {2} {3}", DateTime.UtcNow, id, ex.GetType().Name, Describe(ex));
             try { Post("fail", new { id = id, worker = Text(config, "workerId"), error = message }); } catch { result = "failed (report failed)"; }
         } finally {
             if (doc != null) { try { sw.CloseDoc(doc.GetTitle()); } catch { } }
@@ -124,7 +138,7 @@ class OverdrafterSwConvert
         }
     }
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         bool acquired = false;
         using (Mutex mutex = new Mutex(false, "Local\\OverdrafterSwConvert")) {
@@ -132,20 +146,23 @@ class OverdrafterSwConvert
                 if (!acquired) return 1;
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 config = Map(Json.DeserializeObject(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json"))));
-                token = Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN");
-                if (String.IsNullOrWhiteSpace(token)) token = Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN", EnvironmentVariableTarget.User);
+                token = System.Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN");
+                if (String.IsNullOrWhiteSpace(token)) token = System.Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN", EnvironmentVariableTarget.User);
                 if (String.IsNullOrWhiteSpace(token)) throw new InvalidOperationException("Converter token is not set");
                 int poll = Convert.ToInt32(config["pollSeconds"]); if (poll < 1) throw new InvalidOperationException("Invalid poll interval");
+                // --once: claim and convert at most one job, then exit (used to verify an install).
+                bool once = Array.IndexOf(args, "--once") >= 0;
                 int backoff = 1;
                 while (true) {
                     try {
                         SldWorks sw = EnsureSw();
                         Dictionary<string, object> response = Post("claim", new { worker = Text(config, "workerId") });
                         backoff = 1;
-                        if (response["conversion"] == null) Thread.Sleep(TimeSpan.FromSeconds(poll));
-                        else RunJob(sw, Map(response["conversion"]));
-                    } catch (Exception) {
-                        Console.Error.WriteLine("{0:o} Runner error; retrying in {1}s", DateTime.UtcNow, backoff);
+                        if (response["conversion"] == null) { if (once) return 0; Thread.Sleep(TimeSpan.FromSeconds(poll)); }
+                        else { RunJob(sw, Map(response["conversion"])); if (once) return 0; }
+                    } catch (Exception ex) {
+                        Console.Error.WriteLine("{0:o} Runner error ({1}); retrying in {2}s", DateTime.UtcNow, ex.GetType().Name, backoff);
+                        if (once) return 1;
                         Thread.Sleep(TimeSpan.FromSeconds(backoff)); backoff = Math.Min(backoff * 2, 300);
                     }
                 }
