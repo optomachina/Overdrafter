@@ -7,6 +7,8 @@ import { downloadStoredFileBlob } from "@/lib/stored-file";
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 
+vi.mock("@/features/assembly-viewer/AssemblyViewer", () => ({ default: () => <div>Mock assembly viewer</div> }));
+
 vi.mock("sonner", () => ({ toast: toastMock }));
 
 vi.mock("@/components/CadModelThumbnail", () => ({
@@ -216,6 +218,15 @@ describe("ClientDrawingPreviewPanel", () => {
 });
 
 describe("ClientCadPreviewPanel", () => {
+  it("opens the STEP viewer and offers native export guidance", async () => {
+    const { unmount } = render(<ClientCadPreviewPanel cadFile={cadFile} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
+    expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
+    unmount();
+    render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldasm" }} />);
+    expect(screen.queryByRole("button", { name: "Open 3D viewer" })).not.toBeInTheDocument();
+    expect(screen.getByText(/3D view needs a STEP export/)).toBeInTheDocument();
+  });
   it("keeps only the preview fallback CAD download inside the panel", async () => {
     vi.mocked(downloadStoredFileBlob).mockImplementation(() => new Promise(() => {}));
 

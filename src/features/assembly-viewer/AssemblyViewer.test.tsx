@@ -1,0 +1,41 @@
+import "@testing-library/jest-dom/vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { OcctReadResult } from "occt-import-js";
+import AssemblyViewer from "./AssemblyViewer";
+vi.mock("./parse-step", () => ({
+  loadAssembly: () => Promise.resolve({
+    success: true,
+    meshes: [{ index: { array: [0, 1, 2] } }, { index: { array: [0, 1, 2] } }, { index: { array: [0, 1, 2] } }],
+    root: {
+      name: "Assembly", meshes: [], children: [
+        { name: "Bolt", meshes: [0], children: [] },
+        { name: "Bolt", meshes: [1], children: [] },
+        { name: "Plate", meshes: [2], children: [] },
+      ]
+    },
+  } as OcctReadResult),
+}));
+vi.mock("three", async (importOriginal) => ({
+  ...await importOriginal<typeof import("three")>(),
+  WebGLRenderer: class {
+    constructor() {
+      throw new Error("WebGL unavailable");
+    }
+  },
+}));
+describe("AssemblyViewer", () => {
+  it("keeps the tree and BOM usable without WebGL", async () => {
+    render(<AssemblyViewer source={{ cacheKey: "test", fileName: "test.step", loadStepBuffer: async () => new Uint8Array() }} />);
+    expect(await screen.findByText("3D needs WebGL")).toBeInTheDocument();
+    const tree = screen.getByRole("tree");
+    expect(within(tree).getByText("Assembly")).toBeInTheDocument();
+    expect(within(tree).getAllByText("Bolt")).toHaveLength(2);
+    expect(within(tree).getByText("Plate")).toBeInTheDocument();
+    fireEvent.click(within(tree).getAllByRole("button", { name: "Hide Bolt" })[0]);
+    expect(within(tree).getByRole("button", { name: "Show Bolt" })).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "BOM" }), { button: 0, ctrlKey: false });
+    expect(screen.getByText("Bolt × 2")).toBeInTheDocument();
+    expect(screen.getByText("Plate × 1")).toBeInTheDocument();
+  });
+});
