@@ -94,7 +94,16 @@ export type WorkerRuntimeState = {
   eventCounts: Record<RuntimeEventLevel, number>;
 };
 
+export type WorkerDrainResult = {
+  mode: "drain" | "loop";
+  /** "idle": queue empty; "not_ready": readiness issues; "stopping": shutdown began; "loop": poll loop owns claims. */
+  outcome: "idle" | "not_ready" | "stopping" | "loop";
+  processed: number;
+};
+
 type WorkerDebugHandlers = {
+  /** POST /drain: Cloud Run IAM (--no-allow-unauthenticated) is the caller check. */
+  drain?: () => Promise<WorkerDrainResult>;
   getExtractionModels?: () => Promise<Record<string, unknown>>;
   refreshExtractionModels?: () => Promise<Record<string, unknown>>;
   previewExtraction?: (input: { partId: string; modelId: string }) => Promise<Record<string, unknown>>;
@@ -357,6 +366,24 @@ export async function startHealthServer(
       const statusCode = state.status === "running" && state.readinessIssues.length === 0 ? 200 : 503;
       const extras = await buildHealthExtras(config);
       writeJson(response, statusCode, getSnapshot(config, state, extras));
+      return;
+    }
+
+    if (url === "/drain" && request.method === "POST") {
+      if (!handlers.drain) {
+        writeJson(response, 404, { error: "not_found", path: url });
+        return;
+      }
+
+      try {
+        const result = await handlers.drain();
+        writeJson(response, result.outcome === "not_ready" ? 503 : 200, result);
+      } catch (error) {
+        writeJson(response, 500, {
+          error: "drain_failed",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       return;
     }
 

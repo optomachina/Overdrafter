@@ -220,6 +220,42 @@ function parseAssignments(joined) {
   );
 }
 
+describe("deploy-cloud-run.sh drain-on-request mode", () => {
+  it("keeps the continuous poll loop with background CPU by default", async () => {
+    const { failure, calls } = await runDeployScript({ snapshot: true });
+    expect(failure).toBeNull();
+    const deployCall = findCall(calls, ["run", "deploy"]);
+    expect(optionValue(deployCall, "--concurrency")).toBe("1");
+    expect(deployCall).toContain("--no-cpu-throttling");
+    expect(deployCall).not.toContain("--cpu-throttling");
+    expect(parseAssignments(optionValue(deployCall, "--set-env-vars"))).not.toHaveProperty("WORKER_DRAIN_ON_REQUEST");
+  });
+
+  it("deploys request-based CPU and the drain flag when WORKER_DRAIN_ON_REQUEST=on", async () => {
+    const { failure, calls } = await runDeployScript({
+      snapshot: true,
+      envOverrides: { ...STABLE_EGRESS_ENV, WORKER_DRAIN_ON_REQUEST: "on" },
+    });
+    expect(failure).toBeNull();
+    const deployCall = findCall(calls, ["run", "deploy"]);
+    expect(optionValue(deployCall, "--concurrency")).toBe("4");
+    expect(deployCall).toContain("--cpu-throttling");
+    expect(deployCall).not.toContain("--no-cpu-throttling");
+    expect(optionValue(deployCall, "--min-instances")).toBe("0");
+    expect(parseAssignments(optionValue(deployCall, "--set-env-vars")).WORKER_DRAIN_ON_REQUEST).toBe("on");
+  });
+
+  it("rejects any other WORKER_DRAIN_ON_REQUEST value before deploying", async () => {
+    const { failure, calls } = await runDeployScript({
+      snapshot: true,
+      envOverrides: { WORKER_DRAIN_ON_REQUEST: "true" },
+    });
+    expect(failure).not.toBeNull();
+    expect(failure.stderr).toContain("WORKER_DRAIN_ON_REQUEST must be on or off.");
+    expect(findCall(calls, ["run", "deploy"])).toBeUndefined();
+  });
+});
+
 describe("deploy-cloud-run.sh snapshot command contract", () => {
   it("preflights bucket controls and deploys without legacy bindings or --remove-env-vars", async () => {
     const { failure, calls } = await runDeployScript({ snapshot: true });

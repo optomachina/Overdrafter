@@ -46,6 +46,7 @@ import {
   getXometrySessionAgeDays,
   recordRuntimeEvent,
   startHealthServer,
+  type WorkerDrainResult,
   type WorkerRuntimeState,
 } from "./httpServer.js";
 import {
@@ -2863,7 +2864,13 @@ export async function main(operationalHost?: OperationalJevHost) {
 
   const supabase = createServiceClient(config);
   const modelCatalogManager = new ExtractionModelCatalogManager(config);
+  // POST /drain can arrive as soon as the port listens; it waits for the loop setup below.
+  let resolveDrainHandler!: (handler: () => Promise<WorkerDrainResult>) => void;
+  const drainHandler = new Promise<() => Promise<WorkerDrainResult>>((resolve) => {
+    resolveDrainHandler = resolve;
+  });
   const healthServer = await startHealthServer(config, runtimeState, {
+    drain: async () => (await drainHandler)(),
     getExtractionModels: async () => modelCatalogManager.getCatalog(),
     refreshExtractionModels: async () => ({
       accepted: true,
@@ -2996,19 +3003,19 @@ export async function main(operationalHost?: OperationalJevHost) {
     await refreshRuntimeReadiness(config, runtimeState, logReadinessChange);
   }
 
-  // Reap stale tasks once at startup, then every 60 seconds.
+  // Reap stale tasks on the first cycle, then at most every 60 seconds.
   let lastReapAt = 0;
   const REAP_INTERVAL_MS = 60_000;
 
-  while (!stopping) {
+  /** One claim cycle: readiness, the periodic reap/sweep, then at most one task. */
+  const runCycle = async (): Promise<"processed" | "idle" | "not_ready"> => {
     runtimeState.lastLoopAt = new Date().toISOString();
     const ready = startupReadinessIssue
       ? false
       : await refreshRuntimeReadiness(config, runtimeState, logReadinessChange);
 
     if (!ready) {
-      await sleep(config.pollIntervalMs);
-      continue;
+      return "not_ready";
     }
 
     const now = Date.now();
@@ -3060,14 +3067,58 @@ export async function main(operationalHost?: OperationalJevHost) {
     const task = await claimNextTask(supabase, config.workerName);
 
     if (!task) {
-      await sleep(config.pollIntervalMs);
-      continue;
+      return "idle";
     }
 
     await processClaimedTask(supabase, task, config, runtimeState, operationalHost, advisoryShutdown.signal);
 
     if (!stopping && task.task_type === "run_vendor_quote" && config.vendorRateLimitMs > 0) {
       await sleep(config.vendorRateLimitMs);
+    }
+    return "processed";
+  };
+
+  if (config.drainOnRequest) {
+    // Request-driven mode: claims happen only inside a POST /drain request, so
+    // Cloud Run allocates CPU for the whole drain and can scale to zero after.
+    let activeDrain: Promise<WorkerDrainResult> | null = null;
+    const drainUntilIdle = async (): Promise<WorkerDrainResult> => {
+      let processed = 0;
+      while (!stopping) {
+        const outcome = await runCycle();
+        if (outcome !== "processed") {
+          return { mode: "drain", outcome, processed };
+        }
+        processed += 1;
+      }
+      return { mode: "drain", outcome: "stopping", processed };
+    };
+    resolveDrainHandler(() => {
+      if (!activeDrain) {
+        activeDrain = drainUntilIdle().finally(() => {
+          activeDrain = null;
+        });
+      }
+      return activeDrain;
+    });
+    logWorkerEvent(runtimeState, {
+      level: "info",
+      source: "worker.drain",
+      message: "Drain-on-request mode: tasks are claimed only during POST /drain.",
+    });
+    while (!stopping) {
+      await sleep(1000);
+    }
+    if (activeDrain) {
+      await activeDrain;
+    }
+  } else {
+    resolveDrainHandler(async () => ({ mode: "loop", outcome: "loop", processed: 0 }));
+    while (!stopping) {
+      const outcome = await runCycle();
+      if (outcome !== "processed") {
+        await sleep(config.pollIntervalMs);
+      }
     }
   }
 
