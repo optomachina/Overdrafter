@@ -29,7 +29,7 @@ select is(private.free_quote_capacity((select job_id from free_meter_fixture.con
 select ok(private.free_quote_capacity((select job_id from free_meter_fixture.context))->'remaining'='null'::jsonb,'beta user has no remaining count to show');
 select is(private.free_quote_capacity((select job_id from free_meter_fixture.context))->>'reservedCount','1','beta requests do not count against the bucket');
 
-delete from private.free_quote_unlimited_users;
+delete from private.free_quote_unlimited_users where user_id=(select user_id from free_meter_fixture.context);
 select throws_ok($$select free_meter_fixture.new_request()$$,'P0001','free_allowance_unavailable','removing the allowlist entry restores the limit');
 
 select * from finish();
