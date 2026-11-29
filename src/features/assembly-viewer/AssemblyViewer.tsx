@@ -13,11 +13,11 @@ type SceneHandle = {
   fit: (indices?: number[]) => void;
   update: () => void;
 };
-export default function AssemblyViewer({ source, className, onClose }: {
+export default function AssemblyViewer({ source, className, onClose }: Readonly<{
   source: CadPreviewSource;
   className?: string;
   onClose?: () => void;
-}) {
+}>) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<SceneHandle | null>(null);
   const rows = useRef(new Map<string, HTMLLIElement>());
@@ -140,7 +140,10 @@ export default function AssemblyViewer({ source, className, onClose }: {
         mesh.position.set(...offset);
         mesh.visible = !s.hidden.includes(i);
         const original = result.meshes[i].color;
-        const color = s.colorParts && componentIndex >= 0 ? new THREE.Color().setHSL(componentIndex / Math.max(components.length, 1), 0.65, 0.55) : original ? new THREE.Color(...original) : new THREE.Color(0xbac7d5);
+        const fileColor = original ? new THREE.Color(...original) : new THREE.Color(0xbac7d5);
+        const color = s.colorParts && componentIndex >= 0
+          ? new THREE.Color().setHSL(componentIndex / Math.max(components.length, 1), 0.65, 0.55)
+          : fileColor;
         if (selectedNode?.descendantMeshIndices.includes(i))
           color.lerp(new THREE.Color(0xffa500), 0.65);
         else if (hoveredNode?.descendantMeshIndices.includes(i))
@@ -247,7 +250,7 @@ type TreeRowProps = {
   onCollapse: React.Dispatch<React.SetStateAction<string[]>>;
   onHiddenChange: React.Dispatch<React.SetStateAction<number[]>>;
 };
-function AssemblyTreeRow(props: TreeRowProps) {
+function AssemblyTreeRow(props: Readonly<TreeRowProps>) {
   const { node, selected, collapsed, hidden, meshCount, rows, onSelect, onHover, onCollapse, onHiddenChange } = props;
   const isCollapsed = collapsed.includes(node.id);
   const isHidden = node.descendantMeshIndices.every((index) => hidden.includes(index));
@@ -263,7 +266,7 @@ function AssemblyTreeRow(props: TreeRowProps) {
       <Button variant="ghost" size="sm" className="hidden px-2 md:inline-flex" aria-label={`${isHidden ? "Show" : "Hide"} ${node.name}`} onClick={() => onHiddenChange((value) => isHidden ? value.filter((index) => !node.descendantMeshIndices.includes(index)) : [...new Set([...value, ...node.descendantMeshIndices])])}>{isHidden ? <EyeOff /> : <Eye />}</Button>
       <Button variant="ghost" size="sm" className="hidden px-2 md:inline-flex" aria-label={`Isolate ${node.name}`} onClick={() => onHiddenChange(Array.from({ length: meshCount }, (_, index) => index).filter((index) => !node.descendantMeshIndices.includes(index)))}><Crosshair /></Button>
     </div>
-    {!isCollapsed && node.children.length > 0 && <ul role="group">{node.children.map((child) => <AssemblyTreeRow key={child.id} {...props} node={child} />)}</ul>}
+    {!isCollapsed && node.children.length > 0 && <ul>{node.children.map((child) => <AssemblyTreeRow key={child.id} {...props} node={child} />)}</ul>}
   </li>);
 }
 function findPartName(node: AssemblyNode): string {
@@ -288,7 +291,7 @@ type ToolbarProps = {
   onShowAll: () => void;
   onClose?: () => void;
 };
-function ViewerToolbar({ result, explode, setExplode, clip, setClip, axis, setAxis, clipPosition, setClipPosition, colorParts, setColorParts, onFit, onShowAll, onClose }: ToolbarProps) {
+function ViewerToolbar({ result, explode, setExplode, clip, setClip, axis, setAxis, clipPosition, setClipPosition, colorParts, setColorParts, onFit, onShowAll, onClose }: Readonly<ToolbarProps>) {
   return (<div className="absolute left-2 top-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-background/90 p-2 text-sm">
     <Button variant="outline" size="sm" aria-label="Fit to view" onClick={onFit}><Maximize /></Button>
     <span className="hidden items-center gap-2 md:flex">

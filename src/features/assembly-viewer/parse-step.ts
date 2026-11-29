@@ -24,7 +24,7 @@ export function parseStepInWorker(bytes: Uint8Array): Promise<OcctReadResult> {
 const cache = new Map<string, Promise<OcctReadResult>>();
 export function loadAssembly(source: CadPreviewSource): Promise<OcctReadResult> {
   const existing = cache.get(source.cacheKey);
-  if (existing)
+  if (existing !== undefined)
     return existing;
   const pending = (async () => {
     try {
