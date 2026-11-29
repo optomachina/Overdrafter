@@ -48,6 +48,7 @@ function rpcCalls(name: string): Array<Record<string, unknown>> {
 
 describe("createJobsFromUploadFiles batch isolation", () => {
   let failUploadForJobId: string | null = null;
+  let failPrepareForFileName: string | null = null;
   let failReconcileForJobId: string | null = null;
   let timeoutFinalizeForJobId: string | null = null;
   let rejectFinalizeForJobId: string | null = null;
@@ -59,6 +60,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
     failUploadForJobId = null;
+    failPrepareForFileName = null;
     failReconcileForJobId = null;
     timeoutFinalizeForJobId = null;
     rejectFinalizeForJobId = null;
@@ -82,7 +84,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
         return cleanDeclaration;
       }
       if (name === "api_prepare_job_file_upload") {
-        if (args?.p_job_id === failUploadForJobId) {
+        if (args?.p_job_id === failUploadForJobId || args?.p_original_name === failPrepareForFileName) {
           return { data: null, error: { message: "synthetic_mid_batch_failure", code: "P0001" } };
         }
         return {
@@ -214,6 +216,23 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     ]);
     expect(result.jobIds).toEqual(["job-1", "job-2"]);
     expect(rpcCalls("api_update_project")[0]?.p_name).toBe("bracket + 1 parts");
+  });
+
+  it("records a file that landed in a group the next file did not finish", async () => {
+    failPrepareForFileName = "bracket.STEP";
+
+    const result = await createJobsFromUploadFiles({
+      files: [stepFile("bracket.SLDASM"), stepFile("bracket.STEP")],
+      projectId: "project-existing",
+      exportControlAnswer: "not_controlled",
+    });
+
+    expect(result.jobIds).toEqual([]);
+    expect(result.failed.map((failure) => failure.fileNames)).toEqual([["bracket.SLDASM", "bracket.STEP"]]);
+    expect(rpcCalls("api_archive_job")).toEqual([]);
+    const resume = readUploadResume();
+    expect(resume?.doneNames).toEqual(["bracket.SLDASM"]);
+    expect(resume && unfinishedUploadNames(resume)).toEqual(["bracket.STEP"]);
   });
 
   it("does not rename a project the caller already chose", async () => {

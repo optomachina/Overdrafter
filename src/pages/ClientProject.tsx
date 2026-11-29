@@ -1351,7 +1351,7 @@ const ClientProject = () => {
         }
       >
         <div className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col gap-6 px-6 pb-10 pt-4">
-          <UploadResumeBanner projectId={projectId} />
+          <UploadResumeBanner projectId={projectId} appMode={appMode} />
           <div>
             <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground">
               {projectQuery.data?.name ?? "Project"}
