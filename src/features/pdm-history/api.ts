@@ -4,7 +4,7 @@ import type { Database } from "@/integrations/supabase/types";
 type Row<T extends keyof Database["public"]["Tables"]> = Database["public"]["Tables"][T]["Row"];
 export type HistoryVersion = Row<"item_versions"> & { revision: Row<"item_revisions"> | null; cadName: string | null; drawingName: string | null };
 export type ItemHistory = { item: Row<"items">; versions: HistoryVersion[] };
-export type BomLine = Row<"assembly_bom_lines"> & { child: Pick<Row<"item_versions">, "item_id" | "version_number">; item: Pick<Row<"items">, "display_name" | "part_number"> };
+export type BomLine = Row<"assembly_bom_lines"> & { child: Pick<Row<"item_versions">, "item_id" | "version_number" | "state">; item: Pick<Row<"items">, "display_name" | "part_number"> };
 
 export async function fetchItemHistoryByJobFile(jobFileId: string): Promise<ItemHistory | null> {
   const match = await supabase.from("item_versions").select("item_id").eq("job_file_id", jobFileId).order("version_number", { ascending: false }).limit(1).maybeSingle();
@@ -46,7 +46,7 @@ export async function fetchBomLines(versionIds: string[]): Promise<BomLine[]> {
   if (lines.error) throw lines.error;
   const childIds = [...new Set(lines.data.map((line) => line.child_item_version_id))];
   if (!childIds.length) return [];
-  const children = await supabase.from("item_versions").select("id, item_id, version_number").in("id", childIds);
+  const children = await supabase.from("item_versions").select("id, item_id, version_number, state").in("id", childIds);
   if (children.error) throw children.error;
   const itemIds = [...new Set(children.data.map((child) => child.item_id))];
   if (!itemIds.length) throw new Error("BOM child versions are unavailable.");
