@@ -1971,6 +1971,7 @@ export type Database = {
           blob_id: string | null
           content_sha256: string | null
           created_at: string
+          derived_from_job_file_id: string | null
           file_kind: Database["public"]["Enums"]["job_file_kind"]
           id: string
           job_id: string
@@ -1989,6 +1990,7 @@ export type Database = {
           blob_id?: string | null
           content_sha256?: string | null
           created_at?: string
+          derived_from_job_file_id?: string | null
           file_kind: Database["public"]["Enums"]["job_file_kind"]
           id?: string
           job_id: string
@@ -2007,6 +2009,7 @@ export type Database = {
           blob_id?: string | null
           content_sha256?: string | null
           created_at?: string
+          derived_from_job_file_id?: string | null
           file_kind?: Database["public"]["Enums"]["job_file_kind"]
           id?: string
           job_id?: string
@@ -2022,6 +2025,13 @@ export type Database = {
           uploaded_by?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "job_files_derived_from_job_file_id_fkey"
+            columns: ["derived_from_job_file_id"]
+            isOneToOne: false
+            referencedRelation: "job_files"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "job_files_blob_id_fkey"
             columns: ["blob_id"]
@@ -2041,6 +2051,89 @@ export type Database = {
             columns: ["organization_id"]
             isOneToOne: false
             referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      native_cad_conversions: {
+        Row: {
+          id: string
+          organization_id: string
+          job_id: string
+          source_job_file_id: string
+          status: string
+          attempts: number
+          claimed_by: string | null
+          lease_expires_at: string | null
+          error: string | null
+          output_step_path: string | null
+          output_job_file_id: string | null
+          sw_version: string | null
+          missing_references: Json
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          job_id: string
+          source_job_file_id: string
+          status?: string
+          attempts?: number
+          claimed_by?: string | null
+          lease_expires_at?: string | null
+          error?: string | null
+          output_step_path?: string | null
+          output_job_file_id?: string | null
+          sw_version?: string | null
+          missing_references?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          job_id?: string
+          source_job_file_id?: string
+          status?: string
+          attempts?: number
+          claimed_by?: string | null
+          lease_expires_at?: string | null
+          error?: string | null
+          output_step_path?: string | null
+          output_job_file_id?: string | null
+          sw_version?: string | null
+          missing_references?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "native_cad_conversions_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "native_cad_conversions_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "native_cad_conversions_source_job_file_id_fkey"
+            columns: ["source_job_file_id"]
+            isOneToOne: true
+            referencedRelation: "job_files"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "native_cad_conversions_output_job_file_id_fkey"
+            columns: ["output_job_file_id"]
+            isOneToOne: false
+            referencedRelation: "job_files"
             referencedColumns: ["id"]
           },
         ]
@@ -4520,6 +4613,19 @@ export type Database = {
       }
     }
     Functions: {
+      native_conversion_claim: {
+        Args: { p_worker: string }
+        Returns: Database["public"]["Tables"]["native_cad_conversions"]["Row"][]
+      }
+      native_conversion_complete: {
+        Args: { p_id: string; p_worker: string; p_step_path: string; p_step_sha256: string; p_step_bytes: number; p_sw_version: string; p_missing: Json }
+        Returns: string
+      }
+      native_conversion_fail: {
+        Args: { p_id: string; p_worker: string; p_error: string }
+        Returns: string
+      }
+
       api_accept_founding_beta_notice: {
         Args: { p_organization_id: string; p_policy_revision: string }
         Returns: Json

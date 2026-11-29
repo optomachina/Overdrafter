@@ -1,0 +1,42 @@
+-- Synthetic conversion lifecycle and access checks; all changes roll back.
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+select plan(17);
+update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
+insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
+values ('00000000-0000-4000-8000-0000006e0011', 'authenticated', 'authenticated', 'native@example.test', now(), '{"provider":"email"}'::jsonb);
+insert into public.organizations (id, name, slug) values ('00000000-0000-4000-8000-0000006e0001', 'Native test', 'native-conversion-test');
+insert into public.organization_memberships (organization_id, user_id, role) values ('00000000-0000-4000-8000-0000006e0001', '00000000-0000-4000-8000-0000006e0011', 'client');
+insert into public.jobs (id, organization_id, created_by, title, status) values ('00000000-0000-4000-8000-0000006e0101', '00000000-0000-4000-8000-0000006e0001', '00000000-0000-4000-8000-0000006e0011', 'Native', 'extracting');
+insert into public.job_files (id, job_id, organization_id, uploaded_by, storage_bucket, storage_path, original_name, normalized_name, file_kind) values
+('00000000-0000-4000-8000-0000006e1001', '00000000-0000-4000-8000-0000006e0101', '00000000-0000-4000-8000-0000006e0001', '00000000-0000-4000-8000-0000006e0011', 'job-files', 'native/1', 'bracket.SLDPRT', 'bracket', 'cad');
+select is((select count(*)::int from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 1, 'native upload enqueues once');
+select ok(not has_function_privilege('authenticated', 'public.native_conversion_claim(text)', 'execute'), 'authenticated cannot claim');
+select ok(not has_table_privilege('authenticated', 'public.native_cad_conversions', 'insert'), 'authenticated cannot insert queue rows');
+select is((select count(*)::int from public.native_conversion_claim('worker-a') where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 1, 'worker claims queued conversion');
+select throws_ok(format('select public.native_conversion_fail(%L, %L, %L)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-b', 'error'), 'P0001', 'conversion not claimed by worker', 'another worker cannot fail it');
+select throws_ok(format('select public.native_conversion_complete(%L, %L, %L, %L, 10, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', 'wrong/output.step', repeat('a',64), '2022', '[]'), 'P0001', 'invalid conversion output', 'invalid path rejected');
+select is(public.native_conversion_fail((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', repeat('x', 2100)), 'queued', 'first failure retries');
+select is((select char_length(error) from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 2000, 'error is bounded');
+select is((select count(*)::int from public.native_conversion_claim('worker-a') where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 1, 'retry can be claimed');
+select lives_ok(format('select public.native_conversion_complete(%L, %L, %L, %L, 10, %L, %L::jsonb)', id, 'worker-a', 'derived/' || id || '/bracket.step', repeat('a',64), '2022', '["missing.sldprt"]') from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001', 'completion creates STEP');
+select is((select status from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'succeeded', 'conversion succeeds');
+select is((select count(*)::int from public.job_files where derived_from_job_file_id = '00000000-0000-4000-8000-0000006e1001' and original_name = 'bracket.step'), 1, 'derived STEP references source');
+select is((select cad_file_id from public.job_part_file_set('00000000-0000-4000-8000-0000006e0101') where normalized_name = 'bracket'), '00000000-0000-4000-8000-0000006e1001'::uuid, 'derived STEP does not replace source in file set');
+select is((select count(*)::int from public.native_cad_conversions where job_id = '00000000-0000-4000-8000-0000006e0101'), 1, 'derived STEP does not enqueue');
+-- deny: anon public.native_cad_conversions
+set local role anon;
+select throws_ok('select * from public.native_cad_conversions', '42501', null, 'anonymous cannot read conversions');
+reset role;
+-- deny: other_user public.native_cad_conversions
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000006e0099', true);
+select is((select count(*)::int from public.native_cad_conversions where job_id = '00000000-0000-4000-8000-0000006e0101'), 0, 'unrelated user cannot read conversions');
+reset role;
+-- deny: role_boundary public.native_cad_conversions
+set local role authenticated;
+select throws_ok($sql$select public.native_conversion_claim('worker')$sql$, '42501', null, 'authenticated cannot claim');
+reset role;
+select * from finish();
+rollback;
