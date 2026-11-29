@@ -1,9 +1,9 @@
-import { resolveProviderUploadCapabilityObservation } from "../../worker/src/providerUploadCapabilityPersistence";
-import type { ProviderUploadCapabilityEnvelope, ProviderUploadCapabilityAdmissionResolverResult } from "../../worker/src/providerUploadCapabilityTypes";
-import { projectCapabilityAttention, type CapabilityAttentionMetadata } from "../../worker/src/providerCapabilityAttention";
-import type { AdminOperationsRuntime } from "./handler";
-import { checkBudget, readBoundedJson } from "./budget";
-import { object, type SourceName } from "./projection";
+import { resolveProviderUploadCapabilityObservation } from "../../worker/src/providerUploadCapabilityPersistence.js";
+import type { ProviderUploadCapabilityEnvelope, ProviderUploadCapabilityAdmissionResolverResult } from "../../worker/src/providerUploadCapabilityTypes.js";
+import { projectCapabilityAttention, type CapabilityAttentionMetadata } from "../../worker/src/providerCapabilityAttention.js";
+import type { AdminOperationsRuntime } from "./handler.js";
+import { checkBudget, readBoundedJson } from "./budget.js";
+import { object, type SourceName } from "./projection.js";
 
 /** Supplied by the provider owner, never inferred from fixtures, requests or health text. */
 export type ApprovedCapabilitySource = Readonly<{

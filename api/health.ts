@@ -1,4 +1,4 @@
-import { createDeployDiagnosticsHandler } from "../server/operations/deploy-diagnostics";
+import { createDeployDiagnosticsHandler } from "../server/operations/deploy-diagnostics.js";
 
 /** Public deploy diagnostics: environment and Supabase project ref only, never keys. */
 export default { fetch: (request: Request) => createDeployDiagnosticsHandler({

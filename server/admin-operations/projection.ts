@@ -2,9 +2,9 @@ import {
   OPERATIONS_CATEGORIES, OPERATIONS_TASK_TYPES, OPERATIONS_MODELS, OPERATIONS_PROVIDERS, OPERATIONS_REFRESH_MS, OPERATIONS_SCHEMA, OPERATIONS_SUMMARIES,
   isOperationsVersion, operationsTimestamp, parseOperationsSnapshot,
   type OperationsCategory, type OperationsItem, type OperationsProvider, type OperationsReason, type OperationsSeverity,
-} from "../../src/features/operations/contract";
-import { projectWorkerReadiness } from "../operations/worker-readiness";
-import { projectCapabilityAttention, type CapabilityAttentionMetadata } from "../../worker/src/providerCapabilityAttention";
+} from "../../src/features/operations/contract.js";
+import { projectWorkerReadiness } from "../operations/worker-readiness.js";
+import { projectCapabilityAttention, type CapabilityAttentionMetadata } from "../../worker/src/providerCapabilityAttention.js";
 
 export type SourceName = "worker" | "queue" | "failures" | "quotes" | "extraction" | "capability";
 export type SourceObservation = Readonly<{ payload: unknown; fetchedAt: string; truncated?: boolean }>;
