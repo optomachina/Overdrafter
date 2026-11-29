@@ -5,6 +5,7 @@ import {
 } from "@/components/quotes/ClientQuoteAssetPanels";
 import { ClientQuoteDecisionPanel } from "@/components/quotes/ClientQuoteDecisionPanel";
 import { Button } from "@/components/ui/button";
+import { VersionHistoryPanel } from "@/features/pdm-history/VersionHistoryPanel";
 import { filterVisibleQuoteOptions } from "@/features/quotes/selection";
 import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
 import type { DrawingPreviewData, JobFileRecord, QuoteDataStatus } from "@/features/quotes/types";
@@ -176,6 +177,8 @@ export function ProjectInspectorPanel({
       />
 
       <ClientCadPreviewPanel cadFile={cadFile} className="rounded-lg" />
+
+      <VersionHistoryPanel jobFileId={cadFile?.id ?? drawingFile?.id ?? null} className="rounded-lg" />
 
       <section className="rounded-lg border border-border bg-muted p-5">
         <ClientQuoteDecisionPanel
