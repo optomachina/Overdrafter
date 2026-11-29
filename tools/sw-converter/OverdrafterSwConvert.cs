@@ -69,6 +69,50 @@ class OverdrafterSwConvert
         if (ex is InvalidOperationException) return ex.Message;
         return "";
     }
+    static bool Inside(string path, string folder)
+    {
+        string root = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+        return Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase);
+    }
+    // Reference isolation: rewrite every stored reference in the downloaded files (temp copies only) to the copy in the
+    // job folder, or to <job>\_missing\<name> when the job has no such file, so SOLIDWORKS never loads a file from
+    // Blaine's disk via a stored absolute path.
+    static void IsolateReferences(SldWorks sw, string folder)
+    {
+        string missingDir = Path.Combine(folder, "_missing");
+        foreach (string file in Directory.GetFiles(folder)) {
+            string ext = Path.GetExtension(file).ToLowerInvariant();
+            if (ext != ".sldasm" && ext != ".sldprt") continue;
+            object raw = sw.GetDocumentDependencies2(file, false, false, false);
+            object[] deps = raw as object[];
+            if (deps == null) { string[] typed = raw as string[]; if (typed != null) deps = typed; }
+            if (deps == null) continue;
+            for (int i = 0; i + 1 < deps.Length; i += 2) {
+                string stored = Convert.ToString(deps[i + 1]);
+                if (String.IsNullOrEmpty(stored)) continue;
+                string referenceName = Path.GetFileName(stored);
+                if (String.IsNullOrEmpty(referenceName) || referenceName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                string local = Path.Combine(folder, referenceName);
+                string target = File.Exists(local) ? local : Path.Combine(missingDir, referenceName);
+                if (String.Equals(stored, target, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!sw.ReplaceReferencedDocument(file, stored, target)) throw new InvalidOperationException("Could not isolate a reference");
+            }
+        }
+    }
+    // SOLIDWORKS resolves references to documents already in memory by file name first; refuse to run if one of the
+    // job's file names is open from somewhere else in Blaine's session.
+    static void EnsureNoConflictingOpenDocuments(SldWorks sw, string folder)
+    {
+        HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string file in Directory.GetFiles(folder)) names.Add(Path.GetFileName(file));
+        object[] open = sw.GetDocuments() as object[];
+        if (open == null) return;
+        foreach (object entry in open) {
+            string path = ((ModelDoc2)entry).GetPathName();
+            if (!String.IsNullOrEmpty(path) && names.Contains(Path.GetFileName(path)) && !Inside(path, folder))
+                throw new InvalidOperationException("A same-named document is open in SOLIDWORKS");
+        }
+    }
     static string HashFile(string path)
     {
         using (SHA256 sha = SHA256.Create()) using (Stream stream = File.OpenRead(path))
@@ -80,6 +124,7 @@ class OverdrafterSwConvert
         ModelDoc2 doc = null;
         Stopwatch timer = Stopwatch.StartNew();
         string result = "failed";
+        bool searchRules = false, restoreSearchRules = false;
         try {
             Guid parsed;
             if (!Guid.TryParse(id, out parsed)) throw new InvalidOperationException("Invalid conversion id");
@@ -99,6 +144,12 @@ class OverdrafterSwConvert
             string ext = Path.GetExtension(name).ToLowerInvariant();
             int type = ext == ".sldprt" ? (int)swDocumentTypes_e.swDocPART : ext == ".sldasm" ? (int)swDocumentTypes_e.swDocASSEMBLY : 0;
             if (type == 0) throw new InvalidOperationException("Unsupported source type");
+            IsolateReferences(sw, folder);
+            EnsureNoConflictingOpenDocuments(sw, folder);
+            // Folder search rules would look in Blaine's Referenced Documents folders first; off for the job, restored after.
+            searchRules = sw.GetUserPreferenceToggle((int)swUserPreferenceToggle_e.swUseFolderSearchRules);
+            sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swUseFolderSearchRules, false);
+            restoreSearchRules = true;
             int errors = 0, warnings = 0;
             doc = (ModelDoc2)sw.OpenDoc6(source, type, (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly, "", ref errors, ref warnings);
             if (doc == null) throw new InvalidOperationException("SOLIDWORKS could not open source");
@@ -110,7 +161,12 @@ class OverdrafterSwConvert
                     // Suppressed and lightweight components have no ModelDoc; only a file that cannot be found is missing.
                     if (component.IsSuppressed()) continue;
                     string reference = component.GetPathName();
-                    if (String.IsNullOrEmpty(reference) || File.Exists(reference)) continue;
+                    if (String.IsNullOrEmpty(reference)) continue;
+                    if (File.Exists(reference)) {
+                        // Safety net for the isolation above: never export geometry loaded from outside the job folder.
+                        if (!Inside(reference, folder)) throw new InvalidOperationException("A reference resolved outside the job folder");
+                        continue;
+                    }
                     string referenceName = Path.GetFileName(reference);
                     if (!missing.Contains(referenceName)) missing.Add(referenceName);
                 }
@@ -133,6 +189,7 @@ class OverdrafterSwConvert
             try { Post("fail", new { id = id, worker = Text(config, "workerId"), error = message }); } catch { result = "failed (report failed)"; }
         } finally {
             if (doc != null) { try { sw.CloseDoc(doc.GetTitle()); } catch { } }
+            if (restoreSearchRules) { try { sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swUseFolderSearchRules, searchRules); } catch { } }
             if (folder != null) { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch { } }
             Console.WriteLine("{0:o} {1} {2} {3}ms {4}", DateTime.UtcNow, id, name.Replace('\r', '_').Replace('\n', '_'), timer.ElapsedMilliseconds, result);
         }

@@ -17,7 +17,8 @@ export function stepPath(id: string, value: unknown): value is string {
   const name = value.slice(prefix.length);
   return value.startsWith(prefix) && safeStepName.test(name) && name !== ".step" && !name.startsWith(".");
 }
-export function stepFileName(source: string): string {
+/** Unique per claim (`tag`), so a retry never collides with an object an earlier attempt already uploaded. */
+export function stepFileName(source: string, tag: string): string {
   const stem = source.replace(/\.(sldprt|sldasm)$/i, "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120).replace(/^\.+/, "");
-  return `${stem || "converted"}.step`;
+  return `${stem || "converted"}-${tag}.step`;
 }
