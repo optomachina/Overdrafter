@@ -52,7 +52,7 @@ Current upload behavior already preserves useful history at the file row level:
 
 The current "replacement" semantics come from reconciliation:
 
-- `job_part_file_set()` picks the latest CAD file and latest drawing file per `normalized_name`.
+- `job_part_file_set()` picks a STEP/STP CAD file when one exists (newest first), otherwise the latest CAD file, and latest drawing file per `normalized_name`.
 - `api_reconcile_job_parts()` updates the existing `parts` row so `cad_file_id` and `drawing_file_id` point at the newest files for that stem.
 - Older `job_files` rows remain in the database, but the active workspace resolves only the newest pair.
 - After attach, the UI immediately runs `reconcileJobParts(jobId)` and `requestExtraction(jobId)`.
@@ -210,7 +210,7 @@ These areas are the highest-risk bridge points because they currently assume mut
 
 ### `supabase/migrations/20260308113000_fix_job_file_reconcile_and_add_org_blob_dedupe.sql`
 
-- `job_part_file_set()` selects latest files by `created_at`
+- `job_part_file_set()` selects STEP-preferred CAD and latest drawing files by `created_at`
 - `api_reconcile_job_parts()` mutates `parts.cad_file_id` and `parts.drawing_file_id`
 - upload prepare/finalize RPCs create append-only job file attachments, which are the best existing foundation for immutable version creation
 
