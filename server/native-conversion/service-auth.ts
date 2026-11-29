@@ -5,7 +5,7 @@ type FileRow = { id: string; original_name: string; storage_bucket: string; stor
 type Environment = Readonly<Record<string, string | undefined>>;
 export type NativeConversionRuntime = ReturnType<typeof createNativeConversionRuntime>;
 
-export function createNativeConversionRuntime(environment: Environment, client?: SupabaseClient) {
+export function createNativeConversionRuntime(environment: Environment, client?: SupabaseClient, now: () => number = Date.now) {
   const supabaseUrl = environment.SUPABASE_URL || environment.VITE_SUPABASE_URL;
   const configured = Boolean(environment.NATIVE_CONVERTER_TOKEN && supabaseUrl && environment.SUPABASE_SERVICE_ROLE_KEY);
   const getClient = () => client ?? createClient(supabaseUrl!, environment.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -32,7 +32,7 @@ export function createNativeConversionRuntime(environment: Environment, client?:
         .in("job_id", jobIds).eq("file_kind", "cad").is("derived_from_job_file_id", null)
         .neq("id", source.id).filter("original_name", "imatch", "\\.(sldprt|sldasm)$").limit(500)) as FileRow[];
       const signed = async (file: FileRow) => unwrap(await db.storage.from(file.storage_bucket).createSignedUrl(file.storage_path, 600)).signedUrl;
-      const path = `derived/${conversion.id}/${stepFileName(source.original_name)}`;
+      const path = `derived/${conversion.id}/${stepFileName(source.original_name, now().toString(36))}`;
       const [sourceUrl, siblingUrls, upload] = await Promise.all([
         signed(source), Promise.all(siblings.map(async file => ({ fileName: file.original_name, url: await signed(file) }))),
         db.storage.from(source.storage_bucket).createSignedUploadUrl(path).then(unwrap),

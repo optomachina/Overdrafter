@@ -22,7 +22,7 @@ function fixture(options: { empty?: boolean; missing?: boolean; configured?: boo
   const storage = { from: () => ({ createSignedUrl: async (path: string) => ({ data: { signedUrl: `https://download.invalid/${path}` }, error: null }),
     createSignedUploadUrl: async () => ({ data: { signedUrl: "https://upload.invalid", token: "upload-token" }, error: null }),
     list: async () => ({ data: options.missing ? [] : [{ name: "part.step" }], error: null }) }) };
-  const handler = createNativeConversionHandler(createNativeConversionRuntime(options.configured === false ? {} : env, { rpc, from, storage } as unknown as SupabaseClient));
+  const handler = createNativeConversionHandler(createNativeConversionRuntime(options.configured === false ? {} : env, { rpc, from, storage } as unknown as SupabaseClient, () => 46656));
   const request = (action: string, body: unknown, token = "synthetic-token", method = "POST") => handler(new Request(`https://example.invalid/api/native-conversion?action=${action}`, { method, headers: { authorization: `Bearer ${token}` }, ...(method === "POST" ? { body: JSON.stringify(body) } : {}) }));
   return { request, rpc };
 }
@@ -40,7 +40,7 @@ describe("native conversion endpoint", () => {
   });
   it("signs the source, siblings and STEP upload", async () => {
     const f = fixture(); const response = await f.request("claim", { worker: "worker-1" });
-    expect(await response.json()).toEqual({ conversion: { id, sourceFileName: "part.sldprt", sourceUrl: "https://download.invalid/source", siblings: [{ fileName: "other.sldasm", url: "https://download.invalid/other" }], upload: { path: `derived/${id}/part.step`, signedUrl: "https://upload.invalid", token: "upload-token" } } });
+    expect(await response.json()).toEqual({ conversion: { id, sourceFileName: "part.sldprt", sourceUrl: "https://download.invalid/source", siblings: [{ fileName: "other.sldasm", url: "https://download.invalid/other" }], upload: { path: `derived/${id}/part-1000.step`, signedUrl: "https://upload.invalid", token: "upload-token" } } });
   });
   it("completes only when the STEP exists", async () => {
     const f = fixture(); expect(await (await f.request("complete", complete)).json()).toEqual({ ok: true, jobFileId: "derived-id" });

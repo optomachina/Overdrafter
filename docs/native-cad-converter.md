@@ -10,12 +10,19 @@ Blaine (Nov 29, 1:05/1:06 PM): use his licensed SOLIDWORKS on the Windows Workst
 ## Flow
 1. Upload: a job_files row with original_name ending .sldprt/.sldasm (file_kind 'cad') is inserted → AFTER INSERT trigger inserts a `native_cad_conversions` row (status 'queued', one per source file, idempotent on source_job_file_id).
 2. Workstation runner (OverdrafterSwConvert.exe, long-running poll loop every 20 s, started by run.cmd from a scheduled task "OverdrafterSwConvert" at logon, interactive only):
-   - POST /api/native-conversion?action=claim with `Authorization: Bearer <NATIVE_CONVERTER_TOKEN>` → server (service role) atomically claims the oldest queued row (lease 10 min) via RPC `native_conversion_claim(p_worker text)` and returns: conversion id, source file name, a signed download URL for the source, and signed download URLs for sibling native files in the same project (and same job if no project) so an assembly's referenced parts resolve from the same folder; plus a signed upload URL (Supabase storage createSignedUploadUrl) for the STEP output under bucket job-files path `derived/<conversion id>/`.
+   - POST /api/native-conversion?action=claim with `Authorization: Bearer <NATIVE_CONVERTER_TOKEN>` → server (service role) atomically claims the oldest queued row (lease 10 min) via RPC `native_conversion_claim(p_worker text)` and returns: conversion id, source file name, a signed download URL for the source, and signed download URLs for sibling native files in the same project (and same job if no project) so an assembly's referenced parts resolve from the same folder; plus a signed upload URL (Supabase storage createSignedUploadUrl) for the STEP output at bucket job-files path `derived/<conversion id>/<stem>-<claim tag>.step` (unique per claim, so a retry never collides with an earlier upload).
    - Runner downloads into a fresh temp folder, OpenDoc6 (silent, read-only; assemblies resolve refs from the same folder), SaveAs STEP AP214, closes the doc, uploads it, then POST action=complete {id, worker, stepPath, stepSha256, stepBytes, swVersion, missingReferences[]} or action=fail {id, error}.
    - Server complete: verifies the STEP object exists, inserts a job_files row for the STEP (file_kind 'cad', original_name '<stem>.step', derived_from_job_file_id = source) and records the output path on the conversion row, status 'succeeded'. fail: attempts+1, back to queued until 3 attempts, then 'failed'.
    - Expired leases are re-claimable.
 3. Preview: the client CAD preview panel, when the part's CAD file is native, looks up the succeeded conversion for that file (readable via RLS to users who can access the job) and previews/opens the derived STEP in the viewer, labeled "Converted by SOLIDWORKS". While queued/claimed: "Converting to 3D… (usually under a minute when the converter is online)". Failed: "Couldn't convert this file. Upload a STEP export to see it in 3D."
 4. Vendors: derived STEP rows are excluded from job_part_file_set (they never become the part's CAD file), so vendor dispatch is unchanged in this PR. Whether to send SOLIDWORKS-exported STEP to STEP-only vendors is a later decision for Blaine.
+
+## Reference isolation
+The runner resolves assembly references only from the job's own download folder, never from Blaine's disk:
+- Before opening, every stored reference in the downloaded files (temp copies only) is rewritten with `ReplaceReferencedDocument`. It points to the job-folder copy, or to `<job>\_missing\<name>` when the job has no such file. Missing files are reported in `missing_references`.
+- Folder search rules (`swUseFolderSearchRules`) are off while a job runs and restored afterwards.
+- The job fails if a same-named document is already open in the SOLIDWORKS session, because SOLIDWORKS resolves open documents by name first.
+- As a safety net, the job fails if any loaded component's file is outside the job folder.
 
 ## Security
 - The Workstation never holds the Supabase service-role key. It holds only NATIVE_CONVERTER_TOKEN (random 32+ bytes); Vercel compares a SHA-256 of it in constant time. Signed URLs are short-lived (10 min) and scoped to one object.
