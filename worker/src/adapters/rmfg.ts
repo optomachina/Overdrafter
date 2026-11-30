@@ -188,6 +188,26 @@ function stockFrom(specSnapshot: unknown): RmfgStockRequirement | undefined {
   return typeof grade === "string" && typeof thicknessIn === "number" ? { grade, thicknessIn } : undefined;
 }
 
+/** OVD-1163 beta material forms, including stress-relieved T651/T6511 as T6. */
+const BETA_6061 = /^(aluminum|aluminium|al)?(alloy)?6061(t6|t651|t6511|t6t651)?(aluminum|aluminium|al)?(alloy)?$/;
+
+function productionStockFrom(requirement: VendorQuoteAdapterInput["requirement"]):
+  { stock: NonNullable<RmfgQuoteInput["stock"]> } | { reason: string; note: string } {
+  const material = typeof requirement.material === "string"
+    ? requirement.material.trim().toLowerCase().replaceAll(/[^a-z0-9]/g, "") : "";
+  if (!BETA_6061.test(material)) return { reason: "stock_material_unsupported",
+    note: "RMFG production stock selection supports only the approved 6061-T6 aluminum requirement (including T651/T6511)." };
+  // Unit-bearing requirement fields only; never infer thickness from overall plate dimensions or rmfgStock.
+  const stated = ["sheetThicknessInch", "plateThicknessInch"]
+    .map((key) => specValue(requirement.spec_snapshot, [key])).filter((value) => value !== undefined);
+  if (!stated.length) return { stock: { grade: "6061-T6", thicknessSource: "analyze" } };
+  if (stated.some((value) => typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > 1))
+    return { reason: "stock_thickness_unsupported", note: "RMFG needs a finite stated sheet/plate thickness greater than zero and at most one inch." };
+  if (stated.some((value) => value !== stated[0])) return { reason: "stock_thickness_ambiguous",
+    note: "The approved sheet and plate thicknesses disagree; RMFG cannot choose stock." };
+  return { stock: { grade: "6061-T6", thicknessIn: stated[0] as number } };
+}
+
 function checkpointFor(request: RmfgQuoteRequest): "before_navigation" | "before_upload" | "before_configure" {
   if (request.endpoint === "analyze") return "before_upload";
   if (request.endpoint === "quote") return "before_configure";
@@ -289,9 +309,14 @@ export class RmfgAdapter extends VendorAdapter {
         "RMFG live quoting is off for this worker; no request was sent.", "unavailable");
     }
     const evaluation = input.executionContext === "live_evaluation";
-    // A stated stock is the operator evaluation's own scope; production quotes use person-chosen catalog IDs.
-    const stock = evaluation ? stockFrom(input.requirement.spec_snapshot) : undefined;
-    authorizeRmfgRequest(input, evaluation, stock);
+    const evaluationStock = evaluation ? stockFrom(input.requirement.spec_snapshot) : undefined;
+    authorizeRmfgRequest(input, evaluation, evaluationStock);
+    const deriveStock = !evaluation
+      && specValue(input.requirement.spec_snapshot, ["rmfgSelections", "rmfg_selections"]) === undefined;
+    const productionStock = deriveStock ? productionStockFrom(input.requirement) : null;
+    if (productionStock && "reason" in productionStock)
+      return this.finite(input, productionStock.reason, productionStock.note, "unsupported");
+    const stock = productionStock?.stock ?? evaluationStock;
 
     // OVD-722: fresh read before any provider facing step; a refusal propagates unchanged.
     await input.providerKillSwitchCheckpoint?.("before_navigation");
@@ -345,7 +370,7 @@ export class RmfgAdapter extends VendorAdapter {
     if (capturedSeam) throw capturedSeam.error;
     const capturedStop = stop as StopOutcome;
     if (capturedStop) throw stopError(capturedStop, { providerInteractionAttempted: true });
-    return this.fromResult(input, result);
+    return this.fromResult(input, result, deriveStock);
   }
 
   private transportFromMountedKey(): ReturnType<RmfgTransportFactory> {
@@ -361,7 +386,8 @@ export class RmfgAdapter extends VendorAdapter {
     }
   }
 
-  private fromResult(input: VendorQuoteAdapterInput, result: RmfgQuoteResult): VendorQuoteAdapterOutput {
+  private fromResult(input: VendorQuoteAdapterInput, result: RmfgQuoteResult,
+    derivedStock = false): VendorQuoteAdapterOutput {
     const offerEvidence = result.offer;
     // Labels and figures only, no RMFG IDs: what a reviewer or the publish path needs to check the price.
     const rmfgEvidence = {
@@ -400,6 +426,13 @@ export class RmfgAdapter extends VendorAdapter {
         dfmIssues: result.dfmIssueCodes, notes: [], artifacts: [], rawPayload,
         validUntil: offer.validUntil, validitySource: offer.validUntil ? "vendor_date" : null,
       };
+    }
+    if (derivedStock && (result.reason.startsWith("stock_")
+      || result.reason === "parts_unverified" || result.reason === "part_identity_duplicate")) {
+      const output = this.finite(input, result.reason,
+        `RMFG could not verify a single sheet part and unique matching 6061-T6 stock (${result.reason}); no quote was requested.`,
+        "unsupported");
+      return { ...output, rawPayload: { ...rawPayload, terminalState: "unsupported", providerInteractionAttempted: true } };
     }
     if (result.state === "error" || result.state === "unknown") {
       // An unrecognized answer needs a person to read it; an error answer has no quote to read.

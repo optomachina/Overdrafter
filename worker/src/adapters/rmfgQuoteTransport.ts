@@ -44,8 +44,9 @@ export type RmfgQuoteInput = {
   quantity: number;
   /** IDs selected by a person from this design's current catalog, keyed by analyzed part ID. */
   selections: Record<string, { materialId?: string; tubeProfileId?: string }>;
-  /** When set, selections must be empty; the stock is picked from the current catalog. */
-  stock?: RmfgStockRequirement;
+  /** When set, selections must be empty; the stock is picked from the current catalog.
+   * Production may use RMFG's measured thickness when the approved requirement omits it. */
+  stock?: RmfgStockRequirement | { grade: "6061-T6"; thicknessSource: "analyze" };
   analyzeKey: string;
   /** Prefix only: the sent key adds a digest of the exact quote body, so a changed request never reuses it. */
   quoteKey: string;
@@ -588,12 +589,17 @@ function normalizedLabel(value: string): string {
 /** "6061 t6", "5052 h32", "6061 o": an alloy alone, or a family name, would let the catalog choose the temper. */
 const STOCK_GRADE_PATTERN = /^\d{4} [a-z]\d*$/;
 
-function validStock(stock: RmfgStockRequirement | undefined, selections: RmfgQuoteInput["selections"]): boolean {
+function validStockThickness(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1;
+}
+
+function validStock(stock: RmfgQuoteInput["stock"], selections: RmfgQuoteInput["selections"]): boolean {
   if (stock === undefined) return true;
   const grade = typeof stock?.grade === "string" ? normalizedLabel(stock.grade) : "";
   return Object.keys(selections).length === 0 && STOCK_GRADE_PATTERN.test(grade) &&
-    typeof stock.thicknessIn === "number" && Number.isFinite(stock.thicknessIn) &&
-    stock.thicknessIn > 0 && stock.thicknessIn <= 1;
+    ("thicknessSource" in stock
+      ? stock.thicknessSource === "analyze" && stock.grade === "6061-T6" && !("thicknessIn" in stock)
+      : validStockThickness(stock.thicknessIn));
 }
 
 function validInput(input: RmfgQuoteInput): boolean {
@@ -647,7 +653,8 @@ function stockScopeReason(parts: Json[], stock: RmfgStockRequirement): string | 
   if (instanceCount(part) !== 1) return "stock_scope_instance_count";
   if (part.suggested_process !== "sheet_metal") return "stock_scope_process_mismatch";
   const thicknessMm = part.detected_thickness_mm;
-  if (typeof thicknessMm !== "number" || !Number.isFinite(thicknessMm)) return "stock_scope_thickness_unverified";
+  if (typeof thicknessMm !== "number" || !Number.isFinite(thicknessMm) || !validStockThickness(stock.thicknessIn))
+    return "stock_scope_thickness_unverified";
   if (Math.abs(thicknessMm - stock.thicknessIn * 25.4) > PART_THICKNESS_TOLERANCE_MM)
     return "stock_scope_thickness_mismatch";
   return null;
@@ -693,8 +700,12 @@ type PreparedSelection = {
   stock: RmfgQuoteResult["stock"];
 };
 
-async function prepareStock(stock: RmfgStockRequirement, transport: RmfgQuoteTransport,
+async function prepareStock(requestedStock: NonNullable<RmfgQuoteInput["stock"]>, transport: RmfgQuoteTransport,
   designId: string, parts: Json[], timeoutMs: number): Promise<PreparedSelection | RmfgQuoteResult> {
+  const measured = parts[0]?.detected_thickness_mm;
+  const stock: RmfgStockRequirement = "thicknessSource" in requestedStock
+    ? { grade: requestedStock.grade, thicknessIn: typeof measured === "number" ? measured / 25.4 : NaN }
+    : requestedStock;
   const scope = stockScopeReason(parts, stock);
   if (scope) return result("requires_input", scope, designId);
   const [part] = parts;
