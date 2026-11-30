@@ -17,7 +17,6 @@ import type {
 } from "../types";
 import { oshcutDispatchAuthorization, oshcutDispatchEnvelope } from "../../test-support/oshcutDispatchFixture";
 import { getExtendedVendorWorkflow } from "./extendedVendorWorkflows";
-import { OSHCUT_PORTAL_DISABLED_MESSAGE } from "./oshcutPortalDisabled";
 import {
   assessOshcutEligibility,
   OSHCUT_ENVELOPE_REVISION,
@@ -344,19 +343,20 @@ describe("OSH Cut provider envelope", () => {
   );
 });
 
-describe("OshcutAdapter hard disable (OVD-1022)", () => {
-  it.each(["live", "simulate"] as const)("refuses production and evaluation in %s mode even with authorization", async (workerMode) => {
+describe("OshcutAdapter worker gates (OVD-1055)", () => {
+  it.each(["live", "simulate"] as const)("refuses production and evaluation with a missing worker gate in %s mode", async (workerMode) => {
     const delegateQuote = vi.fn();
     const adapter = makeAdapter(delegateQuote, makeConfig({ workerMode }));
-    await expect(adapter.quote(authorizedProductionInput())).rejects.toThrow(OSHCUT_PORTAL_DISABLED_MESSAGE);
+    await expect(adapter.quote(authorizedProductionInput())).rejects.toMatchObject({ payload: { reason: workerMode === "live" ? "oshcut_live_adapter_required" : "oshcut_live_worker_required" } });
     await withAuthorizedEvaluation(async (input) => {
-      await expect(adapter.quote(input)).rejects.toThrow(OSHCUT_PORTAL_DISABLED_MESSAGE);
+      await expect(adapter.quote(input)).rejects.toMatchObject({ payload: { reason: workerMode === "live" ? "oshcut_live_adapter_required" : "oshcut_live_worker_required" } });
     });
     expect(delegateQuote).not.toHaveBeenCalled();
   });
 
   it.each([
     [0.125, '0.125"'],
+    [0.25, '0.250"'],
     [0.063, '0.063"'],
     [0.5, '0.500"'],
     [0.01, null],
