@@ -311,9 +311,9 @@ export class RmfgAdapter extends VendorAdapter {
     const evaluation = input.executionContext === "live_evaluation";
     const evaluationStock = evaluation ? stockFrom(input.requirement.spec_snapshot) : undefined;
     authorizeRmfgRequest(input, evaluation, evaluationStock);
-    const deriveStock = !evaluation
-      && specValue(input.requirement.spec_snapshot, ["rmfgSelections", "rmfg_selections"]) === undefined;
-    const productionStock = deriveStock ? productionStockFrom(input.requirement) : null;
+    const hasSelections = !evaluation
+      && specValue(input.requirement.spec_snapshot, ["rmfgSelections", "rmfg_selections"]) !== undefined;
+    const productionStock = !evaluation ? productionStockFrom(input.requirement) : null;
     if (productionStock && "reason" in productionStock)
       return this.finite(input, productionStock.reason, productionStock.note, "unsupported");
     const stock = productionStock?.stock ?? evaluationStock;
@@ -357,8 +357,8 @@ export class RmfgAdapter extends VendorAdapter {
     const result = await runRmfgQuoteOnly({
       file: { name: captured?.name ?? staged.originalName, bytes },
       quantity: input.requestedQuantity,
-      selections: stock ? {} : selectionsFrom(input.requirement.spec_snapshot),
-      ...(stock ? { stock } : {}),
+      selections: hasSelections ? selectionsFrom(input.requirement.spec_snapshot) : {},
+      ...(hasSelections ? { approvedStock: stock } : { stock }),
       analyzeKey: `ovd-${keyBase.slice(0, 40)}-analyze`,
       quoteKey: `ovd-${keyBase.slice(0, 40)}-quote`,
       pollIntervalMs: this.pollIntervalMs,
@@ -370,7 +370,7 @@ export class RmfgAdapter extends VendorAdapter {
     if (capturedSeam) throw capturedSeam.error;
     const capturedStop = stop as StopOutcome;
     if (capturedStop) throw stopError(capturedStop, { providerInteractionAttempted: true });
-    return this.fromResult(input, result, deriveStock);
+    return this.fromResult(input, result, !evaluation);
   }
 
   private transportFromMountedKey(): ReturnType<RmfgTransportFactory> {

@@ -45,7 +45,8 @@ const tempDirs: string[] = [];
 
 const design = {
   id: "design-synthetic", status: "ready",
-  parts: [{ id: "part-a", analysis_status: "ready", instance_count: 1, suggested_process: "sheet_metal" }],
+  parts: [{ id: "part-a", analysis_status: "ready", instance_count: 1, suggested_process: "sheet_metal",
+    detected_thickness_mm: 6.35 }],
 };
 const readyQuote = {
   id: "quote-synthetic", status: "ready", currency: "usd", requirements: [],
@@ -75,7 +76,8 @@ function fakeFetch(route: (url: URL) => Reply) {
 
 const happyPath = (url: URL): Reply => {
   if (url.pathname === "/v1/analyze") return { status: 202, body: design };
-  if (url.pathname === "/v1/materials") return { status: 200, body: { data: [{ id: "catalog-stock-a" }], has_more: false } };
+  if (url.pathname === "/v1/materials") return { status: 200, body: { data: [
+    { id: "catalog-stock-a", material: "Aluminum", type: "6061 T6", thickness_in: 0.25 }], has_more: false } };
   if (url.pathname === "/v1/quotes") return { status: 201, body: readyQuote };
   return { status: 404, body: {} };
 };
@@ -109,7 +111,7 @@ async function authorizedInput(overrides: Partial<VendorQuoteAdapterInput & Rmfg
     organizationId: envelope.subject.organizationId,
     quoteRunId: envelope.task.quoteRunId,
     part: { id: envelope.subject.partId },
-    requirement: { material: "5052-H32 aluminum",
+    requirement: { material: "6061-T6 aluminum",
       spec_snapshot: { process: "sheet_metal_bending", rmfgSelections: { "part-a": { materialId: "catalog-stock-a" } } } },
     requestedQuantity: 3,
     executionContext: "production_dispatch",
@@ -409,6 +411,38 @@ function productionPlate(quantity = 1, options: {
 }
 
 describe("RMFG production stock from approved requirements (OVD-1178)", () => {
+  it.each([
+    ["alloy", "5052-H32", 0.25, "stock_selection_grade_mismatch"],
+    ["temper", "6061-T4", 0.25, "stock_selection_grade_mismatch"],
+    ["thickness", "6061 T6", 0.125, "stock_selection_thickness_mismatch"],
+    ["alloy and thickness", "5052-H32", 0.125, "stock_selection_grade_mismatch"],
+  ])("refuses a selected catalog %s conflicting with approved stock", async (_label, type, thickness, reason) => {
+    for (const sheetThicknessInch of [0.25, undefined]) {
+      const { calls, fetchImpl } = productionPlate(1, { catalog: { has_more: false, data: [
+        { id: "catalog-stock-a", material: "Aluminum", type, thickness_in: thickness },
+        { id: "approved-stock", material: "Aluminum", type: "6061 T6", thickness_in: 0.25 },
+      ] } });
+      const output = await adapterWith(fetchImpl).quote(await authorizedInput({ requestedQuantity: 1,
+        requirement: productionRequirement("6061-T6", { sheetThicknessInch,
+          rmfgSelections: { "part-a": { materialId: "catalog-stock-a" } } }) }));
+      expect(output).toMatchObject({ status: "manual_vendor_followup", unitPriceUsd: null, totalPriceUsd: null,
+        rawPayload: { reason, terminalState: "unsupported" } });
+      expect(calls).toEqual(["/v1/analyze", "/v1/materials"]);
+    }
+  });
+
+  it.each([0.25, undefined])("allows a selection matching approved material and thickness %s", async (sheetThicknessInch) => {
+    const { calls, requests, fetchImpl } = productionPlate();
+    const output = await adapterWith(fetchImpl).quote(await authorizedInput({ requestedQuantity: 1,
+      requirement: productionRequirement("6061-T651", { sheetThicknessInch,
+        rmfgSelections: { "part-a": { materialId: "catalog-stock-a" } } }) }));
+    expect(output).toMatchObject({ status: "instant_quote_received",
+      rawPayload: { stock: { materialId: "catalog-stock-a", thicknessIn: 0.25 } } });
+    expect(requests).toEqual([{ items: [{ design_id: "design-synthetic", quantity: 1,
+      configuration: { parts: [{ part_id: "part-a", material_id: "catalog-stock-a" }] } }] }]);
+    expect(calls).toEqual(["/v1/analyze", "/v1/materials", "/v1/quotes"]);
+  });
+
   it.each([1, 10, 100])("quotes the approved 24 x 24 x 0.25 inch plate at quantity %i", async (quantity) => {
     const { calls, requests, fetchImpl } = productionPlate(quantity);
     const input = await authorizedInput({ requestedQuantity: quantity,
@@ -431,11 +465,13 @@ describe("RMFG production stock from approved requirements (OVD-1178)", () => {
     });
 
   it.each(["6061-T4", "6061-O", "6061-T6/T4", "7075-T6", "5052-H32", "6061 stainless", ""])(
-    "refuses material %s before any provider request", async (material) => {
+    "refuses material %s before any provider request, including with selections", async (material) => {
       const { calls, fetchImpl } = productionPlate();
-      const output = await adapterWith(fetchImpl).quote(await authorizedInput({ requirement: productionRequirement(material) }));
-      expect(output).toMatchObject({ status: "manual_vendor_followup", unitPriceUsd: null, totalPriceUsd: null,
-        rawPayload: { reason: "stock_material_unsupported", terminalState: "unsupported", providerInteractionAttempted: false } });
+      for (const spec of [{}, { rmfgSelections: { "part-a": { materialId: "catalog-stock-a" } } }]) {
+        const output = await adapterWith(fetchImpl).quote(await authorizedInput({ requirement: productionRequirement(material, spec) }));
+        expect(output).toMatchObject({ status: "manual_vendor_followup", unitPriceUsd: null, totalPriceUsd: null,
+          rawPayload: { reason: "stock_material_unsupported", terminalState: "unsupported", providerInteractionAttempted: false } });
+      }
       expect(calls).toEqual([]);
     });
 
@@ -449,11 +485,13 @@ describe("RMFG production stock from approved requirements (OVD-1178)", () => {
     ["nonfinite thickness", { sheetThicknessInch: NaN }, "stock_thickness_unsupported", []],
     ["out-of-range thickness", { sheetThicknessInch: 2 }, "stock_thickness_unsupported", []],
   ])("refuses %s without requesting a quote", async (_label, spec, reason, callsExpected) => {
-    const { calls, fetchImpl } = productionPlate();
-    const output = await adapterWith(fetchImpl).quote(await authorizedInput({ requestedQuantity: 1,
-      requirement: productionRequirement("6061-T6", spec) }));
-    expect(output).toMatchObject({ unitPriceUsd: null, totalPriceUsd: null, rawPayload: { reason, terminalState: "unsupported" } });
-    expect(calls).toEqual(callsExpected);
+    for (const selections of [{}, { rmfgSelections: { "part-a": { materialId: "catalog-stock-a" } } }]) {
+      const { calls, fetchImpl } = productionPlate();
+      const output = await adapterWith(fetchImpl).quote(await authorizedInput({ requestedQuantity: 1,
+        requirement: productionRequirement("6061-T6", { ...spec, ...selections }) }));
+      expect(output).toMatchObject({ unitPriceUsd: null, totalPriceUsd: null, rawPayload: { reason, terminalState: "unsupported" } });
+      expect(calls).toEqual(callsExpected);
+    }
   });
 
   it.each([
@@ -461,7 +499,7 @@ describe("RMFG production stock from approved requirements (OVD-1178)", () => {
       "stock_scope_multiple_parts"],
     ["two instances", [{ ...design.parts[0], instance_count: 2, detected_thickness_mm: 6.35 }], "stock_scope_instance_count"],
     ["a tube", [{ ...design.parts[0], suggested_process: "tube_laser", detected_thickness_mm: 6.35 }], "stock_scope_process_mismatch"],
-    ["missing thickness", [design.parts[0]], "stock_scope_thickness_unverified"],
+    ["missing thickness", [{ ...design.parts[0], detected_thickness_mm: undefined }], "stock_scope_thickness_unverified"],
     ["zero measured thickness", [{ ...design.parts[0], detected_thickness_mm: 0 }], "stock_scope_thickness_unverified"],
     ["an unreadable design", [], "parts_unverified"],
   ])("refuses %s as unsupported before catalog selection", async (_label, parts, reason) => {
