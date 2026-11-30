@@ -1,3 +1,4 @@
+import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useId, useMemo, useState } from "react";
 import type { OcctReadResult } from "occt-import-js";
 import { Badge } from "@/components/ui/badge";
@@ -79,7 +80,7 @@ export function CostedBomDialog({ result, open, onOpenChange }: Readonly<{
                   setBuilds(Number(value));
               }}
             />
-            {!valid && <p id={errorId} className="text-sm text-destructive">Enter a whole number of 1 or more.</p>}
+            {!valid && <p id={errorId} className={`text-sm ${STATUS_TONE.error}`}>Enter a whole number of 1 or more.</p>}
           </div>
           <Table>
             <TableHeader>
