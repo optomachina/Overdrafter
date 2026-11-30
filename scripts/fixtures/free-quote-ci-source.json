@@ -1,7 +1,7 @@
 {
   "schema": "free-quote-ci-source.v1",
   "scope": "fresh-full-head; baseline126 comparison; not production/live112 upgrade qualification",
-  "migrationCount": 181,
+  "migrationCount": 182,
   "baselineCount": 126,
   "migrations": [
     "supabase/migrations/20251106035356_483321a4-d45c-47bd-bdae-71625fcdec1a.sql",
@@ -184,7 +184,8 @@
     "supabase/migrations/20261104032300_ovd1163_beta_6061_and_quote_as_machined.sql",
     "supabase/migrations/20261128192000_pdm_item_versions_and_revisions.sql",
     "supabase/migrations/20261129200000_prefer_step_in_job_part_file_set.sql",
-    "supabase/migrations/20261129210000_native_cad_conversions.sql"
+    "supabase/migrations/20261129210000_native_cad_conversions.sql",
+    "supabase/migrations/20261129233000_free_quote_unlimited_beta.sql"
   ],
   "contractMigrationCount": 133,
   "reviewedAppendedMigrations": [
@@ -427,6 +428,11 @@
       "path": "supabase/migrations/20261129210000_native_cad_conversions.sql",
       "issue": "PR11-sw-converter",
       "sha256": "8fbd1a04b9ff828fd1dd981556a2ed9bec401473fcfe2a194051c6da01f49670"
+    },
+    {
+      "path": "supabase/migrations/20261129233000_free_quote_unlimited_beta.sql",
+      "issue": "PR5-beta-unlimited",
+      "sha256": "3c16d7beeac28a959954cde2ca0fdf0f296489a2048f1199b2704957312c746f"
     }
   ],
   "baselineSuites": [
@@ -870,6 +876,7 @@
     "supabase/migrations/20261104032300_ovd1163_beta_6061_and_quote_as_machined.sql": "701dc240bc5c4146eaa88c9791900e563599d6ccb95e35e93c168eacbf255173",
     "supabase/migrations/20261128192000_pdm_item_versions_and_revisions.sql": "4b9a840ffbf5173c57ee51db1e460f7510ba0d5064324600b01567f359049200",
     "supabase/migrations/20261129200000_prefer_step_in_job_part_file_set.sql": "de3e196fc39c172a02c3c2e056b8d446b67e4f8a4e6c6a4b3906303e67117ca6",
-    "supabase/migrations/20261129210000_native_cad_conversions.sql": "8fbd1a04b9ff828fd1dd981556a2ed9bec401473fcfe2a194051c6da01f49670"
+    "supabase/migrations/20261129210000_native_cad_conversions.sql": "8fbd1a04b9ff828fd1dd981556a2ed9bec401473fcfe2a194051c6da01f49670",
+    "supabase/migrations/20261129233000_free_quote_unlimited_beta.sql": "3c16d7beeac28a959954cde2ca0fdf0f296489a2048f1199b2704957312c746f"
   }
 }

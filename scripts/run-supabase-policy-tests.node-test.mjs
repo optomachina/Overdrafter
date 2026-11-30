@@ -358,6 +358,13 @@ test('OVD-1163 pgTAP fixture is a byte copy of the rollback every drill applies'
   }
 });
 
+test('PR 5 pgTAP fixture is a byte copy of the rollback the OVD-987 drill applies', () => {
+  assert.deepEqual(readFileSync(join(source, 'fixtures/pr5_free_quote_unlimited_rollback.inc')),
+    readFileSync(fileURLToPath(new URL('../docs/migration-drafts/pr5-free-quote-unlimited.rollback.sql', import.meta.url))));
+  assert.match(readFileSync(join(source, 'ovd987_controlled_beta_user_quantity.sql'), 'utf8'),
+    /\\ir fixtures\/pr5_free_quote_unlimited_rollback\.inc\n/);
+});
+
 test('OVD-1163 md5 guards name the deployed resolver body, the restored body and the new RPC', () => {
   const read = file => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), 'utf8');
   const md5 = text => createHash('md5').update(text).digest('hex');

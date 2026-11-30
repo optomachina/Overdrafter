@@ -66,6 +66,7 @@ export const REVIEWED_APPENDED_MIGRATIONS = Object.freeze([
   reviewedMigration('supabase/migrations/20261128192000_pdm_item_versions_and_revisions.sql', 'PDM-versions', '4b9a840ffbf5173c57ee51db1e460f7510ba0d5064324600b01567f359049200'),
   reviewedMigration('supabase/migrations/20261129200000_prefer_step_in_job_part_file_set.sql', 'PR3-step-preference', 'de3e196fc39c172a02c3c2e056b8d446b67e4f8a4e6c6a4b3906303e67117ca6'),
   reviewedMigration('supabase/migrations/20261129210000_native_cad_conversions.sql', 'PR11-sw-converter', '8fbd1a04b9ff828fd1dd981556a2ed9bec401473fcfe2a194051c6da01f49670'),
+  reviewedMigration('supabase/migrations/20261129233000_free_quote_unlimited_beta.sql', 'PR5-beta-unlimited', '3c16d7beeac28a959954cde2ca0fdf0f296489a2048f1199b2704957312c746f'),
 ]);
 
 export function reviewedMigrationCount(reviewed = REVIEWED_APPENDED_MIGRATIONS) {
