@@ -37,6 +37,9 @@ vi.mock("./operatorKillSwitchGate", async (importOriginal) => ({
   guardOperatorQuote: vi.fn((_provider: string, quote: unknown) => quote),
 }));
 
+// Offline tests must never load a real credential file.
+vi.mock("dotenv/config", () => ({}));
+
 const tempDirs: string[] = [];
 
 afterEach(async () => {
@@ -2398,10 +2401,10 @@ describe("SendCutSend quote-only sheet lane (OVD-1056)", () => {
     return { approvalPath, approvalSha256: await sha256File(approvalPath) };
   }
 
-  function sheetArgs(extra: string[] = []) {
+  function sheetArgs(extra: string[] = [], thicknessInch = 0.125) {
     return parseSmokeArgs([
       "--vendor", "sendcutsend", "--cad", "/evaluation/plate.step",
-      "--confirm-non-export-controlled", ...sheetFlags, ...extra,
+      "--confirm-non-export-controlled", ...sheetFlags.slice(0, -1), String(thicknessInch), ...extra,
     ]);
   }
 
@@ -2420,8 +2423,18 @@ describe("SendCutSend quote-only sheet lane (OVD-1056)", () => {
     });
   });
 
+  it.each(["0.25", "0.250", ".250"])("admits reviewed 0.250 in sheet metadata as %s", (thickness) => {
+    const args = parseSmokeArgs([
+      "--vendor", "sendcutsend", "--cad", "/evaluation/plate.step", "--confirm-non-export-controlled",
+      "--sendcutsend-process", "sheet_laser_cutting", "--sendcutsend-material", "6061-T6 aluminum",
+      "--sendcutsend-thickness-in", thickness, "--quantities", "1,10,100",
+    ]);
+    expect(args.sendCutSendSheetPackage).toEqual({ process: "sheet_laser_cutting", material: "6061-T6 aluminum", thicknessInch: 0.250 });
+    expect(args.quantities).toEqual([1, 10, 100]);
+  });
+
   it.each([
-    ["another thickness", ["--sendcutsend-process", "sheet_laser_cutting", "--sendcutsend-material", "6061-T6 aluminum", "--sendcutsend-thickness-in", "0.25"]],
+    ["another thickness", ["--sendcutsend-process", "sheet_laser_cutting", "--sendcutsend-material", "6061-T6 aluminum", "--sendcutsend-thickness-in", "0.200"]],
     ["another material", ["--sendcutsend-process", "sheet_laser_cutting", "--sendcutsend-material", "5052-H32 aluminum", "--sendcutsend-thickness-in", "0.125"]],
     ["a partial package", ["--sendcutsend-process", "sheet_laser_cutting"]],
   ])("refuses %s", (_label, flags) => {
@@ -2447,9 +2460,9 @@ describe("SendCutSend quote-only sheet lane (OVD-1056)", () => {
       .resolves.toMatchObject({ providerKey: "sendcutsend", accountMode: "existing_authenticated_account" });
   });
 
-  it("guards the sheet quote with the kill switch and hands the adapter the sheet package and approval", async () => {
+  it.each([0.125, 0.250])("guards the %s sheet quote and passes the declared thickness to the adapter", async (thicknessInch) => {
     const { approvalPath, approvalSha256 } = await sheetApproval("/evaluation/plate.step");
-    const args = sheetArgs(["--approval-file", approvalPath, "--approval-file-sha256", approvalSha256]);
+    const args = sheetArgs(["--approval-file", approvalPath, "--approval-file-sha256", approvalSha256], thicknessInch);
     const approval = await loadProviderPortalApproval(args);
     const quote = vi.fn<VendorAdapter["quote"]>().mockRejectedValue(new VendorAutomationError("stop", "selector_failure", {
       terminalState: "selector_drift", reason: "sendcutsend_material_path_incomplete", providerMutationPossible: true,
@@ -2464,7 +2477,7 @@ describe("SendCutSend quote-only sheet lane (OVD-1056)", () => {
     expect(input.providerPortalApproval).toEqual(approval);
     expect(input.requirement).toMatchObject({
       material: "6061-T6 aluminum",
-      spec_snapshot: { process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.125 },
+      spec_snapshot: { process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: thicknessInch },
     });
     expect(input.requirement.spec_snapshot).not.toHaveProperty("evaluationManifest");
     expect(row.evidence.accountMode).toBe("existing_authenticated_account");
