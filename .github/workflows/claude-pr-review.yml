@@ -172,6 +172,7 @@ jobs:
 
           Return only the structured output. Use verdict PASS, PASS_NOTES, or CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED). List concrete findings with repo-relative file and line when possible.
           PROMPT
+          claude_args=$(node "$TRUSTED_ROOT/scripts/claude-pr-review/claude-args.mjs")
           {
             printf 'qa<<PROMPT_EOF\n'
             cat "$RUNNER_TEMP/qa-prompt.txt"
@@ -179,6 +180,9 @@ jobs:
             printf 'review<<PROMPT_EOF\n'
             cat "$RUNNER_TEMP/review-prompt.txt"
             printf '\nPROMPT_EOF\n'
+            printf 'claude_args<<ARGS_EOF\n'
+            printf '%s\n' "$claude_args"
+            printf 'ARGS_EOF\n'
           } >> "$GITHUB_OUTPUT"
 
       - name: Claude QA
@@ -195,7 +199,7 @@ jobs:
           allow_fork_prs: "false"
           settings: ${{ format('{0}/scripts/claude-pr-review/settings.json', env.TRUSTED_ROOT) }}
           prompt: ${{ steps.prompts.outputs.qa }}
-          claude_args: ${{ format('--model {0} --max-turns 40 --add-dir {1} --add-dir {2}/head --json-schema {1}/scripts/claude-pr-review/seat.schema.json', steps.prep.outputs.model, env.TRUSTED_ROOT, github.workspace) }}
+          claude_args: ${{ steps.prompts.outputs.claude_args }}
 
       - name: Claude review
         id: review
@@ -211,7 +215,7 @@ jobs:
           allow_fork_prs: "false"
           settings: ${{ format('{0}/scripts/claude-pr-review/settings.json', env.TRUSTED_ROOT) }}
           prompt: ${{ steps.prompts.outputs.review }}
-          claude_args: ${{ format('--model {0} --max-turns 40 --add-dir {1} --add-dir {2}/head --json-schema {1}/scripts/claude-pr-review/seat.schema.json', steps.prep.outputs.model, env.TRUSTED_ROOT, github.workspace) }}
+          claude_args: ${{ steps.prompts.outputs.claude_args }}
 
       - name: Save structured outputs
         if: ${{ steps.prep.outputs.skip != 'true' }}

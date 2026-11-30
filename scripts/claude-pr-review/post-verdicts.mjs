@@ -16,6 +16,7 @@ import {
   buildPayloads,
   coerceSeat,
   composeComment,
+  emptyPayloadsResult,
 } from "./parse.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -121,7 +122,7 @@ export function main(env = process.env) {
     fresh,
   });
   if (payload.payloads.length === 0) {
-    return { posted: [], skipped: qaSeat.infra ? "QA reported INFRA; not posting a verdict" : "no verdicts to post" };
+    return emptyPayloadsResult(qaSeat, reviewSeat);
   }
   const bodies = emitBodies({ trustedRoot, gitCwd, pr, payload });
   const now = ghJson(readToken || token, ghPrViewHeadArgs(pr, repo));

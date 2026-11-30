@@ -251,4 +251,11 @@ export function buildPayloads({
   return { evidence, payloads, sha, baseSha, checks, conflicts, threads };
 }
 
+/** Result when buildPayloads produced nothing. Infra is an intentional skip; an empty seat is an error. */
+export function emptyPayloadsResult(qaSeat, reviewSeat) {
+  if (qaSeat?.infra || reviewSeat?.infra) {
+    return { posted: [], skipped: "QA reported INFRA; not posting a verdict" };
+  }
+  throw new Error("no structured output from Claude QA or review; not posting a silent empty result");
+}
 

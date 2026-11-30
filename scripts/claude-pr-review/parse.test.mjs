@@ -5,6 +5,7 @@ import {
   alreadyPosted,
   coerceSeat,
   composeComment,
+  emptyPayloadsResult,
   findingsFromSeat,
   formatArchitectHeader,
   modelForSensitive,
@@ -165,5 +166,15 @@ describe("coerceSeat", () => {
     const seat = coerceSeat(JSON.stringify({ verdict: "INFRA", notes: ["rate limited"], findings: [] }), "verifier");
     expect(seat.infra).toBe(true);
     expect(seat.verdict).toBeNull();
+  });
+});
+
+describe("emptyPayloadsResult", () => {
+  it("skips when a seat reported INFRA, and fails closed on empty seats", () => {
+    expect(emptyPayloadsResult(coerceSeat({ verdict: "INFRA", notes: [], findings: [] }, "verifier"), null)).toEqual({
+      posted: [],
+      skipped: "QA reported INFRA; not posting a verdict",
+    });
+    expect(() => emptyPayloadsResult(coerceSeat({}, "verifier"), coerceSeat({}, "reviewer"))).toThrow(/no structured output/);
   });
 });
