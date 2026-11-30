@@ -3,10 +3,10 @@
  * Resolve the PR, classify changed paths with the trusted default-branch
  * matcher, and write GitHub Actions outputs. Never prints secret values.
  */
-import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { isEntryPoint } from "../lib/entry-point.mjs";
 import { classifyPaths, loadSensitivePaths } from "../lib/sensitive-paths.mjs";
+import { ghApiArgs, runGhJson } from "./gh.mjs";
 import {
   GITHUB_ACTIONS_APP_ID,
   modelForSensitive,
@@ -18,27 +18,12 @@ import {
 const PR_NUMBER = /^[1-9]\d{0,6}$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 
-function ghJson(token, repo, path) {
-  const stdout = execFileSync("gh", ["api", `--repo=${repo}`, path], {
-    encoding: "utf8",
-    env: { ...process.env, GH_TOKEN: token, GH_PROMPT: "never" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  return JSON.parse(stdout);
+function ghJson(token, path) {
+  return runGhJson(token, ghApiArgs(path));
 }
 
-function ghPaginate(token, repo, path) {
-  const stdout = execFileSync("gh", ["api", "--paginate", `--repo=${repo}`, path], {
-    encoding: "utf8",
-    env: { ...process.env, GH_TOKEN: token, GH_PROMPT: "never" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const text = stdout.trim();
-  if (!text) return [];
-  // --paginate may concatenate arrays
-  const chunks = text.replace(/\]\s*\[/g, ",");
-  const data = JSON.parse(chunks.startsWith("[") ? chunks : `[${chunks}]`);
-  return Array.isArray(data) ? data.flat ? data.flat() : data : [];
+function ghPaginate(token, path) {
+  return runGhJson(token, ghApiArgs(path, { paginate: true }), { paginate: true });
 }
 
 function writeOutput(file, key, value) {
@@ -151,35 +136,24 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, github }) {
 function defaultGithub(token, repo) {
   return {
     pull(pr) {
-      return ghJson(token, repo, `repos/${repo}/pulls/${pr}`);
+      return ghJson(token, `repos/${repo}/pulls/${pr}`);
     },
     pullByHead(sha) {
-      const items = ghJson(token, repo, `repos/${repo}/commits/${sha}/pulls`);
+      const items = ghJson(token, `repos/${repo}/commits/${sha}/pulls`);
       const list = Array.isArray(items) ? items : [];
       const open = list.find((pull) => pull.state === "open" && pull.base?.repo?.full_name === repo);
       return open ?? list[0] ?? null;
     },
     files(pr) {
-      return ghPaginate(token, repo, `repos/${repo}/pulls/${pr}/files?per_page=100`);
+      return ghPaginate(token, `repos/${repo}/pulls/${pr}/files?per_page=100`);
     },
     checkRuns(sha) {
-      const stdout = execFileSync("gh", [
-        "api",
-        "--paginate",
-        `--repo=${repo}`,
-        `repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`,
-        "--jq",
-        ".check_runs",
-      ], {
-        encoding: "utf8",
-        env: { ...process.env, GH_TOKEN: token, GH_PROMPT: "never" },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const text = stdout.trim();
-      if (!text) return [];
-      const chunks = text.replace(/\]\s*\[/g, ",");
-      const data = JSON.parse(chunks.startsWith("[") ? chunks : `[${chunks}]`);
-      return (Array.isArray(data) ? data : []).flat().filter((item) => item?.name);
+      const data = runGhJson(
+        token,
+        ghApiArgs(`repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`, { paginate: true, jq: ".check_runs" }),
+        { paginate: true },
+      );
+      return (Array.isArray(data) ? data : []).filter((item) => item?.name);
     },
   };
 }

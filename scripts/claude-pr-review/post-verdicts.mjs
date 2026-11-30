@@ -3,13 +3,13 @@
  * Turn Claude structured output into overdrafter.verdict/v1 comments and post
  * them as overdrafter-verifier[bot]. Never prints tokens or env values.
  */
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { main as emitVerdict } from "../emit-verdict.mjs";
 import { isEntryPoint } from "../lib/entry-point.mjs";
+import { ghApiArgs, ghPrCommentArgs, ghPrViewHeadArgs, runGh, runGhJson } from "./gh.mjs";
 import {
   VERIFIER_LOGIN,
   alreadyPosted,
@@ -23,12 +23,7 @@ const PR_NUMBER = /^[1-9]\d{0,6}$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 
 function ghJson(token, args) {
-  const stdout = execFileSync("gh", args, {
-    encoding: "utf8",
-    env: { ...process.env, GH_TOKEN: token, GH_PROMPT: "never" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  return stdout ? JSON.parse(stdout) : null;
+  return runGhJson(token, args);
 }
 
 function readJsonFile(path) {
@@ -79,11 +74,7 @@ export function postBodies({ token, repo, pr, sha, comments, bodies, nowSha }) {
     try {
       const file = join(dir, "comment.md");
       writeFileSync(file, item.body, { encoding: "utf8", mode: 0o600 });
-      const stdout = execFileSync("gh", ["pr", "comment", String(pr), "--repo", repo, "--body-file", file], {
-        encoding: "utf8",
-        env: { ...process.env, GH_TOKEN: token, GH_PROMPT: "never" },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const stdout = runGh(token, ghPrCommentArgs(pr, repo, file));
       posted.push({ role: item.role, url: stdout.trim(), verdict: item.verdict });
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -113,7 +104,7 @@ export function main(env = process.env) {
   const threads = Number(env.THREADS ?? 0) || 0;
   const fresh = env.FRESH === "true";
   const runId = env.REVIEWER_RUN || env.GITHUB_RUN_ID || null;
-  const comments = ghJson(readToken || token, ["api", `repos/${repo}/issues/${pr}/comments?per_page=100`]) ?? [];
+  const comments = ghJson(readToken || token, ghApiArgs(`repos/${repo}/issues/${pr}/comments?per_page=100`)) ?? [];
   const list = Array.isArray(comments) ? comments : [];
   const payload = buildPayloads({
     sha,
@@ -132,7 +123,7 @@ export function main(env = process.env) {
     return { posted: [], skipped: qaSeat.infra ? "QA reported INFRA; not posting a verdict" : "no verdicts to post" };
   }
   const bodies = emitBodies({ trustedRoot, gitCwd, pr, payload });
-  const now = ghJson(readToken || token, ["pr", "view", pr, "--repo", repo, "--json", "headRefOid"]);
+  const now = ghJson(readToken || token, ghPrViewHeadArgs(pr, repo));
   const nowSha = now?.headRefOid;
   return postBodies({ token, repo, pr, sha, comments: list, bodies, nowSha });
 }
