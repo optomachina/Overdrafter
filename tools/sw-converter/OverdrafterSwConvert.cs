@@ -195,9 +195,135 @@ class OverdrafterSwConvert
             Console.WriteLine("{0:o} {1} {2} {3}ms {4}", DateTime.UtcNow, id, name.Replace('\r', '_').Replace('\n', '_'), timer.ElapsedMilliseconds, result);
         }
     }
+    class BomQuantity
+    {
+        public string file { get; set; }
+        public string configuration { get; set; }
+        public int quantity { get; set; }
+    }
+    static void CountBom(Dictionary<string, BomQuantity> counts, string file, string configuration)
+    {
+        string key = file + "|" + configuration;
+        BomQuantity item;
+        if (!counts.TryGetValue(key, out item)) {
+            item = new BomQuantity { file = file, configuration = configuration, quantity = 0 };
+            counts.Add(key, item);
+        }
+        item.quantity++;
+    }
+    static List<BomQuantity> SortedBom(Dictionary<string, BomQuantity> counts)
+    {
+        List<BomQuantity> result = new List<BomQuantity>(counts.Values);
+        result.Sort(delegate(BomQuantity a, BomQuantity b) {
+            int file = String.CompareOrdinal(a.file, b.file);
+            return file != 0 ? file : String.CompareOrdinal(a.configuration, b.configuration);
+        });
+        return result;
+    }
+    static void WalkBom(Component2 parent, int depth, bool included, List<object> components,
+        Dictionary<string, BomQuantity> parts, Dictionary<string, BomQuantity> top)
+    {
+        object[] children = parent.GetChildren() as object[];
+        if (children == null) return;
+        foreach (object entry in children) {
+            Component2 component = (Component2)entry;
+            string path = component.GetPathName() ?? "";
+            string file = Path.GetFileName(path);
+            string configuration = component.ReferencedConfiguration ?? "";
+            bool suppressed = component.IsSuppressed(), excluded = component.ExcludeFromBOM;
+            bool assembly = String.Equals(Path.GetExtension(file), ".sldasm", StringComparison.OrdinalIgnoreCase);
+            components.Add(new { file = file, configuration = configuration, name = component.Name2, depth = depth,
+                suppressed = suppressed, excludeFromBOM = excluded, isVirtual = component.IsVirtual,
+                fileExists = File.Exists(path), isAssembly = assembly });
+            bool count = included && !suppressed && !excluded;
+            if (count && depth == 1) CountBom(top, file, configuration);
+            if (count && !assembly) CountBom(parts, file, configuration);
+            WalkBom(component, depth + 1, count, components, parts, top);
+        }
+    }
+    static object ReadSwBom(SldWorks sw, ModelDoc2 doc, string configuration)
+    {
+        string template = sw.GetUserPreferenceStringValue((int)swUserPreferenceStringValue_e.swFileLocationsBOMTemplates);
+        if (template == null || !template.EndsWith(".sldbomtbt", StringComparison.OrdinalIgnoreCase)) template = "";
+        BomTableAnnotation bom = doc.Extension.InsertBomTable3(template, 0, 0,
+            (int)swBomType_e.swBomType_PartsOnly, configuration, false, 0, false);
+        if (bom == null) throw new InvalidOperationException("Could not insert BOM table");
+        TableAnnotation table = (TableAnnotation)bom;
+        List<string[]> rows = new List<string[]>();
+        for (int row = 0; row < table.RowCount; row++) {
+            string[] cells = new string[table.ColumnCount];
+            for (int column = 0; column < cells.Length; column++) {
+                cells[column] = table.get_Text(row, column);
+                if (cells[column] != null && System.Text.RegularExpressions.Regex.IsMatch(cells[column], @"[A-Za-z]:[\\/]|\\\\"))
+                    throw new InvalidOperationException("BOM table contains a path");
+            }
+            rows.Add(cells);
+        }
+        if (rows.Count == 0) throw new InvalidOperationException("BOM table has no header");
+        string[] headers = rows[0]; rows.RemoveAt(0);
+        return new { configuration = configuration, headers = headers, rows = rows };
+    }
+    static int ExportBom(string[] args)
+    {
+        SldWorks sw;
+        try { sw = (SldWorks)Marshal.GetActiveObject("SldWorks.Application.30"); }
+        catch (COMException) { Console.Error.WriteLine("SOLIDWORKS is not running"); return 2; }
+        catch (Exception ex) {
+            Console.Error.WriteLine("BOM export failed: " + ex.GetType().Name + (ex is InvalidOperationException ? ": " + ex.Message : ""));
+            return 1;
+        }
+        ModelDoc2 doc = null;
+        bool opened = false;
+        string active = null;
+        try {
+            if (args.Length != 3) throw new InvalidOperationException("Expected assembly and output paths");
+            bool alreadyOpen = sw.GetOpenDocumentByName(args[1]) != null;
+            int errors = 0, warnings = 0;
+            doc = (ModelDoc2)sw.OpenDoc6(args[1], (int)swDocumentTypes_e.swDocASSEMBLY,
+                (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly,
+                "", ref errors, ref warnings);
+            if (doc == null) throw new InvalidOperationException("SOLIDWORKS could not open assembly");
+            opened = !alreadyOpen;
+            active = doc.ConfigurationManager.ActiveConfiguration.Name;
+            List<object> configurations = new List<object>();
+            object[] names = doc.GetConfigurationNames() as object[];
+            if (names == null) throw new InvalidOperationException("Could not read configurations");
+            foreach (object entry in names) {
+                string name = Convert.ToString(entry);
+                if (!doc.ShowConfiguration2(name)) throw new InvalidOperationException("Could not activate configuration");
+                Component2 root = doc.ConfigurationManager.ActiveConfiguration.GetRootComponent3(true);
+                if (root == null) throw new InvalidOperationException("Could not read component tree");
+                List<object> components = new List<object>();
+                Dictionary<string, BomQuantity> parts = new Dictionary<string, BomQuantity>();
+                Dictionary<string, BomQuantity> top = new Dictionary<string, BomQuantity>();
+                WalkBom(root, 1, true, components, parts, top);
+                configurations.Add(new { name = name, components = components, partsOnly = SortedBom(parts), topLevel = SortedBom(top) });
+            }
+            object swBomTable = null;
+            string swBomTableError = null;
+            // The table is inserted in memory only; skip it when Blaine already had the assembly open.
+            if (!opened) swBomTableError = "AssemblyAlreadyOpen";
+            else try {
+                if (!doc.ShowConfiguration2(active)) throw new InvalidOperationException("Could not activate configuration");
+                swBomTable = ReadSwBom(sw, doc, active);
+            } catch (Exception ex) { swBomTableError = ex.GetType().Name; }
+            JavaScriptSerializer serializer = new JavaScriptSerializer(); serializer.MaxJsonLength = int.MaxValue;
+            File.WriteAllText(args[2], serializer.Serialize(new { schema = "sw-bom.v1", assembly = Path.GetFileName(args[1]),
+                swVersion = sw.RevisionNumber(), activeConfiguration = active, configurations = configurations,
+                swBomTable = swBomTable, swBomTableError = swBomTableError }));
+            return 0;
+        } catch (Exception ex) {
+            Console.Error.WriteLine("BOM export failed: " + ex.GetType().Name + (ex is InvalidOperationException ? ": " + ex.Message : ""));
+            return 1;
+        } finally {
+            if (doc != null && active != null) { try { doc.ShowConfiguration2(active); } catch { } }
+            if (doc != null && opened) { try { sw.CloseDoc(doc.GetTitle()); } catch { } }
+        }
+    }
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "--bom") return ExportBom(args);
         bool acquired = false;
         using (Mutex mutex = new Mutex(false, "Local\\OverdrafterSwConvert")) {
             try { try { acquired = mutex.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
