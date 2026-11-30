@@ -34,6 +34,10 @@ What `install.ps1` does:
 
 `OverdrafterSwConvert.exe --once` claims and converts at most one queued job, then exits. Exit code 0 means success or an empty queue. Use it to verify an install before starting the task. `logs\runner.err` lines include the error type and an HTTP status or COM HRESULT, never URLs or paths.
 
+## BOM export (local, read-only)
+
+`OverdrafterSwConvert.exe --bom "C:\path\assembly.sldasm" "C:\path\bom.json"` reads an assembly where it is on the Workstation, using the running SOLIDWORKS session and its normal reference resolution for Blaine. It exports component and BOM information for each configuration. It never saves the document or uploads anything, and the JSON contains file names only, not full paths.
+
 ## Stop
 
 `install.ps1 -Uninstall` unregisters the task. It leaves the installed files and the user token in place.
