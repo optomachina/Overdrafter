@@ -11,6 +11,9 @@
 begin;
 select plan(59);
 
+-- Restore the historical contract before its unchanged regression/rollback drill.
+\ir fixtures/ovd1179_rollback.inc
+
 -- OVD-1163 restates S1 on top of OVD-1007. Its rollback (a byte copy of
 -- docs/migration-drafts/ovd-1163.rollback.sql) restores the OVD-1007 body
 -- inside this rolled-back transaction, so this suite tests the OVD-1007 layer.

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import type { ProviderFanoutPlan } from "@/features/quotes/provider-fanout";
 import { describe, expect, it, vi } from "vitest";
@@ -208,6 +208,38 @@ describe("XometryBetaDispatchConfirmationDialog", () => {
 
     expect(screen.getByRole("checkbox", { name: consentLabel })).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Providers sent" })).not.toBeInTheDocument();
+  });
+
+  it.each([null, { plan: { send: ["xometry", "fictiv"], skipped: [], budget: null }, outcomes: {} }] satisfies Array<ComponentProps<typeof XometryBetaDispatchConfirmationDialog>["fanout"]>)(
+    "displays and submits the exact previewed beta vendor set regardless of the generic plan (%j)", async (fanout) => {
+      const effectiveVendors = ["xometry", "sendcutsend", "oshcut", "rmfg"] as const;
+      const scope = createScope({ effectiveVendors: [...effectiveVendors] });
+      const onConfirm = vi.fn().mockResolvedValue({ accepted: true, created: true, status: "queued" });
+      renderDialog({ declaredModelUnits: "inch", scope, onConfirm, fanout });
+      const displayedVendors = within(screen.getByRole("list", { name: "Providers sent" }))
+        .getAllByRole("listitem").map((item) => item.getAttribute("data-provider"));
+      expect(displayedVendors).toEqual(effectiveVendors);
+      expect(screen.queryByText("Fictiv")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText(fanoutConsentLabel));
+      fireEvent.click(screen.getByRole("button", { name: submitName }));
+      await screen.findByText("Quote request queued");
+      expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ effectiveVendors: [...effectiveVendors] }));
+      expect(onConfirm.mock.calls[0][0].effectiveVendors).toEqual(displayedVendors);
+    },
+  );
+
+  it("withdraws consent when beta recipients change while the generic plan stays the same", () => {
+    const { rerender, props } = renderDialog({
+      declaredModelUnits: "inch",
+      scope: createScope({ effectiveVendors: ["xometry", "rmfg"] }),
+      fanout: { plan: { send: ["xometry", "fictiv"], skipped: [], budget: null }, outcomes: {} },
+    });
+    fireEvent.click(screen.getByLabelText(fanoutConsentLabel));
+    expect(screen.getByRole("button", { name: submitName })).toBeEnabled();
+    rerender(<XometryBetaDispatchConfirmationDialog {...props} scope={createScope({ effectiveVendors: ["xometry"] })} />);
+    expect(screen.queryByRole("list", { name: "Providers sent" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(consentLabel)).not.toBeChecked();
+    expect(screen.getByRole("button", { name: submitName })).toBeDisabled();
   });
 
   it("fails closed while loading or when the server cannot provide an eligible scope", () => {
@@ -540,6 +572,7 @@ describe("ProviderDispatchConfirmationDialog for Fictiv (OVD-673)", () => {
     expect(screen.getByRole("button", { name: submitName })).toBeDisabled();
     expect(screen.getByRole("dialog").textContent).not.toMatch(FORBIDDEN_POPUP_WORDS);
   });
+
 
   it("submits the exact Fictiv scope with all three attestations only after the consent", async () => {
     const scope = createFictivScope();

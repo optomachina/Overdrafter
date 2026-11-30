@@ -1,3 +1,4 @@
+import { hasBetaDispatchBinding, quoteWithBetaVendorDispatch } from "./betaVendorDispatch.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { VendorAdapter } from "./adapters/base.js";
 import {
@@ -50,6 +51,8 @@ import {
  *   (`providerTaskPipeline.ts`) instead and reaches this function only for
  *   Xometry and simulate mode. That route wraps its adapter with the same
  *   `guardProviderQuote` kill-switch guard used here
+ * - OVD-1179 beta-bound extras use the beta worker RPC, parent consent and
+ *   reviewed-envelope check; they never become generic claims
  * - any other live non-Xometry task stays on the specialized path, which
  *   refuses it with `dispatch_live_provider_not_permitted` before launch
  *
@@ -77,7 +80,7 @@ export function providerDispatchClaimFromTask(input: {
   vendorQuoteResultId: string;
   vendor: VendorName;
 }): ProviderDispatchClaim | null {
-  if (input.vendor === "xometry") return null;
+  if (input.vendor === "xometry" || hasBetaDispatchBinding(input.task.payload)) return null;
   const permitId = input.task.payload.providerDispatchPermitId;
   const envelopeFingerprint = input.task.payload.providerDispatchEnvelopeFingerprint;
   if (typeof permitId !== "string" || typeof envelopeFingerprint !== "string") return null;
@@ -173,6 +176,13 @@ function routeDispatchPreflight(
   claim: ProviderDispatchClaim | null,
   adapter: Pick<VendorAdapter, "quote">,
 ): Promise<VendorQuoteAdapterOutput> {
+  if (input.config.workerMode === "live" && input.vendor !== "xometry" && hasBetaDispatchBinding(input.task.payload)) {
+    return quoteWithBetaVendorDispatch({
+      supabase: input.supabase, task: input.task, vendorQuoteResultId: input.vendorQuoteResultId,
+      vendor: input.vendor, workerName: input.config.workerName, claimedAt: input.claimedAt,
+      scopeSnapshot: input.scopeSnapshot, adapter, quoteInput: input.quoteInput,
+    });
+  }
   if (claim) {
     return quoteWithProviderDispatchPreflight({
       supabase: input.supabase,

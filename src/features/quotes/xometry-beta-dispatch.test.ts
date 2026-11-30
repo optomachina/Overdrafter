@@ -59,6 +59,15 @@ function createScope() {
 }
 
 describe("Xometry beta dispatch contracts", () => {
+  it("keeps the controlled beta vendor set for confirmation", () => {
+    const effectiveVendors = ["xometry", "sendcutsend", "oshcut", "rmfg"];
+    expect(parseXometryBetaDispatchScope({ ...createScope(), effectiveVendors }).effectiveVendors).toEqual(effectiveVendors);
+  });
+
+  it.each([["sendcutsend"], ["xometry", "fictiv"], ["xometry", "xometry"], []])("refuses malformed beta sets %j", (...effectiveVendors) => {
+    expect(() => parseXometryBetaDispatchScope({ ...createScope(), effectiveVendors })).toThrow();
+  });
+
   it("parses an exact Xometry scope", () => {
     expect(parseXometryBetaDispatchScope(createScope())).toMatchObject({
       provider: "xometry",

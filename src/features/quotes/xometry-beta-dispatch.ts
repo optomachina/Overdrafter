@@ -42,6 +42,8 @@ export type XometryBetaDispatchScope = {
   jobId: string;
   partId: string;
   provider: VendorName;
+  /** Present on OVD-1179 beta scopes; absent on older and generic scopes. */
+  effectiveVendors?: VendorName[];
   requestedQuantity: number;
   scopeVersion: number;
   scopeFingerprint: string;
@@ -316,7 +318,19 @@ export function parseProviderDispatchScope(
     throw scopeUnavailable(p);
   }
 
+  let effectiveVendors: VendorName[] | undefined;
+  if (!genericContract && value.effectiveVendors !== undefined) {
+    const vendors = value.effectiveVendors;
+    if (!Array.isArray(vendors) || !vendors.includes("xometry") || vendors.length > 4
+      || new Set(vendors).size !== vendors.length
+      || !vendors.every((vendor) => ["xometry", "sendcutsend", "oshcut", "rmfg"].includes(vendor))) {
+      throw scopeUnavailable(p);
+    }
+    effectiveVendors = vendors as VendorName[];
+  }
+
   return {
+    ...(effectiveVendors ? { effectiveVendors } : {}),
     organizationId: requireString(value, "organizationId", p),
     jobId: requireString(value, "jobId", p),
     partId,

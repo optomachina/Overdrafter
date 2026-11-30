@@ -5414,6 +5414,7 @@ export type Database = {
           p_authority_to_share: boolean
           p_declared_model_units: string
           p_expected_scope_fingerprint: string
+          p_expected_vendors?: Database["public"]["Enums"]["vendor_name"][]
           p_job_id: string
           p_non_export_controlled: boolean
           p_policy_revision: string
