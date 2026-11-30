@@ -197,6 +197,7 @@
     { "glob": "**/{lefthook,.lefthook}*", "class": "infra_ci" },
     { "glob": "**/.pre-commit-config.yaml", "class": "infra_ci" },
     { "glob": "scripts/qa-handoff/**", "class": "infra_ci" },
+    { "glob": "scripts/claude-pr-review/**", "class": "infra_ci" },
     { "glob": "scripts/check-secret-paths*", "class": "infra_ci" },
     { "glob": "scripts/verify-result-judge*{,/**}", "class": "infra_ci" },
     { "glob": "scripts/qualify-ovd417-*", "class": "infra_ci" },

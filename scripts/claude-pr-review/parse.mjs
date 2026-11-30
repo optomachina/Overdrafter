@@ -1,0 +1,254 @@
+/**
+ * Pure helpers for the hosted Claude PR QA / review workflow.
+ * No I/O, no tokens, no env dumps.
+ */
+export const VERIFIER_LOGIN = "overdrafter-verifier[bot]";
+export const QA_ID = "cloud-qa";
+export const REVIEWER_IDS = Object.freeze({ opus: "opus-reviewer", sonnet: "sonnet-reviewer" });
+export const ARCHITECT_CONTEXT = "Context: fresh-session; no-build-context";
+export const REQUIRED_CHECKS = Object.freeze(["ci", "provider-go-live", "secret-scan"]);
+export const GITHUB_ACTIONS_APP_ID = 15368;
+export const PASSING = Object.freeze(["PASS", "PASS_NOTES"]);
+
+const HEX40 = /^[0-9a-f]{40}$/;
+const SAFE_PATH = /^(?![/\\])(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._+\-/@]+$/;
+
+export function modelForSensitive(sensitive) {
+  return sensitive ? "opus" : "sonnet";
+}
+
+export function reviewerIdFor(model) {
+  return REVIEWER_IDS[model] ?? null;
+}
+
+/**
+ * The merge gate requires a verifier PASS with green checks at every tier
+ * (`qa_not_pass`). The mini runner skipped QA on the `tier:low` label; the
+ * cloud workflow does not, or those PRs could not merge.
+ */
+export function shouldRunQa() {
+  return true;
+}
+
+export function normalizeSeatVerdict(raw, role) {
+  const token = String(raw ?? "").trim().toUpperCase().replace(/\s+/g, "_");
+  if (token === "INFRA") return { verdict: null, infra: true };
+  if (token === "PASS" || token === "PASS_NOTES") return { verdict: token, infra: false };
+  if (token === "FAIL") return { verdict: role === "reviewer" ? "CHANGES_REQUIRED" : "FAIL", infra: false };
+  if (token === "CHANGES_REQUIRED") return { verdict: role === "verifier" ? "FAIL" : "CHANGES_REQUIRED", infra: false };
+  return { verdict: null, infra: false };
+}
+
+export function severityPrefix(text) {
+  const value = String(text ?? "").trim();
+  if (/^(high|medium|low|info):\s/i.test(value)) {
+    return value.replace(/^(high|medium|low|info):/i, (match) => match.toLowerCase());
+  }
+  return `low: ${value}`;
+}
+
+export function notesFromSeat(seat) {
+  const notes = [];
+  for (const item of Array.isArray(seat?.notes) ? seat.notes : []) {
+    if (typeof item === "string" && item.trim()) notes.push(severityPrefix(item));
+  }
+  return notes;
+}
+
+export function findingsFromSeat(seat, modelFamily) {
+  const findings = [];
+  for (const item of Array.isArray(seat?.findings) ? seat.findings : []) {
+    const file = typeof item?.file === "string" ? item.file.trim() : "";
+    if (!file || file === "n/a" || file === "none" || file === "-" || !SAFE_PATH.test(file)) continue;
+    const severity = String(item?.severity ?? "low").toLowerCase();
+    const line = item?.line == null || item?.line === "" ? null : Number(item.line);
+    findings.push({
+      severity: ["high", "medium", "low", "info"].includes(severity) ? severity : "low",
+      file,
+      line: Number.isInteger(line) && line >= 1 ? line : null,
+      model: modelFamily,
+      message: typeof item?.message === "string" ? item.message : "",
+    });
+  }
+  return findings;
+}
+
+export function formatArchitectHeader({ model, sha, verdict, fresh = false, runId = null }) {
+  if (!["opus", "sonnet", "codex", "jev"].includes(model)) throw new Error(`unknown Architect model: ${model}`);
+  if (!HEX40.test(sha)) throw new Error("Architect header needs a full 40-hex SHA");
+  if (!["PASS", "PASS_NOTES", "CHANGES_REQUIRED"].includes(verdict)) throw new Error(`unknown Architect verdict: ${verdict}`);
+  const lines = [`Architect review (${model}) @ ${sha}`, `VERDICT: ${verdict}`];
+  if (fresh) {
+    if (typeof runId !== "string" || !/^[\w.:-]{6,128}$/.test(runId)) {
+      throw new Error("a Context line needs a Reviewer-Run id of 6-128 word characters");
+    }
+    lines.push(ARCHITECT_CONTEXT);
+    lines.push(`Reviewer-Run: ${runId}`);
+  } else if (runId) {
+    if (!/^[\w.:-]{6,128}$/.test(runId)) throw new Error("invalid Reviewer-Run id");
+    lines.push(`Reviewer-Run: ${runId}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function composeComment(header, body) {
+  const head = String(header ?? "").replace(/\s+$/, "");
+  const rest = String(body ?? "").replace(/^\s+/, "");
+  return `${head}\n\n${rest}`;
+}
+
+/** A comment already posted by the verifier bot for this head, role and id. */
+export function alreadyPosted(comments, { login = VERIFIER_LOGIN, sha, role, verifierId }) {
+  const want = login.toLowerCase();
+  return (Array.isArray(comments) ? comments : []).some((comment) => {
+    if (String(comment?.user?.login ?? "").toLowerCase() !== want) return false;
+    const body = String(comment?.body ?? "");
+    if (!body.includes("```overdrafter-verdict")) return false;
+    return body.includes(`"sha": "${sha}"`) && body.includes(`"role": "${role}"`) && body.includes(`"id": "${verifierId}"`);
+  });
+}
+
+/**
+ * Latest GitHub Actions result for each required check name at headSha.
+ * `checks` is green only when every required check succeeded; pending if any
+ * is missing or in progress; red if any completed unsuccessfully.
+ */
+export function summarizeRequiredChecks(checkRuns, { headSha, required = REQUIRED_CHECKS, actionsAppId = GITHUB_ACTIONS_APP_ID } = {}) {
+  const latest = new Map();
+  for (const run of Array.isArray(checkRuns) ? checkRuns : []) {
+    if (!required.includes(run?.name)) continue;
+    if (run?.head_sha !== headSha) continue;
+    if (actionsAppId != null && run?.app?.id !== actionsAppId) continue;
+    const prior = latest.get(run.name);
+    if (!prior || (run.id ?? 0) > (prior.id ?? 0)) latest.set(run.name, run);
+  }
+  const pending = [];
+  const failed = [];
+  const missing = [];
+  let ciRunUrl = null;
+  for (const name of required) {
+    const run = latest.get(name);
+    if (!run) {
+      missing.push(name);
+      continue;
+    }
+    if (name === "ci") {
+      const url = typeof run.html_url === "string" ? run.html_url : "";
+      const match = url.match(/^(https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+)/);
+      ciRunUrl = match ? match[1] : null;
+    }
+    if (run.status !== "completed") pending.push(name);
+    else if (run.conclusion !== "success") failed.push(name);
+  }
+  let checks = "green";
+  if (missing.length || pending.length) checks = "pending";
+  if (failed.length) checks = "red";
+  return { checks, ciRunUrl, missing, pending, failed };
+}
+
+export function shouldSkip({
+  sameRepo = true,
+  isDraft = false,
+  hasOauth = false,
+  hasAppKey = false,
+  checks = "pending",
+  eventName = "pull_request_target",
+  workflowConclusion = null,
+} = {}) {
+  if (!sameRepo) return { skip: true, reason: "skipping a fork PR" };
+  if (isDraft) return { skip: true, reason: "skipping a draft PR" };
+  if (!hasOauth) return { skip: true, reason: "CLAUDE_CODE_OAUTH_TOKEN is not set; add the repo secret and re-run" };
+  if (!hasAppKey) return { skip: true, reason: "OVERDRAFTER_VERIFIER_APP_KEY is not set; cannot post as overdrafter-verifier[bot]" };
+  if (eventName === "workflow_run" && workflowConclusion === "cancelled") {
+    return { skip: true, reason: "the triggering CI run was cancelled" };
+  }
+  // A counted PASS needs a successful allowlisted CI/Verify run at this SHA.
+  // On PR events, wait for the CI workflow_run rather than spending a Claude turn early.
+  if (eventName !== "workflow_run" && eventName !== "workflow_dispatch" && checks === "pending") {
+    return { skip: true, reason: "waiting for required CI to finish on this SHA" };
+  }
+  return { skip: false, reason: null };
+}
+
+export function parseStructuredOutput(raw) {
+  if (raw == null || raw === "") return null;
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function coerceSeat(raw, role) {
+  const seat = parseStructuredOutput(raw) ?? {};
+  const { verdict, infra } = normalizeSeatVerdict(seat.verdict, role);
+  const notes = notesFromSeat(seat);
+  const findings = findingsFromSeat(seat, "claude");
+  let next = verdict;
+  if (next === "PASS" && (notes.length || findings.length)) next = "PASS_NOTES";
+  return {
+    verdict: next,
+    infra,
+    notes,
+    findings,
+    raw: seat,
+  };
+}
+
+const PASSING_REVIEW = new Set(["PASS", "PASS_NOTES"]);
+
+export function buildPayloads({
+  sha,
+  baseSha,
+  model,
+  checks,
+  conflicts = 0,
+  threads = 0,
+  ciRunUrl,
+  evidenceUrl,
+  qaSeat,
+  reviewSeat,
+  runId,
+  fresh = false,
+}) {
+  const evidence = [];
+  const url = ciRunUrl || evidenceUrl;
+  if (url) evidence.push(`ci-run=${url}`);
+  const payloads = [];
+
+  if (qaSeat && !qaSeat.infra && qaSeat.verdict) {
+    const notes = [...qaSeat.notes];
+    if (qaSeat.verdict === "PASS_NOTES" && notes.length === 0) notes.push("info: QA notes from hosted Claude review");
+    payloads.push({
+      role: "verifier",
+      verdict: qaSeat.verdict,
+      id: QA_ID,
+      modelFamily: "claude",
+      notes,
+      findings: null,
+      header: `QA ${qaSeat.verdict} on ${sha}\nHosted Claude QA (subscription). Model: ${model}.`,
+    });
+  }
+
+  if (reviewSeat && !reviewSeat.infra && reviewSeat.verdict) {
+    const notes = [...reviewSeat.notes];
+    // Findings on a PASS block the gate (actionable_findings). Promote to CHANGES_REQUIRED.
+    let verdict = reviewSeat.verdict;
+    if (PASSING_REVIEW.has(verdict) && reviewSeat.findings.length) verdict = "CHANGES_REQUIRED";
+    if (verdict === "PASS_NOTES" && notes.length === 0) notes.push("info: review notes from hosted Claude review");
+    payloads.push({
+      role: "reviewer",
+      verdict,
+      id: reviewerIdFor(model),
+      modelFamily: "claude",
+      notes,
+      findings: reviewSeat.findings,
+      header: formatArchitectHeader({ model, sha, verdict, fresh, runId }),
+    });
+  }
+
+  return { evidence, payloads, sha, baseSha, checks, conflicts, threads };
+}
+
+
