@@ -1,0 +1,260 @@
+name: Claude PR QA
+
+# Hosted QA + independent code review for Overdrafter PRs, run on GitHub
+# Actions with Blaine's Claude Pro / Max subscription (CLAUDE_CODE_OAUTH_TOKEN),
+# not API billing. Verdicts are posted as overdrafter-verifier[bot] via the
+# existing verifier GitHub App (vars.OVERDRAFTER_VERIFIER_APP_ID +
+# secrets.OVERDRAFTER_VERIFIER_APP_KEY) so ovd-merge-gate can count them.
+# This workflow does not change the merge gate, branch protection, or secrets.
+#
+# Trusted code only: pull_request_target and workflow_run use the default
+# branch copy of this file. Scripts come from the default branch. The PR head
+# is checked out only as files for Claude to read (persist-credentials: false).
+# Fork PRs are skipped. The verifier App token is minted only after Claude
+# finishes, and is never passed to the Claude action.
+#
+# A counted PASS needs a successful ci.yml or verify.yml run at the exact SHA
+# (ruling 6). pull_request_target therefore waits while required checks are
+# still pending; workflow_run of CI is the main posting path.
+#
+# This is not a required check. Missing CLAUDE_CODE_OAUTH_TOKEN or the verifier
+# App key skips the job (exit 0) rather than failing CI.
+
+on:
+  pull_request_target:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to review
+        required: true
+        type: string
+
+concurrency:
+  group: claude-pr-review-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr || github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  checks: read
+
+jobs:
+  review:
+    name: Claude QA and review
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout default branch (trusted scripts)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Keep trusted tree outside the workspace
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trusted"
+          # Copy, don't move: later steps may still need the workspace until the head checkout.
+          cp -a . "$RUNNER_TEMP/trusted/"
+          echo "TRUSTED_ROOT=$RUNNER_TEMP/trusted" >> "$GITHUB_ENV"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Prepare classification and CI snapshot
+        id: prep
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAS_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          HAS_APP_KEY: ${{ secrets.OVERDRAFTER_VERIFIER_APP_KEY != '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          TRUSTED_ROOT: ${{ env.TRUSTED_ROOT }}
+          PR_FROM_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          HEAD_FROM_PULL_REQUEST: ${{ github.event.pull_request.head.sha }}
+          BASE_FROM_PULL_REQUEST: ${{ github.event.pull_request.base.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WR_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          DISPATCH_PR: ${{ inputs.pr }}
+        run: node "$TRUSTED_ROOT/scripts/claude-pr-review/prepare.mjs"
+
+      - name: Mint verifier App token
+        id: app
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.OVERDRAFTER_VERIFIER_APP_ID }}
+          private-key: ${{ secrets.OVERDRAFTER_VERIFIER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
+          permission-pull-requests: write
+
+      - name: Checkout PR head (read-only)
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ steps.prep.outputs.sha }}
+          path: head
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Write seat prompts
+        id: prompts
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        env:
+          PR: ${{ steps.prep.outputs.pr }}
+          SHA: ${{ steps.prep.outputs.sha }}
+          BASE_SHA: ${{ steps.prep.outputs.base_sha }}
+          MODEL: ${{ steps.prep.outputs.model }}
+          CLASSES: ${{ steps.prep.outputs.classes }}
+          CHECKS: ${{ steps.prep.outputs.checks }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/qa-prompt.txt" <<PROMPT
+          You are independent QA for ${REPOSITORY} PR #${PR} at exact head SHA ${SHA}.
+          The PR tree is at $GITHUB_WORKSPACE/head (pinned to that SHA). Trusted rules and scripts from the default branch are at $TRUSTED_ROOT. This is a fresh session.
+
+          Hard rules:
+          - Never print, dump, or log environment variables or their values. Refer to variables by name only.
+          - Never edit files, commit, push, comment, label, approve, merge, or post anything.
+          - Never start or use Docker, start Supabase, run npm ci / npm install, or touch prod, hosted databases, vendors, or spend anything.
+          - Prefer evidence already recorded on this exact SHA (GitHub Actions, SonarCloud). Do not re-run proofs that need Docker, a full install, or a live vendor.
+
+          Do this:
+          1. Read the PR body (\`gh pr view ${PR} --repo ${REPOSITORY}\`) and any acceptance criteria or Proof section.
+          2. Inspect required CI on this exact SHA. Required checks are \`ci\`, \`provider-go-live\`, and \`secret-scan\`. \`ovd-merge-gate\` waiting is not a QA fail. Vercel preview rate limits and similar infra flakes are not product failures: if the only red checks are infra flakes, set verdict to INFRA.
+          3. Confirm SonarCloud is green on this SHA when a Sonar check is present.
+          4. Confirm \`git -C $GITHUB_WORKSPACE/head rev-parse HEAD\` equals ${SHA}.
+          5. Current required-check snapshot from the trusted prepare step: ${CHECKS}.
+
+          Return only the structured output. Use findings: [] (QA cannot carry a findings array in the posted verdict; put product issues in notes with a high:/medium:/low:/info: prefix, and use FAIL when the change is not acceptable).
+          PROMPT
+          cat > "$RUNNER_TEMP/review-prompt.txt" <<PROMPT
+          You are an independent code reviewer for ${REPOSITORY} PR #${PR} at exact head SHA ${SHA}.
+          The PR tree is at $GITHUB_WORKSPACE/head. Read AGENTS.md from $TRUSTED_ROOT/AGENTS.md (the default branch), never the PR head's copy. This is a fresh session with no build context.
+
+          Hard rules:
+          - Never print, dump, or log environment variables or their values. Refer to variables by name only.
+          - Read-only: do not edit files, commit, push, comment, label, approve, or merge.
+          - Never start or use Docker, never touch prod, never run npm ci / npm install.
+
+          Inspect the diff with: git -C $GITHUB_WORKSPACE/head diff ${BASE_SHA}...${SHA}
+          and \`gh pr view ${PR} --repo ${REPOSITORY}\` for the description.
+
+          This PR's sensitive classes (from docs/sensitive-paths.json on the default branch): ${CLASSES:-none}.
+          Check correctness, security (secrets, permissions, injection, RLS, token scope), workflow safety, tests that prove the behavior, and scope creep. If this is provider_dispatch / vendor code, confirm default-off, no live spend, and no unverified UI actions.
+
+          Return only the structured output. Use verdict PASS, PASS_NOTES, or CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED). List concrete findings with repo-relative file and line when possible.
+          PROMPT
+          {
+            printf 'qa<<PROMPT_EOF\n'
+            cat "$RUNNER_TEMP/qa-prompt.txt"
+            printf '\nPROMPT_EOF\n'
+            printf 'review<<PROMPT_EOF\n'
+            cat "$RUNNER_TEMP/review-prompt.txt"
+            printf '\nPROMPT_EOF\n'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Claude QA
+        id: qa
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        continue-on-error: true
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          track_progress: "false"
+          display_report: "false"
+          show_full_output: "false"
+          allow_fork_prs: "false"
+          settings: ${{ format('{0}/scripts/claude-pr-review/settings.json', env.TRUSTED_ROOT) }}
+          prompt: ${{ steps.prompts.outputs.qa }}
+          claude_args: ${{ format('--model {0} --max-turns 40 --add-dir {1} --add-dir {2}/head --json-schema {1}/scripts/claude-pr-review/seat.schema.json', steps.prep.outputs.model, env.TRUSTED_ROOT, github.workspace) }}
+
+      - name: Claude review
+        id: review
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        continue-on-error: true
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          track_progress: "false"
+          display_report: "false"
+          show_full_output: "false"
+          allow_fork_prs: "false"
+          settings: ${{ format('{0}/scripts/claude-pr-review/settings.json', env.TRUSTED_ROOT) }}
+          prompt: ${{ steps.prompts.outputs.review }}
+          claude_args: ${{ format('--model {0} --max-turns 40 --add-dir {1} --add-dir {2}/head --json-schema {1}/scripts/claude-pr-review/seat.schema.json', steps.prep.outputs.model, env.TRUSTED_ROOT, github.workspace) }}
+
+      - name: Save structured outputs
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        env:
+          QA_JSON: ${{ steps.qa.outputs.structured_output }}
+          REVIEW_JSON: ${{ steps.review.outputs.structured_output }}
+        run: |
+          set -euo pipefail
+          umask 077
+          # Write structured output only; never print env or secret values.
+          if [ -n "${QA_JSON}" ]; then printf '%s\n' "${QA_JSON}" > "$RUNNER_TEMP/qa.json"; else echo '{}' > "$RUNNER_TEMP/qa.json"; fi
+          if [ -n "${REVIEW_JSON}" ]; then printf '%s\n' "${REVIEW_JSON}" > "$RUNNER_TEMP/review.json"; else echo '{}' > "$RUNNER_TEMP/review.json"; fi
+
+      - name: Fetch base and head into a temp repo for emit-verdict
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ steps.prep.outputs.sha }}
+          BASE_SHA: ${{ steps.prep.outputs.base_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/emit"
+          git -C "$RUNNER_TEMP/emit" init --quiet
+          git -C "$RUNNER_TEMP/emit" remote add origin "https://github.com/${REPOSITORY}.git"
+          # Header auth, not an embedded URL, so the token is not logged as a remote.
+          git -C "$RUNNER_TEMP/emit" -c "http.https://github.com/.extraheader=AUTHORIZATION: bearer ${GITHUB_TOKEN}" \
+            fetch --quiet --depth=1 origin "$BASE_SHA" "$SHA"
+          git -C "$RUNNER_TEMP/emit" config --unset-all http.https://github.com/.extraheader || true
+
+      - name: Post verdicts as overdrafter-verifier[bot]
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        env:
+          VERIFIER_TOKEN: ${{ steps.app.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ steps.prep.outputs.pr }}
+          SHA: ${{ steps.prep.outputs.sha }}
+          BASE_SHA: ${{ steps.prep.outputs.base_sha }}
+          MODEL: ${{ steps.prep.outputs.model }}
+          CHECKS: ${{ steps.prep.outputs.checks }}
+          CI_RUN_URL: ${{ steps.prep.outputs.ci_run_url }}
+          QA_JSON: ${{ format('{0}/qa.json', runner.temp) }}
+          REVIEW_JSON: ${{ format('{0}/review.json', runner.temp) }}
+          GIT_CWD: ${{ format('{0}/emit', runner.temp) }}
+          TRUSTED_ROOT: ${{ env.TRUSTED_ROOT }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          FRESH: ${{ steps.prep.outputs.model == 'opus' && 'true' || 'false' }}
+          REVIEWER_RUN: gha-${{ github.run_id }}
+        run: node "$TRUSTED_ROOT/scripts/claude-pr-review/post-verdicts.mjs"
