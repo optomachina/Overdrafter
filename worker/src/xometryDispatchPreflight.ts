@@ -51,12 +51,7 @@ export class XometryDispatchAuthorizationError extends Error {
   }
 }
 
-function parseAuthorization(data: unknown): XometryDispatchAuthorization {
-  if (!data || typeof data !== "object" || Array.isArray(data)) {
-    throw new XometryDispatchAuthorizationError("dispatch_preflight_unavailable");
-  }
-
-  const decision = data as WorkerPreflightDecision;
+function parseAuthorization(decision: WorkerPreflightDecision): XometryDispatchAuthorization {
   if (decision.authorized !== true) {
     const reasonCode =
       typeof decision.reasonCode === "string" &&
@@ -88,11 +83,10 @@ function parseAuthorization(data: unknown): XometryDispatchAuthorization {
 }
 
 /**
- * Obtains the server-authoritative, service-role-only decision for the exact
- * staged scope. The returned object intentionally contains no customer file
- * names, scope payload, credentials, or browser/session data.
+ * Reads the shared service-role beta RPC for the exact staged scope. Each
+ * provider path validates the decision's identity and envelope before launch.
  */
-export async function authorizeXometryDispatch(
+export async function readXometryBetaWorkerDecision(
   supabase: SupabaseClient,
   input: {
     workQueueTaskId: string;
@@ -101,7 +95,7 @@ export async function authorizeXometryDispatch(
     workerName: string;
     claimedAt: string;
   },
-): Promise<XometryDispatchAuthorization> {
+): Promise<WorkerPreflightDecision & Record<string, unknown>> {
   const { data, error } = await supabase.rpc(
     "api_authorize_xometry_beta_worker_dispatch",
     {
@@ -113,11 +107,19 @@ export async function authorizeXometryDispatch(
     },
   );
 
-  if (error) {
+  if (error || !data || typeof data !== "object" || Array.isArray(data)) {
     throw new XometryDispatchAuthorizationError("dispatch_preflight_unavailable");
   }
 
-  return parseAuthorization(data);
+  return data as WorkerPreflightDecision & Record<string, unknown>;
+}
+
+/** Both beta paths share transport checks; each validates its own authorization. */
+export async function authorizeXometryDispatch(
+  supabase: SupabaseClient,
+  input: Parameters<typeof readXometryBetaWorkerDecision>[1],
+): Promise<XometryDispatchAuthorization> {
+  return parseAuthorization(await readXometryBetaWorkerDecision(supabase, input));
 }
 
 /**

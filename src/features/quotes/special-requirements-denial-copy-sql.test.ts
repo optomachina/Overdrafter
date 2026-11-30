@@ -226,8 +226,9 @@ it("keeps the worker quantity note bound to the latest server switch-or-grant re
   const { body } = latestDefinition("create or replace function public.api_authorize_xometry_beta_worker_dispatch(");
   const start = body.indexOf("if v_lane.requested_quantity <> 1 then");
   const end = body.indexOf("end if; end if;", start) + "end if; end if;".length;
+  // OVD-1179: child lanes use the grant consumed by the root permit.
   expect(body.slice(start, end)).toBe(
-    "if v_lane.requested_quantity <> 1 then perform pg_catalog.pg_advisory_xact_lock_shared( pg_catalog.hashtextextended('commercial-rollout:controlled_beta_user_quantity', 0) ); perform pg_catalog.pg_advisory_xact_lock_shared( pg_catalog.hashtextextended('xometry-beta-quantity-grant:' || v_permit.job_id::text, 0) ); if not private.xometry_beta_user_quantity_enabled() and private.xometry_beta_quantity_grant_id( v_permit.job_id, v_permit.id, v_permit.scope_fingerprint, v_lane.requested_quantity ) is null then return pg_catalog.jsonb_build_object( v_authorized_key, false, v_reason_key, 'dispatch_quantity_not_admitted' ); end if; end if;",
+    "if v_lane.requested_quantity <> 1 then perform pg_catalog.pg_advisory_xact_lock_shared( pg_catalog.hashtextextended('commercial-rollout:controlled_beta_user_quantity', 0) ); perform pg_catalog.pg_advisory_xact_lock_shared( pg_catalog.hashtextextended('xometry-beta-quantity-grant:' || v_permit.job_id::text, 0) ); if not private.xometry_beta_user_quantity_enabled() and private.xometry_beta_quantity_grant_id( v_permit.job_id, v_root.id, v_root.scope_fingerprint, v_lane.requested_quantity ) is null then return pg_catalog.jsonb_build_object( v_authorized_key, false, v_reason_key, 'dispatch_quantity_not_admitted' ); end if; end if;",
   );
 });
 

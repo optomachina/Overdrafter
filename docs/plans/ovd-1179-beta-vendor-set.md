@@ -142,3 +142,54 @@ Database pgTAP/concurrency/rollback, browser evidence, full controller preflight
 and independent review remain pending. No hosted access, environment-variable
 output, Git commit/push or GitHub command occurred. No live processes or local
 database resources were created by this review-fix session.
+
+## PR #1075 CI repair checkpoint — 2026-11-30T08:18:23Z
+
+Owner: Codex in the managed sandbox, worktree `/workspace/wt-sv-1179`, branch
+`bwilson/ovd-1179-beta-vendor-set`, base HEAD `718f14fe7`; changes uncommitted.
+One bounded source-repair pass; hosted checks were not rerun. Source diff SHA-256
+`067f5d75848f97ed5bd759174054cf71265b87e63a6d0463d837673c0174fd66`
+uses `git diff -- . ':!docs/plans/ovd-1179-beta-vendor-set.md'` at this checkpoint.
+
+The free-quote profile now pins the exact OVD-1179 migration path, issue and
+SHA-256 because it restates admission, finalization and reconciliation.
+`node scripts/generate-free-quote-fixtures.mjs --write-source` regenerated the
+closed source manifest (183 migrations); `--check` confirms the expanded SQL
+fixtures already match their canonical sources. No SQL or migration was changed.
+The quantity-copy assertion now pins the latest parent-permit grant binding.
+The beta dispatcher is classified as a pass-through receiving dispatchRouting's
+settings-guarded adapter. Both privilege inventories classify the nine-argument
+API like the eight-argument API, with OVD-1179 attribution; grants are unchanged.
+The beta paths share RPC transport/shape checks, reducing duplicated TypeScript;
+four added malformed-response cases assert zero adapter launches. Sonar settings,
+SQL restatements and all gate requirements remain unchanged.
+
+Executed checks (logs under `/tmp`; SHA-256 binds each captured output):
+
+| Command | Exit / result | Log SHA-256 |
+| --- | --- | --- |
+| `vitest run` for special-requirements-denial-copy-sql, xometry-beta-vendor-set-migration, providerSettings, betaVendorDispatch, dispatchRouting and xometryDispatchPreflight | 0; 159 assertions | `a7f751a2eff0f57aee70eb7d717eacba5396c721e168cc3ad92bd3ee320f0662` |
+| `node --test --test-isolation=none scripts/free-quote-ci-profile.node-test.mjs scripts/free-quote-platform-sources.node-test.mjs scripts/free-quote-ci-provisioner.node-test.mjs` | 0; 82 assertions | `a6580bc52c2a95481ffbd4cecf43a32f34e578aac54c77ec6402ffb140b52a4a` |
+| Same Node command plus free-quote-psql-races and generate-free-quote-fixtures suites | 1; 115 passed, 2 failed; infra blocker below | `341058671fbed8ebf7077648b54b4f57974d9c33cfb421b367060f3849885ea8` |
+| `npm run typecheck` | 0 | `52560bf2fafd3a32cef7165a67bd44db401a34b1c6c3f87463b8864ab5229859` |
+| `npm run typecheck:worker` | 0 | `f2c807b8fe035a2bba64732396494356e312cbb52890b22c845c8d065e024a71` |
+| ESLint on all six changed JS/TS sources/tests | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+`git diff --check` and the direct fixture generator `--check` pass.
+BLOCKED (`infra: child-process execution`): Node's default test-process isolation
+and two child-process-dependent assertions fail here. A standalone spawnSync
+probe returns `error.code = EPERM`, empty stdout/stderr and status 0. Running the
+same suites without process isolation exposes the actual assertion results;
+no assertions were skipped or changed to accommodate the sandbox.
+BLOCKED (`infra: Docker unavailable`): database pgTAP, independent-session races
+and rollback execution. SonarCloud's exact findings/current-head verdict are
+unavailable in the supplied logs; duplication reduction is not a quality-gate pass.
+
+Other failures present in the supplied database log remain for investigation:
+`job_service_detail_privileges.sql` assertion 18 (direct parent-call shape),
+`ovd722_provider_kill_switch.sql` assertion 14 (old expand-only source shape),
+`pdm_versions_revisions.sql` assertion 44 (backfill count 8 vs 7), and
+`provider_dispatch_permits.sql` assertion 33 (commercial entitlement refusal vs
+free-policy-unavailable). The OVD-736 assertion 104 also needs a database rerun
+after its allowlist update. These checks were not relaxed. No hosted Supabase,
+environment-variable output, commit, push or GitHub command occurred.

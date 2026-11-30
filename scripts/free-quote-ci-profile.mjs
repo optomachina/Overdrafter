@@ -67,6 +67,9 @@ export const REVIEWED_APPENDED_MIGRATIONS = Object.freeze([
   reviewedMigration('supabase/migrations/20261129200000_prefer_step_in_job_part_file_set.sql', 'PR3-step-preference', 'de3e196fc39c172a02c3c2e056b8d446b67e4f8a4e6c6a4b3906303e67117ca6'),
   reviewedMigration('supabase/migrations/20261129210000_native_cad_conversions.sql', 'PR11-sw-converter', '8fbd1a04b9ff828fd1dd981556a2ed9bec401473fcfe2a194051c6da01f49670'),
   reviewedMigration('supabase/migrations/20261129233000_free_quote_unlimited_beta.sql', 'PR5-beta-unlimited', '3c16d7beeac28a959954cde2ca0fdf0f296489a2048f1199b2704957312c746f'),
+  // OVD-1179 restates admission, finalization and reconciliation for parent-bound
+  // beta permits; full-head qualification must execute these exact new bodies.
+  reviewedMigration('supabase/migrations/20261130064930_ovd1179_beta_vendor_set.sql', 'OVD-1179', '7e3db234a417be6acf5793a16a153516bf25485a9ef45803ebbcc4c4bc665a30'),
 ]);
 
 export function reviewedMigrationCount(reviewed = REVIEWED_APPENDED_MIGRATIONS) {

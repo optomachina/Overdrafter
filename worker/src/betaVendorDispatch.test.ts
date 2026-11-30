@@ -70,6 +70,18 @@ describe("OVD-1179 beta vendor routing", () => {
     expect(quote).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { data: null, error: null },
+    { data: [], error: null },
+    { data: "authorized", error: null },
+    { data: { authorized: true }, error: { message: "unavailable" } },
+  ])("refuses an unavailable or malformed beta decision before launch: %j", async (response) => {
+    const { input, rpc, quote } = fixture();
+    rpc.mockResolvedValue(response);
+    await expect(quoteWithBetaVendorDispatch(input)).rejects.toMatchObject({ reasonCode: "dispatch_preflight_unavailable" });
+    expect(quote).not.toHaveBeenCalled();
+  });
+
   it.each(["provider", "permit", "task", "quantity", "files", "expiry"])("refuses a mismatched %s binding", async (binding) => {
     const { input, decision, quote } = fixture();
     if (binding === "provider") decision.provider = "oshcut";

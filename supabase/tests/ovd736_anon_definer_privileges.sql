@@ -353,6 +353,7 @@ insert into ovd736_authenticated_allowlist (sig, reason) values
   ('public.api_request_quote_scoped(uuid,public.vendor_name[])', 'signed in RPC: called from src/features/quotes/api/quote-requests-api.ts'),
   ('public.api_request_quotes(uuid[],boolean)', 'signed in RPC: called from src/features/quotes/api/quote-requests-api.ts'),
   ('public.api_request_xometry_beta_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean)', 'signed in RPC: called from src/features/quotes/api/quote-requests-api.ts'),
+  ('public.api_request_xometry_beta_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean,public.vendor_name[])', 'OVD-1179 signed in RPC: explicit beta vendor set from src/features/quotes/api/quote-requests-api.ts; same verified member guard as the legacy overload'),
   ('public.api_reset_client_part_property_overrides(uuid,text[])', 'signed in RPC: called from src/features/quotes/api/jobs-api.ts'),
   ('public.api_review_export_control_block(uuid,text,text)', 'signed in RPC: OVD-723 admin review, requires verified auth and is_platform_admin; no src caller yet'),
   ('public.api_select_quote_option(uuid,uuid,text)', 'signed in RPC: called from src/features/quotes/api/packages-api.ts'),

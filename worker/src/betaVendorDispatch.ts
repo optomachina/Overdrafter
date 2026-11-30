@@ -6,7 +6,7 @@ import {
   parseProviderDispatchEnvelope,
   type ReviewedProviderDispatchEnvelope,
 } from "./providerDispatchEnvelope.js";
-import { XometryDispatchAuthorizationError } from "./xometryDispatchPreflight.js";
+import { readXometryBetaWorkerDecision, XometryDispatchAuthorizationError } from "./xometryDispatchPreflight.js";
 import type { VendorName, VendorQuoteAdapterInput, VendorQuoteAdapterOutput } from "./types.js";
 
 export const BETA_EXTRA_VENDORS = ["sendcutsend", "oshcut", "rmfg"] as const;
@@ -38,15 +38,13 @@ export async function quoteWithBetaVendorDispatch(input: {
   if (!findReviewedProviderDispatchEnvelope({ provider: input.vendor, envelope: expectedEnvelope }, input.reviewedEnvelopes)) {
     return refuse("provider_envelope_unknown");
   }
-  const { data, error } = await input.supabase.rpc("api_authorize_xometry_beta_worker_dispatch", {
-    p_work_queue_task_id: input.task.id,
-    p_vendor_quote_result_id: input.vendorQuoteResultId,
-    p_scope_snapshot: input.scopeSnapshot,
-    p_expected_worker_name: input.workerName,
-    p_expected_claimed_at: input.claimedAt,
+  const decision = await readXometryBetaWorkerDecision(input.supabase, {
+    workQueueTaskId: input.task.id,
+    vendorQuoteResultId: input.vendorQuoteResultId,
+    scopeSnapshot: input.scopeSnapshot,
+    workerName: input.workerName,
+    claimedAt: input.claimedAt,
   });
-  if (error || !data || typeof data !== "object" || Array.isArray(data)) return refuse("dispatch_preflight_unavailable");
-  const decision = data as Record<string, unknown>;
   if (decision.authorized !== true) {
     // Only known beta denials escape the server response; arbitrary text never does.
     const reason = decision.reasonCode;
