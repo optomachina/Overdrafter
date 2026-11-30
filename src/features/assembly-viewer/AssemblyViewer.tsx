@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Crosshair, Eye, EyeOff, Maximize, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,8 @@ import type { OcctReadResult } from "occt-import-js";
 import type { CadPreviewSource } from "@/lib/cad-preview";
 import { buildAssemblyTree, explodeOffsets, isAssemblyResult, summarizeBom, type AssemblyNode, type MeshBounds } from "./assembly-tree";
 import { loadAssembly } from "./parse-step";
+const CostedBomDialog = lazy(() => import("../assembly-bom/CostedBomDialog").then((module) => ({ default: module.CostedBomDialog })));
+
 type SceneHandle = {
   fit: (indices?: number[]) => void;
   update: () => void;
@@ -28,6 +30,7 @@ export default function AssemblyViewer({ source, className, onClose }: Readonly<
   const [hovered, setHovered] = useState<string | null>(null);
   const [hidden, setHidden] = useState<number[]>([]);
   const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [costedBomOpen, setCostedBomOpen] = useState(false);
   const [tab, setTab] = useState<"tree" | "bom">("tree");
   const [explode, setExplode] = useState(0);
   const [clip, setClip] = useState(false);
@@ -226,9 +229,17 @@ export default function AssemblyViewer({ source, className, onClose }: Readonly<
         <TabsContent value="tree">{tree && <ul role="tree">{row(tree)}</ul>}</TabsContent>
         <TabsContent value="bom">
           {tree && <ul>{summarizeBom(tree).map((item) => <li key={item.name}>{item.name} × {item.quantity}</li>)}</ul>}
+          {result && isAssemblyResult(result) && (
+            <Button className="mt-3" onClick={() => setCostedBomOpen(true)}>Costed BOM</Button>
+          )}
         </TabsContent>
       </Tabs>
     </details>
+    {result && costedBomOpen && (
+      <Suspense fallback={null}>
+        <CostedBomDialog result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />
+      </Suspense>
+    )}
     <div className="relative min-h-64 flex-1">
       <div ref={host} className="absolute inset-0" />
       {!result && !error && <p className="absolute inset-0 grid place-items-center">Loading and meshing STEP file…</p>}

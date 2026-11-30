@@ -37,5 +37,6 @@ describe("AssemblyViewer", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "BOM" }), { button: 0, ctrlKey: false });
     expect(screen.getByText("Bolt × 2")).toBeInTheDocument();
     expect(screen.getByText("Plate × 1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Costed BOM" })).toBeInTheDocument();
   });
 });
