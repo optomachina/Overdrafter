@@ -123,6 +123,8 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   ('public.api_request_quote_scoped(uuid,public.vendor_name[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_request_quotes(uuid[],boolean)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_request_xometry_beta_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  -- OVD-1179: explicit beta vendor sets use the same verified member guard as the legacy overload.
+  ('public.api_request_xometry_beta_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean,public.vendor_name[])', 'authenticated', 'verified-auth+membership', 'OVD-1179'),
   ('public.api_reset_client_part_property_overrides(uuid,text[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_review_export_control_block(uuid,text,text)', 'authenticated', 'admin-aal2', 'OVD-767'),
   ('public.api_select_quote_option(uuid,uuid,text)', 'authenticated', 'verified-auth+membership', 'OVD-770'),

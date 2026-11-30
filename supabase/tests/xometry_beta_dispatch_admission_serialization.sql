@@ -546,7 +546,7 @@ select ok(
      and p.prosrc like '%xometry_beta_dispatch_permits%'
      and p.prosrc like '%scope_fingerprint%'
    from pg_catalog.pg_proc p
-   where p.oid = 'public.api_request_xometry_beta_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean)'::regprocedure),
+   where p.oid = 'private.request_beta_vendor_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean,public.vendor_name[])'::regprocedure),
   'the legacy request keeps the ovd373 definer, search_path and prosrc postconditions');
 
 select ok(
@@ -561,7 +561,7 @@ select ok(
      and pg_catalog.strpos(p.prosrc, 'perform private.lock_xometry_beta_dispatch_scope_rows(p_job_id);')
        < pg_catalog.strpos(p.prosrc, 'private.resolve_xometry_beta_dispatch_scope_with_access(')
    from pg_catalog.pg_proc p
-   where p.oid = 'public.api_request_xometry_beta_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean)'::regprocedure),
+   where p.oid = 'private.request_beta_vendor_dispatch(uuid,text,text,text,uuid,boolean,boolean,boolean,public.vendor_name[])'::regprocedure),
   'a fresh request locks its scope rows after the approval lock and replay lookup, before the resolver; a replay takes none');
 
 select ok(

@@ -512,6 +512,9 @@ describe("static boundaries (OVD-829)", () => {
     "tools/xometryQuantitySweep.ts",
   ];
   const WRAPPED_ADAPTER_PASS_THROUGHS = [
+    // OVD-1179: dispatchRouting passes its settings-guarded adapter through
+    // the beta permit preflight, just as for generic and Xometry preflights.
+    "betaVendorDispatch.ts",
     "providerDispatchPreflight.ts",
     "providerTaskPipeline.ts",
     "xometryDispatchPreflight.ts",

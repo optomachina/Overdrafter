@@ -5,6 +5,9 @@ set local search_path = public, extensions;
 
 select plan(45);
 
+-- Historical draft regression: undo the current beta bundle inside this transaction.
+\ir fixtures/ovd1179_rollback.inc
+
 -- OVD-762 item 1 is a proposed migration that is intentionally NOT in
 -- supabase/migrations yet (it needs a migration window). fixtures/ holds byte
 -- copies of docs/migration-drafts/ovd-762-xometry-fanout-scope.sql and its

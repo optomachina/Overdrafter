@@ -11,6 +11,9 @@
 begin;
 select plan(66);
 
+-- Restore the historical contract before its unchanged regression/rollback drill.
+\ir fixtures/ovd1179_rollback.inc
+
 \set meter_fixture_limit 20
 \ir fixtures/free_quote_meter_setup.inc
 

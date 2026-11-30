@@ -1,3 +1,5 @@
+-- SUPERSEDED by OVD-1179 controlled-beta vendor permits. Do not apply this draft.
+-- Its generic fan-out body would discard current per-provider beta authorization.
 -- OVD-762 item 1: let Xometry join a multi provider confirmation.
 --
 -- DRAFT ONLY. Not a migration and not applied anywhere. The lead promotes it

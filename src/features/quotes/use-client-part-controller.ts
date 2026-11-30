@@ -334,6 +334,7 @@ export function useClientPartController(
       envelopeRevision?: string;
       policyRevision: string;
       scopeFingerprint: string;
+      effectiveVendors?: VendorName[];
       xometryFanoutVendors?: VendorName[] | null;
     };
     status: "pending" | "unknown";
@@ -783,6 +784,7 @@ export function useClientPartController(
     envelopeRevision?: string;
     policyRevision: string;
     scopeFingerprint: string;
+    effectiveVendors?: VendorName[];
   }) => {
     const attempted = attemptedQuoteRef.current;
     return attempted?.status === "unknown" &&
@@ -791,7 +793,8 @@ export function useClientPartController(
       attempted.input.declaredModelUnits === input.declaredModelUnits &&
       attempted.input.envelopeRevision === input.envelopeRevision &&
       attempted.input.policyRevision === input.policyRevision &&
-      attempted.input.scopeFingerprint === input.scopeFingerprint;
+      attempted.input.scopeFingerprint === input.scopeFingerprint &&
+      JSON.stringify(attempted.input.effectiveVendors) === JSON.stringify(input.effectiveVendors);
   };
 
   const requestQuoteMutation = useMutation({
@@ -801,6 +804,7 @@ export function useClientPartController(
       envelopeRevision?: string;
       policyRevision: string;
       scopeFingerprint: string;
+      effectiveVendors?: VendorName[];
       /** Set only for a Xometry primary in a fan out confirmation. */
       xometryFanoutVendors?: VendorName[] | null;
     }) => {
@@ -833,6 +837,7 @@ export function useClientPartController(
         expectedScopeFingerprint: input.scopeFingerprint,
         policyRevision: input.policyRevision,
         approvalReference: input.approvalReference,
+        expectedVendors: input.effectiveVendors,
         fanout: input.xometryFanoutVendors
           ? { confirmationReference: input.approvalReference, vendors: input.xometryFanoutVendors }
           : null,
@@ -1782,14 +1787,18 @@ export function useClientPartController(
     envelopeRevision?: string;
     policyRevision: string;
     scopeFingerprint: string;
+    effectiveVendors?: VendorName[];
   }): Promise<XometryBetaDispatchResult | XometryBetaDispatchFailure | null> => {
     if (isRequestQuoteLockedRef.current || requestQuoteMutation.isPending) {
       return null;
     }
 
     // The plan and confirmed package are fixed at confirmation time.
-    const fanoutPlan = providerFanout?.plan ?? null;
     const confirmedScope = xometryDispatchScopeQuery.data ?? null;
+    // OVD-1179: the beta RPC mints all allowed lanes atomically. Never follow
+    // it with the draft generic fan-out or filter it by generic process rules.
+    const controlledBeta = dispatchProvider === "xometry" && Boolean(confirmedScope?.effectiveVendors);
+    const fanoutPlan = controlledBeta ? null : providerFanout?.plan ?? null;
     if (fanoutPlan && !fanoutPlan.send.includes(dispatchProvider)) {
       toast.error(`${dispatchProviderLabel} cannot take this request right now.`);
       // Refused by the local plan (kill switch, process, or cap); nothing reached the server.
@@ -1800,14 +1809,14 @@ export function useClientPartController(
       uncertainReplay,
       fanoutPlan?.send,
     );
-    if (isXometryAloneRefused) {
+    if (!controlledBeta && isXometryAloneRefused) {
       toast.error(`${dispatchProviderLabel} can take this request only together with another provider right now.`);
       return { accepted: false, created: false, diagnosticCode: "local_plan_refusal", status: "denied" };
     }
 
     isRequestQuoteLockedRef.current = true;
     const startFanoutExtras = (primaryError?: unknown) => {
-      if (!providerFanout || !fanoutPlan) return;
+      if (controlledBeta || !providerFanout || !fanoutPlan) return;
       // The extras carry only the package the customer reviewed. If the server
       // says it changed, or the loaded scope is no longer the one the dialog
       // showed, no extra is sent.

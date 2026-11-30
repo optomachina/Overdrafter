@@ -39,6 +39,7 @@ export type XometryBetaDispatchConfirmationInput = {
   policyRevision: string;
   quoteOnly: true;
   scopeFingerprint: string;
+  effectiveVendors?: XometryBetaDispatchScope["effectiveVendors"];
 };
 
 export type XometryBetaDispatchConfirmationResult = {
@@ -106,12 +107,13 @@ function getScopeIdentity(
     scope.scopeFingerprint,
     scope.policyRevision,
     scope.envelopeRevision,
+    scope.effectiveVendors?.join(",") ?? "",
   ].join(":");
 }
 
 /** One consent line for the three server attestations; with several suppliers it says so. */
-function getConsentLabel(fanout: ProviderFanoutState | null) {
-  const withWhom = fanout && fanout.plan.send.length > 1 ? " with these suppliers" : "";
+function getConsentLabel(recipientCount: number) {
+  const withWhom = recipientCount > 1 ? " with these suppliers" : "";
   return `I can share these files${withWhom}, they aren't export-controlled, and this is a quote request only.`;
 }
 
@@ -253,7 +255,6 @@ export function XometryBetaDispatchConfirmationDialog({
 }: Readonly<XometryBetaDispatchConfirmationDialogProps>) {
   // One box carries all three server attestations: authority to share, not
   // export-controlled, and quote only. Ticking it sends each one as true.
-  const consentLabel = getConsentLabel(fanout);
   const [consented, setConsented] = useState(false);
   const confirmationInFlight = useRef(false);
   const [isConfirming, setIsConfirming] = useState(false);
@@ -274,6 +275,12 @@ export function XometryBetaDispatchConfirmationDialog({
     [displayedUnits, displayedScope, provider],
   );
   const activeScope = scopeIdentity ? displayedScope : null;
+  // Beta consent authorizes the server's exact previewed set. The generic
+  // fanout plan may contain unrelated providers or omit eligible beta vendors.
+  const recipientPlan = activeScope?.effectiveVendors
+    ? { send: activeScope.effectiveVendors, skipped: [], budget: null }
+    : fanout?.plan;
+  const consentLabel = getConsentLabel(recipientPlan?.send.length ?? 1);
   const effectiveScopeLoading = !uncertainAttempt && isScopeLoading;
   const effectiveScopeError = uncertainAttempt ? null : scopeError;
   const effectiveDenialCode = uncertainAttempt ? null : scopeDenialCode;
@@ -299,7 +306,7 @@ export function XometryBetaDispatchConfirmationDialog({
 
   // With several suppliers the consent names them, so a change to the send
   // list (for example a guard refetch) withdraws it.
-  const recipientsKey = fanout ? fanout.plan.send.join(",") : provider;
+  const recipientsKey = recipientPlan?.send.join(",") ?? provider;
   useEffect(() => {
     if (uncertainAttempt || confirmationInFlight.current) return;
     setConsented(false);
@@ -395,6 +402,7 @@ export function XometryBetaDispatchConfirmationDialog({
         policyRevision: activeScope.policyRevision,
         quoteOnly: true,
         scopeFingerprint: activeScope.scopeFingerprint,
+        ...(activeScope.effectiveVendors ? { effectiveVendors: activeScope.effectiveVendors } : {}),
       };
     try {
       const result = await onConfirm(attemptedInput);
@@ -429,7 +437,7 @@ export function XometryBetaDispatchConfirmationDialog({
 
   const requirements = activeScope?.scope.requirements;
   const quotedAsMachined = isQuotedAsMachined(requirements?.finish, requirements?.specification);
-  const showFanout = Boolean(fanout && activeScope && fanout.plan.send.length > 1);
+  const showFanout = Boolean(activeScope && recipientPlan && recipientPlan.send.length > 1);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -481,7 +489,7 @@ export function XometryBetaDispatchConfirmationDialog({
               {quotedAsMachined ? (
                 <p className="text-sm text-paper-muted">Quoting as machined. The price won't include the finish.</p>
               ) : null}
-              {showFanout && fanout ? <ProviderFanoutStatus plan={fanout.plan} outcomes={fanout.outcomes} /> : null}
+              {showFanout && recipientPlan ? <ProviderFanoutStatus plan={recipientPlan} outcomes={fanout?.outcomes ?? {}} /> : null}
               <label className="flex cursor-pointer gap-3 text-sm leading-5 has-[:disabled]:cursor-default has-[:disabled]:opacity-65">
                 <Checkbox
                   checked={Boolean(uncertainAttempt) || consented}
