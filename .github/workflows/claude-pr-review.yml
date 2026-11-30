@@ -8,10 +8,12 @@ name: Claude PR QA
 # This workflow does not change the merge gate, branch protection, or secrets.
 #
 # Trusted code only: pull_request_target and workflow_run use the default
-# branch copy of this file. Scripts come from the default branch. The PR head
-# is checked out only as files for Claude to read (persist-credentials: false).
-# Fork PRs are skipped. The verifier App token is minted only after Claude
-# finishes, and is never passed to the Claude action.
+# branch copy of this file and of the scripts. workflow_dispatch uses the
+# dispatched ref's workflow file and (below) checks out that ref's scripts, so
+# a fix can be verified with `gh workflow run --ref <branch>` before merge.
+# The PR head is checked out only as files for Claude to read
+# (persist-credentials: false). Fork PRs are skipped. The verifier App token
+# is minted only after Claude finishes, and is never passed to the Claude action.
 #
 # A counted PASS needs a successful ci.yml or verify.yml run at the exact SHA
 # (ruling 6). pull_request_target therefore waits while required checks are
@@ -57,10 +59,12 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Checkout default branch (trusted scripts)
+      - name: Checkout trusted scripts
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          # Default branch for pull_request_target / workflow_run (never the PR head).
+          # workflow_dispatch uses the dispatched commit so --ref can be verified pre-merge.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Keep trusted tree outside the workspace
@@ -228,15 +232,8 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SHA: ${{ steps.prep.outputs.sha }}
           BASE_SHA: ${{ steps.prep.outputs.base_sha }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/emit"
-          git -C "$RUNNER_TEMP/emit" init --quiet
-          git -C "$RUNNER_TEMP/emit" remote add origin "https://github.com/${REPOSITORY}.git"
-          # Header auth, not an embedded URL, so the token is not logged as a remote.
-          git -C "$RUNNER_TEMP/emit" -c "http.https://github.com/.extraheader=AUTHORIZATION: bearer ${GITHUB_TOKEN}" \
-            fetch --quiet --depth=1 origin "$BASE_SHA" "$SHA"
-          git -C "$RUNNER_TEMP/emit" config --unset-all http.https://github.com/.extraheader || true
+          DEST: ${{ format('{0}/emit', runner.temp) }}
+        run: bash "$TRUSTED_ROOT/scripts/claude-pr-review/fetch-emit-repo.sh"
 
       - name: Post verdicts as overdrafter-verifier[bot]
         if: ${{ steps.prep.outputs.skip != 'true' }}
