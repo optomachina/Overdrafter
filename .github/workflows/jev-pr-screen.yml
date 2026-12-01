@@ -44,12 +44,14 @@ permissions:
 jobs:
   screen:
     name: Jev PR screen
-    # workflow_dispatch only from the default branch; the verifier environment
-    # would reject any other ref anyway (deployment branch policy: main only).
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
-    # Secrets for this job (TYPESAFE_API_KEY) live in the "verifier" environment,
-    # whose deployment branch policy allows only main. A branch copy of this
-    # workflow cannot read them, even with the in-file checks removed.
+    # workflow_dispatch only from the default branch, and pull_request_target only
+    # for PRs into the default branch: the verifier environment rejects any other
+    # ref (deployment branch policy: main only), so those runs skip, not fail.
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    # TYPESAFE_API_KEY lives in the "verifier" environment, whose deployment
+    # branch policy allows only main. A branch copy of this workflow can't read
+    # it from there, but that protection only holds once the repo-level
+    # TYPESAFE_API_KEY is deleted (OVERDRAFTER_VERIFIER_APP_KEY is still repo-level).
     environment: verifier
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -98,7 +100,10 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          case "$PR" in ''|*[!0-9]*) echo "::error::pr must be a number"; exit 1;; esac
+          case "$PR" in
+            ''|*[!0-9]*) echo "::error::pr must be a number"; exit 1;;
+            *) ;;
+          esac
           # The screen re-reads and verifies the file list and head SHA itself;
           # "normal" is the declared floor (sensitive paths and Jev only raise it).
           gh api "repos/${REPOSITORY}/pulls/${PR}" | jq '[{
