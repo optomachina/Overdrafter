@@ -294,6 +294,12 @@ vi.mock("@/components/quotes/ClientQuoteAssetPanels", () => ({
     ),
 }));
 
+vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({
+  VersionHistoryPanel: (props: { jobFileId: string | null }) => (
+    <section data-testid="version-history" data-job-file-id={props.jobFileId ?? ""}>Version history</section>
+  ),
+}));
+
 vi.mock("@/components/quotes/DrawingPreviewDialog", () => ({
   DrawingPreviewDialog: (props: Record<string, unknown>) => {
     lastDrawingPreviewDialogProps = props;
@@ -1301,6 +1307,37 @@ describe("ClientPart", () => {
       expect(click).toHaveBeenCalledTimes(1);
     });
     click.mockRestore();
+  });
+
+  it("shows version history for the part's CAD file (#1067 was only mounted in an unused inspector)", async () => {
+    const cadFile = {
+      id: "cad-file-asm",
+      job_id: "job-1",
+      organization_id: "org-1",
+      file_kind: "cad" as const,
+      blob_id: "blob-1",
+      storage_bucket: "job-files",
+      storage_path: "org-1/job-1/dolly-configs-r3.sldasm",
+      normalized_name: "dolly-configs-r3",
+      original_name: "Dolly Configs r3.SLDASM",
+      mime_type: "application/octet-stream",
+      size_bytes: 1024,
+      content_sha256: "hash",
+      matched_part_key: null,
+      uploaded_by: "user-1",
+      created_at: "2026-03-01T00:00:00Z",
+    };
+    const baseDetail = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(
+      createPartDetail({
+        files: [cadFile],
+        part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
+      }),
+    );
+
+    renderWithClient("/parts/job-1");
+
+    expect(await screen.findByTestId("version-history")).toHaveAttribute("data-job-file-id", "cad-file-asm");
   });
 
   it("shares the Part URL with a copy-link fallback", async () => {

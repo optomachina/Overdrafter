@@ -84,6 +84,7 @@ import {
 import { isOrderReviewEnabled } from "@/lib/order-review-flag";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { VersionHistoryPanel } from "@/features/pdm-history/VersionHistoryPanel";
 
 /** OVD-991: the filter changes the view only, whether or not a Need by date is saved on the request. */
 const NEED_BY_VIEW_ONLY_HELP_TEXT =
@@ -982,6 +983,11 @@ const ClientPart = () => {
               </ClientPartHeader>
 
               {partInformation}
+
+              <VersionHistoryPanel
+                jobFileId={cadFile?.id ?? drawingFile?.id ?? null}
+                className="rounded-lg"
+              />
 
               <section
                 id="quote-information"
