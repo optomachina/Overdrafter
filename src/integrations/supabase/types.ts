@@ -2070,6 +2070,7 @@ export type Database = {
           output_job_file_id: string | null
           sw_version: string | null
           missing_references: Json
+          reference_resolutions: Json
           created_at: string
           updated_at: string
         }
@@ -2087,6 +2088,7 @@ export type Database = {
           output_job_file_id?: string | null
           sw_version?: string | null
           missing_references?: Json
+          reference_resolutions?: Json
           created_at?: string
           updated_at?: string
         }
@@ -2104,6 +2106,7 @@ export type Database = {
           output_job_file_id?: string | null
           sw_version?: string | null
           missing_references?: Json
+          reference_resolutions?: Json
           created_at?: string
           updated_at?: string
         }
@@ -4624,6 +4627,10 @@ export type Database = {
       native_conversion_fail: {
         Args: { p_id: string; p_worker: string; p_error: string }
         Returns: string
+      }
+      native_conversion_record_resolutions: {
+        Args: { p_id: string; p_worker: string; p_resolutions: Json }
+        Returns: number
       }
 
       api_accept_founding_beta_notice: {

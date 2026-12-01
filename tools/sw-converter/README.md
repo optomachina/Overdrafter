@@ -24,6 +24,10 @@ What `install.ps1` does:
 - Starts the task unless you pass `-NoStart`.
 - Prints the task state, the exe path and whether the token is set (yes/no).
 
+## Reference resolution
+
+Before opening a job, the runner asks the server (`action=resolve`) for every referenced .sldprt/.sldasm missing from the job folder. The server searches the source's projects first, then the owner's other jobs in the same organization. It returns ambiguous names (same name, different bytes) without a URL, so they stay missing. The runner downloads the resolved files and repeats for their references, up to 8 rounds and 500 files per job. Details are in [docs/native-cad-converter.md](../../docs/native-cad-converter.md#reference-resolution). After a deploy that changes the runner, reinstall it with `install.ps1`; apply the database migration before the server deploy. Claim siblings go through the same resolution and ambiguity check. Requests use batches of 50, with up to 4 concurrent downloads; URLs failing with HTTP 400, 401 or 403 are resolved again and retried once; a name the second resolve reports missing or ambiguous is dropped and logged by file name. If the server cannot resolve (503 `resolution_unavailable`, or an older server), the runner uses the claim's same-project siblings directly; differing same-name siblings and names previously reported ambiguous or missing by the server (in any batch, refresh or round) stay missing. The scope of the second tier (the uploader's created jobs and owned projects, as implemented, versus every project in the organization) is pending Blaine's answer and is unchanged here.
+
 ## Verify
 
 - `Get-ScheduledTask OverdrafterSwConvert` should show the task as Running.
