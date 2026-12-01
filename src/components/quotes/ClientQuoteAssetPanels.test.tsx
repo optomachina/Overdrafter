@@ -11,7 +11,9 @@ vi.mock("@/features/native-conversion/use-native-conversion", () => ({ useNative
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 
 vi.mock("@/features/assembly-viewer/AssemblyViewer", () => ({
-  default: ({ missingReferences = [] }: { missingReferences?: string[] }) => <div>Mock assembly viewer ({missingReferences.length} missing)</div>,
+  default: ({ missingReferences = [], droppedReferences = [], exportedConfiguration = null }: { missingReferences?: string[]; droppedReferences?: unknown[]; exportedConfiguration?: string | null }) => (
+    <div>Mock assembly viewer ({missingReferences.length} missing{droppedReferences.length > 0 ? `, ${droppedReferences.length} dropped in ${exportedConfiguration}` : ""})</div>
+  ),
 }));
 
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -258,6 +260,22 @@ describe("ClientCadPreviewPanel", () => {
     expect(screen.getByText("Dolly Frame Weldment TS1.5.SLDPRT")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
     expect(await screen.findByText("Mock assembly viewer (2 missing)")).toBeInTheDocument();
+    conversionMock.mockReturnValue({ data: null, isLoading: false });
+  });
+
+  it("names the exported configuration and the parts it turned off", async () => {
+    const droppedReferences = [
+      { name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 },
+      { name: "Dolly Frame Weldment TS1.5.SLDPRT", reason: "suppressed", instances: 1 },
+    ];
+    conversionMock.mockReturnValue({ data: { conversion: { status: "succeeded", missing_references: [], exportedConfiguration: "SheetMetal-Rivet", droppedReferences }, derivedFile: cadFile }, isLoading: false } as never);
+    render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "Dolly Configs r3.SLDASM" }} />);
+    expect(screen.getByText("Converted by SOLIDWORKS · Configuration: SheetMetal-Rivet")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Not in the 3D view: 2 parts are turned off in configuration SheetMetal-Rivet");
+    expect(screen.getByText("Dolly Deck HDPE.SLDPRT: suppressed in this configuration")).toBeInTheDocument();
+    expect(screen.queryByText(/Incomplete assembly/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
+    expect(await screen.findByText("Mock assembly viewer (0 missing, 2 dropped in SheetMetal-Rivet)")).toBeInTheDocument();
     conversionMock.mockReturnValue({ data: null, isLoading: false });
   });
 

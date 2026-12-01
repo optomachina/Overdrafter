@@ -2071,6 +2071,7 @@ export type Database = {
           sw_version: string | null
           missing_references: Json
           reference_resolutions: Json
+          exported_configuration: string | null
           created_at: string
           updated_at: string
         }
@@ -2089,6 +2090,7 @@ export type Database = {
           sw_version?: string | null
           missing_references?: Json
           reference_resolutions?: Json
+          exported_configuration?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -2107,6 +2109,7 @@ export type Database = {
           sw_version?: string | null
           missing_references?: Json
           reference_resolutions?: Json
+          exported_configuration?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -4627,6 +4630,10 @@ export type Database = {
       native_conversion_fail: {
         Args: { p_id: string; p_worker: string; p_error: string }
         Returns: string
+      }
+      native_conversion_record_export: {
+        Args: { p_id: string; p_worker: string; p_configuration: string | null; p_dropped: Json }
+        Returns: number
       }
       native_conversion_record_resolutions: {
         Args: { p_id: string; p_worker: string; p_resolutions: Json }

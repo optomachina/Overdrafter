@@ -215,6 +215,39 @@ class OverdrafterSwConvert
         using (SHA256 sha = SHA256.Create()) using (Stream stream = File.OpenRead(path))
             return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
     }
+    // Reporting only (as are the export-state helpers below): never fail a conversion because a state cannot be read.
+    static string ActiveConfigurationName(ModelDoc2 doc)
+    {
+        try {
+            Configuration active = (Configuration)doc.ConfigurationManager.ActiveConfiguration;
+            return active == null ? null : ReferencePlan.ReportableConfiguration(active.Name);
+        } catch (Exception) { return null; }
+    }
+    // A component's own state. Failed load is claimed only for a component SOLIDWORKS reports as resolved (not
+    // lightweight, whose model is legitimately not loaded) that still has no model; an unreadable state counts as exported.
+    static ReferencePlan.ExportState OwnExportState(Component2 component)
+    {
+        try {
+            if (component.IsSuppressed()) return ReferencePlan.ExportState.Suppressed;
+            if (component.IsEnvelope()) return ReferencePlan.ExportState.Excluded;
+            int suppression = component.GetSuppression();
+            bool resolved = suppression == (int)swComponentSuppressionState_e.swComponentResolved
+                || suppression == (int)swComponentSuppressionState_e.swComponentFullyResolved;
+            if (resolved && component.GetModelDoc2() == null) return ReferencePlan.ExportState.FailedLoad;
+            return ReferencePlan.ExportState.Exported;
+        } catch (Exception) { return ReferencePlan.ExportState.Exported; }
+    }
+    // The instance's effective state: a suppressed, envelope or unloaded ancestor decides before the component itself.
+    static ReferencePlan.ExportState InstanceExportState(Component2 component)
+    {
+        List<Component2> chain = new List<Component2>();
+        try {
+            for (Component2 current = component; current != null && chain.Count < 64; current = current.GetParent() as Component2) chain.Add(current);
+        } catch (Exception) { }
+        ReferencePlan.ExportState state = ReferencePlan.ExportState.Exported;
+        for (int i = chain.Count - 1; i >= 0; i--) state = ReferencePlan.Inherit(state, OwnExportState(chain[i]));
+        return state;
+    }
     static void RunJob(SldWorks sw, Dictionary<string, object> job)
     {
         string id = Text(job, "id"), name = "unknown", folder = null;
@@ -250,6 +283,9 @@ class OverdrafterSwConvert
             doc = (ModelDoc2)sw.OpenDoc6(source, type, (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly, "", ref errors, ref warnings);
             if (doc == null) throw new InvalidOperationException("SOLIDWORKS could not open source");
             List<string> missing = new List<string>();
+            // The configuration SOLIDWORKS opened (the one last saved) is the one exported; sent for parts too.
+            string configuration = ActiveConfigurationName(doc);
+            List<ReferencePlan.Instance> instances = new List<ReferencePlan.Instance>();
             if (type == (int)swDocumentTypes_e.swDocASSEMBLY) {
                 object[] components = ((AssemblyDoc)doc).GetComponents(false) as object[];
                 if (components != null) foreach (object entry in components) {
@@ -258,6 +294,8 @@ class OverdrafterSwConvert
                     // missing, so a suppressed component still counts when its file does not exist.
                     string reference = component.GetPathName();
                     if (String.IsNullOrEmpty(reference)) continue;
+                    // Files present in the job folder are checked for dropped geometry (reported by bare name only).
+                    if (File.Exists(reference) && Inside(reference, folder)) instances.Add(new ReferencePlan.Instance(Path.GetFileName(reference), InstanceExportState(component)));
                     if (component.IsSuppressed() && File.Exists(reference)) continue;
                     if (File.Exists(reference)) {
                         // Safety net for the isolation above: never export geometry loaded from outside the job folder.
@@ -278,7 +316,12 @@ class OverdrafterSwConvert
             Dictionary<string, object> upload = Map(job["upload"]);
             byte[] bytes = File.ReadAllBytes(step);
             Request(Text(upload, "signedUrl"), "PUT", bytes, "application/octet-stream", false);
-            Post("complete", new { id = id, worker = Text(config, "workerId"), stepPath = Text(upload, "path"), stepSha256 = HashFile(step), stepBytes = bytes.LongLength, swVersion = sw.RevisionNumber(), missingReferences = missing.ToArray() });
+            List<object> dropped = new List<object>();
+            foreach (ReferencePlan.Dropped item in ReferencePlan.DroppedReferences(instances, name))
+                dropped.Add(new { name = item.Name, reason = item.Reason, instances = item.Instances });
+            if (dropped.Count > 0) Console.Error.WriteLine("{0:o} {1} dropped references: {2}", DateTime.UtcNow, id, dropped.Count);
+            Post("complete", new { id = id, worker = Text(config, "workerId"), stepPath = Text(upload, "path"), stepSha256 = HashFile(step), stepBytes = bytes.LongLength, swVersion = sw.RevisionNumber(), missingReferences = missing.ToArray(),
+                exportedConfiguration = configuration, droppedReferences = dropped.ToArray() });
             result = "succeeded";
         } catch (Exception ex) {
             string message = ex is ResolveLimitException ? ex.Message : ex is WebException ? "Network request failed" : ex is COMException ? "SOLIDWORKS operation failed" : ex is IOException ? "File operation failed" : "Conversion failed";

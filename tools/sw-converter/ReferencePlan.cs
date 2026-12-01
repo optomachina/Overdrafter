@@ -48,6 +48,68 @@ static class ReferencePlan
         public Action<string, byte[]> Save;
         public Action<string> Log;
     }
+    // Whether one component instance contributes geometry to the STEP, and if not, why.
+    internal enum ExportState { Exported, Suppressed, Excluded, FailedLoad }
+    internal class Instance
+    {
+        public string Name; // bare file name of the referenced document
+        public ExportState State;
+        public Instance(string name, ExportState state) { Name = name; State = state; }
+    }
+    // A referenced file present in the job folder that no exported instance uses.
+    internal class Dropped
+    {
+        public string Name, Reason;
+        public int Instances;
+    }
+    public const int MaxDroppedReferences = 500;
+    // A child of a suppressed, envelope or unloaded component is not exported for the parent's reason, whatever its own.
+    public static ExportState Inherit(ExportState parent, ExportState own)
+    {
+        return parent != ExportState.Exported ? parent : own;
+    }
+    // Same rule as the server: a bare .sldprt/.sldasm name of 1-255 characters, no path, no "..", no control characters.
+    public static bool ReportableName(string name)
+    {
+        if (String.IsNullOrEmpty(name) || name.Length > 255 || name.Contains("..") || name.Contains("/") || name.Contains("\\")
+            || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        foreach (char c in name) if (Char.IsControl(c)) return false;
+        string ext = Path.GetExtension(name).ToLowerInvariant();
+        return ext == ".sldprt" || ext == ".sldasm";
+    }
+    // The configuration name as reported to the server, or null when it cannot be sent.
+    public static string ReportableConfiguration(string name)
+    {
+        if (String.IsNullOrEmpty(name) || name.Length > 255) return null;
+        foreach (char c in name) if (Char.IsControl(c)) return null;
+        return name;
+    }
+    // Groups the instances of the active configuration's components by file name (case-insensitive). The caller passes
+    // only instances whose file exists in the job folder. A file is dropped when none of its instances is exported; the
+    // reason is failed_load if any instance failed to load, else suppressed if any was suppressed, else excluded.
+    // The source file is never reported. Sorted by name, at most MaxDroppedReferences entries.
+    public static List<Dropped> DroppedReferences(IList<Instance> instances, string source)
+    {
+        Dictionary<string, List<Instance>> groups = new Dictionary<string, List<Instance>>(StringComparer.OrdinalIgnoreCase);
+        List<string> order = new List<string>();
+        foreach (Instance instance in instances) {
+            if (!ReportableName(instance.Name) || String.Equals(instance.Name, source, StringComparison.OrdinalIgnoreCase)) continue;
+            List<Instance> group;
+            if (!groups.TryGetValue(instance.Name, out group)) { group = new List<Instance>(); groups.Add(instance.Name, group); order.Add(instance.Name); }
+            group.Add(instance);
+        }
+        List<Dropped> dropped = new List<Dropped>();
+        foreach (string name in order) {
+            List<Instance> group = groups[name];
+            if (group.Exists(delegate(Instance i) { return i.State == ExportState.Exported; })) continue;
+            string reason = group.Exists(delegate(Instance i) { return i.State == ExportState.FailedLoad; }) ? "failed_load"
+                : group.Exists(delegate(Instance i) { return i.State == ExportState.Suppressed; }) ? "suppressed" : "excluded";
+            dropped.Add(new Dropped { Name = name, Reason = reason, Instances = group.Count });
+        }
+        dropped.Sort(delegate(Dropped a, Dropped b) { return String.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+        if (dropped.Count > MaxDroppedReferences) dropped.RemoveRange(MaxDroppedReferences, dropped.Count - MaxDroppedReferences);
+        return dropped;
+    }
     public static string SafeName(string name)
     {
         if (String.IsNullOrWhiteSpace(name) || name == "." || name == ".." || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("/") || name.Contains("\\"))
