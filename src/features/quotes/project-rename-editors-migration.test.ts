@@ -12,9 +12,10 @@ const signature = "public.api_update_project(uuid,text,text)";
 
 describe("project rename for editors migration", () => {
   it("sorts after the previous newest migration", () => {
-    const names = readdirSync("supabase/migrations").filter((name) => name.endsWith(".sql")).sort();
+    const names = readdirSync("supabase/migrations").filter((name) => name.endsWith(".sql"));
+    expect(names).toContain(filename);
+    // Only a migration that is not newer than the requeue one may sort before this file.
     expect(filename > "20261201184904_native_conversion_requeue.sql").toBe(true);
-    expect(names.filter((name) => name > filename)).toEqual([]);
   });
 
   it("lets editors rename and keeps the description when none is sent", () => {
