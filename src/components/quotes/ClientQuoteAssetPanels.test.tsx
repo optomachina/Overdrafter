@@ -10,7 +10,9 @@ vi.mock("@/features/native-conversion/use-native-conversion", () => ({ useNative
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 
-vi.mock("@/features/assembly-viewer/AssemblyViewer", () => ({ default: () => <div>Mock assembly viewer</div> }));
+vi.mock("@/features/assembly-viewer/AssemblyViewer", () => ({
+  default: ({ missingReferences = [] }: { missingReferences?: string[] }) => <div>Mock assembly viewer ({missingReferences.length} missing)</div>,
+}));
 
 vi.mock("sonner", () => ({ toast: toastMock }));
 
@@ -224,7 +226,7 @@ describe("ClientCadPreviewPanel", () => {
   it("opens the STEP viewer and offers native export guidance", async () => {
     const { unmount } = render(<ClientCadPreviewPanel cadFile={cadFile} />);
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
-    expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
+    expect(await screen.findByText(/Mock assembly viewer/)).toBeInTheDocument();
     unmount();
     render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldasm" }} />);
     expect(screen.queryByRole("button", { name: "Open 3D viewer" })).not.toBeInTheDocument();
@@ -245,7 +247,24 @@ describe("ClientCadPreviewPanel", () => {
     expect(screen.getByText("Converted by SOLIDWORKS")).toBeInTheDocument();
     expect(screen.getByText("CAD Preview")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
-    expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
+    expect(await screen.findByText(/Mock assembly viewer/)).toBeInTheDocument();
+    conversionMock.mockReturnValue({ data: null, isLoading: false });
+  });
+
+  it("flags a partial assembly conversion and passes the missing files to the viewer", async () => {
+    conversionMock.mockReturnValue({ data: { conversion: { status: "succeeded", missing_references: ["2426T65_Cardinal Caster.SLDPRT", "Dolly Frame Weldment TS1.5.SLDPRT"] }, derivedFile: cadFile }, isLoading: false } as never);
+    render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "Dolly Configs r3.SLDASM" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Incomplete assembly: 2 referenced files were not found in this project");
+    expect(screen.getByText("Dolly Frame Weldment TS1.5.SLDPRT")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
+    expect(await screen.findByText("Mock assembly viewer (2 missing)")).toBeInTheDocument();
+    conversionMock.mockReturnValue({ data: null, isLoading: false });
+  });
+
+  it("shows no incomplete-assembly notice when every reference resolved", () => {
+    conversionMock.mockReturnValue({ data: { conversion: { status: "succeeded", missing_references: [] }, derivedFile: cadFile }, isLoading: false } as never);
+    render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldasm" }} />);
+    expect(screen.queryByText(/Incomplete assembly/)).not.toBeInTheDocument();
     conversionMock.mockReturnValue({ data: null, isLoading: false });
   });
 
