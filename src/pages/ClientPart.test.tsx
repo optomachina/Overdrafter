@@ -294,6 +294,19 @@ vi.mock("@/components/quotes/ClientQuoteAssetPanels", () => ({
     ),
 }));
 
+const fixtureMode = vi.hoisted(() => ({ enabled: false }));
+
+vi.mock("@/features/quotes/client-workspace-fixtures", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/quotes/client-workspace-fixtures")>()),
+  isFixtureModeEnabled: () => fixtureMode.enabled,
+}));
+
+vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({
+  VersionHistoryPanel: (props: { jobFileId: string | null }) => (
+    <section data-testid="version-history" data-job-file-id={props.jobFileId ?? ""}>Version history</section>
+  ),
+}));
+
 vi.mock("@/components/quotes/DrawingPreviewDialog", () => ({
   DrawingPreviewDialog: (props: Record<string, unknown>) => {
     lastDrawingPreviewDialogProps = props;
@@ -1000,6 +1013,35 @@ function createPartDetail(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function mockPartWithCadFile(overrides: Record<string, unknown> = {}) {
+  const cadFile = {
+    id: "cad-file-1",
+    job_id: "job-1",
+    organization_id: "org-1",
+    file_kind: "cad" as const,
+    blob_id: "blob-1",
+    storage_bucket: "job-files",
+    storage_path: "org-1/job-1/bracket.step",
+    normalized_name: "bracket.step",
+    original_name: "bracket.step",
+    mime_type: "application/step",
+    size_bytes: 1024,
+    content_sha256: "hash",
+    matched_part_key: null,
+    uploaded_by: "user-1",
+    created_at: "2026-03-01T00:00:00Z",
+    ...overrides,
+  };
+  const baseDetail = createPartDetail();
+  api.fetchPartDetailByJobId.mockResolvedValue(
+    createPartDetail({
+      files: [cadFile],
+      part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
+    }),
+  );
+  return cadFile;
+}
+
 describe("ClientPart", () => {
   beforeEach(() => {
     // The legacy Review order handoff is off by default (OVD-1011); these cases keep covering it.
@@ -1262,30 +1304,7 @@ describe("ClientPart", () => {
   });
 
   it("downloads the CAD file from the Part header", async () => {
-    const cadFile = {
-      id: "cad-file-1",
-      job_id: "job-1",
-      organization_id: "org-1",
-      file_kind: "cad" as const,
-      blob_id: "blob-1",
-      storage_bucket: "job-files",
-      storage_path: "org-1/job-1/bracket.step",
-      normalized_name: "bracket.step",
-      original_name: "bracket.step",
-      mime_type: "application/step",
-      size_bytes: 1024,
-      content_sha256: "hash",
-      matched_part_key: null,
-      uploaded_by: "user-1",
-      created_at: "2026-03-01T00:00:00Z",
-    };
-    const baseDetail = createPartDetail();
-    api.fetchPartDetailByJobId.mockResolvedValue(
-      createPartDetail({
-        files: [cadFile],
-        part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
-      }),
-    );
+    const cadFile = mockPartWithCadFile();
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
@@ -1301,6 +1320,34 @@ describe("ClientPart", () => {
       expect(click).toHaveBeenCalledTimes(1);
     });
     click.mockRestore();
+  });
+
+  it("shows version history for the part's CAD file (#1067 was only mounted in an unused inspector)", async () => {
+    mockPartWithCadFile({
+      id: "cad-file-asm",
+      storage_path: "org-1/job-1/dolly-configs-r3.sldasm",
+      normalized_name: "dolly-configs-r3",
+      original_name: "Dolly Configs r3.SLDASM",
+      mime_type: "application/octet-stream",
+    });
+
+    renderWithClient("/parts/job-1");
+
+    expect(await screen.findByTestId("version-history")).toHaveAttribute("data-job-file-id", "cad-file-asm");
+  });
+
+  it("does not mount Supabase-backed version history in fixture mode", async () => {
+    mockPartWithCadFile();
+    fixtureMode.enabled = true;
+
+    try {
+      renderWithClient("/parts/job-1");
+
+      await screen.findByRole("button", { name: "Download CAD file" });
+      expect(screen.queryByTestId("version-history")).not.toBeInTheDocument();
+    } finally {
+      fixtureMode.enabled = false;
+    }
   });
 
   it("shares the Part URL with a copy-link fallback", async () => {
