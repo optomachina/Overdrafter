@@ -10,7 +10,7 @@ export type ResolveResult = {
 };
 export type ReferenceResolution = {
   name: string; status: "resolved" | "missing" | "ambiguous"; tier: ResolutionTier | null; jobFileId: string | null; jobId: string | null;
-  candidates?: ResolutionCandidate[];
+  candidates?: ResolutionCandidate[]; referencedBy?: string[];
 };
 /** The record RPC is not deployed yet (migration not applied): the runner falls back to siblings only. */
 export class ResolutionUnavailableError extends Error {}
@@ -25,6 +25,7 @@ const PAGE = 1000;
 const CHUNK = 100;
 const MAX_ROWS = 20_000;
 const MAX_CANDIDATES = 50;
+const MAX_REFERENCED_BY = 20;
 const FILE_COLUMNS = "id,original_name,storage_bucket,storage_path,job_id,organization_id,content_sha256,created_at";
 const missingFunction = new Set(["PGRST202", "42883"]);
 
@@ -54,7 +55,7 @@ const newestFirst = (a: CadFile, b: CadFile) => b.created_at.localeCompare(a.cre
  * explicitly (service role bypasses RLS). Returns null when the conversion is not claimed by this worker with an
  * unexpired lease.
  */
-export async function resolveReferences(db: SupabaseClient, input: { id: string; worker: string; names: string[]; now: number }): Promise<ResolveResult | null> {
+export async function resolveReferences(db: SupabaseClient, input: { id: string; worker: string; names: string[]; referencedBy?: Record<string, string[]>; now: number }): Promise<ResolveResult | null> {
   const conversionResult = await db.from("native_cad_conversions")
     .select("id,organization_id,status,claimed_by,lease_expires_at,source_job_file_id").eq("id", input.id).maybeSingle();
   if (conversionResult.error) throw new Error("unavailable");
@@ -93,6 +94,10 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
   const pending = new Map<string, string>();
   for (const name of input.names) if (!pending.has(referenceKey(name))) pending.set(referenceKey(name), name);
   const requested = [...pending.values()];
+  // Referencing file names per resolution key (case variants of a name merge), recorded but never returned.
+  const referencers = new Map<string, string[]>();
+  for (const [name, files] of Object.entries(input.referencedBy ?? {}))
+    referencers.set(referenceKey(name), unique([...referencers.get(referenceKey(name)) ?? [], ...files]).slice(0, MAX_REFERENCED_BY));
   const outcome = new Map<string, { tier: ResolutionTier; files: CadFile[] }>();
   let projectJobs: string[] = [];
   for (const tier of ["project", "owner"] as const) {
@@ -113,6 +118,10 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
   const projectIds = (jobId: string) => unique(links.filter(link => link.job_id === jobId).map(link => link.project_id)).sort();
 
   const resolutions: ReferenceResolution[] = [];
+  const withReferencers = (resolution: ReferenceResolution): ReferenceResolution => {
+    const files = referencers.get(referenceKey(resolution.name));
+    return files ? { ...resolution, referencedBy: files } : resolution;
+  };
   const result: ResolveResult = { resolved: [], missing: [], ambiguous: [] };
   const chosen: Array<{ name: string; file: CadFile; tier: ResolutionTier }> = [];
   for (const name of requested) {
@@ -130,7 +139,7 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
     }
   }
 
-  const recorded = await db.rpc("native_conversion_record_resolutions", { p_id: input.id, p_worker: input.worker, p_resolutions: resolutions });
+  const recorded = await db.rpc("native_conversion_record_resolutions", { p_id: input.id, p_worker: input.worker, p_resolutions: resolutions.map(withReferencers) });
   if (recorded.error) {
     const code = (recorded.error as { code?: unknown }).code;
     if (typeof code === "string" && missingFunction.has(code)) throw new ResolutionUnavailableError("resolution_unavailable");

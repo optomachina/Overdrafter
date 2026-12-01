@@ -16,6 +16,11 @@ export function referenceName(value: unknown): value is string {
   return typeof value === "string" && value.length <= 255 && /\.(sldprt|sldasm)$/i.test(value)
     && !/[/\\]/.test(value) && !value.includes("..") && ![...value].some(char => char < " ");
 }
+/** Optional resolve field: for names in the request, the bare names (1–20 each) of the job-folder files that reference them. */
+export function referencedByMap(value: unknown, names: string[]): value is Record<string, string[]> {
+  return record(value) && Object.entries(value).every(([name, files]) => names.includes(name) && Array.isArray(files)
+    && files.length >= 1 && files.length <= 20 && files.every(referenceName));
+}
 /** Resolution key: the full file name, case-insensitive (so .SLDPRT matches .sldprt). */
 export function referenceKey(name: string): string {
   return name.toLowerCase();

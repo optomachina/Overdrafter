@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { record, referenceName, stepPath, validId, validWorker } from "./contract.js";
+import { record, referencedByMap, referenceName, stepPath, validId, validWorker } from "./contract.js";
 import { ResolutionUnavailableError } from "./resolve.js";
 import type { NativeConversionRuntime } from "./service-auth.js";
 
@@ -23,12 +23,12 @@ export function createNativeConversionHandler(runtime: NativeConversionRuntime) 
       || typeof body.swVersion !== "string" || body.swVersion.length > 500 || !Array.isArray(body.missingReferences) || body.missingReferences.length > 500
       || !body.missingReferences.every(item => typeof item === "string" && item.length <= 500))) return reply({ error: "invalid_body" }, 400);
     if (action === "resolve" && (!Array.isArray(body.names) || body.names.length < 1 || body.names.length > 500
-      || !body.names.every(referenceName))) return reply({ error: "invalid_body" }, 400);
+      || !body.names.every(referenceName) || (body.referencedBy !== undefined && !referencedByMap(body.referencedBy, body.names)))) return reply({ error: "invalid_body" }, 400);
     if (action === "fail" && (typeof body.error !== "string" || body.error.length > 2000)) return reply({ error: "invalid_body" }, 400);
     try {
       if (action === "claim") return reply({ conversion: await runtime.claim(body.worker) });
       if (action === "resolve") {
-        const result = await runtime.resolve(body.id as string, body.worker, body.names as string[]);
+        const result = await runtime.resolve(body.id as string, body.worker, body.names as string[], body.referencedBy as Record<string, string[]> | undefined);
         return result ? reply(result) : reply({ error: "conversion_conflict" }, 409);
       }
       if (action === "fail") return reply({ ok: true, status: await runtime.fail(body.id as string, body.worker, body.error as string) });

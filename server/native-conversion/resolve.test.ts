@@ -132,6 +132,27 @@ describe("native conversion reference resolution", () => {
     ] });
   });
 
+  it("records which files reference each name, merging case variants, without returning it", async () => {
+    const f = fixture();
+    const response = await f.resolve({ ...resolveBody([FRAME, "Caster Plate.SLDPRT", FRAME.toLowerCase()]), referencedBy: {
+      [FRAME]: ["Dolly Configs r3.SLDASM"], [FRAME.toLowerCase()]: ["Dolly Configs r3.SLDASM", "Dolly Sub.sldasm"] } });
+    expect(JSON.stringify(await response.json())).not.toContain("referencedBy");
+    expect(f.rpc).toHaveBeenCalledWith("native_conversion_record_resolutions", { p_id: id, p_worker: "worker-1", p_resolutions: [
+      { name: FRAME, status: "resolved", tier: "project", jobFileId: "frame-project", jobId: "job-dolly-2", referencedBy: ["Dolly Configs r3.SLDASM", "Dolly Sub.sldasm"] },
+      { name: "Caster Plate.SLDPRT", status: "missing", tier: null, jobFileId: null, jobId: null },
+    ] });
+  });
+
+  it("rejects an invalid referencedBy before any database call", async () => {
+    const f = fixture();
+    const bad: unknown[] = [null, [], "Dolly Configs r3.SLDASM", { [HANGER]: ["Dolly Configs r3.SLDASM"] }, { [FRAME]: [] }, { [FRAME]: "Dolly Configs r3.SLDASM" },
+      { [FRAME]: ["C:\\Users\\blaine\\Dolly Configs r3.SLDASM"] }, { [FRAME]: ["Dolly Configs r3.step"] }, { [FRAME]: [3] },
+      { [FRAME]: Array.from({ length: 21 }, (_, i) => `Sub ${i}.sldasm`) }];
+    for (const referencedBy of bad) expect((await f.resolve({ ...resolveBody([FRAME]), referencedBy })).status).toBe(400);
+    expect(f.queries).toEqual([]); expect(f.rpc).not.toHaveBeenCalled();
+    expect((await f.resolve({ ...resolveBody([FRAME]), referencedBy: { [FRAME]: Array.from({ length: 20 }, (_, i) => `Sub ${i}.SLDPRT`) } })).status).toBe(200);
+  });
+
   it("validates names before any database call", async () => {
     const f = fixture();
     const bad = [[], ["../Pad.SLDPRT"], ["dir/Pad.SLDPRT"], ["dir\\Pad.SLDPRT"], ["Pad.step"], ["Pad.SLDDRW"], [`${"a".repeat(250)}.sldprt`], ["Pad\u0001.sldprt"], [3],

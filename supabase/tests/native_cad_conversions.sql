@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(28);
+select plan(30);
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values ('00000000-0000-4000-8000-0000006e0011', 'authenticated', 'authenticated', 'native@example.test', now(), '{"provider":"email"}'::jsonb);
@@ -24,6 +24,10 @@ select is(public.native_conversion_record_resolutions((select id from public.nat
 select is(public.native_conversion_record_resolutions((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"pad hanger rod 1-4-20 nylon.sldprt","status":"resolved","tier":"owner"}]'::jsonb), 2, 'same name merges');
 select is((select reference_resolutions from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'),
   '[{"name":"Dolly Frame Weldment TS1.5.SLDPRT","status":"resolved","tier":"project"},{"name":"pad hanger rod 1-4-20 nylon.sldprt","status":"resolved","tier":"owner"}]'::jsonb, 'later call wins for the same name');
+select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"Caster.SLDPRT","status":"missing","referencedBy":"Dolly Configs r3.SLDASM"}]'), 'P0001', 'invalid reference resolutions', 'referencedBy as a string rejected');
+do $$ begin perform public.native_conversion_record_resolutions((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"Caster.SLDPRT","status":"missing","tier":null,"referencedBy":["Dolly Configs r3.SLDASM"]}]'::jsonb); end $$;
+select is((select reference_resolutions -> 2 from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'),
+  '{"name":"Caster.SLDPRT","status":"missing","tier":null,"referencedBy":["Dolly Configs r3.SLDASM"]}'::jsonb, 'entry with referencedBy records');
 select throws_ok(format('select public.native_conversion_fail(%L, %L, %L)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-b', 'error'), 'P0001', 'conversion not claimed by worker', 'another worker cannot fail it');
 select throws_ok(format('select public.native_conversion_complete(%L, %L, %L, %L, 10, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', 'wrong/output.step', repeat('a',64), '2022', '[]'), 'P0001', 'invalid conversion output', 'invalid path rejected');
 select is(public.native_conversion_fail((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', repeat('x', 2100)), 'queued', 'first failure retries');

@@ -26,7 +26,8 @@ revoke all on function public.native_conversion_claim(text) from public, anon, a
 grant execute on function public.native_conversion_claim(text) to service_role;
 
 -- Merges one resolve call's results by file name (case-insensitive; the later entry wins). Only the worker that
--- holds an unexpired lease may record.
+-- holds an unexpired lease may record. An entry's optional referencedBy lists (at most 20) the bare names of the
+-- job-folder files that reference it.
 create function public.native_conversion_record_resolutions(p_id uuid, p_worker text, p_resolutions jsonb) returns integer
 language plpgsql security definer set search_path = '' as $$
 declare v_conversion public.native_cad_conversions%rowtype; v_merged jsonb;
@@ -44,6 +45,12 @@ begin
         or jsonb_typeof(entry.value -> 'name') is distinct from 'string'
         or char_length(entry.value ->> 'name') not between 1 and 255
         or (entry.value ->> 'status') is null or (entry.value ->> 'status') not in ('resolved', 'missing', 'ambiguous')
+        or case
+          when (entry.value -> 'referencedBy') is null then false
+          when jsonb_typeof(entry.value -> 'referencedBy') <> 'array' then true
+          else jsonb_array_length(entry.value -> 'referencedBy') > 20
+            or exists (select 1 from jsonb_array_elements(entry.value -> 'referencedBy') as referencer(value) where jsonb_typeof(referencer.value) <> 'string')
+        end
     ) then
     raise exception 'invalid reference resolutions';
   end if;

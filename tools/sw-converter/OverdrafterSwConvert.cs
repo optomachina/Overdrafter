@@ -15,7 +15,7 @@ class OverdrafterSwConvert
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static Dictionary<string, object> config;
     static string token;
-    const int MaxResolveRounds = 8, MaxJobFiles = 500, MaxResolveNames = 500;
+    const int MaxResolveRounds = 8, MaxJobFiles = 500, MaxResolveNames = 500, MaxReferencedBy = 20;
     // A reference-resolution limit: its message is reported to the server as the job's error.
     class ResolveLimitException : InvalidOperationException
     {
@@ -124,12 +124,21 @@ class OverdrafterSwConvert
         List<string> scan = new List<string>(Directory.GetFiles(folder));
         for (int round = 0; ; round++) {
             List<string> wanted = new List<string>();
+            // For each wanted name, the bare names of the job-folder files that reference it (never the stored paths,
+            // which are the uploader's disk paths). Sent as referencedBy so the server can report it.
+            Dictionary<string, List<string>> referencers = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (string file in scan) {
                 string ext = Path.GetExtension(file).ToLowerInvariant();
                 if (ext != ".sldasm" && ext != ".sldprt") continue;
+                string fileName = Path.GetFileName(file);
                 foreach (string stored in StoredReferences(sw, file)) {
                     string referenceName = Path.GetFileName(stored);
-                    if (ResolvableName(referenceName) && !names.Contains(referenceName) && asked.Add(referenceName)) wanted.Add(referenceName);
+                    if (!ResolvableName(referenceName) || names.Contains(referenceName)) continue;
+                    if (asked.Add(referenceName)) { wanted.Add(referenceName); referencers[referenceName] = new List<string>(); }
+                    List<string> by;
+                    if (referencers.TryGetValue(referenceName, out by) && ResolvableName(fileName) && by.Count < MaxReferencedBy
+                        && !by.Exists(delegate(string known) { return String.Equals(known, fileName, StringComparison.OrdinalIgnoreCase); }))
+                        by.Add(fileName);
                 }
             }
             if (wanted.Count == 0) return;
@@ -137,9 +146,11 @@ class OverdrafterSwConvert
             List<string> downloaded = new List<string>();
             for (int start = 0; start < wanted.Count; start += MaxResolveNames) {
                 List<string> batch = wanted.GetRange(start, Math.Min(MaxResolveNames, wanted.Count - start));
+                Dictionary<string, object> referencedBy = new Dictionary<string, object>();
+                foreach (string name in batch) if (referencers[name].Count > 0) referencedBy[name] = referencers[name].ToArray();
                 Dictionary<string, object> response;
                 try {
-                    response = Post("resolve", new { id = id, worker = Text(config, "workerId"), names = batch.ToArray() });
+                    response = Post("resolve", new { id = id, worker = Text(config, "workerId"), names = batch.ToArray(), referencedBy = referencedBy });
                 } catch (WebException ex) {
                     string code = ErrorCode(ex);
                     if (code != "resolution_unavailable" && code != "invalid_action") throw;

@@ -51,8 +51,8 @@ export function createNativeConversionRuntime(environment: Environment, client?:
         p_step_sha256: body.stepSha256.toLowerCase(), p_step_bytes: body.stepBytes, p_sw_version: body.swVersion, p_missing: body.missingReferences })) as string;
     },
     /** Server-side reference resolution for a claimed conversion; null when it is not claimed by this worker. */
-    async resolve(id: string, worker: string, names: string[]) {
-      return resolveReferences(getClient(), { id, worker, names, now: now() });
+    async resolve(id: string, worker: string, names: string[], referencedBy?: Record<string, string[]>) {
+      return resolveReferences(getClient(), { id, worker, names, referencedBy, now: now() });
     },
     async fail(id: string, worker: string, error: string) {
       return unwrap(await getClient().rpc("native_conversion_fail", { p_id: id, p_worker: worker, p_error: error })) as string;
