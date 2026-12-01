@@ -294,6 +294,13 @@ vi.mock("@/components/quotes/ClientQuoteAssetPanels", () => ({
     ),
 }));
 
+const fixtureMode = vi.hoisted(() => ({ enabled: false }));
+
+vi.mock("@/features/quotes/client-workspace-fixtures", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/quotes/client-workspace-fixtures")>()),
+  isFixtureModeEnabled: () => fixtureMode.enabled,
+}));
+
 vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({
   VersionHistoryPanel: (props: { jobFileId: string | null }) => (
     <section data-testid="version-history" data-job-file-id={props.jobFileId ?? ""}>Version history</section>
@@ -1316,7 +1323,7 @@ describe("ClientPart", () => {
   });
 
   it("shows version history for the part's CAD file (#1067 was only mounted in an unused inspector)", async () => {
-    const cadFile = mockPartWithCadFile({
+    mockPartWithCadFile({
       id: "cad-file-asm",
       storage_path: "org-1/job-1/dolly-configs-r3.sldasm",
       normalized_name: "dolly-configs-r3",
@@ -1327,6 +1334,20 @@ describe("ClientPart", () => {
     renderWithClient("/parts/job-1");
 
     expect(await screen.findByTestId("version-history")).toHaveAttribute("data-job-file-id", "cad-file-asm");
+  });
+
+  it("does not mount Supabase-backed version history in fixture mode", async () => {
+    mockPartWithCadFile();
+    fixtureMode.enabled = true;
+
+    try {
+      renderWithClient("/parts/job-1");
+
+      await screen.findByRole("button", { name: "Download CAD file" });
+      expect(screen.queryByTestId("version-history")).not.toBeInTheDocument();
+    } finally {
+      fixtureMode.enabled = false;
+    }
   });
 
   it("shares the Part URL with a copy-link fallback", async () => {
