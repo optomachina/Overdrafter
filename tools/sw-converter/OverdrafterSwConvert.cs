@@ -6,6 +6,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
@@ -15,7 +16,7 @@ class OverdrafterSwConvert
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static Dictionary<string, object> config;
     static string token;
-    const int MaxResolveRounds = 8, MaxJobFiles = 500, MaxResolveNames = 500, MaxReferencedBy = 20;
+    const int MaxResolveRounds = 8, MaxJobFiles = 500, ResolveBatch = 50, DownloadConcurrency = 4, MaxReferencedBy = 20;
     // A reference-resolution limit: its message is reported to the server as the job's error.
     class ResolveLimitException : InvalidOperationException
     {
@@ -113,19 +114,85 @@ class OverdrafterSwConvert
             }
         } catch { return null; }
     }
-    // Two-phase reference resolution: read the reference names of the files in the job folder, ask the server for
-    // the ones the folder lacks (it searches the source's projects first, then the owner's other jobs in the same
-    // organization, and never returns an ambiguous name), download what it resolved, and repeat for the references
-    // of the new files. Names it cannot resolve stay missing; IsolateReferences then points them at _missing.
-    // A server without the resolve step (old deploy or migration not applied) leaves the claim's siblings only.
-    static void ResolveReferences(SldWorks sw, string id, string folder, HashSet<string> names)
+    class Download
+    {
+        public string Name, Url;
+        public byte[] Bytes;
+        public Exception Error;
+    }
+    // Download into memory concurrently; callers validate and write each distinct target serially.
+    static void DownloadAll(List<Download> downloads)
+    {
+        Parallel.ForEach(downloads, new ParallelOptions { MaxDegreeOfParallelism = DownloadConcurrency }, delegate(Download download) {
+            try { download.Bytes = (byte[])Request(download.Url, "GET", null, null, false); }
+            catch (Exception ex) { download.Error = ex; }
+        });
+    }
+    static bool ExpiredUrl(Exception error)
+    {
+        WebException web = error as WebException;
+        HttpWebResponse response = web == null ? null : web.Response as HttpWebResponse;
+        return response != null && ReferencePlan.IsExpiredUrlStatus((int)response.StatusCode);
+    }
+    static List<Download> ResolvedDownloads(Dictionary<string, object> response, List<string> requested)
+    {
+        HashSet<string> allowed = new HashSet<string>(requested, StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<Download> result = new List<Download>();
+        foreach (object item in (object[])response["resolved"]) {
+            Dictionary<string, object> resolved = Map(item);
+            string name = SafeName(Text(resolved, "name"));
+            if (!allowed.Contains(name) || !String.Equals(Text(resolved, "fileName"), name, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unexpected resolved reference");
+            if (seen.Add(name)) result.Add(new Download { Name = name, Url = Text(resolved, "url") });
+        }
+        return result;
+    }
+    static Dictionary<string, object> Resolve(string id, List<string> batch, Dictionary<string, List<string>> referencers)
+    {
+        Dictionary<string, object> referencedBy = new Dictionary<string, object>();
+        foreach (string name in batch) if (referencers[name].Count > 0) referencedBy[name] = referencers[name].ToArray();
+        return Post("resolve", new { id = id, worker = Text(config, "workerId"), names = batch.ToArray(), referencedBy = referencedBy });
+    }
+    static void SaveDownload(Download download, string folder, HashSet<string> names, List<string> saved)
+    {
+        if (!names.Add(download.Name)) return;
+        if (names.Count > MaxJobFiles) throw new ResolveLimitException("Reference resolution exceeded " + MaxJobFiles + " files");
+        string target = Path.Combine(folder, download.Name);
+        File.WriteAllBytes(target, download.Bytes);
+        if (saved != null) saved.Add(target);
+    }
+    static void DownloadSiblings(string id, string folder, HashSet<string> names, List<ReferencePlan.Sibling> siblings)
+    {
+        Dictionary<string, List<ReferencePlan.Sibling>> groups = ReferencePlan.GroupByName(siblings);
+        List<Download> downloads = new List<Download>();
+        foreach (List<ReferencePlan.Sibling> group in groups.Values) {
+            if (names.Contains(group[0].Name)) continue;
+            foreach (ReferencePlan.Sibling sibling in group) downloads.Add(new Download { Name = sibling.Name, Url = sibling.Url });
+        }
+        DownloadAll(downloads);
+        foreach (Download download in downloads) if (download.Error != null) throw download.Error;
+        Dictionary<string, List<byte[]>> contents = new Dictionary<string, List<byte[]>>(StringComparer.OrdinalIgnoreCase);
+        foreach (Download download in downloads) {
+            List<byte[]> bytes;
+            if (!contents.TryGetValue(download.Name, out bytes)) { bytes = new List<byte[]>(); contents.Add(download.Name, bytes); }
+            bytes.Add(download.Bytes);
+        }
+        int ambiguous = 0;
+        foreach (KeyValuePair<string, List<byte[]>> entry in contents) {
+            if (!ReferencePlan.IdenticalBytes(entry.Value)) { ambiguous++; continue; }
+            SaveDownload(new Download { Name = entry.Key, Bytes = entry.Value[0] }, folder, names, null);
+        }
+        if (ambiguous > 0) Console.Error.WriteLine("{0:o} {1} ambiguous sibling names: {2}", DateTime.UtcNow, id, ambiguous);
+    }
+    // Resolve missing references through the server's project tier, then its owner tier in the same organization.
+    // Ambiguous names stay missing. Only an unavailable resolve action uses ambiguity-checked claim siblings.
+    static void ResolveReferences(SldWorks sw, string id, string folder, HashSet<string> names, List<ReferencePlan.Sibling> siblings)
     {
         HashSet<string> asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<string> scan = new List<string>(Directory.GetFiles(folder));
         for (int round = 0; ; round++) {
             List<string> wanted = new List<string>();
-            // For each wanted name, the bare names of the job-folder files that reference it (never the stored paths,
-            // which are the uploader's disk paths). Sent as referencedBy so the server can report it.
             Dictionary<string, List<string>> referencers = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (string file in scan) {
                 string ext = Path.GetExtension(file).ToLowerInvariant();
@@ -137,36 +204,48 @@ class OverdrafterSwConvert
                     if (asked.Add(referenceName)) { wanted.Add(referenceName); referencers[referenceName] = new List<string>(); }
                     List<string> by;
                     if (referencers.TryGetValue(referenceName, out by) && ResolvableName(fileName) && by.Count < MaxReferencedBy
-                        && !by.Exists(delegate(string known) { return String.Equals(known, fileName, StringComparison.OrdinalIgnoreCase); }))
-                        by.Add(fileName);
+                        && !by.Exists(delegate(string known) { return String.Equals(known, fileName, StringComparison.OrdinalIgnoreCase); })) by.Add(fileName);
                 }
             }
             if (wanted.Count == 0) return;
             if (round >= MaxResolveRounds) throw new ResolveLimitException("Reference resolution exceeded " + MaxResolveRounds + " rounds");
             List<string> downloaded = new List<string>();
-            for (int start = 0; start < wanted.Count; start += MaxResolveNames) {
-                List<string> batch = wanted.GetRange(start, Math.Min(MaxResolveNames, wanted.Count - start));
-                Dictionary<string, object> referencedBy = new Dictionary<string, object>();
-                foreach (string name in batch) if (referencers[name].Count > 0) referencedBy[name] = referencers[name].ToArray();
+            foreach (List<string> batch in ReferencePlan.Batches(wanted, ResolveBatch)) {
                 Dictionary<string, object> response;
-                try {
-                    response = Post("resolve", new { id = id, worker = Text(config, "workerId"), names = batch.ToArray(), referencedBy = referencedBy });
-                } catch (WebException ex) {
+                try { response = Resolve(id, batch, referencers); }
+                catch (WebException ex) {
                     string code = ErrorCode(ex);
                     if (code != "resolution_unavailable" && code != "invalid_action") throw;
                     Console.Error.WriteLine("{0:o} {1} reference resolution unavailable ({2}); using siblings only", DateTime.UtcNow, id, code);
+                    DownloadSiblings(id, folder, names, siblings);
                     return;
                 }
-                foreach (object item in (object[])response["resolved"]) {
-                    Dictionary<string, object> resolved = Map(item);
-                    string resolvedName = SafeName(Text(resolved, "name"));
-                    if (!batch.Contains(resolvedName) || !String.Equals(Text(resolved, "fileName"), resolvedName, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Unexpected resolved reference");
-                    if (!names.Add(resolvedName)) continue;
-                    if (names.Count > MaxJobFiles) throw new ResolveLimitException("Reference resolution exceeded " + MaxJobFiles + " files");
-                    string target = Path.Combine(folder, resolvedName);
-                    File.WriteAllBytes(target, (byte[])Request(Text(resolved, "url"), "GET", null, null, false));
-                    downloaded.Add(target);
+                List<Download> downloads = ResolvedDownloads(response, batch);
+                int additional = 0;
+                foreach (Download download in downloads) if (!names.Contains(download.Name)) additional++;
+                if (names.Count + additional > MaxJobFiles) throw new ResolveLimitException("Reference resolution exceeded " + MaxJobFiles + " files");
+                DownloadAll(downloads);
+                List<string> refresh = new List<string>();
+                foreach (Download download in downloads) {
+                    if (download.Error == null) continue;
+                    if (ExpiredUrl(download.Error)) refresh.Add(download.Name);
+                    else throw download.Error;
+                }
+                foreach (Download download in downloads) if (download.Error == null) SaveDownload(download, folder, names, downloaded);
+                if (refresh.Count > 0) {
+                    Dictionary<string, object> refreshed;
+                    try { refreshed = Resolve(id, refresh, referencers); }
+                    catch (WebException ex) {
+                        string code = ErrorCode(ex);
+                        if (code != "resolution_unavailable" && code != "invalid_action") throw;
+                        Console.Error.WriteLine("{0:o} {1} reference resolution unavailable ({2}); using siblings only", DateTime.UtcNow, id, code);
+                        DownloadSiblings(id, folder, names, siblings);
+                        return;
+                    }
+                    List<Download> retry = ResolvedDownloads(refreshed, refresh);
+                    DownloadAll(retry);
+                    foreach (Download download in retry) if (download.Error != null) throw download.Error;
+                    foreach (Download download in retry) SaveDownload(download, folder, names, downloaded);
                 }
             }
             scan = downloaded;
@@ -227,16 +306,15 @@ class OverdrafterSwConvert
             string source = Path.Combine(folder, name);
             File.WriteAllBytes(source, (byte[])Request(Text(job, "sourceUrl"), "GET", null, null, false));
             HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); names.Add(name);
+            List<ReferencePlan.Sibling> siblings = new List<ReferencePlan.Sibling>();
             foreach (object item in (object[])job["siblings"]) {
                 Dictionary<string, object> sibling = Map(item);
-                string siblingName = SafeName(Text(sibling, "fileName"));
-                if (!names.Add(siblingName)) continue; // same name in another job of the project: keep the first copy
-                File.WriteAllBytes(Path.Combine(folder, siblingName), (byte[])Request(Text(sibling, "url"), "GET", null, null, false));
+                siblings.Add(new ReferencePlan.Sibling(SafeName(Text(sibling, "fileName")), Text(sibling, "url")));
             }
             string ext = Path.GetExtension(name).ToLowerInvariant();
             int type = ext == ".sldprt" ? (int)swDocumentTypes_e.swDocPART : ext == ".sldasm" ? (int)swDocumentTypes_e.swDocASSEMBLY : 0;
             if (type == 0) throw new InvalidOperationException("Unsupported source type");
-            ResolveReferences(sw, id, folder, names);
+            ResolveReferences(sw, id, folder, names, siblings);
             IsolateReferences(sw, folder);
             EnsureNoConflictingOpenDocuments(sw, folder);
             // Folder search rules would look in Blaine's Referenced Documents folders first; off for the job, restored after.
@@ -422,6 +500,8 @@ class OverdrafterSwConvert
             try { try { acquired = mutex.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
                 if (!acquired) return 1;
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                // Leave one connection available for the resolve POST.
+                ServicePointManager.DefaultConnectionLimit = Math.Max(ServicePointManager.DefaultConnectionLimit, DownloadConcurrency + 1);
                 config = Map(Json.DeserializeObject(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json"))));
                 token = System.Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN");
                 if (String.IsNullOrWhiteSpace(token)) token = System.Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN", EnvironmentVariableTarget.User);
