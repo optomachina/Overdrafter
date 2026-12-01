@@ -13,6 +13,14 @@ class ReferencePlanTests
             siblings.Add(new ReferencePlan.Sibling("unique.sldprt", "c"));
             Dictionary<string, List<ReferencePlan.Sibling>> groups = ReferencePlan.GroupByName(siblings);
             Check(groups.Count == 2 && groups["SPACER.SLDPRT"].Count == 2 && groups["unique.sldprt"].Count == 1, "grouping");
+            List<ReferencePlan.Sibling> fallback = new List<ReferencePlan.Sibling> {
+                new ReferencePlan.Sibling("spacer.sldprt", "a"),
+                new ReferencePlan.Sibling("Other.SLDPRT", "b"),
+                new ReferencePlan.Sibling("present.sldprt", "c")
+            };
+            Dictionary<string, List<ReferencePlan.Sibling>> eligible = ReferencePlan.FallbackGroups(fallback,
+                new List<string> { "Present.SLDPRT" }, new List<string> { "Spacer.SLDPRT" });
+            Check(eligible.Count == 1 && eligible.ContainsKey("Other.SLDPRT"), "fallback excludes server ambiguity and present names regardless of case");
             List<byte[]> different = new List<byte[]> { new byte[] { 1 }, new byte[] { 2 } };
             List<byte[]> identical = new List<byte[]> { new byte[] { 1 }, new byte[] { 1 } };
             Check(!ReferencePlan.IdenticalBytes(different), "different siblings must be omitted");

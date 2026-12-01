@@ -20,6 +20,14 @@ static class ReferencePlan
         }
         return groups;
     }
+    public static Dictionary<string, List<Sibling>> FallbackGroups(IList<Sibling> siblings, ICollection<string> present, ICollection<string> ambiguous)
+    {
+        HashSet<string> excluded = new HashSet<string>(present, StringComparer.OrdinalIgnoreCase);
+        excluded.UnionWith(ambiguous);
+        Dictionary<string, List<Sibling>> groups = GroupByName(siblings);
+        foreach (string name in excluded) groups.Remove(name);
+        return groups;
+    }
     public static bool IdenticalBytes(IList<byte[]> candidates)
     {
         if (candidates.Count == 0) return false;

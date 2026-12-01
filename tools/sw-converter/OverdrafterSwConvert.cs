@@ -134,9 +134,19 @@ class OverdrafterSwConvert
         HttpWebResponse response = web == null ? null : web.Response as HttpWebResponse;
         return response != null && ReferencePlan.IsExpiredUrlStatus((int)response.StatusCode);
     }
-    static List<Download> ResolvedDownloads(Dictionary<string, object> response, List<string> requested)
+    static List<Download> ResolvedDownloads(Dictionary<string, object> response, List<string> requested, HashSet<string> ambiguous)
     {
         HashSet<string> allowed = new HashSet<string>(requested, StringComparer.OrdinalIgnoreCase);
+        object rawAmbiguous;
+        if (response.TryGetValue("ambiguous", out rawAmbiguous)) {
+            object[] entries = rawAmbiguous as object[];
+            if (entries == null) throw new InvalidOperationException("Invalid ambiguous references");
+            foreach (object item in entries) {
+                string name = SafeName(Text(Map(item), "name"));
+                if (!allowed.Contains(name)) throw new InvalidOperationException("Unexpected ambiguous reference");
+                ambiguous.Add(name);
+            }
+        }
         HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<Download> result = new List<Download>();
         foreach (object item in (object[])response["resolved"]) {
@@ -144,7 +154,7 @@ class OverdrafterSwConvert
             string name = SafeName(Text(resolved, "name"));
             if (!allowed.Contains(name) || !String.Equals(Text(resolved, "fileName"), name, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Unexpected resolved reference");
-            if (seen.Add(name)) result.Add(new Download { Name = name, Url = Text(resolved, "url") });
+            if (!ambiguous.Contains(name) && seen.Add(name)) result.Add(new Download { Name = name, Url = Text(resolved, "url") });
         }
         return result;
     }
@@ -162,12 +172,11 @@ class OverdrafterSwConvert
         File.WriteAllBytes(target, download.Bytes);
         if (saved != null) saved.Add(target);
     }
-    static void DownloadSiblings(string id, string folder, HashSet<string> names, List<ReferencePlan.Sibling> siblings)
+    static void DownloadSiblings(string id, string folder, HashSet<string> names, List<ReferencePlan.Sibling> siblings, HashSet<string> ambiguousNames)
     {
-        Dictionary<string, List<ReferencePlan.Sibling>> groups = ReferencePlan.GroupByName(siblings);
+        Dictionary<string, List<ReferencePlan.Sibling>> groups = ReferencePlan.FallbackGroups(siblings, names, ambiguousNames);
         List<Download> downloads = new List<Download>();
         foreach (List<ReferencePlan.Sibling> group in groups.Values) {
-            if (names.Contains(group[0].Name)) continue;
             foreach (ReferencePlan.Sibling sibling in group) downloads.Add(new Download { Name = sibling.Name, Url = sibling.Url });
         }
         DownloadAll(downloads);
@@ -189,6 +198,7 @@ class OverdrafterSwConvert
     // Ambiguous names stay missing. Only an unavailable resolve action uses ambiguity-checked claim siblings.
     static void ResolveReferences(SldWorks sw, string id, string folder, HashSet<string> names, List<ReferencePlan.Sibling> siblings)
     {
+        HashSet<string> ambiguousNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<string> scan = new List<string>(Directory.GetFiles(folder));
         for (int round = 0; ; round++) {
@@ -217,10 +227,10 @@ class OverdrafterSwConvert
                     string code = ErrorCode(ex);
                     if (code != "resolution_unavailable" && code != "invalid_action") throw;
                     Console.Error.WriteLine("{0:o} {1} reference resolution unavailable ({2}); using siblings only", DateTime.UtcNow, id, code);
-                    DownloadSiblings(id, folder, names, siblings);
+                    DownloadSiblings(id, folder, names, siblings, ambiguousNames);
                     return;
                 }
-                List<Download> downloads = ResolvedDownloads(response, batch);
+                List<Download> downloads = ResolvedDownloads(response, batch, ambiguousNames);
                 int additional = 0;
                 foreach (Download download in downloads) if (!names.Contains(download.Name)) additional++;
                 if (names.Count + additional > MaxJobFiles) throw new ResolveLimitException("Reference resolution exceeded " + MaxJobFiles + " files");
@@ -239,10 +249,10 @@ class OverdrafterSwConvert
                         string code = ErrorCode(ex);
                         if (code != "resolution_unavailable" && code != "invalid_action") throw;
                         Console.Error.WriteLine("{0:o} {1} reference resolution unavailable ({2}); using siblings only", DateTime.UtcNow, id, code);
-                        DownloadSiblings(id, folder, names, siblings);
+                        DownloadSiblings(id, folder, names, siblings, ambiguousNames);
                         return;
                     }
-                    List<Download> retry = ResolvedDownloads(refreshed, refresh);
+                    List<Download> retry = ResolvedDownloads(refreshed, refresh, ambiguousNames);
                     DownloadAll(retry);
                     foreach (Download download in retry) if (download.Error != null) throw download.Error;
                     foreach (Download download in retry) SaveDownload(download, folder, names, downloaded);
