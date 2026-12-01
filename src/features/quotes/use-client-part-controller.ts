@@ -146,6 +146,7 @@ import {
   normalizeDrawingExtraction,
 } from "@/features/quotes/utils";
 import type { DrawingPreviewState } from "@/components/quotes/ClientQuoteAssetPanels";
+import type { AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
 import type { VendorName } from "@/integrations/supabase/types";
 
 const EMPTY_QUOTE_DIAGNOSTICS: QuoteDiagnostics = {
@@ -962,6 +963,26 @@ export function useClientPartController(
         partDetail?.projectIds.includes(project.project.id),
       ),
     [accessibleProjects, partDetail?.projectIds],
+  );
+  // Mirrors user_can_edit_job: the job's creator, or an owner/editor of a project the job is in.
+  const editableProjectId =
+    projectMemberships.find((project) => project.currentUserRole === "owner" || project.currentUserRole === "editor")
+      ?.project.id ?? null;
+  const canEditPart = Boolean(
+    user && partDetail?.job && (partDetail.job.created_by === user.id || editableProjectId),
+  );
+  const assemblyReferenceActions = useMemo<AssemblyReferenceActions>(
+    () => ({
+      canEdit: canEditPart,
+      projectId: editableProjectId ?? partDetail?.projectIds[0] ?? null,
+      isSignedIn: Boolean(user),
+      isVerifiedAuth,
+      organizationId: partDetail?.job.organization_id,
+      userId: user?.id,
+      onRequireAuth: () => navigate("/?auth=signin"),
+      onUploaded: () => invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId }),
+    }),
+    [canEditPart, canonicalJobId, editableProjectId, isVerifiedAuth, navigate, partDetail?.job.organization_id, partDetail?.projectIds, queryClient, user],
   );
   const extraction = partDetail?.part
     ? normalizeDrawingExtraction(partDetail.part.extraction, partDetail.part.id)
@@ -2045,6 +2066,7 @@ export function useClientPartController(
     presentation,
     projectCollaborationUnavailable,
     projectMemberships,
+    assemblyReferenceActions,
     quoteDataMessage,
     quoteDataStatus,
     quoteDiagnostics,

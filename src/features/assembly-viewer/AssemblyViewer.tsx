@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { Crosshair, Eye, EyeOff, Maximize, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,10 +15,12 @@ type SceneHandle = {
   fit: (indices?: number[]) => void;
   update: () => void;
 };
-export default function AssemblyViewer({ source, className, onClose }: Readonly<{
+export default function AssemblyViewer({ source, className, onClose, references }: Readonly<{
   source: CadPreviewSource;
   className?: string;
   onClose?: () => void;
+  /** Shown above the component tree, e.g. the native assembly's reference check. */
+  references?: ReactNode;
 }>) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<SceneHandle | null>(null);
@@ -219,22 +221,28 @@ export default function AssemblyViewer({ source, className, onClose }: Readonly<
   const row = (node: AssemblyNode) => (<AssemblyTreeRow key={node.id} node={node} selected={selected} collapsed={collapsed} hidden={hidden} meshCount={result?.meshes.length ?? 0} rows={rows.current} onSelect={select} onHover={setHovered} onCollapse={setCollapsed} onHiddenChange={setHidden} />);
   return (<div className={`flex h-full min-h-0 flex-col md:flex-row ${className ?? ""}`}>
     {tree && !isAssemblyResult(result!) && (<p className="border-b p-3 text-sm font-medium md:hidden">{findPartName(tree)}</p>)}
-    <details open className={`${tree && !isAssemblyResult(result!) ? "hidden md:block" : ""} max-h-48 overflow-auto border-b p-3 md:max-h-none md:w-72 md:border-b-0 md:border-r`}>
-      <summary className="cursor-pointer md:hidden">Components</summary>
-      <Tabs value={tab} onValueChange={(value) => setTab(value as "tree" | "bom")}>
-        <TabsList>
-          <TabsTrigger value="tree">Components</TabsTrigger>
-          <TabsTrigger value="bom">BOM</TabsTrigger>
-        </TabsList>
-        <TabsContent value="tree">{tree && <ul role="tree">{row(tree)}</ul>}</TabsContent>
-        <TabsContent value="bom">
-          {tree && <ul>{summarizeBom(tree).map((item) => <li key={item.name}>{item.name} × {item.quantity}</li>)}</ul>}
-          {result && isAssemblyResult(result) && (
-            <Button className="mt-3" onClick={() => setCostedBomOpen(true)}>Costed BOM</Button>
-          )}
-        </TabsContent>
-      </Tabs>
-    </details>
+    <div className="flex min-h-0 flex-col md:w-72 md:shrink-0 md:border-r">
+      {references && (
+        // pr-12 keeps the text clear of the dialog's close button, which sits over the top right on narrow screens.
+        <aside aria-label="Reference check" className="max-h-40 shrink-0 overflow-auto border-b p-3 pr-12 md:max-h-[45%] md:pr-3">{references}</aside>
+      )}
+      <details open className={`${tree && !isAssemblyResult(result!) ? "hidden md:block" : ""} max-h-48 overflow-auto border-b p-3 md:max-h-none md:min-h-0 md:flex-1 md:border-b-0`}>
+        <summary className="cursor-pointer md:hidden">Components</summary>
+        <Tabs value={tab} onValueChange={(value) => setTab(value as "tree" | "bom")}>
+          <TabsList>
+            <TabsTrigger value="tree">Components</TabsTrigger>
+            <TabsTrigger value="bom">BOM</TabsTrigger>
+          </TabsList>
+          <TabsContent value="tree">{tree && <ul role="tree">{row(tree)}</ul>}</TabsContent>
+          <TabsContent value="bom">
+            {tree && <ul>{summarizeBom(tree).map((item) => <li key={item.name}>{item.name} × {item.quantity}</li>)}</ul>}
+            {result && isAssemblyResult(result) && (
+              <Button className="mt-3" onClick={() => setCostedBomOpen(true)}>Costed BOM</Button>
+            )}
+          </TabsContent>
+        </Tabs>
+      </details>
+    </div>
     {result && costedBomOpen && (
       <Suspense fallback={null}>
         <CostedBomDialog result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />

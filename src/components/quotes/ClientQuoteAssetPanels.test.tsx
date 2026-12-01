@@ -1,16 +1,20 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ClientCadPreviewPanel, ClientDrawingPreviewPanel } from "./ClientQuoteAssetPanels";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import { downloadStoredFileBlob } from "@/lib/stored-file";
+import { dollyCadFile, dollyConversion, renderWithProviders } from "@/features/native-conversion/dolly-assembly.fixture";
 
 const conversionMock = vi.hoisted(() => vi.fn(() => ({ data: null, isLoading: false })));
 vi.mock("@/features/native-conversion/use-native-conversion", () => ({ useNativeConversion: conversionMock }));
 
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 
-vi.mock("@/features/assembly-viewer/AssemblyViewer", () => ({ default: () => <div>Mock assembly viewer</div> }));
+vi.mock("@/features/assembly-viewer/AssemblyViewer", () => ({
+  default: ({ references }: { references?: ReactNode }) => <div>Mock assembly viewer{references}</div>,
+}));
 
 vi.mock("sonner", () => ({ toast: toastMock }));
 
@@ -246,6 +250,17 @@ describe("ClientCadPreviewPanel", () => {
     expect(screen.getByText("CAD Preview")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
     expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
+    conversionMock.mockReturnValue({ data: null, isLoading: false });
+  });
+
+  it("shows the reference check for a native assembly in the panel and in the viewer", async () => {
+    conversionMock.mockReturnValue({ data: { conversion: dollyConversion(), derivedFile: cadFile }, isLoading: false } as never);
+    renderWithProviders(<ClientCadPreviewPanel cadFile={dollyCadFile} />);
+    expect(screen.getByRole("heading", { name: "This assembly needs these 5 files" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
+    expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "This assembly needs these 5 files" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     conversionMock.mockReturnValue({ data: null, isLoading: false });
   });
 

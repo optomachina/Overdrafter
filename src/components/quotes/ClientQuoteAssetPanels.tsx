@@ -5,6 +5,8 @@ import { CadModelThumbnail } from "@/components/CadModelThumbnail";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
+import { AssemblyReferencesPanel, type AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
+import { buildAssemblyReferenceReport, shouldShowReferenceReport } from "@/features/native-conversion/reference-report";
 import { useNativeConversion } from "@/features/native-conversion/use-native-conversion";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import {
@@ -292,17 +294,34 @@ export function ClientDrawingPreviewPanel({
 export function ClientCadPreviewPanel({
   cadFile,
   className,
+  referenceActions,
 }: {
   cadFile: JobFileRecord | null;
   className?: string;
+  /** Upload and reconvert controls for a native assembly's referenced files; omitted where the page is read-only. */
+  referenceActions?: AssemblyReferenceActions;
 }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   const isNative = Boolean(cadFile && /\.(sldasm|sldprt)$/i.test(cadFile.original_name));
+  const isAssembly = Boolean(cadFile && /\.sldasm$/i.test(cadFile.original_name));
   const conversion = useNativeConversion(cadFile?.id ?? null, isNative);
-  const conversionStatus = conversion.data?.conversion?.status;
-  const convertedFile = conversionStatus === "succeeded" ? conversion.data?.derivedFile ?? null : null;
+  const conversionRow = conversion.data?.conversion ?? null;
+  const conversionStatus = conversionRow?.status;
+  // A reconversion keeps the last output until the new run completes, so show it in any status.
+  const convertedFile = conversion.data?.derivedFile ?? null;
   const previewFile = isNative ? convertedFile : cadFile;
   const converting = conversion.isLoading || conversionStatus === "queued" || conversionStatus === "claimed";
+  const referenceReport = useMemo(() => buildAssemblyReferenceReport(conversionRow), [conversionRow]);
+  const showReferences = Boolean(cadFile) && isAssembly && shouldShowReferenceReport(conversionStatus, referenceReport);
+  const referencesPanel = (actions?: AssemblyReferenceActions, panelClassName?: string) => showReferences && cadFile ? (
+    <AssemblyReferencesPanel
+      sourceJobFileId={cadFile.id}
+      status={conversionStatus ?? null}
+      report={referenceReport}
+      actions={actions}
+      className={panelClassName}
+    />
+  ) : null;
   const previewSource = useMemo(
     () => (previewFile ? createCadPreviewSourceFromJobFile(previewFile) : null),
     [previewFile],
@@ -314,9 +333,9 @@ export function ClientCadPreviewPanel({
       <div className="flex items-center gap-3">
         <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
       </div>
-      {isNative && previewable && previewSource && <p className="mt-2 text-xs text-muted-foreground">Converted by SOLIDWORKS</p>}
+      {isNative && previewable && previewSource && <p className="mt-2 text-xs text-muted-foreground">{converting ? "Converted by SOLIDWORKS · converting again…" : "Converted by SOLIDWORKS"}</p>}
       {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
-      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} /></Suspense>}</DialogContent></Dialog>
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
         {!cadFile ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
@@ -358,6 +377,7 @@ export function ClientCadPreviewPanel({
           </div>
         )}
       </div>
+      {referencesPanel(referenceActions, "mt-4")}
     </section>
   );
 }
