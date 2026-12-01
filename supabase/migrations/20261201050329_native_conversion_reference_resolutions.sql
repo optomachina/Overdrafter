@@ -26,8 +26,8 @@ revoke all on function public.native_conversion_claim(text) from public, anon, a
 grant execute on function public.native_conversion_claim(text) to service_role;
 
 -- Merges one resolve call's results by file name (case-insensitive; the later entry wins). Only the worker that
--- holds an unexpired lease may record. An entry's optional referencedBy lists (at most 20) the bare names of the
--- job-folder files that reference it.
+-- holds an unexpired lease may record, and recording extends the lease to at least 10 minutes from now. An entry's
+-- optional referencedBy lists (at most 20) the bare names of the job-folder files that reference it.
 create function public.native_conversion_record_resolutions(p_id uuid, p_worker text, p_resolutions jsonb) returns integer
 language plpgsql security definer set search_path = '' as $$
 declare v_conversion public.native_cad_conversions%rowtype; v_merged jsonb;
@@ -66,7 +66,9 @@ begin
   select coalesce(jsonb_agg(merged.value order by merged.batch, merged.ordinality), '[]'::jsonb) into v_merged
   from (select value, ordinality, 0 as batch from kept union all select value, ordinality, 1 as batch from incoming) merged;
   if jsonb_array_length(v_merged) > 4000 then raise exception 'invalid reference resolutions'; end if;
-  update public.native_cad_conversions set reference_resolutions = v_merged where id = p_id;
+  update public.native_cad_conversions
+  set reference_resolutions = v_merged, lease_expires_at = greatest(lease_expires_at, now() + interval '10 minutes')
+  where id = p_id;
   return jsonb_array_length(v_merged);
 end;
 $$;

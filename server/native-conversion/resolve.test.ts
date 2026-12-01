@@ -112,9 +112,10 @@ describe("native conversion reference resolution", () => {
   it("returns differing candidates as ambiguous without a URL and resolves identical bytes to the newest", async () => {
     const f = fixture();
     const body = await (await f.resolve(resolveBody(["Wheel Bracket.SLDPRT", "Bolt.SLDPRT"]))).json();
+    // Owner-tier candidates carry no ids of the uploader's other jobs or projects.
     expect(body.ambiguous).toEqual([{ name: "Wheel Bracket.SLDPRT", tier: "owner", candidates: [
-      { jobFileId: "wheel-2", jobId: "job-shared", projectIds: ["project-hanger"], fileName: "Wheel Bracket.SLDPRT", createdAt: "2026-11-04T00:00:00Z" },
-      { jobFileId: "wheel-1", jobId: "job-hanger", projectIds: ["project-hanger"], fileName: "Wheel Bracket.SLDPRT", createdAt: "2026-11-03T00:00:00Z" },
+      { fileName: "Wheel Bracket.SLDPRT", createdAt: "2026-11-04T00:00:00Z" },
+      { fileName: "Wheel Bracket.SLDPRT", createdAt: "2026-11-03T00:00:00Z" },
     ] }]);
     expect(JSON.stringify(body.ambiguous)).not.toContain("download.invalid");
     expect(body.resolved).toEqual([expect.objectContaining({ name: "Bolt.SLDPRT", jobFileId: "bolt-new", tier: "owner" })]);
@@ -126,10 +127,37 @@ describe("native conversion reference resolution", () => {
     expect(f.rpc).toHaveBeenCalledTimes(1);
     expect(f.rpc).toHaveBeenCalledWith("native_conversion_record_resolutions", { p_id: id, p_worker: "worker-1", p_resolutions: [
       { name: FRAME, status: "resolved", tier: "project", jobFileId: "frame-project", jobId: "job-dolly-2" },
-      { name: HANGER, status: "resolved", tier: "owner", jobFileId: "hanger", jobId: "job-hanger" },
-      { name: "Wheel Bracket.SLDPRT", status: "ambiguous", tier: "owner", jobFileId: null, jobId: null, candidates: expect.any(Array) },
+      { name: HANGER, status: "resolved", tier: "owner", jobFileId: null, jobId: null },
+      { name: "Wheel Bracket.SLDPRT", status: "ambiguous", tier: "owner", jobFileId: null, jobId: null, candidates: [
+        { fileName: "Wheel Bracket.SLDPRT", createdAt: "2026-11-04T00:00:00Z" },
+        { fileName: "Wheel Bracket.SLDPRT", createdAt: "2026-11-03T00:00:00Z" },
+      ] },
       { name: "Caster Plate.SLDPRT", status: "missing", tier: null, jobFileId: null, jobId: null },
     ] });
+    expect(JSON.stringify(f.rpc.mock.calls)).not.toMatch(/job-hanger|job-shared|project-hanger|"hanger"|wheel-/);
+  });
+
+  it("keeps ids on project-tier candidates, limited to the source's same-organization projects", async () => {
+    const data = tables();
+    data.job_files.push(file("spacer-1", "job-dolly", "Spacer.SLDPRT", { created_at: "2026-11-03T00:00:00Z" }),
+      file("spacer-2", "job-dolly-2", "Spacer.SLDPRT", { created_at: "2026-11-04T00:00:00Z" }));
+    data.project_jobs.push({ project_id: "project-other-org", job_id: "job-dolly" }, { project_id: "project-other-org", job_id: "job-dolly-2" },
+      { project_id: "project-hanger", job_id: "job-dolly-2" });
+    const f = fixture({ data });
+    const body = await (await f.resolve(resolveBody(["Spacer.SLDPRT"]))).json();
+    const candidates = [
+      { jobFileId: "spacer-2", jobId: "job-dolly-2", projectIds: ["project-dolly"], fileName: "Spacer.SLDPRT", createdAt: "2026-11-04T00:00:00Z" },
+      { jobFileId: "spacer-1", jobId: "job-dolly", projectIds: ["project-dolly"], fileName: "Spacer.SLDPRT", createdAt: "2026-11-03T00:00:00Z" },
+    ];
+    expect(body).toEqual({ resolved: [], missing: [], ambiguous: [{ name: "Spacer.SLDPRT", tier: "project", candidates }] });
+    expect(f.rpc).toHaveBeenCalledWith("native_conversion_record_resolutions", { p_id: id, p_worker: "worker-1", p_resolutions: [
+      { name: "Spacer.SLDPRT", status: "ambiguous", tier: "project", jobFileId: null, jobId: null, candidates },
+    ] });
+    // Project ids are verified against the organization before their jobs are read.
+    expect(f.queries.find(q => q.table === "projects" && q.filters.some(([op, column]) => op === "in" && column === "id"))?.filters)
+      .toContainEqual(["eq", "organization_id", ORG]);
+    for (const query of f.queries.filter(q => q.table === "project_jobs" && q.filters.some(([, column]) => column === "project_id")))
+      expect(query.filters.find(([, column]) => column === "project_id")?.[2]).not.toContain("project-other-org");
   });
 
   it("records which files reference each name, merging case variants, without returning it", async () => {
