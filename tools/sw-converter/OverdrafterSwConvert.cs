@@ -16,20 +16,10 @@ class OverdrafterSwConvert
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static Dictionary<string, object> config;
     static string token;
-    const int MaxResolveRounds = 8, MaxJobFiles = 500, ResolveBatch = 50, DownloadConcurrency = 4, MaxReferencedBy = 20;
-    // A reference-resolution limit: its message is reported to the server as the job's error.
-    class ResolveLimitException : InvalidOperationException
-    {
-        public ResolveLimitException(string message) : base(message) { }
-    }
+    const int MaxResolveRounds = 8, DownloadConcurrency = 4, MaxReferencedBy = 20;
     static string Text(Dictionary<string, object> d, string key) { return Convert.ToString(d[key]); }
     static Dictionary<string, object> Map(object value) { return (Dictionary<string, object>)value; }
-    static string SafeName(string name)
-    {
-        if (String.IsNullOrWhiteSpace(name) || name == "." || name == ".." || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("/") || name.Contains("\\"))
-            throw new InvalidOperationException("Invalid file name");
-        return name;
-    }
+    static string SafeName(string name) { return ReferencePlan.SafeName(name); }
     static object Request(string url, string method, byte[] data, string contentType, bool auth)
     {
         HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
@@ -114,49 +104,20 @@ class OverdrafterSwConvert
             }
         } catch { return null; }
     }
-    class Download
+    // Download into memory concurrently; the plan validates and writes each distinct target serially.
+    static void DownloadAll(List<ReferencePlan.Download> downloads)
     {
-        public string Name, Url;
-        public byte[] Bytes;
-        public Exception Error;
-    }
-    // Download into memory concurrently; callers validate and write each distinct target serially.
-    static void DownloadAll(List<Download> downloads)
-    {
-        Parallel.ForEach(downloads, new ParallelOptions { MaxDegreeOfParallelism = DownloadConcurrency }, delegate(Download download) {
+        Parallel.ForEach(downloads, new ParallelOptions { MaxDegreeOfParallelism = DownloadConcurrency }, delegate(ReferencePlan.Download download) {
             try { download.Bytes = (byte[])Request(download.Url, "GET", null, null, false); }
-            catch (Exception ex) { download.Error = ex; }
+            catch (Exception ex) { download.Error = ex; download.Status = HttpStatus(ex); }
         });
     }
-    static bool ExpiredUrl(Exception error)
+    // The HTTP status of a failed request (the plan refreshes URLs failing with 400, 401 or 403), or 0.
+    static int HttpStatus(Exception error)
     {
         WebException web = error as WebException;
         HttpWebResponse response = web == null ? null : web.Response as HttpWebResponse;
-        return response != null && ReferencePlan.IsExpiredUrlStatus((int)response.StatusCode);
-    }
-    static List<Download> ResolvedDownloads(Dictionary<string, object> response, List<string> requested, HashSet<string> ambiguous)
-    {
-        HashSet<string> allowed = new HashSet<string>(requested, StringComparer.OrdinalIgnoreCase);
-        object rawAmbiguous;
-        if (response.TryGetValue("ambiguous", out rawAmbiguous)) {
-            object[] entries = rawAmbiguous as object[];
-            if (entries == null) throw new InvalidOperationException("Invalid ambiguous references");
-            foreach (object item in entries) {
-                string name = SafeName(Text(Map(item), "name"));
-                if (!allowed.Contains(name)) throw new InvalidOperationException("Unexpected ambiguous reference");
-                ambiguous.Add(name);
-            }
-        }
-        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        List<Download> result = new List<Download>();
-        foreach (object item in (object[])response["resolved"]) {
-            Dictionary<string, object> resolved = Map(item);
-            string name = SafeName(Text(resolved, "name"));
-            if (!allowed.Contains(name) || !String.Equals(Text(resolved, "fileName"), name, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Unexpected resolved reference");
-            if (!ambiguous.Contains(name) && seen.Add(name)) result.Add(new Download { Name = name, Url = Text(resolved, "url") });
-        }
-        return result;
+        return response == null ? 0 : (int)response.StatusCode;
     }
     static Dictionary<string, object> Resolve(string id, List<string> batch, Dictionary<string, List<string>> referencers)
     {
@@ -164,41 +125,13 @@ class OverdrafterSwConvert
         foreach (string name in batch) if (referencers[name].Count > 0) referencedBy[name] = referencers[name].ToArray();
         return Post("resolve", new { id = id, worker = Text(config, "workerId"), names = batch.ToArray(), referencedBy = referencedBy });
     }
-    static void SaveDownload(Download download, string folder, HashSet<string> names, List<string> saved)
-    {
-        if (!names.Add(download.Name)) return;
-        if (names.Count > MaxJobFiles) throw new ResolveLimitException("Reference resolution exceeded " + MaxJobFiles + " files");
-        string target = Path.Combine(folder, download.Name);
-        File.WriteAllBytes(target, download.Bytes);
-        if (saved != null) saved.Add(target);
-    }
-    static void DownloadSiblings(string id, string folder, HashSet<string> names, List<ReferencePlan.Sibling> siblings, HashSet<string> ambiguousNames)
-    {
-        Dictionary<string, List<ReferencePlan.Sibling>> groups = ReferencePlan.FallbackGroups(siblings, names, ambiguousNames);
-        List<Download> downloads = new List<Download>();
-        foreach (List<ReferencePlan.Sibling> group in groups.Values) {
-            foreach (ReferencePlan.Sibling sibling in group) downloads.Add(new Download { Name = sibling.Name, Url = sibling.Url });
-        }
-        DownloadAll(downloads);
-        foreach (Download download in downloads) if (download.Error != null) throw download.Error;
-        Dictionary<string, List<byte[]>> contents = new Dictionary<string, List<byte[]>>(StringComparer.OrdinalIgnoreCase);
-        foreach (Download download in downloads) {
-            List<byte[]> bytes;
-            if (!contents.TryGetValue(download.Name, out bytes)) { bytes = new List<byte[]>(); contents.Add(download.Name, bytes); }
-            bytes.Add(download.Bytes);
-        }
-        int ambiguous = 0;
-        foreach (KeyValuePair<string, List<byte[]>> entry in contents) {
-            if (!ReferencePlan.IdenticalBytes(entry.Value)) { ambiguous++; continue; }
-            SaveDownload(new Download { Name = entry.Key, Bytes = entry.Value[0] }, folder, names, null);
-        }
-        if (ambiguous > 0) Console.Error.WriteLine("{0:o} {1} ambiguous sibling names: {2}", DateTime.UtcNow, id, ambiguous);
-    }
     // Resolve missing references through the server's project tier, then its owner tier in the same organization.
-    // Ambiguous names stay missing. Only an unavailable resolve action uses ambiguity-checked claim siblings.
-    static void ResolveReferences(SldWorks sw, string id, string folder, HashSet<string> names, List<ReferencePlan.Sibling> siblings)
+    // Ambiguous names stay missing. Only an unavailable resolve action uses ambiguity-checked claim siblings, and
+    // never for a name the server reported ambiguous or missing.
+    static void ResolveReferences(SldWorks sw, string id, string folder, string source, List<ReferencePlan.Sibling> siblings)
     {
-        HashSet<string> ambiguousNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ReferencePlan.State state = new ReferencePlan.State();
+        state.Present.Add(source);
         HashSet<string> asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<string> scan = new List<string>(Directory.GetFiles(folder));
         for (int round = 0; ; round++) {
@@ -210,7 +143,7 @@ class OverdrafterSwConvert
                 string fileName = Path.GetFileName(file);
                 foreach (string stored in StoredReferences(sw, file)) {
                     string referenceName = Path.GetFileName(stored);
-                    if (!ResolvableName(referenceName) || names.Contains(referenceName)) continue;
+                    if (!ResolvableName(referenceName) || state.Present.Contains(referenceName)) continue;
                     if (asked.Add(referenceName)) { wanted.Add(referenceName); referencers[referenceName] = new List<string>(); }
                     List<string> by;
                     if (referencers.TryGetValue(referenceName, out by) && ResolvableName(fileName) && by.Count < MaxReferencedBy
@@ -219,46 +152,29 @@ class OverdrafterSwConvert
             }
             if (wanted.Count == 0) return;
             if (round >= MaxResolveRounds) throw new ResolveLimitException("Reference resolution exceeded " + MaxResolveRounds + " rounds");
-            List<string> downloaded = new List<string>();
-            foreach (List<string> batch in ReferencePlan.Batches(wanted, ResolveBatch)) {
-                Dictionary<string, object> response;
-                try { response = Resolve(id, batch, referencers); }
-                catch (WebException ex) {
+            ReferencePlan.Io io = new ReferencePlan.Io();
+            io.Resolve = delegate(List<string> batch) {
+                try {
+                    Dictionary<string, object> response = Resolve(id, batch, referencers);
+                    if (response == null) throw new InvalidOperationException("Invalid resolve response");
+                    return response;
+                } catch (WebException ex) {
                     string code = ErrorCode(ex);
                     if (code != "resolution_unavailable" && code != "invalid_action") throw;
                     Console.Error.WriteLine("{0:o} {1} reference resolution unavailable ({2}); using siblings only", DateTime.UtcNow, id, code);
-                    DownloadSiblings(id, folder, names, siblings, ambiguousNames);
-                    return;
+                    return null;
                 }
-                List<Download> downloads = ResolvedDownloads(response, batch, ambiguousNames);
-                int additional = 0;
-                foreach (Download download in downloads) if (!names.Contains(download.Name)) additional++;
-                if (names.Count + additional > MaxJobFiles) throw new ResolveLimitException("Reference resolution exceeded " + MaxJobFiles + " files");
-                DownloadAll(downloads);
-                List<string> refresh = new List<string>();
-                foreach (Download download in downloads) {
-                    if (download.Error == null) continue;
-                    if (ExpiredUrl(download.Error)) refresh.Add(download.Name);
-                    else throw download.Error;
-                }
-                foreach (Download download in downloads) if (download.Error == null) SaveDownload(download, folder, names, downloaded);
-                if (refresh.Count > 0) {
-                    Dictionary<string, object> refreshed;
-                    try { refreshed = Resolve(id, refresh, referencers); }
-                    catch (WebException ex) {
-                        string code = ErrorCode(ex);
-                        if (code != "resolution_unavailable" && code != "invalid_action") throw;
-                        Console.Error.WriteLine("{0:o} {1} reference resolution unavailable ({2}); using siblings only", DateTime.UtcNow, id, code);
-                        DownloadSiblings(id, folder, names, siblings, ambiguousNames);
-                        return;
-                    }
-                    List<Download> retry = ResolvedDownloads(refreshed, refresh, ambiguousNames);
-                    DownloadAll(retry);
-                    foreach (Download download in retry) if (download.Error != null) throw download.Error;
-                    foreach (Download download in retry) SaveDownload(download, folder, names, downloaded);
-                }
-            }
-            scan = downloaded;
+            };
+            io.Download = DownloadAll;
+            io.Save = delegate(string name, byte[] bytes) {
+                string target = Path.Combine(folder, SafeName(name));
+                if (!Inside(target, folder)) throw new InvalidOperationException("Invalid file name");
+                File.WriteAllBytes(target, bytes);
+            };
+            io.Log = delegate(string message) { Console.Error.WriteLine("{0:o} {1} {2}", DateTime.UtcNow, id, message); };
+            List<string> downloaded = new List<string>();
+            if (!ReferencePlan.ResolveRound(state, wanted, siblings, io, downloaded)) return;
+            scan = downloaded.ConvertAll(delegate(string name) { return Path.Combine(folder, name); });
         }
     }
     // Reference isolation: rewrite every stored reference in the downloaded files (temp copies only) to the copy in the
@@ -315,7 +231,6 @@ class OverdrafterSwConvert
             name = SafeName(Text(job, "sourceFileName"));
             string source = Path.Combine(folder, name);
             File.WriteAllBytes(source, (byte[])Request(Text(job, "sourceUrl"), "GET", null, null, false));
-            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); names.Add(name);
             List<ReferencePlan.Sibling> siblings = new List<ReferencePlan.Sibling>();
             foreach (object item in (object[])job["siblings"]) {
                 Dictionary<string, object> sibling = Map(item);
@@ -324,7 +239,7 @@ class OverdrafterSwConvert
             string ext = Path.GetExtension(name).ToLowerInvariant();
             int type = ext == ".sldprt" ? (int)swDocumentTypes_e.swDocPART : ext == ".sldasm" ? (int)swDocumentTypes_e.swDocASSEMBLY : 0;
             if (type == 0) throw new InvalidOperationException("Unsupported source type");
-            ResolveReferences(sw, id, folder, names, siblings);
+            ResolveReferences(sw, id, folder, name, siblings);
             IsolateReferences(sw, folder);
             EnsureNoConflictingOpenDocuments(sw, folder);
             // Folder search rules would look in Blaine's Referenced Documents folders first; off for the job, restored after.
