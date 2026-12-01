@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { Crosshair, Eye, EyeOff, Maximize, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,24 +9,18 @@ import type { OcctReadResult } from "occt-import-js";
 import type { CadPreviewSource } from "@/lib/cad-preview";
 import { buildAssemblyTree, explodeOffsets, isAssemblyResult, summarizeBom, type AssemblyNode, type MeshBounds } from "./assembly-tree";
 import { loadAssembly } from "./parse-step";
-import { DroppedReferencesNotice } from "@/features/native-conversion/DroppedReferencesNotice";
-import { MissingReferencesNotice } from "@/features/native-conversion/MissingReferencesNotice";
-import type { DroppedReference } from "@/features/native-conversion/use-native-conversion";
 const CostedBomDialog = lazy(() => import("../assembly-bom/CostedBomDialog").then((module) => ({ default: module.CostedBomDialog })));
 
 type SceneHandle = {
   fit: (indices?: number[]) => void;
   update: () => void;
 };
-export default function AssemblyViewer({ source, className, onClose, missingReferences = [], droppedReferences = [], exportedConfiguration = null }: Readonly<{
+export default function AssemblyViewer({ source, className, onClose, references }: Readonly<{
   source: CadPreviewSource;
   className?: string;
   onClose?: () => void;
-  /** Files a native conversion could not resolve; they are absent from the tree, BOM and scene. */
-  missingReferences?: readonly string[];
-  /** Files a native conversion had but left out of the STEP in the exported configuration. */
-  droppedReferences?: readonly DroppedReference[];
-  exportedConfiguration?: string | null;
+  /** Shown above the component tree, e.g. the native assembly's reference check. */
+  references?: ReactNode;
 }>) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<SceneHandle | null>(null);
@@ -225,13 +219,14 @@ export default function AssemblyViewer({ source, className, onClose, missingRefe
     scene.current?.fit(node.descendantMeshIndices);
   };
   const row = (node: AssemblyNode) => (<AssemblyTreeRow key={node.id} node={node} selected={selected} collapsed={collapsed} hidden={hidden} meshCount={result?.meshes.length ?? 0} rows={rows.current} onSelect={select} onHover={setHovered} onCollapse={setCollapsed} onHiddenChange={setHidden} />);
-  return (<div className={`flex h-full min-h-0 flex-col ${className ?? ""}`}>
-    {/* Outside the side panel, which is hidden on small screens when only one part is left. mr-12 clears the dialog's top-right close button. */}
-    {missingReferences.length > 0 && <MissingReferencesNotice names={missingReferences} className="m-2 mr-12 max-h-32 shrink-0 overflow-auto" />}
-    {droppedReferences.length > 0 && <DroppedReferencesNotice references={droppedReferences} configuration={exportedConfiguration} className="m-2 mr-12 max-h-32 shrink-0 overflow-auto" />}
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      {tree && !isAssemblyResult(result!) && (<p className="border-b p-3 text-sm font-medium md:hidden">{findPartName(tree)}</p>)}
-      <details open className={`${tree && !isAssemblyResult(result!) ? "hidden md:block" : ""} max-h-48 overflow-auto border-b p-3 md:max-h-none md:w-72 md:border-b-0 md:border-r`}>
+  return (<div className={`flex h-full min-h-0 flex-col md:flex-row ${className ?? ""}`}>
+    {tree && !isAssemblyResult(result!) && (<p className="border-b p-3 text-sm font-medium md:hidden">{findPartName(tree)}</p>)}
+    <div className="flex min-h-0 flex-col md:w-72 md:shrink-0 md:border-r">
+      {references && (
+        // pr-12 keeps the text clear of the dialog's close button, which sits over the top right on narrow screens.
+        <aside aria-label="Reference check" className="max-h-40 shrink-0 overflow-auto border-b p-3 pr-12 md:max-h-[45%] md:pr-3">{references}</aside>
+      )}
+      <details open className={`${tree && !isAssemblyResult(result!) ? "hidden md:block" : ""} max-h-48 overflow-auto border-b p-3 md:max-h-none md:min-h-0 md:flex-1 md:border-b-0`}>
         <summary className="cursor-pointer md:hidden">Components</summary>
         <Tabs value={tab} onValueChange={(value) => setTab(value as "tree" | "bom")}>
           <TabsList>
@@ -247,18 +242,18 @@ export default function AssemblyViewer({ source, className, onClose, missingRefe
           </TabsContent>
         </Tabs>
       </details>
-      {result && costedBomOpen && (
-        <Suspense fallback={null}>
-          <CostedBomDialog result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />
-        </Suspense>
-      )}
-      <div className="relative min-h-64 flex-1">
-        <div ref={host} className="absolute inset-0" />
-        {!result && !error && <p className="absolute inset-0 grid place-items-center">Loading and meshing STEP file…</p>}
-        {error && <p className="absolute inset-0 grid place-items-center">Couldn't read this STEP file</p>}
-        {webglError && <p className="absolute inset-0 grid place-items-center">3D needs WebGL</p>}
-        {result && <ViewerToolbar result={result} explode={explode} setExplode={setExplode} clip={clip} setClip={setClip} axis={axis} setAxis={setAxis} clipPosition={clipPosition} setClipPosition={setClipPosition} colorParts={colorParts} setColorParts={setColorParts} onFit={() => scene.current?.fit()} onShowAll={() => setHidden([])} onClose={onClose} />}
-      </div>
+    </div>
+    {result && costedBomOpen && (
+      <Suspense fallback={null}>
+        <CostedBomDialog result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />
+      </Suspense>
+    )}
+    <div className="relative min-h-64 flex-1">
+      <div ref={host} className="absolute inset-0" />
+      {!result && !error && <p className="absolute inset-0 grid place-items-center">Loading and meshing STEP file…</p>}
+      {error && <p className="absolute inset-0 grid place-items-center">Couldn't read this STEP file</p>}
+      {webglError && <p className="absolute inset-0 grid place-items-center">3D needs WebGL</p>}
+      {result && <ViewerToolbar result={result} explode={explode} setExplode={setExplode} clip={clip} setClip={setClip} axis={axis} setAxis={setAxis} clipPosition={clipPosition} setClipPosition={setClipPosition} colorParts={colorParts} setColorParts={setColorParts} onFit={() => scene.current?.fit()} onShowAll={() => setHidden([])} onClose={onClose} />}
     </div>
   </div>);
 }

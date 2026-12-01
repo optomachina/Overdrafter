@@ -378,6 +378,7 @@ insert into ovd736_authenticated_allowlist (sig, reason) values
   ('public.is_internal_user_any_org()', 'RLS helper: called by authenticated policies on public.supplier_capabilities, public.supplier_certifications, public.supplier_companies and 8 more'),
   ('public.is_org_admin(uuid)', 'RLS helper: called by authenticated policies on public.organization_memberships, public.organizations'),
   ('public.is_platform_admin()', 'RLS helper: called by authenticated policies on public.approved_part_requirements, public.client_selections, public.debug_extraction_runs and 19 more'),
+  ('public.native_conversion_requeue(uuid)', 'signed in RPC: called from src/features/native-conversion/reconvert-api.ts; requeues only for user_can_edit_job on the source file job'),
   ('public.pdm_item_editable(uuid,uuid,uuid)', 'RLS helper: called by authenticated policies on public.items, public.item_versions, public.item_revisions, public.assembly_bom_lines and public.item_shares'),
   ('public.pdm_item_readable(uuid,uuid,uuid)', 'RLS helper: called by authenticated policies on public.items, public.item_versions, public.item_revisions, public.assembly_bom_lines and public.item_shares'),
   ('public.pdm_next_revision_label(uuid,text)', 'signed-in revision allocator: returns the next label only when the caller can read the item'),

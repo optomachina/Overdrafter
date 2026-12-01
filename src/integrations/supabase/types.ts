@@ -4639,6 +4639,10 @@ export type Database = {
         Args: { p_id: string; p_worker: string; p_resolutions: Json }
         Returns: number
       }
+      native_conversion_requeue: {
+        Args: { p_source_job_file_id: string }
+        Returns: string
+      }
 
       api_accept_founding_beta_notice: {
         Args: { p_organization_id: string; p_policy_revision: string }

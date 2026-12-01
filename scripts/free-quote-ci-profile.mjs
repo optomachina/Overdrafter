@@ -69,6 +69,7 @@ export const REVIEWED_APPENDED_MIGRATIONS = Object.freeze([
   reviewedMigration('supabase/migrations/20261129233000_free_quote_unlimited_beta.sql', 'PR5-beta-unlimited', '3c16d7beeac28a959954cde2ca0fdf0f296489a2048f1199b2704957312c746f'),
   reviewedMigration('supabase/migrations/20261201050329_native_conversion_reference_resolutions.sql', 'converter-reference-resolution', '552885ecf61e060aa140af3aa7874e76fea0d1096c8d576477f2eecbc60f5fd6'),
   reviewedMigration('supabase/migrations/20261201174500_native_conversion_dropped_references.sql', 'converter-dropped-references', 'a2a3ec9218aafd22cff00aeff1b5da713c5863fc32167abc62203bcbba5b9c6e'),
+  reviewedMigration('supabase/migrations/20261201184904_native_conversion_requeue.sql', 'converter-reference-check', 'add10c81d5f7db90d1065dda0bb5f6773472551e6def5c2702d86a9c8618c880'),
 ]);
 
 export function reviewedMigrationCount(reviewed = REVIEWED_APPENDED_MIGRATIONS) {

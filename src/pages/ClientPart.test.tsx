@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import { useClientPartController } from "@/features/quotes/use-client-part-controller";
+import { supabase } from "@/integrations/supabase/client";
 import { deriveFanoutApprovalReference } from "@/features/quotes/provider-fanout-dispatch";
 import ClientPart from "./ClientPart";
 
@@ -3876,6 +3877,41 @@ describe("ClientPart", () => {
     expect(projectLink).toHaveAttribute("href", "/projects/project-1");
     expect(screen.queryByRole("button", { name: "QB00001" })).not.toBeInTheDocument();
     expect(lastShellProps?.title).toBe("BRKT-001 rev A");
+  });
+
+  it.each([true, false])("uses effective edit permissions for assembly actions (allowed: %s)", async (allowed) => {
+    const rpc = vi.spyOn(supabase, "rpc").mockImplementation((name, args) => {
+      if (name === "user_can_edit_job" && args && "p_job_id" in args && args.p_job_id === "job-1") {
+        return Promise.resolve({ data: allowed, error: null }) as never;
+      }
+      if (name === "user_can_edit_project" && args && "p_project_id" in args && args.p_project_id === "project-1") {
+        return Promise.resolve({ data: allowed, error: null }) as never;
+      }
+      throw new Error(`Unexpected RPC: ${name}`);
+    });
+    mockUseAppSession.mockReturnValue({
+      user: { id: "internal-user", email: "internal@example.com" },
+      isVerifiedAuth: true,
+      activeMembership: { organizationId: "org-1", role: "internal" },
+      signOut: vi.fn(),
+    });
+    api.fetchAccessibleProjects.mockResolvedValue([{ project: { id: "project-1", name: "Project" },
+      partCount: 1, inviteCount: 0, currentUserRole: "viewer" }]);
+    const detail = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      job: { ...detail.job, created_by: "another-user" }, projectIds: ["project-1"],
+    }));
+
+    const { result, unmount, queryClient } = renderPartControllerHook();
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith("user_can_edit_project", { p_project_id: "project-1" }));
+    await waitFor(() => expect(queryClient.getQueryState(["assembly-edit-permissions", "internal-user", "job-1", ["project-1"]])?.status).toBe("success"));
+    await waitFor(() => {
+      expect(result.current.assemblyReferenceActions.canEdit).toBe(allowed);
+      expect(result.current.assemblyReferenceActions.projectId).toBe(allowed ? "project-1" : null);
+    });
+    expect(rpc).toHaveBeenCalledWith("user_can_edit_job", { p_job_id: "job-1" });
+    unmount();
+    rpc.mockRestore();
   });
 
   it("drops title-derived revision suffixes from the normalized part heading", async () => {

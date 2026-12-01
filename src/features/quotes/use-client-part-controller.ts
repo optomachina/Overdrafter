@@ -146,6 +146,8 @@ import {
   normalizeDrawingExtraction,
 } from "@/features/quotes/utils";
 import type { DrawingPreviewState } from "@/components/quotes/ClientQuoteAssetPanels";
+import type { AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
+import { useEditPermissions } from "@/features/native-conversion/edit-permissions";
 import type { VendorName } from "@/integrations/supabase/types";
 
 const EMPTY_QUOTE_DIAGNOSTICS: QuoteDiagnostics = {
@@ -962,6 +964,23 @@ export function useClientPartController(
         partDetail?.projectIds.includes(project.project.id),
       ),
     [accessibleProjects, partDetail?.projectIds],
+  );
+  // The database functions determine effective job and project edit rights.
+  const { canEditJob, editableProjectId } = useEditPermissions(user?.id, canonicalJobId, partDetail?.projectIds ?? []);
+  const assemblyReferenceActions = useMemo<AssemblyReferenceActions>(
+    () => ({
+      canEdit: canEditJob,
+      // Uploads require permission on the destination project.
+      projectId: editableProjectId,
+      inProject: Boolean(partDetail?.projectIds.length),
+      isSignedIn: Boolean(user),
+      isVerifiedAuth,
+      organizationId: partDetail?.job.organization_id,
+      userId: user?.id,
+      onRequireAuth: () => navigate("/?auth=signin"),
+      onUploaded: () => invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId }),
+    }),
+    [canEditJob, canonicalJobId, editableProjectId, isVerifiedAuth, navigate, partDetail?.job.organization_id, partDetail?.projectIds, queryClient, user],
   );
   const extraction = partDetail?.part
     ? normalizeDrawingExtraction(partDetail.part.extraction, partDetail.part.id)
@@ -2045,6 +2064,7 @@ export function useClientPartController(
     presentation,
     projectCollaborationUnavailable,
     projectMemberships,
+    assemblyReferenceActions,
     quoteDataMessage,
     quoteDataStatus,
     quoteDiagnostics,
