@@ -32,7 +32,7 @@ if ([string]::IsNullOrWhiteSpace($Token)) {
 }
 if ([string]::IsNullOrWhiteSpace($Token)) { throw 'A converter token is required via -Token or the existing user environment variable.' }
 New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'logs') | Out-Null
-foreach ($file in @('OverdrafterSwConvert.cs', 'build.cmd', 'run.cmd')) {
+foreach ($file in @('OverdrafterSwConvert.cs', 'ReferencePlan.cs', 'build.cmd', 'run.cmd')) {
     $source = Join-Path $PSScriptRoot $file
     $destination = Join-Path $InstallDir $file
     if ([IO.Path]::GetFullPath($source) -ne [IO.Path]::GetFullPath($destination)) { Copy-Item -LiteralPath $source -Destination $destination -Force }
