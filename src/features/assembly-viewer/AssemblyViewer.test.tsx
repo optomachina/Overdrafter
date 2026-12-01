@@ -47,30 +47,18 @@ describe("AssemblyViewer", () => {
     expect(screen.getByRole("button", { name: "Costed BOM" })).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: "Explode" })).toBeInTheDocument();
   });
-  it("says which referenced files a partial native conversion dropped", async () => {
+  it("shows the reference check outside the side panel when a partial native conversion dropped files", async () => {
     loadOverride.value = partialDolly;
     try {
-      render(<AssemblyViewer source={{ cacheKey: "partial", fileName: "Dolly Configs r3.step", loadStepBuffer: async () => new Uint8Array() }} missingReferences={["Dolly Frame 1515 v2.SLDPRT", "Pad Hanger Rod 1-4-20 Nylon.SLDPRT"]} />);
+      render(<AssemblyViewer source={{ cacheKey: "partial", fileName: "Dolly Configs r3.step", loadStepBuffer: async () => new Uint8Array() }} references={<p>Pad Hanger Rod 1-4-20 Nylon.SLDPRT</p>} />);
       expect(await screen.findByText("3D needs WebGL")).toBeInTheDocument();
-      expect(screen.getByRole("status")).toHaveTextContent("Incomplete assembly: 2 referenced files were not found in this project");
-      expect(screen.getByText("Pad Hanger Rod 1-4-20 Nylon.SLDPRT")).toBeInTheDocument();
-      // The side panel is hidden on small screens for a one-part result, so the notice must sit outside it.
-      expect(screen.getByRole("status").closest("details")).toBeNull();
+      const references = screen.getByRole("complementary", { name: "Reference check" });
+      expect(references).toHaveTextContent("Pad Hanger Rod 1-4-20 Nylon.SLDPRT");
+      // The side panel is hidden on small screens for a one-part result, so the reference check must sit outside it.
+      expect(references.closest("details")).toBeNull();
       // One component left: explode and the costed BOM stay hidden, which is what prod showed.
       expect(screen.queryByRole("slider", { name: "Explode" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Costed BOM" })).not.toBeInTheDocument();
-    } finally {
-      loadOverride.value = null;
-    }
-  });
-  it("says which found parts the exported configuration turned off", async () => {
-    loadOverride.value = partialDolly;
-    try {
-      render(<AssemblyViewer source={{ cacheKey: "dropped", fileName: "Dolly Configs r3.step", loadStepBuffer: async () => new Uint8Array() }} exportedConfiguration="SheetMetal-Rivet"
-        droppedReferences={[{ name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 }, { name: "Dolly Frame Weldment TS1.5.SLDPRT", reason: "suppressed", instances: 1 }]} />);
-      expect(await screen.findByText("3D needs WebGL")).toBeInTheDocument();
-      expect(screen.getByRole("status")).toHaveTextContent("Not in the 3D view: 2 parts left out of configuration SheetMetal-Rivet");
-      expect(screen.getByRole("status").closest("details")).toBeNull();
     } finally {
       loadOverride.value = null;
     }

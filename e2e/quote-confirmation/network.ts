@@ -86,6 +86,13 @@ export class QuoteBrowserBackend {
   }
   private async respond(route: Route, name: string, input: Record<string, unknown>) {
     switch (name) {
+      case "user_can_edit_job":
+        if (input.p_job_id !== ID.job) return this.denyUnexpected(route);
+        // The signed-in synthetic customer created this job.
+        return this.json(route, true);
+      case "user_can_edit_project":
+        // This fixture has no project, so no project ID is expected.
+        return this.denyUnexpected(route);
       case "api_get_quote_access":
         if (this.accessMode === "error") return this.denial(route, "Synthetic quote-access lookup unavailable");
         return this.json(route, this.accessMode === "malformed" ? { schema: "quote-access.v1" } : access(this.accessMode === "eligible"));

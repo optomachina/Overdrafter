@@ -231,6 +231,7 @@ const ClientPart = () => {
     presentation,
     projectCollaborationUnavailable,
     projectMemberships,
+    assemblyReferenceActions,
     quoteDataMessage,
     quoteDataStatus,
     quoteDiagnostics,
@@ -970,6 +971,7 @@ const ClientPart = () => {
                     drawingPreviewStatusMessage={drawingPreviewStatusMessage}
                     isLoading={isDrawingPreviewLoading}
                     onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
+                    referenceActions={assemblyReferenceActions}
                   />
                   <section aria-labelledby="part-information-heading" className="border-t border-border pt-4">
                     <h2 id="part-information-heading" className="sr-only">Part summary</h2>
