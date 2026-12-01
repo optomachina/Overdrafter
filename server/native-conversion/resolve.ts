@@ -115,7 +115,7 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
   const ambiguousJobs = unique([...outcome.values()].filter(entry => !identical(entry.files)).flatMap(entry => entry.files.slice(0, MAX_CANDIDATES).map(file => file.job_id)));
   const links = await chunked(ambiguousJobs, async chunk => rows<{ job_id: string; project_id: string }>(
     await db.from("project_jobs").select("job_id,project_id").in("job_id", chunk)));
-  const projectIds = (jobId: string) => unique(links.filter(link => link.job_id === jobId).map(link => link.project_id)).sort();
+  const projectIds = (jobId: string) => unique(links.filter(link => link.job_id === jobId).map(link => link.project_id)).sort((a, b) => a.localeCompare(b));
 
   const resolutions: ReferenceResolution[] = [];
   const withReferencers = (resolution: ReferenceResolution): ReferenceResolution => {
