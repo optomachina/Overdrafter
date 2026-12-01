@@ -1,5 +1,6 @@
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
+import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
 
 const DISPLAY_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const DISPLAY_CODE_LENGTH = 6;
@@ -89,6 +90,8 @@ type SearchableItem = {
 export type PartCollectionItem = SearchableItem & {
   id: string;
   kind: "part" | "project_group";
+  /** True when the part has a native assembly CAD file (same rule as the PDM backfill: .sldasm/.asm). */
+  isAssembly: boolean;
   title: string;
   description: string;
   href: string;
@@ -354,6 +357,7 @@ export function buildPartCollection({
     description: "Project-backed part grouping",
     href: buildAppAwareHref(`/projects/${project.id}`, appMode),
     statusLabel: "Project group",
+    isAssembly: false,
     reference: null,
     revision: null,
     quantity: null,
@@ -394,6 +398,7 @@ export function buildPartCollection({
     return {
       id: job.id,
       kind: "part",
+      isAssembly: (metadata?.fileNames ?? []).some(isAssemblyUploadFile),
       title: presentation.title,
       description,
       href: buildAppAwareHref(`/parts/${job.id}`, appMode),
@@ -437,12 +442,8 @@ export function filterPartCollection(
   filter: PartCollectionFilter,
   query: ParsedEngineeringQuery,
 ): PartCollectionItem[] {
-  if (filter === "assemblies") {
-    return [];
-  }
-
   return items
-    .filter((item) => filter === "all" || item.kind === "part")
+    .filter((item) => filter === "all" || (item.kind === "part" && item.isAssembly === (filter === "assemblies")))
     .map((item) => {
       const match = matchSearchFields(item.searchFields, query);
       return match ? { ...item, ...match } : null;
