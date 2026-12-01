@@ -12,8 +12,9 @@ name: Jev PR screen
 # branch: a dispatch from any other ref skips before the verifier App token is
 # minted, so branch code can never write a trusted marker.
 #
-# The verifier App token (statuses: write, pull-requests: read) is minted only
-# for the screen step. Missing TYPESAFE_API_KEY or the App key skips the job
+# The job runs in the "verifier" environment (deployment branches: main only),
+# which holds TYPESAFE_API_KEY. The verifier App token (statuses: write,
+# pull-requests: read) is minted only for the screen step. Missing TYPESAFE_API_KEY or the App key skips the job
 # (exit 0); this is not a required check.
 
 on:
@@ -43,7 +44,13 @@ permissions:
 jobs:
   screen:
     name: Jev PR screen
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    # workflow_dispatch only from the default branch; the verifier environment
+    # would reject any other ref anyway (deployment branch policy: main only).
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    # Secrets for this job (TYPESAFE_API_KEY) live in the "verifier" environment,
+    # whose deployment branch policy allows only main. A branch copy of this
+    # workflow cannot read them, even with the in-file checks removed.
+    environment: verifier
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
