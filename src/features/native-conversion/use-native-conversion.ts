@@ -6,6 +6,8 @@ type Conversion = {
   status: "queued" | "claimed" | "succeeded" | "failed";
   output_job_file_id: string | null;
   error: string | null;
+  /** Referenced files SOLIDWORKS could not find in the job folder; they are absent from the STEP. */
+  missing_references: string[] | null;
 };
 
 type ConversionResult = { conversion: Conversion | null; derivedFile: JobFileRecord | null };
@@ -16,10 +18,11 @@ export function useNativeConversion(sourceJobFileId: string | null, enabled: boo
     enabled: enabled && Boolean(sourceJobFileId),
     queryFn: async (): Promise<ConversionResult> => {
       const result = await supabase.from("native_cad_conversions")
-        .select("status, output_job_file_id, error")
+        .select("status, output_job_file_id, error, missing_references")
         .eq("source_job_file_id", sourceJobFileId as string).maybeSingle();
       if (result.error) throw result.error;
       const conversion = result.data as Conversion | null;
+      if (conversion) conversion.missing_references = parseMissingReferences(conversion.missing_references);
       let derivedFile: JobFileRecord | null = null;
       if (conversion?.status === "succeeded" && conversion.output_job_file_id) {
         const fileResult = await supabase.from("job_files").select("*")
@@ -34,4 +37,8 @@ export function useNativeConversion(sourceJobFileId: string | null, enabled: boo
       return status === "queued" || status === "claimed" ? 15_000 : false;
     },
   });
+}
+
+export function parseMissingReferences(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim() !== "") : [];
 }

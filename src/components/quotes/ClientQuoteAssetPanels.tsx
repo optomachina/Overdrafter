@@ -5,6 +5,7 @@ import { CadModelThumbnail } from "@/components/CadModelThumbnail";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
+import { MissingReferencesNotice } from "@/features/native-conversion/MissingReferencesNotice";
 import { useNativeConversion } from "@/features/native-conversion/use-native-conversion";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import {
@@ -302,6 +303,7 @@ export function ClientCadPreviewPanel({
   const conversionStatus = conversion.data?.conversion?.status;
   const convertedFile = conversionStatus === "succeeded" ? conversion.data?.derivedFile ?? null : null;
   const previewFile = isNative ? convertedFile : cadFile;
+  const missingReferences = convertedFile ? conversion.data?.conversion?.missing_references ?? [] : [];
   const converting = conversion.isLoading || conversionStatus === "queued" || conversionStatus === "claimed";
   const previewSource = useMemo(
     () => (previewFile ? createCadPreviewSourceFromJobFile(previewFile) : null),
@@ -315,8 +317,9 @@ export function ClientCadPreviewPanel({
         <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
       </div>
       {isNative && previewable && previewSource && <p className="mt-2 text-xs text-muted-foreground">Converted by SOLIDWORKS</p>}
+      {isNative && previewable && previewSource && missingReferences.length > 0 && <MissingReferencesNotice names={missingReferences} className="mt-2" />}
       {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
-      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} /></Suspense>}</DialogContent></Dialog>
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} missingReferences={missingReferences} onClose={() => setViewerOpen(false)} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
         {!cadFile ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
