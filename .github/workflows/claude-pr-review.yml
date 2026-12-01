@@ -201,6 +201,12 @@ jobs:
           prompt: ${{ steps.prompts.outputs.qa }}
           claude_args: ${{ steps.prompts.outputs.claude_args }}
 
+      - name: Report qa permission denials (tool and command only)
+        if: ${{ always() && steps.prep.outputs.skip != 'true' }}
+        env:
+          EXEC_FILE: ${{ steps.qa.outputs.execution_file }}
+        run: node "$TRUSTED_ROOT/scripts/claude-pr-review/report-denials.mjs"
+
       - name: Claude review
         id: review
         if: ${{ steps.prep.outputs.skip != 'true' }}
@@ -216,6 +222,12 @@ jobs:
           settings: ${{ format('{0}/scripts/claude-pr-review/settings.json', env.TRUSTED_ROOT) }}
           prompt: ${{ steps.prompts.outputs.review }}
           claude_args: ${{ steps.prompts.outputs.claude_args }}
+
+      - name: Report review permission denials (tool and command only)
+        if: ${{ always() && steps.prep.outputs.skip != 'true' }}
+        env:
+          EXEC_FILE: ${{ steps.review.outputs.execution_file }}
+        run: node "$TRUSTED_ROOT/scripts/claude-pr-review/report-denials.mjs"
 
       - name: Save structured outputs
         if: ${{ steps.prep.outputs.skip != 'true' }}
