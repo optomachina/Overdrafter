@@ -16,6 +16,7 @@ import {
   buildPayloads,
   coerceSeat,
   composeComment,
+  emptyPayloadsResult,
 } from "./parse.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -96,6 +97,7 @@ export function main(env = process.env) {
     throw new Error("PR, SHA and BASE_SHA are required");
   }
   const gitCwd = env.GIT_CWD;
+  if (!gitCwd) throw new Error("GIT_CWD is required");
   const trustedRoot = env.TRUSTED_ROOT || join(HERE, "..", "..");
   const qaSeat = coerceSeat(readJsonFile(env.QA_JSON) ?? env.QA_JSON ?? null, "verifier");
   const reviewSeat = coerceSeat(readJsonFile(env.REVIEW_JSON) ?? env.REVIEW_JSON ?? null, "reviewer");
@@ -120,7 +122,7 @@ export function main(env = process.env) {
     fresh,
   });
   if (payload.payloads.length === 0) {
-    return { posted: [], skipped: qaSeat.infra ? "QA reported INFRA; not posting a verdict" : "no verdicts to post" };
+    return emptyPayloadsResult(qaSeat, reviewSeat);
   }
   const bodies = emitBodies({ trustedRoot, gitCwd, pr, payload });
   const now = ghJson(readToken || token, ghPrViewHeadArgs(pr, repo));

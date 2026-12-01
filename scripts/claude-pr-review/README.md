@@ -39,8 +39,12 @@ Fork PRs and drafts are skipped. Concurrency cancels a superseded run for the
 same PR. The workflow is not a required check: a missing secret skips with
 exit 0.
 
-Because `pull_request_target` and `workflow_run` always load this file from
-the default branch, the job starts working only after this change is merged.
+`pull_request_target` and `workflow_run` always load this file and the trusted
+scripts from the default branch, so those paths start using a change only after
+it is merged. `workflow_dispatch` loads the workflow file from the dispatched
+`--ref` and checks out that same commit for scripts, so a fix can be verified
+with `gh workflow run claude-pr-review.yml --ref <branch> -f pr=<n>` before
+merge.
 
 ## Secrets and setup
 
