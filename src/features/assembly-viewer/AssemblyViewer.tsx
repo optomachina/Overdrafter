@@ -221,8 +221,8 @@ export default function AssemblyViewer({ source, className, onClose, missingRefe
   };
   const row = (node: AssemblyNode) => (<AssemblyTreeRow key={node.id} node={node} selected={selected} collapsed={collapsed} hidden={hidden} meshCount={result?.meshes.length ?? 0} rows={rows.current} onSelect={select} onHover={setHovered} onCollapse={setCollapsed} onHiddenChange={setHidden} />);
   return (<div className={`flex h-full min-h-0 flex-col ${className ?? ""}`}>
-    {/* Outside the side panel, which is hidden on small screens when only one part is left. */}
-    {missingReferences.length > 0 && <MissingReferencesNotice names={missingReferences} className="m-2 max-h-32 shrink-0 overflow-auto" />}
+    {/* Outside the side panel, which is hidden on small screens when only one part is left. mr-12 clears the dialog's top-right close button. */}
+    {missingReferences.length > 0 && <MissingReferencesNotice names={missingReferences} className="m-2 mr-12 max-h-32 shrink-0 overflow-auto" />}
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       {tree && !isAssemblyResult(result!) && (<p className="border-b p-3 text-sm font-medium md:hidden">{findPartName(tree)}</p>)}
       <details open className={`${tree && !isAssemblyResult(result!) ? "hidden md:block" : ""} max-h-48 overflow-auto border-b p-3 md:max-h-none md:w-72 md:border-b-0 md:border-r`}>
