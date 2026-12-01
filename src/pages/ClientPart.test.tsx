@@ -1006,6 +1006,35 @@ function createPartDetail(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function mockPartWithCadFile(overrides: Record<string, unknown> = {}) {
+  const cadFile = {
+    id: "cad-file-1",
+    job_id: "job-1",
+    organization_id: "org-1",
+    file_kind: "cad" as const,
+    blob_id: "blob-1",
+    storage_bucket: "job-files",
+    storage_path: "org-1/job-1/bracket.step",
+    normalized_name: "bracket.step",
+    original_name: "bracket.step",
+    mime_type: "application/step",
+    size_bytes: 1024,
+    content_sha256: "hash",
+    matched_part_key: null,
+    uploaded_by: "user-1",
+    created_at: "2026-03-01T00:00:00Z",
+    ...overrides,
+  };
+  const baseDetail = createPartDetail();
+  api.fetchPartDetailByJobId.mockResolvedValue(
+    createPartDetail({
+      files: [cadFile],
+      part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
+    }),
+  );
+  return cadFile;
+}
+
 describe("ClientPart", () => {
   beforeEach(() => {
     // The legacy Review order handoff is off by default (OVD-1011); these cases keep covering it.
@@ -1268,30 +1297,7 @@ describe("ClientPart", () => {
   });
 
   it("downloads the CAD file from the Part header", async () => {
-    const cadFile = {
-      id: "cad-file-1",
-      job_id: "job-1",
-      organization_id: "org-1",
-      file_kind: "cad" as const,
-      blob_id: "blob-1",
-      storage_bucket: "job-files",
-      storage_path: "org-1/job-1/bracket.step",
-      normalized_name: "bracket.step",
-      original_name: "bracket.step",
-      mime_type: "application/step",
-      size_bytes: 1024,
-      content_sha256: "hash",
-      matched_part_key: null,
-      uploaded_by: "user-1",
-      created_at: "2026-03-01T00:00:00Z",
-    };
-    const baseDetail = createPartDetail();
-    api.fetchPartDetailByJobId.mockResolvedValue(
-      createPartDetail({
-        files: [cadFile],
-        part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
-      }),
-    );
+    const cadFile = mockPartWithCadFile();
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
@@ -1310,30 +1316,13 @@ describe("ClientPart", () => {
   });
 
   it("shows version history for the part's CAD file (#1067 was only mounted in an unused inspector)", async () => {
-    const cadFile = {
+    const cadFile = mockPartWithCadFile({
       id: "cad-file-asm",
-      job_id: "job-1",
-      organization_id: "org-1",
-      file_kind: "cad" as const,
-      blob_id: "blob-1",
-      storage_bucket: "job-files",
       storage_path: "org-1/job-1/dolly-configs-r3.sldasm",
       normalized_name: "dolly-configs-r3",
       original_name: "Dolly Configs r3.SLDASM",
       mime_type: "application/octet-stream",
-      size_bytes: 1024,
-      content_sha256: "hash",
-      matched_part_key: null,
-      uploaded_by: "user-1",
-      created_at: "2026-03-01T00:00:00Z",
-    };
-    const baseDetail = createPartDetail();
-    api.fetchPartDetailByJobId.mockResolvedValue(
-      createPartDetail({
-        files: [cadFile],
-        part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
-      }),
-    );
+    });
 
     renderWithClient("/parts/job-1");
 
