@@ -2,10 +2,11 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(30);
+select plan(43);
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
-values ('00000000-0000-4000-8000-0000006e0011', 'authenticated', 'authenticated', 'native@example.test', now(), '{"provider":"email"}'::jsonb);
+values ('00000000-0000-4000-8000-0000006e0011', 'authenticated', 'authenticated', 'native@example.test', now(), '{"provider":"email"}'::jsonb),
+('00000000-0000-4000-8000-0000006e0099', 'authenticated', 'authenticated', 'native-outsider@example.test', now(), '{"provider":"email"}'::jsonb);
 insert into public.organizations (id, name, slug) values ('00000000-0000-4000-8000-0000006e0001', 'Native test', 'native-conversion-test');
 insert into public.organization_memberships (organization_id, user_id, role) values ('00000000-0000-4000-8000-0000006e0001', '00000000-0000-4000-8000-0000006e0011', 'client');
 insert into public.jobs (id, organization_id, created_by, title, status) values ('00000000-0000-4000-8000-0000006e0101', '00000000-0000-4000-8000-0000006e0001', '00000000-0000-4000-8000-0000006e0011', 'Native', 'extracting');
@@ -42,9 +43,31 @@ select throws_ok(format('select public.native_conversion_record_resolutions(%L, 
 select is((select count(*)::int from public.job_files where derived_from_job_file_id = '00000000-0000-4000-8000-0000006e1001' and original_name = 'bracket.step'), 1, 'derived STEP references source');
 select is((select cad_file_id from public.job_part_file_set('00000000-0000-4000-8000-0000006e0101') where normalized_name = 'bracket'), '00000000-0000-4000-8000-0000006e1001'::uuid, 'derived STEP does not replace source in file set');
 select is((select count(*)::int from public.native_cad_conversions where job_id = '00000000-0000-4000-8000-0000006e0101'), 1, 'derived STEP does not enqueue');
+-- Requeue: a job editor can convert a finished file again; the last result stays until the new run completes.
+select ok(not has_function_privilege('anon', 'public.native_conversion_requeue(uuid)', 'execute'), 'anonymous cannot requeue');
+select ok(has_function_privilege('authenticated', 'public.native_conversion_requeue(uuid)', 'execute'), 'authenticated may call requeue');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000006e0099', true);
+select throws_ok($sql$select public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001')$sql$, '42501', 'conversion not found', 'non-member cannot requeue');
+select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000006e0011', true);
+select is(public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001'), 'queued', 'owner requeues a succeeded conversion');
+reset role;
+select is((select status || ':' || attempts || ':' || coalesce(error, '-') || ':' || coalesce(claimed_by, '-') from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'queued:0:-:-', 'requeue resets status, attempts, error and claim');
+select ok((select output_job_file_id is not null and missing_references = '["missing.sldprt"]'::jsonb from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'requeue keeps the last result');
+set local role authenticated;
+select is(public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001'), 'queued', 'a queued conversion is unchanged');
+reset role;
+select is((select count(*)::int from public.native_conversion_claim('worker-a') where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 1, 'requeued conversion can be claimed');
+set local role authenticated;
+select is(public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001'), 'claimed', 'a claimed conversion is unchanged');
+reset role;
+select is((select status from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'claimed', 'claimed status is kept');
+select lives_ok((select format('select public.native_conversion_complete(%L, %L, %L, %L, 10, %L, %L::jsonb)', id, 'worker-a', 'derived/' || id || '/bracket-2.step', repeat('b',64), '2022', '[]') from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'a second completion of the same conversion succeeds');
+select is((select count(*)::int from public.job_files where derived_from_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 2, 'each completion adds its own derived STEP');
 -- deny: anon public.native_cad_conversions
 set local role anon;
 select throws_ok('select * from public.native_cad_conversions', '42501', null, 'anonymous cannot read conversions');
+select throws_ok($sql$select public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001')$sql$, '42501', null, 'anonymous cannot execute requeue');
 reset role;
 -- deny: other_user public.native_cad_conversions
 set local role authenticated;
