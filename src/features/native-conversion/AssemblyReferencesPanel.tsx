@@ -21,11 +21,11 @@ import { nativeConversionQueryKey } from "./use-native-conversion";
 
 /**
  * What the part page knows about the signed-in user. Reconvert needs edit rights on the part (user_can_edit_job);
- * uploads also need owner or editor rights on one of the part's projects, which projectId names.
+ * uploads also need user_can_edit_project on one of the part's projects, which projectId names.
  */
 export type AssemblyReferenceActions = Readonly<{
   canEdit: boolean;
-  /** A project of the part that the user owns or edits; null when there is none. */
+  /** A project the database permits the user to edit; null when there is none. */
   projectId: string | null;
   /** Whether the part is in any project, so a viewer-only member gets the right explanation. */
   inProject: boolean;

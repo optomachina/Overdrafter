@@ -147,6 +147,7 @@ import {
 } from "@/features/quotes/utils";
 import type { DrawingPreviewState } from "@/components/quotes/ClientQuoteAssetPanels";
 import type { AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
+import { useEditPermissions } from "@/features/native-conversion/edit-permissions";
 import type { VendorName } from "@/integrations/supabase/types";
 
 const EMPTY_QUOTE_DIAGNOSTICS: QuoteDiagnostics = {
@@ -964,17 +965,12 @@ export function useClientPartController(
       ),
     [accessibleProjects, partDetail?.projectIds],
   );
-  // Mirrors user_can_edit_job: the job's creator, or an owner/editor of a project the job is in.
-  const editableProjectId =
-    projectMemberships.find((project) => project.currentUserRole === "owner" || project.currentUserRole === "editor")
-      ?.project.id ?? null;
-  const canEditPart = Boolean(
-    user && partDetail?.job && (partDetail.job.created_by === user.id || editableProjectId),
-  );
+  // The database functions determine effective job and project edit rights.
+  const { canEditJob, editableProjectId } = useEditPermissions(user?.id, canonicalJobId, partDetail?.projectIds ?? []);
   const assemblyReferenceActions = useMemo<AssemblyReferenceActions>(
     () => ({
-      canEdit: canEditPart,
-      // Uploads land in the project, so they need owner/editor rights there; a creator who only views it cannot.
+      canEdit: canEditJob,
+      // Uploads require permission on the destination project.
       projectId: editableProjectId,
       inProject: Boolean(partDetail?.projectIds.length),
       isSignedIn: Boolean(user),
@@ -984,7 +980,7 @@ export function useClientPartController(
       onRequireAuth: () => navigate("/?auth=signin"),
       onUploaded: () => invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId }),
     }),
-    [canEditPart, canonicalJobId, editableProjectId, isVerifiedAuth, navigate, partDetail?.job.organization_id, partDetail?.projectIds, queryClient, user],
+    [canEditJob, canonicalJobId, editableProjectId, isVerifiedAuth, navigate, partDetail?.job.organization_id, partDetail?.projectIds, queryClient, user],
   );
   const extraction = partDetail?.part
     ? normalizeDrawingExtraction(partDetail.part.extraction, partDetail.part.id)
