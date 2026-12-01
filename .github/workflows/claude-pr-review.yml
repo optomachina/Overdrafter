@@ -146,11 +146,16 @@ jobs:
           - Never start or use Docker, start Supabase, run npm ci / npm install, or touch prod, hosted databases, vendors, or spend anything.
           - Prefer evidence already recorded on this exact SHA (GitHub Actions, SonarCloud). Do not re-run proofs that need Docker, a full install, or a live vendor.
 
+          Tool rules (permission mode is dontAsk; anything not on the allow-list is denied, never prompted):
+          - Bash runs only single read-only commands from the allow-list in scripts/claude-pr-review/settings.json, such as \`gh pr view\`, \`gh pr diff\`, \`gh pr checks\`, \`git log\`, \`rg\`, \`ls\`, \`head\`, \`jq\`. Run one command per Bash call. Do not chain with \`;\`, \`&&\` or \`||\`, do not use \`git -C\`, and do not use \`\$(...)\`.
+          - Prefer the Read, Grep and Glob tools for files under the PR tree.
+          - If a command is denied, retry it in an allowed form or use Read/Grep instead. A denied command is not INFRA. Use INFRA only when the PR or its CI data genuinely cannot be fetched after retrying.
+
           Do this:
           1. Read the PR body (\`gh pr view ${PR} --repo ${REPOSITORY}\`) and any acceptance criteria or Proof section.
-          2. Inspect required CI on this exact SHA. Required checks are \`ci\`, \`provider-go-live\`, and \`secret-scan\`. \`ovd-merge-gate\` waiting is not a QA fail. Vercel preview rate limits and similar infra flakes are not product failures: if the only red checks are infra flakes, set verdict to INFRA.
+          2. Inspect required CI on this exact SHA (\`gh pr checks ${PR} --repo ${REPOSITORY}\`). Required checks are \`ci\`, \`provider-go-live\`, and \`secret-scan\`. \`ovd-merge-gate\` waiting is not a QA fail. Vercel preview rate limits and similar infra flakes are not product failures: if the only red checks are infra flakes, set verdict to INFRA.
           3. Confirm SonarCloud is green on this SHA when a Sonar check is present.
-          4. Confirm \`git -C $GITHUB_WORKSPACE/head rev-parse HEAD\` equals ${SHA}.
+          4. Confirm the PR tree is at ${SHA}: Read \`$GITHUB_WORKSPACE/head/.git/HEAD\` (a detached checkout, so it holds the SHA), and check \`headRefOid\` from \`gh pr view ${PR} --repo ${REPOSITORY} --json headRefOid\`.
           5. Current required-check snapshot from the trusted prepare step: ${CHECKS}.
 
           Return only the structured output. Use findings: [] (QA cannot carry a findings array in the posted verdict; put product issues in notes with a high:/medium:/low:/info: prefix, and use FAIL when the change is not acceptable).
@@ -164,8 +169,13 @@ jobs:
           - Read-only: do not edit files, commit, push, comment, label, approve, or merge.
           - Never start or use Docker, never touch prod, never run npm ci / npm install.
 
-          Inspect the diff with: git -C $GITHUB_WORKSPACE/head diff ${BASE_SHA}...${SHA}
-          and \`gh pr view ${PR} --repo ${REPOSITORY}\` for the description.
+          Tool rules (permission mode is dontAsk; anything not on the allow-list is denied, never prompted):
+          - Bash runs only single read-only commands from the allow-list in scripts/claude-pr-review/settings.json, such as \`gh pr view\`, \`gh pr diff\`, \`gh pr checks\`, \`git log\`, \`rg\`, \`ls\`, \`head\`, \`jq\`. Run one command per Bash call. Do not chain with \`;\`, \`&&\` or \`||\`, do not use \`git -C\`, and do not use \`\$(...)\`.
+          - Prefer the Read, Grep and Glob tools for files under the PR tree.
+          - If a command is denied, retry it in an allowed form or use Read/Grep instead. A denied command is not INFRA. Use INFRA only when the PR or its CI data genuinely cannot be fetched after retrying.
+
+          Inspect the diff with \`gh pr diff ${PR} --repo ${REPOSITORY}\` (the PR tree is a depth-1 checkout, so the base commit ${BASE_SHA} is not present locally),
+          read changed files under $GITHUB_WORKSPACE/head with Read/Grep, and use \`gh pr view ${PR} --repo ${REPOSITORY}\` for the description.
 
           This PR's sensitive classes (from docs/sensitive-paths.json on the default branch): ${CLASSES:-none}.
           Check correctness, security (secrets, permissions, injection, RLS, token scope), workflow safety, tests that prove the behavior, and scope creep. If this is provider_dispatch / vendor code, confirm default-off, no live spend, and no unverified UI actions.
@@ -201,6 +211,12 @@ jobs:
           prompt: ${{ steps.prompts.outputs.qa }}
           claude_args: ${{ steps.prompts.outputs.claude_args }}
 
+      - name: Report qa permission denials (tool and command only)
+        if: ${{ always() && steps.prep.outputs.skip != 'true' }}
+        env:
+          EXEC_FILE: ${{ steps.qa.outputs.execution_file }}
+        run: node "$TRUSTED_ROOT/scripts/claude-pr-review/report-denials.mjs"
+
       - name: Claude review
         id: review
         if: ${{ steps.prep.outputs.skip != 'true' }}
@@ -216,6 +232,12 @@ jobs:
           settings: ${{ format('{0}/scripts/claude-pr-review/settings.json', env.TRUSTED_ROOT) }}
           prompt: ${{ steps.prompts.outputs.review }}
           claude_args: ${{ steps.prompts.outputs.claude_args }}
+
+      - name: Report review permission denials (tool and command only)
+        if: ${{ always() && steps.prep.outputs.skip != 'true' }}
+        env:
+          EXEC_FILE: ${{ steps.review.outputs.execution_file }}
+        run: node "$TRUSTED_ROOT/scripts/claude-pr-review/report-denials.mjs"
 
       - name: Save structured outputs
         if: ${{ steps.prep.outputs.skip != 'true' }}
