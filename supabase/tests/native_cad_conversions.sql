@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(17);
+select plan(32);
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values ('00000000-0000-4000-8000-0000006e0011', 'authenticated', 'authenticated', 'native@example.test', now(), '{"provider":"email"}'::jsonb);
@@ -15,13 +15,34 @@ select is((select count(*)::int from public.native_cad_conversions where source_
 select ok(not has_function_privilege('authenticated', 'public.native_conversion_claim(text)', 'execute'), 'authenticated cannot claim');
 select ok(not has_table_privilege('authenticated', 'public.native_cad_conversions', 'insert'), 'authenticated cannot insert queue rows');
 select is((select count(*)::int from public.native_conversion_claim('worker-a') where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 1, 'worker claims queued conversion');
+select ok(not has_function_privilege('authenticated', 'public.native_conversion_record_resolutions(uuid, text, jsonb)', 'execute'), 'authenticated cannot record resolutions');
+select ok(not has_function_privilege('anon', 'public.native_conversion_record_resolutions(uuid, text, jsonb)', 'execute'), 'anonymous cannot record resolutions');
+select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-b', '[]'), 'P0001', 'conversion not claimed by worker', 'another worker cannot record resolutions');
+select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '{"name":"Pad.SLDPRT"}'), 'P0001', 'invalid reference resolutions', 'non-array resolutions rejected');
+select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[1]'), 'P0001', 'invalid reference resolutions', 'non-object resolution rejected');
+update public.native_cad_conversions set lease_expires_at = now() + interval '1 minute' where source_job_file_id = '00000000-0000-4000-8000-0000006e1001';
+select is(public.native_conversion_record_resolutions((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"Pad Hanger Rod 1-4-20 Nylon.SLDPRT","status":"missing","tier":null},{"name":"Dolly Frame Weldment TS1.5.SLDPRT","status":"resolved","tier":"project"}]'::jsonb), 2, 'worker records resolutions');
+select is((select lease_expires_at from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), now() + interval '10 minutes', 'recording extends the lease');
+update public.native_cad_conversions set lease_expires_at = now() + interval '20 minutes' where source_job_file_id = '00000000-0000-4000-8000-0000006e1001';
+select is(public.native_conversion_record_resolutions((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"pad hanger rod 1-4-20 nylon.sldprt","status":"resolved","tier":"owner"}]'::jsonb), 2, 'same name merges');
+select is((select lease_expires_at from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), now() + interval '20 minutes', 'recording never shortens the lease');
+select is((select reference_resolutions from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'),
+  '[{"name":"Dolly Frame Weldment TS1.5.SLDPRT","status":"resolved","tier":"project"},{"name":"pad hanger rod 1-4-20 nylon.sldprt","status":"resolved","tier":"owner"}]'::jsonb, 'later call wins for the same name');
+select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"Caster.SLDPRT","status":"missing","referencedBy":"Dolly Configs r3.SLDASM"}]'), 'P0001', 'invalid reference resolutions', 'referencedBy as a string rejected');
+do $$ begin perform public.native_conversion_record_resolutions((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"Caster.SLDPRT","status":"missing","tier":null,"referencedBy":["Dolly Configs r3.SLDASM"]}]'::jsonb); end $$;
+select is((select reference_resolutions -> 2 from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'),
+  '{"name":"Caster.SLDPRT","status":"missing","tier":null,"referencedBy":["Dolly Configs r3.SLDASM"]}'::jsonb, 'entry with referencedBy records');
 select throws_ok(format('select public.native_conversion_fail(%L, %L, %L)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-b', 'error'), 'P0001', 'conversion not claimed by worker', 'another worker cannot fail it');
 select throws_ok(format('select public.native_conversion_complete(%L, %L, %L, %L, 10, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', 'wrong/output.step', repeat('a',64), '2022', '[]'), 'P0001', 'invalid conversion output', 'invalid path rejected');
 select is(public.native_conversion_fail((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', repeat('x', 2100)), 'queued', 'first failure retries');
 select is((select char_length(error) from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 2000, 'error is bounded');
 select is((select count(*)::int from public.native_conversion_claim('worker-a') where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 1, 'retry can be claimed');
+select is((select reference_resolutions from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), '[]'::jsonb, 'a new claim resets resolutions');
+update public.native_cad_conversions set lease_expires_at = now() - interval '1 second' where source_job_file_id = '00000000-0000-4000-8000-0000006e1001';
+select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[]'), 'P0001', 'conversion not claimed by worker', 'expired lease cannot record resolutions');
 select lives_ok((select format('select public.native_conversion_complete(%L, %L, %L, %L, 10, %L, %L::jsonb)', id, 'worker-a', 'derived/' || id || '/bracket.step', repeat('a',64), '2022', '["missing.sldprt"]') from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'completion creates STEP');
 select is((select status from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'succeeded', 'conversion succeeds');
+select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[]'), 'P0001', 'conversion not claimed by worker', 'unclaimed conversion cannot record resolutions');
 select is((select count(*)::int from public.job_files where derived_from_job_file_id = '00000000-0000-4000-8000-0000006e1001' and original_name = 'bracket.step'), 1, 'derived STEP references source');
 select is((select cad_file_id from public.job_part_file_set('00000000-0000-4000-8000-0000006e0101') where normalized_name = 'bracket'), '00000000-0000-4000-8000-0000006e1001'::uuid, 'derived STEP does not replace source in file set');
 select is((select count(*)::int from public.native_cad_conversions where job_id = '00000000-0000-4000-8000-0000006e0101'), 1, 'derived STEP does not enqueue');

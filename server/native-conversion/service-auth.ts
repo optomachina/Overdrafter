@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { stepFileName } from "./contract.js";
+import { resolveReferences } from "./resolve.js";
 
 type FileRow = { id: string; original_name: string; storage_bucket: string; storage_path: string; job_id: string };
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -48,6 +49,10 @@ export function createNativeConversionRuntime(environment: Environment, client?:
       if (!objects.some(object => object.name === filename)) return null;
       return unwrap(await db.rpc("native_conversion_complete", { p_id: body.id, p_worker: body.worker, p_step_path: body.stepPath,
         p_step_sha256: body.stepSha256.toLowerCase(), p_step_bytes: body.stepBytes, p_sw_version: body.swVersion, p_missing: body.missingReferences })) as string;
+    },
+    /** Server-side reference resolution for a claimed conversion; null when it is not claimed by this worker. */
+    async resolve(id: string, worker: string, names: string[], referencedBy?: Record<string, string[]>) {
+      return resolveReferences(getClient(), { id, worker, names, referencedBy, now: now() });
     },
     async fail(id: string, worker: string, error: string) {
       return unwrap(await getClient().rpc("native_conversion_fail", { p_id: id, p_worker: worker, p_error: error })) as string;
