@@ -234,17 +234,23 @@ export function buildPayloads({
   if (reviewSeat && !reviewSeat.infra && reviewSeat.verdict) {
     const notes = [...reviewSeat.notes];
     // Findings on a PASS block the gate (actionable_findings). Promote to CHANGES_REQUIRED.
-    let verdict = reviewSeat.verdict;
-    if (PASSING_REVIEW.has(verdict) && reviewSeat.findings.length) verdict = "CHANGES_REQUIRED";
-    if (verdict === "PASS_NOTES" && notes.length === 0) notes.push("info: review notes from hosted Claude review");
+    let headerVerdict = reviewSeat.verdict;
+    if (PASSING_REVIEW.has(headerVerdict) && reviewSeat.findings.length) headerVerdict = "CHANGES_REQUIRED";
+    if (headerVerdict === "PASS_NOTES" && notes.length === 0) notes.push("info: review notes from hosted Claude review");
+    // overdrafter.verdict/v1 only carries PASS | PASS_NOTES | FAIL. The gate reads a
+    // FAIL block under an Architect header as CHANGES_REQUIRED (HEADER_VERDICT), so a
+    // changes-required review posts as a FAIL block instead of crashing emit-verdict.
+    const verdict = headerVerdict === "CHANGES_REQUIRED" ? "FAIL" : headerVerdict;
+    if (verdict === "FAIL" && notes.length === 0) notes.push("high: hosted Claude review requested changes; see findings");
     payloads.push({
       role: "reviewer",
       verdict,
+      headerVerdict,
       id: reviewerIdFor(model),
       modelFamily: "claude",
       notes,
       findings: reviewSeat.findings,
-      header: formatArchitectHeader({ model, sha, verdict, fresh, runId }),
+      header: formatArchitectHeader({ model, sha, verdict: headerVerdict, fresh, runId }),
     });
   }
 
