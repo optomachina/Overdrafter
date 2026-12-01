@@ -264,15 +264,19 @@ function toExportControlUploadError(error: unknown): unknown {
 /** Recounts an auto-generated project name after parts were added to an existing project. */
 async function refreshAutoProjectName(projectId: string): Promise<void> {
   const [project, jobs] = await Promise.all([fetchProject(projectId), fetchJobsByProject(projectId)]);
-  const name = buildRefreshedAutoProjectName(
-    project.name,
-    jobs.map((job) => job.title),
-    jobs.length,
-  );
+  const earliestJob = [...jobs].sort(
+    (left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id),
+  )[0];
+  const name = buildRefreshedAutoProjectName(project.name, earliestJob?.title ?? null, jobs.length);
   if (name === null) {
     return;
   }
-  await updateProject({ projectId, name, description: project.description ?? undefined });
+  // Re-read right before writing so a rename that landed in the meantime is not overwritten.
+  const freshProject = await fetchProject(projectId);
+  if (freshProject.name !== project.name) {
+    return;
+  }
+  await updateProject({ projectId, name, description: freshProject.description ?? undefined });
 }
 
 export async function createJobsFromUploadFiles(input: {

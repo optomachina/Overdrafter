@@ -205,20 +205,20 @@ export function parseAutoProjectName(name: string): { lead: string; count: numbe
 
 /**
  * The auto name recounted after parts were added to an existing project, or null to leave the name
- * alone. Only a name in the auto form whose lead is still one of the project's part labels counts
- * as generated; any other name was set by a person and is never overwritten.
+ * alone. The auto name always leads with the label of the earliest-created part, so only a name in
+ * the auto form whose lead equals that part's title counts as generated; any other name was set by
+ * a person and is never overwritten.
  */
 export function buildRefreshedAutoProjectName(
   currentName: string,
-  partLabels: string[],
+  earliestPartTitle: string | null,
   totalParts: number,
 ): string | null {
   const parsed = parseAutoProjectName(currentName);
-  if (!parsed || totalParts < 1) {
+  if (!parsed || totalParts < 1 || earliestPartTitle === null) {
     return null;
   }
-  const leadIsPart = partLabels.some((label) => label.trim().slice(0, 120) === parsed.lead);
-  if (!leadIsPart) {
+  if (earliestPartTitle.trim().slice(0, 120) !== parsed.lead) {
     return null;
   }
   const refreshed = totalParts === 1 ? parsed.lead : `${parsed.lead} + ${totalParts - 1} parts`;

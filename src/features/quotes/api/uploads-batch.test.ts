@@ -259,7 +259,10 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     function stageProject(name: string, jobTitles: string[]) {
       tableRows.projects = [{ id: "project-existing", name, description: "Rev C build" }];
       tableRows.project_jobs = jobTitles.map((_, index) => ({ project_id: "project-existing", job_id: `job-${index}` }));
-      tableRows.jobs = jobTitles.map((title, index) => ({ id: `job-${index}`, title }));
+      // Staged newest first so the refresh has to order by created_at itself.
+      tableRows.jobs = jobTitles
+        .map((title, index) => ({ id: `job-${index}`, title, created_at: `2026-12-01T00:00:0${index}Z` }))
+        .reverse();
     }
 
     const addThreeParts = () =>
@@ -284,6 +287,33 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
       await addThreeParts();
 
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("does not rename when the lead is only a later part", async () => {
+      stageProject("b + 2 parts", ["a", "b", "c", "d", "e"]);
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("does not overwrite a rename that lands between the two reads", async () => {
+      stageProject("a + 2 parts", ["a", "b", "c", "d", "e"]);
+      let projectReads = 0;
+      Object.defineProperty(tableRows, "projects", {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          projectReads += 1;
+          const name = projectReads === 1 ? "a + 2 parts" : "Frame build";
+          return [{ id: "project-existing", name, description: "Rev C build" }];
+        },
+      });
+
+      await addThreeParts();
+
+      expect(projectReads).toBeGreaterThanOrEqual(2);
       expect(rpcCalls("api_update_project")).toEqual([]);
     });
 

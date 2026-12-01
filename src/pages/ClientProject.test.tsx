@@ -2292,7 +2292,8 @@ describe("native part descriptions", () => {
   it("shows the job title instead of the server's Untitled part placeholder", async () => {
     const title = "Dolly Enclosure SM One-Piece Tray r6g";
     const base = createWorkspaceItemFixture({ approvedRequirement: null, clientRequirement: null });
-    const summary = { ...base.summary!, partNumber: null, revision: null, description: "Untitled part" };
+    // A part number makes presentation.title "BRKT-001 rev A"; the description must still be the job title.
+    const summary = { ...base.summary!, partNumber: "BRKT-001", revision: "A", description: "Untitled part" };
     api.fetchJobsByProject.mockResolvedValue([createProjectJobFixture({ jobId: "job-1", title })]);
     api.fetchJobPartSummariesByJobIds.mockResolvedValue([summary]);
     api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([
@@ -2303,6 +2304,7 @@ describe("native part descriptions", () => {
 
     const row = (await screen.findByText(title)).closest("tr");
     expect(row).not.toBeNull();
+    expect(within(row!).getByText("BRKT-001")).toBeInTheDocument();
     expect(screen.queryByText(/untitled part/i)).not.toBeInTheDocument();
   });
 });
@@ -2340,6 +2342,16 @@ describe("project rename", () => {
     await screen.findByText("Parts: 3");
     expect(screen.queryByRole("button", { name: "Rename project" })).not.toBeInTheDocument();
     fireEvent.doubleClick(screen.getByRole("heading", { name: "Bracket Project" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("hides the rename button while the role is still loading", async () => {
+    api.fetchAccessibleProjects.mockReturnValue(new Promise(() => {}));
+    renderWithClient("/projects/project-1");
+
+    const heading = await screen.findByRole("heading", { name: "Bracket Project" });
+    expect(screen.queryByRole("button", { name: "Rename project" })).not.toBeInTheDocument();
+    fireEvent.doubleClick(heading);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

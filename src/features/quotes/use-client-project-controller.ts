@@ -602,7 +602,9 @@ export function useClientProjectController() {
   const projectSummary =
     accessibleProjectsQuery.data?.find((project) => project.project.id === projectId) ?? null;
   const projectPartCount = projectSummary?.partCount ?? projectJobs.length;
-  const canRenameProject = ["owner", "editor"].includes(projectSummary?.currentUserRole ?? "editor");
+  // No default: the rename control stays hidden until the role is known.
+  const canRenameProject =
+    projectSummary?.currentUserRole === "owner" || projectSummary?.currentUserRole === "editor";
   const canManageMembers = (projectSummary?.currentUserRole ?? "editor") === "owner";
   const canDissolveProject = canManageMembers;
   const focusedDraft = focusedJob ? requestDraftsByJobId[focusedJob.id] ?? null : null;

@@ -1595,7 +1595,7 @@ const ClientProject = () => {
                         workspaceItem?.part?.approvedRequirement?.part_number ?? presentation.partNumber ?? "—";
                       const description =
                         realPartDescription(workspaceItem?.part?.approvedRequirement?.description) ??
-                        (presentation.hasDescription ? presentation.description : presentation.title);
+                        (presentation.hasDescription ? presentation.description : job.title);
                       const assigneeBadge = projectAssigneeBadgesByJobId.get(job.id) ?? null;
                       const isSelected = focusedJobId === job.id;
 
