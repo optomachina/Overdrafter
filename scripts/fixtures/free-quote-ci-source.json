@@ -187,8 +187,8 @@
     "supabase/migrations/20261129210000_native_cad_conversions.sql",
     "supabase/migrations/20261129233000_free_quote_unlimited_beta.sql",
     "supabase/migrations/20261201050329_native_conversion_reference_resolutions.sql",
-    "supabase/migrations/20261201184904_native_conversion_requeue.sql",
-    "supabase/migrations/20261201174500_native_conversion_dropped_references.sql"
+    "supabase/migrations/20261201174500_native_conversion_dropped_references.sql",
+    "supabase/migrations/20261201184904_native_conversion_requeue.sql"
   ],
   "contractMigrationCount": 133,
   "reviewedAppendedMigrations": [
@@ -443,14 +443,14 @@
       "sha256": "552885ecf61e060aa140af3aa7874e76fea0d1096c8d576477f2eecbc60f5fd6"
     },
     {
-      "path": "supabase/migrations/20261201184904_native_conversion_requeue.sql",
-      "issue": "converter-reference-check",
-      "sha256": "add10c81d5f7db90d1065dda0bb5f6773472551e6def5c2702d86a9c8618c880"
-    },
-    {
       "path": "supabase/migrations/20261201174500_native_conversion_dropped_references.sql",
       "issue": "converter-dropped-references",
       "sha256": "a2a3ec9218aafd22cff00aeff1b5da713c5863fc32167abc62203bcbba5b9c6e"
+    },
+    {
+      "path": "supabase/migrations/20261201184904_native_conversion_requeue.sql",
+      "issue": "converter-reference-check",
+      "sha256": "add10c81d5f7db90d1065dda0bb5f6773472551e6def5c2702d86a9c8618c880"
     }
   ],
   "baselineSuites": [
