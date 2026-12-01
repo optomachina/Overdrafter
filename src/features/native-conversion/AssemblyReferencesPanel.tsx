@@ -251,7 +251,7 @@ export function AssemblyReferencesPanel({ sourceJobFileId, status, report, actio
         </div>
       ) : null}
       {report.ambiguous.length > 0 ? (
-        <div className="rounded-[8px] border border-amber-600/40 bg-amber-50 p-2 text-amber-950 dark:bg-amber-500/10 dark:text-amber-100">
+        <div className="rounded-[8px] border border-amber-600/40 bg-amber-500/10 p-2 text-amber-950 dark:text-amber-100">
           <h4 className="font-mono text-xs uppercase tracking-[0.14em]">Not sure</h4>
           <ul className="mt-1 space-y-2">{report.ambiguous.map((entry) => <AmbiguousItem key={entry.name} entry={entry} />)}</ul>
           <p className="mt-2 text-xs">
