@@ -1,5 +1,16 @@
+// @vitest-environment node
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { QA_ID, buildPayloads, coerceSeat } from "./parse.mjs";
+import { emitBodies } from "./post-verdicts.mjs";
+import { extractVerdictBlocks, validateVerdict } from "../verdict-schema.mjs";
+
+const TRUSTED_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 const SHA = "e".repeat(40);
 const BASE = "f".repeat(40);
@@ -22,7 +33,7 @@ describe("buildPayloads", () => {
     expect(payloads[1].header).toBe(`Architect review (sonnet) @ ${SHA}\nVERDICT: PASS_NOTES\n`);
   });
 
-  it("promotes a review PASS with findings to CHANGES_REQUIRED", () => {
+  it("promotes a review PASS with findings to a CHANGES_REQUIRED header over a FAIL block", () => {
     const { payloads } = buildPayloads({
       sha: SHA,
       baseSha: BASE,
@@ -37,7 +48,9 @@ describe("buildPayloads", () => {
       runId: "gha-999888777",
     });
     expect(payloads).toHaveLength(1);
-    expect(payloads[0].verdict).toBe("CHANGES_REQUIRED");
+    expect(payloads[0].verdict).toBe("FAIL");
+    expect(payloads[0].headerVerdict).toBe("CHANGES_REQUIRED");
+    expect(payloads[0].notes.length).toBeGreaterThan(0);
     expect(payloads[0].id).toBe("opus-reviewer");
     expect(payloads[0].header).toContain("Context: fresh-session; no-build-context");
     expect(payloads[0].header).toContain("VERDICT: CHANGES_REQUIRED");
@@ -52,5 +65,69 @@ describe("buildPayloads", () => {
       qaSeat: coerceSeat({ verdict: "INFRA", notes: [], findings: [] }, "verifier"),
     });
     expect(payloads).toEqual([]);
+  });
+
+  it("maps a reviewer FAIL or CHANGES_REQUIRED seat to a FAIL block", () => {
+    for (const seatVerdict of ["FAIL", "CHANGES_REQUIRED"]) {
+      const { payloads } = buildPayloads({
+        sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
+        reviewSeat: coerceSeat({ verdict: seatVerdict, notes: ["medium: x"], findings: [] }, "reviewer"),
+      });
+      expect(payloads[0]).toMatchObject({ verdict: "FAIL", headerVerdict: "CHANGES_REQUIRED" });
+      expect(payloads[0].header).toContain("VERDICT: CHANGES_REQUIRED");
+    }
+  });
+});
+
+describe("emitBodies", () => {
+  function tempRepo() {
+    const dir = mkdtempSync(join(tmpdir(), "ovd-post-verdicts-"));
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(join(dir, "a.txt"), "b\n");
+    git("commit", "-qam", "head");
+    return { dir, base, head: git("rev-parse", "HEAD") };
+  }
+
+  it("emits a valid FAIL block for a review with findings instead of throwing (PR #1084 run 46582866937)", () => {
+    const { dir, base, head } = tempRepo();
+    const payload = buildPayloads({
+      sha: head, baseSha: base, model: "opus", checks: "green", fresh: true, runId: "gha-46582866937",
+      ciRunUrl: "https://github.com/optomachina/Overdrafter/actions/runs/46581320428",
+      qaSeat: coerceSeat({ verdict: "PASS_NOTES", notes: ["info: ok"], findings: [] }, "verifier"),
+      reviewSeat: coerceSeat({
+        verdict: "PASS_NOTES",
+        notes: ["The fix is correct."],
+        findings: [
+          { severity: "medium", file: ".github/workflows/jev-pr-screen.yml", line: 53, message: "dispatch bypass" },
+          { severity: "info", file: ".github/workflows/jev-pr-screen.yml", line: 1, message: "no live proof" },
+        ],
+      }, "reviewer"),
+    });
+    // As on the runner: findings files are written under $RUNNER_TEMP, which emit-verdict allows.
+    const previous = process.env.RUNNER_TEMP;
+    process.env.RUNNER_TEMP = mkdtempSync(join(tmpdir(), "ovd-runner-temp-"));
+    let bodies;
+    try {
+      bodies = emitBodies({ trustedRoot: TRUSTED_ROOT, gitCwd: dir, pr: 1084, payload });
+    } finally {
+      if (previous === undefined) delete process.env.RUNNER_TEMP;
+      else process.env.RUNNER_TEMP = previous;
+    }
+    expect(bodies.map((b) => [b.role, b.verdict])).toEqual([["verifier", "PASS_NOTES"], ["reviewer", "FAIL"]]);
+    const review = bodies[1].body;
+    expect(review.startsWith(`Architect review (opus) @ ${head}\nVERDICT: CHANGES_REQUIRED\n`)).toBe(true);
+    const blocks = extractVerdictBlocks(review);
+    expect(blocks).toHaveLength(1);
+    const parsed = JSON.parse(blocks[0]);
+    expect(validateVerdict(parsed).ok).toBe(true);
+    expect(parsed.verdict).toBe("FAIL");
+    expect(parsed.findings).toHaveLength(2);
   });
 });
