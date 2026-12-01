@@ -8,8 +8,9 @@ name: Jev PR screen
 # Trusted code only: pull_request_target runs the default branch copy of this
 # file and of scripts/jev-pr-screen.mjs; the PR head is never checked out or
 # executed. PR files are read through the API and verified against the current
-# head by the screen itself. workflow_dispatch uses the dispatched ref, so a
-# change can be verified with `gh workflow run --ref <branch> -f pr=N`.
+# head by the screen itself. workflow_dispatch is honored only from the default
+# branch: a dispatch from any other ref skips before the verifier App token is
+# minted, so branch code can never write a trusted marker.
 #
 # The verifier App token (statuses: write, pull-requests: read) is minted only
 # for the screen step. Missing TYPESAFE_API_KEY or the App key skips the job
@@ -37,6 +38,7 @@ concurrency:
 permissions:
   contents: read
   pull-requests: read
+  statuses: read
 
 jobs:
   screen:
@@ -49,9 +51,10 @@ jobs:
       - name: Checkout trusted scripts
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          # Default branch for pull_request_target (never the PR head);
-          # workflow_dispatch uses the dispatched commit.
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
+          # Always the default branch: pull_request_target never checks out the PR
+          # head, and workflow_dispatch from another ref skips below before any
+          # token is minted.
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -64,9 +67,15 @@ jobs:
         env:
           HAS_JEV_KEY: ${{ secrets.TYPESAFE_API_KEY != '' }}
           HAS_APP_KEY: ${{ secrets.OVERDRAFTER_VERIFIER_APP_KEY != '' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
         run: |
           set -euo pipefail
-          if [ "$HAS_JEV_KEY" != "true" ] || [ "$HAS_APP_KEY" != "true" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF" != "$DEFAULT_REF" ]; then
+            echo "::warning::workflow_dispatch from $REF is not the default branch; the verifier token is never minted for branch code. Skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_JEV_KEY" != "true" ] || [ "$HAS_APP_KEY" != "true" ]; then
             echo "::warning::TYPESAFE_API_KEY or the verifier App key is not configured; skipping the Jev screen."
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -93,7 +102,8 @@ jobs:
 
       - name: Mint verifier App token
         id: app
-        if: ${{ steps.pre.outputs.skip != 'true' }}
+        # Never for branch code: only trusted default-branch runs get the token.
+        if: ${{ steps.pre.outputs.skip != 'true' && (github.event_name == 'pull_request_target' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.OVERDRAFTER_VERIFIER_APP_ID }}
@@ -104,7 +114,7 @@ jobs:
           permission-pull-requests: read
 
       - name: Run Jev screen and write the marker
-        if: ${{ steps.pre.outputs.skip != 'true' }}
+        if: ${{ steps.pre.outputs.skip != 'true' && steps.app.outputs.token != '' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
