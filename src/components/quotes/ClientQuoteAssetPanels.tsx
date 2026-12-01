@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 import { AssemblyReferencesPanel, type AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
-import { DroppedReferencesNotice } from "@/features/native-conversion/DroppedReferencesNotice";
 import { buildAssemblyReferenceReport, shouldShowReferenceReport } from "@/features/native-conversion/reference-report";
 import { useNativeConversion } from "@/features/native-conversion/use-native-conversion";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
@@ -311,7 +310,6 @@ export function ClientCadPreviewPanel({
   // A reconversion keeps the last output until the new run completes, so show it in any status.
   const convertedFile = conversion.data?.derivedFile ?? null;
   const previewFile = isNative ? convertedFile : cadFile;
-  const droppedReferences = convertedFile ? conversionRow?.droppedReferences ?? [] : [];
   const exportedConfiguration = convertedFile ? conversionRow?.exportedConfiguration ?? null : null;
   const converting = conversion.isLoading || conversionStatus === "queued" || conversionStatus === "claimed";
   // The latest run failed but an earlier one left a STEP: keep showing it, flagged as possibly out of date.
@@ -323,6 +321,7 @@ export function ClientCadPreviewPanel({
       sourceJobFileId={cadFile.id}
       status={conversionStatus ?? null}
       report={referenceReport}
+      exportedConfiguration={conversionRow?.exportedConfiguration ?? null}
       actions={actions}
       className={panelClassName}
     />
@@ -339,11 +338,10 @@ export function ClientCadPreviewPanel({
         <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
       </div>
       {isNative && previewable && previewSource && !staleAfterFailure && <p className="mt-2 text-xs text-muted-foreground">{converting ? "Converted by SOLIDWORKS · converting again…" : "Converted by SOLIDWORKS"}{exportedConfiguration && <> · Configuration: {exportedConfiguration}</>}</p>}
-      {isNative && previewable && previewSource && droppedReferences.length > 0 && <DroppedReferencesNotice references={droppedReferences} configuration={exportedConfiguration} className="mt-2" />}
       {/* Advisory, so no alert role: Playwright journeys assert that a page has no alert. */}
       {staleAfterFailure && <p className="mt-2 rounded-[8px] border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-950 dark:text-amber-100">Couldn't convert this file again. Showing the previous conversion, which may be out of date. Upload a STEP export to see the latest version in 3D.</p>}
       {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
-      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} references={droppedReferences.length > 0 || showReferences ? <>{droppedReferences.length > 0 && <DroppedReferencesNotice references={droppedReferences} configuration={exportedConfiguration} className="mb-2" />}{referencesPanel(undefined, "border-0 bg-transparent p-0")}</> : null} /></Suspense>}</DialogContent></Dialog>
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
         {!cadFile ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">

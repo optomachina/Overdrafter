@@ -14,6 +14,7 @@ import {
   shouldShowReferenceReport,
   type AssemblyReferenceReport,
   type ConversionStatus,
+  type DroppedReportEntry,
   type ReferenceReportEntry,
   type ReferenceTier,
 } from "./reference-report";
@@ -41,6 +42,8 @@ type Props = Readonly<{
   sourceJobFileId: string;
   status: ConversionStatus | null;
   report: AssemblyReferenceReport;
+  /** The configuration SOLIDWORKS exported, when the runner reported it. */
+  exportedConfiguration?: string | null;
   actions?: AssemblyReferenceActions;
   className?: string;
 }>;
@@ -52,6 +55,13 @@ const tierLabel: Record<ReferenceTier, string> = { project: "this project", owne
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const partPath = (jobId: string) => `/parts/${jobId}`;
 const linkClass = "break-all underline underline-offset-2 hover:text-foreground";
+const DROPPED_HINT = "Change the configuration or unsuppress these parts in SOLIDWORKS, save, then upload the assembly again.";
+
+function dropReasonText(entry: DroppedReportEntry, configuration: string | null) {
+  if (entry.reason === "excluded") return "envelope, not exported";
+  if (entry.reason === "failed_load") return "SOLIDWORKS couldn't load it";
+  return configuration ? `suppressed in configuration ${configuration}` : "suppressed in the saved configuration";
+}
 
 function formatDate(value: string) {
   const date = new Date(value);
@@ -124,6 +134,17 @@ function FoundList({ entries }: Readonly<{ entries: ReferenceReportEntry[] }>) {
         </ul>
       ) : null}
     </div>
+  );
+}
+
+function DroppedItem({ entry, configuration }: Readonly<{ entry: DroppedReportEntry; configuration: string | null }>) {
+  return (
+    <li className="min-w-0">
+      {entry.jobId
+        ? <Link className={cn(linkClass, "font-medium text-foreground")} to={partPath(entry.jobId)}>{entry.name}</Link>
+        : <span className="block break-all font-medium text-foreground">{entry.name}</span>}
+      <span className="block text-xs text-muted-foreground">{dropReasonText(entry, configuration)}</span>
+    </li>
   );
 }
 
@@ -232,7 +253,7 @@ function ReferenceActions({ actions, sourceJobFileId, status, report }: Readonly
  * Which files a native SOLIDWORKS assembly references and whether the converter found them. Never renders an
  * alert role: it is advisory, and Playwright journeys assert that a page has no alert.
  */
-export function AssemblyReferencesPanel({ sourceJobFileId, status, report, actions, className }: Props) {
+export function AssemblyReferencesPanel({ sourceJobFileId, status, report, exportedConfiguration = null, actions, className }: Props) {
   const headingId = useId();
   if (!shouldShowReferenceReport(status, report)) return null;
   const inProgress = isConversionInProgress(status);
@@ -251,7 +272,9 @@ export function AssemblyReferencesPanel({ sourceJobFileId, status, report, actio
         </h3>
         <p role="status" className="font-mono text-xs text-muted-foreground">
           {report.found.length} found · {report.missing.length} missing · {report.ambiguous.length} not sure
+          {report.dropped.length > 0 ? ` · ${report.dropped.length} not in 3D view` : null}
         </p>
+        {exportedConfiguration ? <p className="break-words text-xs text-muted-foreground">Configuration: {exportedConfiguration}</p> : null}
         {inProgress ? <p className="text-xs text-muted-foreground">Still converting. This list can change.</p> : null}
       </div>
       {report.missing.length > 0 ? (
@@ -268,6 +291,15 @@ export function AssemblyReferencesPanel({ sourceJobFileId, status, report, actio
             The converter skips a file when your projects hold different files with that name. Remove or rename the
             duplicates, or upload the right file into this assembly's project.
           </p>
+        </div>
+      ) : null}
+      {report.dropped.length > 0 ? (
+        <div>
+          <h4 className="text-xs uppercase tracking-[0.14em] text-muted-foreground">Not in the 3D view</h4>
+          <ul className="mt-1 space-y-1.5">
+            {report.dropped.map((entry) => <DroppedItem key={entry.name} entry={entry} configuration={exportedConfiguration} />)}
+          </ul>
+          <p className="mt-1 text-xs text-muted-foreground">{DROPPED_HINT}</p>
         </div>
       ) : null}
       <FoundList entries={report.found} />

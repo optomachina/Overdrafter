@@ -2,7 +2,10 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeEvent } from "react";
-import { CASTER, DECK, DOLLY, DOLLY_SUBASSEMBLY, FRAME, HANDLE, PAD, WHEEL, dollyCadFile, dollyConversion, renderWithProviders } from "./dolly-assembly.fixture";
+import {
+  CASTER, DECK, DOLLY, DOLLY_SUBASSEMBLY, FRAME, FRAME_1515, HANDLE, MCMASTER_47065T245, PAD, RIVET_CASTER, RX_PAD, SHEET_METAL_RIVET, TRAY, WHEEL,
+  dollyCadFile, dollyConversion, renderWithProviders, sheetMetalRivetConversion,
+} from "./dolly-assembly.fixture";
 
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
@@ -49,7 +52,9 @@ describe("AssemblyReferencesPanel", () => {
   it("lists what the assembly needs, what is missing, what is ambiguous and what was found", () => {
     renderPanel();
     expect(screen.getByRole("heading", { name: "This assembly needs these 6 files" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("2 found · 2 missing · 2 not sure");
+    expect(screen.getByRole("status")).toHaveTextContent(/^2 found · 2 missing · 2 not sure$/);
+    expect(screen.queryByRole("heading", { name: "Not in the 3D view" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Configuration:/)).not.toBeInTheDocument();
     expect(screen.getByText(CASTER)).toBeInTheDocument();
     expect(screen.getByText(HANDLE)).toBeInTheDocument();
     expect(screen.getAllByText(`referenced by ${DOLLY}`).length).toBeGreaterThan(0);
@@ -71,6 +76,56 @@ describe("AssemblyReferencesPanel", () => {
     expect(found.getByText(/your other project/)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Upload missing files" })).not.toBeInTheDocument();
+  });
+
+  it("lists the parts SheetMetal-Rivet suppresses under Not in the 3D view, with the configuration and a hint", () => {
+    renderWithProviders(
+      <AssemblyReferencesPanel
+        sourceJobFileId={dollyCadFile.id}
+        status="succeeded"
+        report={buildAssemblyReferenceReport(sheetMetalRivetConversion())}
+        exportedConfiguration={SHEET_METAL_RIVET}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "This assembly needs these 8 files" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/^2 found · 4 missing · 0 not sure · 2 not in 3D view$/);
+    expect(screen.getByText(`Configuration: ${SHEET_METAL_RIVET}`)).toBeInTheDocument();
+    const heading = screen.getByRole("heading", { name: "Not in the 3D view" });
+    const dropped = within(heading.parentElement!);
+    expect(dropped.getByRole("link", { name: DECK })).toHaveAttribute("href", "/parts/job-deck");
+    // Owner-tier entries carry no ids, so the weldment is listed without a link.
+    expect(dropped.queryByRole("link", { name: FRAME })).not.toBeInTheDocument();
+    expect(dropped.getByText(FRAME)).toBeInTheDocument();
+    expect(dropped.getAllByText(`suppressed in configuration ${SHEET_METAL_RIVET}`)).toHaveLength(2);
+    expect(dropped.getByText("Change the configuration or unsuppress these parts in SOLIDWORKS, save, then upload the assembly again.")).toBeInTheDocument();
+    for (const name of [RIVET_CASTER, RX_PAD, FRAME_1515, MCMASTER_47065T245]) expect(dropped.queryByText(name)).not.toBeInTheDocument();
+    expect(screen.getByText(RX_PAD)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show found files (2)" }));
+    expect(screen.getByRole("link", { name: TRAY })).toHaveAttribute("href", "/parts/job-tray");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("names each drop reason in text, and the saved configuration when its name is unknown", () => {
+    renderWithProviders(
+      <AssemblyReferencesPanel
+        sourceJobFileId={dollyCadFile.id}
+        status="succeeded"
+        report={buildAssemblyReferenceReport({
+          status: "succeeded",
+          reference_resolutions: [
+            { name: DECK, status: "dropped", reason: "suppressed", instances: 1 },
+            { name: "Keepout.SLDPRT", status: "dropped", reason: "excluded", instances: 2 },
+            { name: "Bracket.SLDPRT", status: "dropped", reason: "failed_load", instances: 1 },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/^0 found · 0 missing · 0 not sure · 3 not in 3D view$/);
+    expect(screen.getByText("suppressed in the saved configuration")).toBeInTheDocument();
+    expect(screen.getByText("envelope, not exported")).toBeInTheDocument();
+    expect(screen.getByText("SOLIDWORKS couldn't load it")).toBeInTheDocument();
+    expect(screen.queryByText(/^Configuration:/)).not.toBeInTheDocument();
   });
 
   it("says it is checking while a run is queued and nothing is recorded yet", () => {

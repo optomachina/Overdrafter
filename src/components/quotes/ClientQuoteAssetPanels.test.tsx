@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 import { ClientCadPreviewPanel, ClientDrawingPreviewPanel } from "./ClientQuoteAssetPanels";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import { downloadStoredFileBlob } from "@/lib/stored-file";
-import { dollyCadFile, dollyConversion, renderWithProviders } from "@/features/native-conversion/dolly-assembly.fixture";
+import {
+  DECK, FRAME, SHEET_METAL_RIVET, dollyCadFile, dollyConversion, renderWithProviders, sheetMetalRivetConversion,
+} from "@/features/native-conversion/dolly-assembly.fixture";
 
 const conversionMock = vi.hoisted(() => vi.fn(() => ({ data: null, isLoading: false })));
 vi.mock("@/features/native-conversion/use-native-conversion", () => ({ useNativeConversion: conversionMock }));
@@ -265,19 +267,23 @@ describe("ClientCadPreviewPanel", () => {
     conversionMock.mockReturnValue({ data: null, isLoading: false });
   });
 
-  it("names the exported configuration and the parts it turned off", async () => {
-    const droppedReferences = [
-      { name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 },
-      { name: "Dolly Frame Weldment TS1.5.SLDPRT", reason: "suppressed", instances: 1 },
-    ];
-    conversionMock.mockReturnValue({ data: { conversion: { status: "succeeded", missing_references: [], reference_resolutions: [], exportedConfiguration: "SheetMetal-Rivet", droppedReferences }, derivedFile: cadFile }, isLoading: false } as never);
-    renderWithProviders(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "Dolly Configs r3.SLDASM" }} />);
-    expect(screen.getByText("Converted by SOLIDWORKS · Configuration: SheetMetal-Rivet")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Not in the 3D view: 2 parts left out of configuration SheetMetal-Rivet");
-    expect(screen.getByText("Dolly Deck HDPE.SLDPRT: suppressed in this configuration")).toBeInTheDocument();
+  it("names the exported configuration and lists the parts it turned off in the reference check", async () => {
+    conversionMock.mockReturnValue({ data: { conversion: { ...sheetMetalRivetConversion(), exportedConfiguration: SHEET_METAL_RIVET }, derivedFile: cadFile }, isLoading: false } as never);
+    renderWithProviders(<ClientCadPreviewPanel cadFile={dollyCadFile} />);
+    expect(screen.getByText(`Converted by SOLIDWORKS · Configuration: ${SHEET_METAL_RIVET}`)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("2 found · 4 missing · 0 not sure · 2 not in 3D view");
+    expect(screen.getByText(`Configuration: ${SHEET_METAL_RIVET}`)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Not in the 3D view" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: DECK })).toHaveAttribute("href", "/parts/job-deck");
+    // The panel covers the dropped parts; there is no second notice.
+    expect(screen.queryByText(/turned off in configuration/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
     expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
-    expect(within(screen.getByRole("dialog")).getByText("Dolly Frame Weldment TS1.5.SLDPRT: suppressed in this configuration")).toBeInTheDocument();
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("heading", { name: "Not in the 3D view" })).toBeInTheDocument();
+    expect(dialog.getAllByText(`suppressed in configuration ${SHEET_METAL_RIVET}`)).toHaveLength(2);
+    expect(dialog.getByText(FRAME)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     conversionMock.mockReturnValue({ data: null, isLoading: false });
   });
 

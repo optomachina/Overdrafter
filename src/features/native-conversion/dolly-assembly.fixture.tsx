@@ -58,6 +58,34 @@ export function dollyConversion(status: ConversionStatus = "succeeded", override
   };
 }
 
+// The prod Dolly saved in configuration "SheetMetal-Rivet" (read-only check on the Workstation, Dec 1): the deck and the
+// frame weldment resolved but are suppressed there, so the runner recorded them as dropped. Tray and rods are exported.
+export const SHEET_METAL_RIVET = "SheetMetal-Rivet";
+export const TRAY = "Dolly Enclosure SM One-Piece Tray r3.SLDPRT";
+export const RIVET_CASTER = "2426T65_Cardinal Caster.SLDPRT";
+export const RX_PAD = "RX Pad.SLDPRT";
+export const FRAME_1515 = "Dolly Frame 1515 v2.SLDPRT";
+export const MCMASTER_47065T245 = "47065T245.SLDPRT";
+export const sheetMetalRivetResolutions = [
+  { name: TRAY, status: "resolved", tier: "project", jobFileId: "file-tray", jobId: "job-tray", referencedBy: [DOLLY] },
+  { name: PAD, status: "resolved", tier: "project", jobFileId: "file-pad", jobId: "job-pad", referencedBy: [DOLLY] },
+  { name: DECK, status: "dropped", reason: "suppressed", instances: 1, tier: "project", jobFileId: "file-deck", jobId: "job-deck", referencedBy: [DOLLY] },
+  { name: FRAME, status: "dropped", reason: "suppressed", instances: 1, tier: "owner", jobFileId: null, jobId: null, referencedBy: [DOLLY] },
+  { name: RIVET_CASTER, status: "missing", tier: null, jobFileId: null, jobId: null, referencedBy: [DOLLY] },
+  { name: RX_PAD, status: "missing", tier: null, jobFileId: null, jobId: null, referencedBy: [DOLLY] },
+  { name: FRAME_1515, status: "missing", tier: null, jobFileId: null, jobId: null, referencedBy: [DOLLY] },
+  { name: MCMASTER_47065T245, status: "missing", tier: null, jobFileId: null, jobId: null, referencedBy: [DOLLY] },
+];
+
+export function sheetMetalRivetConversion(status: ConversionStatus = "succeeded", overrides: Record<string, unknown> = {}) {
+  return dollyConversion(status, {
+    missing_references: [RIVET_CASTER, RX_PAD, FRAME_1515, MCMASTER_47065T245],
+    reference_resolutions: sheetMetalRivetResolutions,
+    exported_configuration: SHEET_METAL_RIVET,
+    ...overrides,
+  });
+}
+
 export function renderWithProviders(ui: ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return {

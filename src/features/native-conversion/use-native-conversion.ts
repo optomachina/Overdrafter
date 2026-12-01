@@ -5,10 +5,10 @@ import {
   parseMissingReferences,
   parseReferenceResolutions,
   type ConversionStatus,
+  type DropReason,
   type ReferenceResolution,
 } from "./reference-report";
 
-export type DropReason = "suppressed" | "excluded" | "failed_load";
 /** A referenced file SOLIDWORKS had but left out of the STEP (suppressed, envelope, or not loaded). */
 export type DroppedReference = { name: string; reason: DropReason; instances: number };
 
@@ -44,14 +44,15 @@ export function parseNativeConversion(row: unknown): NativeConversion | null {
   if (typeof row !== "object" || row === null) return null;
   const value = row as Record<string, unknown>;
   if (!statuses.has(value.status)) return null;
+  const resolutions = parseReferenceResolutions(value.reference_resolutions);
   return {
     status: value.status as ConversionStatus,
     output_job_file_id: typeof value.output_job_file_id === "string" ? value.output_job_file_id : null,
     error: typeof value.error === "string" ? value.error : null,
     missing_references: parseMissingReferences(value.missing_references),
-    reference_resolutions: parseReferenceResolutions(value.reference_resolutions),
+    reference_resolutions: resolutions,
     exportedConfiguration: parseExportedConfiguration(value.exported_configuration),
-    droppedReferences: parseDroppedReferences(value.reference_resolutions),
+    droppedReferences: droppedReferences(resolutions),
   };
 }
 
@@ -96,16 +97,11 @@ export function parseExportedConfiguration(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-const dropReasons: readonly string[] = ["suppressed", "excluded", "failed_load"];
+const droppedReferences = (resolutions: readonly ReferenceResolution[]): DroppedReference[] =>
+  resolutions.flatMap(({ name, status, reason, instances }) =>
+    status === "dropped" && reason && instances ? [{ name, reason, instances }] : []);
 
 /** The 'dropped' entries of reference_resolutions; malformed entries are skipped, never thrown. */
 export function parseDroppedReferences(value: unknown): DroppedReference[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry): DroppedReference[] => {
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
-    const { name, status, reason, instances } = entry as Record<string, unknown>;
-    if (status !== "dropped" || typeof name !== "string" || name.trim() === "" || typeof reason !== "string" || !dropReasons.includes(reason)
-      || typeof instances !== "number" || !Number.isInteger(instances) || instances < 1) return [];
-    return [{ name, reason: reason as DropReason, instances }];
-  });
+  return droppedReferences(parseReferenceResolutions(value));
 }
