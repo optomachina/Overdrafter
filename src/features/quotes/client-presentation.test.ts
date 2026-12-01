@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getClientItemPresentation } from "./client-presentation";
+import { getClientItemPresentation, realPartDescription, UNTITLED_PART_PLACEHOLDER } from "./client-presentation";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
 
 function makeJob(overrides: Partial<JobRecord> = {}): JobRecord {
@@ -62,5 +62,38 @@ describe("getClientItemPresentation", () => {
       originalTitle: "1093-05589 rev 2",
       partNumber: "1093-05589",
     });
+  });
+
+  it("keeps a real summary description", () => {
+    expect(getClientItemPresentation(makeJob(), makeSummary())).toMatchObject({
+      description: "Part description",
+      hasDescription: true,
+    });
+  });
+
+  it("ignores the placeholder description and falls back to the job description", () => {
+    expect(
+      getClientItemPresentation(makeJob({ description: "Rev C bracket" }), makeSummary({ description: "Untitled part" })),
+    ).toMatchObject({ description: "Rev C bracket", hasDescription: true });
+  });
+
+  it("reports no description when only the placeholder is present, in any case or spacing", () => {
+    for (const placeholder of ["Untitled part", "untitled PART ", "  "]) {
+      expect(getClientItemPresentation(makeJob(), makeSummary({ description: placeholder }))).toMatchObject({
+        description: "No description provided.",
+        hasDescription: false,
+      });
+    }
+  });
+});
+
+describe("realPartDescription", () => {
+  it("returns null for missing, blank and placeholder values and keeps real text", () => {
+    expect(realPartDescription(null)).toBeNull();
+    expect(realPartDescription(undefined)).toBeNull();
+    expect(realPartDescription(" ")).toBeNull();
+    expect(realPartDescription(UNTITLED_PART_PLACEHOLDER)).toBeNull();
+    expect(realPartDescription(" untitled PART ")).toBeNull();
+    expect(realPartDescription("Untitled part bracket")).toBe("Untitled part bracket");
   });
 });

@@ -1445,7 +1445,9 @@ export function useClientPartController(
 
   const handleRenameProject = async (projectId: string, name: string) => {
     try {
-      await updateProject({ projectId, name });
+      const description = accessibleProjectsQuery.data?.find((entry) => entry.project.id === projectId)?.project
+        .description;
+      await updateProject({ projectId, name, description: description ?? undefined });
       await invalidateClientWorkspaceQueries(queryClient, { projectId });
       toast.success("Project updated.");
     } catch (error) {

@@ -7,6 +7,7 @@ import {
   Loader2,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   PlusSquare,
   Search as SearchIcon,
 } from "lucide-react";
@@ -34,7 +35,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ClientWorkspaceShell } from "@/components/workspace/ClientWorkspaceShell";
 import { WorkspaceInlineSearch } from "@/components/workspace/WorkspaceInlineSearch";
 import { useWorkspaceNotifications } from "@/features/notifications/use-workspace-notifications";
-import { getClientItemPresentation } from "@/features/quotes/client-presentation";
+import { getClientItemPresentation, realPartDescription } from "@/features/quotes/client-presentation";
 import { formatTolerance } from "@/features/quotes/format-part-fields";
 import { buildProjectAssigneeBadgeModel } from "@/features/quotes/project-assignee";
 import { UploadResumeBanner } from "@/features/quotes/UploadResumeBanner";
@@ -720,8 +721,8 @@ function ProjectInspectorContent({
               </h2>
               <p className="text-sm text-muted-foreground">
                 {focusedInspectorModel?.description ??
-                  focusedWorkspaceItem.part?.approvedRequirement?.description ??
-                  focusedWorkspaceItem.summary?.description ??
+                  realPartDescription(focusedWorkspaceItem.part?.approvedRequirement?.description) ??
+                  realPartDescription(focusedWorkspaceItem.summary?.description) ??
                   focusedWorkspaceItem.part?.name ??
                   "Quick preview for the selected part."}
               </p>
@@ -886,6 +887,7 @@ const ClientProject = () => {
     resolveSidebarProjectIdsForJob,
     requestProjectQuotesMutation,
     automaticQuoteCollectionEnabled,
+    canRenameProject,
     isQuoteCollectionModeLoading,
     isVerifiedAuth,
     setActiveFilter,
@@ -938,6 +940,12 @@ const ClientProject = () => {
     setMobileDrawerOpen,
   } = useClientProjectController();
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
+
+  // The dialog always starts from, and on close returns to, the saved name.
+  const handleRenameDialogOpenChange = (open: boolean) => {
+    setProjectName(projectQuery.data?.name ?? "");
+    setShowRename(open);
+  };
 
   const notificationCenter = useWorkspaceNotifications({
     accessScope: workspaceAccessScope,
@@ -1178,9 +1186,9 @@ const ClientProject = () => {
       part?.name ??
       job.title;
     const description =
-      approvedRequirement?.description ??
-      clientRequirement?.description ??
-      summary?.description ??
+      realPartDescription(approvedRequirement?.description) ??
+      realPartDescription(clientRequirement?.description) ??
+      realPartDescription(summary?.description) ??
       part?.name ??
       job.title;
     const material = clientRequirement?.material ?? approvedRequirement?.material ?? null;
@@ -1353,9 +1361,27 @@ const ClientProject = () => {
         <div className="mx-auto flex w-full max-w-[1380px] flex-1 flex-col gap-6 px-6 pb-10 pt-4">
           <UploadResumeBanner projectId={projectId} />
           <div>
-            <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground">
-              {projectQuery.data?.name ?? "Project"}
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1
+                className="text-[28px] font-semibold tracking-[-0.02em] text-foreground"
+                onDoubleClick={canRenameProject ? () => handleRenameDialogOpenChange(true) : undefined}
+              >
+                {projectQuery.data?.name ?? "Project"}
+              </h1>
+              {canRenameProject ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Rename project"
+                  title="Rename project"
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                  onClick={() => handleRenameDialogOpenChange(true)}
+                >
+                  <Pencil className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              ) : null}
+            </div>
             <p className="mt-2 text-sm text-muted-foreground">
               Review every part in this project from a single dense ledger view.
             </p>
@@ -1568,9 +1594,8 @@ const ClientProject = () => {
                       const partNumber =
                         workspaceItem?.part?.approvedRequirement?.part_number ?? presentation.partNumber ?? "—";
                       const description =
-                        workspaceItem?.part?.approvedRequirement?.description ??
-                        presentation.description ??
-                        presentation.title;
+                        realPartDescription(workspaceItem?.part?.approvedRequirement?.description) ??
+                        (presentation.hasDescription ? presentation.description : presentation.title);
                       const assigneeBadge = projectAssigneeBadgesByJobId.get(job.id) ?? null;
                       const isSelected = focusedJobId === job.id;
 
@@ -1802,7 +1827,7 @@ const ClientProject = () => {
 
       <ProjectNameDialog
         open={showRename}
-        onOpenChange={setShowRename}
+        onOpenChange={handleRenameDialogOpenChange}
         title="Rename project"
         description="Update the project name shown throughout this project workspace."
         value={projectName}

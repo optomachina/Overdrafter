@@ -388,7 +388,7 @@ export function buildPartCollection({
       ].filter(Boolean)),
     );
     const reference = summary?.partNumber ?? presentation.partNumber;
-    const description = summary?.description ?? presentation.description;
+    const description = presentation.description;
     const metadata = metadataByJobId.get(job.id);
     const tolerance =
       metadata?.tightestToleranceInch === null || metadata?.tightestToleranceInch === undefined
@@ -491,7 +491,7 @@ export function buildQuoteCollection({
         legacyJobId: job.id,
         displayCode,
         title: presentation.title,
-        description: summary?.description ?? presentation.description,
+        description: presentation.description,
         reference,
         partReference: summary?.partNumber ?? presentation.partNumber,
         stateLabel,
@@ -509,7 +509,7 @@ export function buildQuoteCollection({
           { label: "Part reference", value: summary?.partNumber ?? "", weight: 9, revealValue: true },
           { label: "State", value: stateLabel, weight: 6, revealValue: true },
           { label: "Project", value: projectNames.join(" "), weight: 5, revealValue: true },
-          { label: "Description", value: summary?.description ?? presentation.description, weight: 4 },
+          { label: "Description", value: presentation.description, weight: 4 },
           { label: "Supplier", value: summary?.selectedSupplier ?? "", weight: 3 },
           { label: "Material", value: metadata?.material ?? "", weight: 9, revealValue: true },
           { label: "Finish", value: metadata?.finish ?? "", weight: 9, revealValue: true },

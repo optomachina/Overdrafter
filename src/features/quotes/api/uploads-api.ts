@@ -26,6 +26,7 @@ import {
 } from "@/features/quotes/upload-resume-store";
 import {
   buildAutoProjectName,
+  buildRefreshedAutoProjectName,
   findSameStemCadCollisions,
   groupUploadFiles,
   orderUploadBatch,
@@ -36,7 +37,7 @@ import { callUntypedRpc } from "./shared/rpc";
 import { ensureData } from "./shared/response";
 import { archiveJob } from "./archive-api";
 import { createClientDraft } from "./jobs-api";
-import { createProject, updateProject } from "./projects-api";
+import { createProject, fetchJobsByProject, fetchProject, updateProject } from "./projects-api";
 import { reconcileJobParts, requestExtraction } from "./extraction-api";
 import {
   EXPORT_CONTROL_TERMS_VERSION,
@@ -260,6 +261,20 @@ function toExportControlUploadError(error: unknown): unknown {
   return isExportControlUploadBlockReason(message) ? new ExportControlUploadBlockedError(message) : error;
 }
 
+/** Recounts an auto-generated project name after parts were added to an existing project. */
+async function refreshAutoProjectName(projectId: string): Promise<void> {
+  const [project, jobs] = await Promise.all([fetchProject(projectId), fetchJobsByProject(projectId)]);
+  const name = buildRefreshedAutoProjectName(
+    project.name,
+    jobs.map((job) => job.title),
+    jobs.length,
+  );
+  if (name === null) {
+    return;
+  }
+  await updateProject({ projectId, name, description: project.description ?? undefined });
+}
+
 export async function createJobsFromUploadFiles(input: {
   files: File[];
   prompt?: string;
@@ -406,6 +421,14 @@ export async function createJobsFromUploadFiles(input: {
         });
       } catch {
         // The parts are already in the project. A rename failure is not a group failure.
+      }
+    }
+
+    if (!ownsProject && targetProjectId && succeededGroups.length > 0) {
+      try {
+        await refreshAutoProjectName(targetProjectId);
+      } catch {
+        // Same as above: the parts are in the project whatever happens to its name.
       }
     }
 

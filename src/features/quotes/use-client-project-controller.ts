@@ -711,7 +711,9 @@ export function useClientProjectController() {
   }, [addPartsIntent, newJobFilePicker, projectOrganizationId, searchParams, setSearchParams]);
 
   const updateProjectMutation = useMutation({
-    mutationFn: (name: string) => updateProject({ projectId, name }),
+    // Resend the stored description so a rename never clears it.
+    mutationFn: (name: string) =>
+      updateProject({ projectId, name, description: projectQuery.data?.description ?? undefined }),
     onSuccess: async () => {
       toast.success("Project updated.");
       setShowRename(false);
@@ -1126,7 +1128,9 @@ export function useClientProjectController() {
 
   const handleRenameProject = async (targetProjectId: string, name: string) => {
     try {
-      await updateProject({ projectId: targetProjectId, name });
+      const description = accessibleProjectsQuery.data?.find((entry) => entry.project.id === targetProjectId)?.project
+        .description;
+      await updateProject({ projectId: targetProjectId, name, description: description ?? undefined });
       if (targetProjectId === projectId) {
         setProjectName(name);
       }

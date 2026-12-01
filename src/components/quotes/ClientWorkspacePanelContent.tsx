@@ -1,6 +1,7 @@
 import { MessageSquareLock, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { realPartDescription } from "@/features/quotes/client-presentation";
 import { getQuoteRequestStatusBadgeClassName } from "@/features/quotes/quote-request-status-badge";
 import { requestedServicesSupportQuoteFields } from "@/features/quotes/service-intent";
 import type {
@@ -162,7 +163,10 @@ export function ClientMetadataPanel({
         values={[
           { label: "Part number", value: formatMaybeString(summary?.partNumber ?? approved?.part_number) },
           { label: "Revision", value: formatMaybeString(summary?.revision ?? approved?.revision) },
-          { label: "Description", value: formatMaybeString(summary?.description ?? approved?.description) },
+          {
+            label: "Description",
+            value: formatMaybeString(realPartDescription(summary?.description) ?? realPartDescription(approved?.description)),
+          },
           { label: "Quantity", value: formatMaybeNumber(summary?.quantity ?? approved?.quantity) },
           {
             label: "Quote quantities",
