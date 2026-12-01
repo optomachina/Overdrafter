@@ -11,6 +11,15 @@ export function validWorker(value: unknown): value is string {
 export function validId(value: unknown): value is string {
   return typeof value === "string" && uuid.test(value);
 }
+/** A bare SOLIDWORKS file name as stored in an assembly reference: no path, no "..", .sldprt or .sldasm. */
+export function referenceName(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 255 && /\.(sldprt|sldasm)$/i.test(value)
+    && !/[/\\]/.test(value) && !value.includes("..") && ![...value].some(char => char < " ");
+}
+/** Resolution key: the full file name, case-insensitive (so .SLDPRT matches .sldprt). */
+export function referenceKey(name: string): string {
+  return name.toLowerCase();
+}
 export function stepPath(id: string, value: unknown): value is string {
   if (typeof value !== "string") return false;
   const prefix = `derived/${id}/`;
