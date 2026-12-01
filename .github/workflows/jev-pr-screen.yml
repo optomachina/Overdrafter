@@ -1,0 +1,122 @@
+name: Jev PR screen
+
+# Writes the Jev risk-screen marker (commit status context "jev-screen") as
+# overdrafter-verifier[bot], the only writer ovd-merge-gate trusts
+# (ALLOWED_AUTHORS in scripts/lib/jev-screen-marker.mjs). The builder/merger
+# account (optomachina) can never supply a counted marker.
+#
+# Trusted code only: pull_request_target runs the default branch copy of this
+# file and of scripts/jev-pr-screen.mjs; the PR head is never checked out or
+# executed. PR files are read through the API and verified against the current
+# head by the screen itself. workflow_dispatch uses the dispatched ref, so a
+# change can be verified with `gh workflow run --ref <branch> -f pr=N`.
+#
+# The verifier App token (statuses: write, pull-requests: read) is minted only
+# for the screen step. Missing TYPESAFE_API_KEY or the App key skips the job
+# (exit 0); this is not a required check.
+
+on:
+  pull_request_target:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - edited
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number to screen
+        required: true
+        type: string
+
+concurrency:
+  group: jev-pr-screen-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  screen:
+    name: Jev PR screen
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Default branch for pull_request_target (never the PR head);
+          # workflow_dispatch uses the dispatched commit.
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Check prerequisites
+        id: pre
+        env:
+          HAS_JEV_KEY: ${{ secrets.TYPESAFE_API_KEY != '' }}
+          HAS_APP_KEY: ${{ secrets.OVERDRAFTER_VERIFIER_APP_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_JEV_KEY" != "true" ] || [ "$HAS_APP_KEY" != "true" ]; then
+            echo "::warning::TYPESAFE_API_KEY or the verifier App key is not configured; skipping the Jev screen."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build screen input
+        if: ${{ steps.pre.outputs.skip != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$PR" in ''|*[!0-9]*) echo "::error::pr must be a number"; exit 1;; esac
+          # The screen re-reads and verifies the file list and head SHA itself;
+          # "normal" is the declared floor (sensitive paths and Jev only raise it).
+          gh api "repos/${REPOSITORY}/pulls/${PR}" | jq '[{
+            pr: .number, sha: .head.sha, title: .title, files: [],
+            additions: .additions, deletions: .deletions, deterministic: "normal"
+          }]' > "$RUNNER_TEMP/jev-input.json"
+          jq -r '.[0] | "screening #\(.pr) at \(.sha)"' "$RUNNER_TEMP/jev-input.json"
+
+      - name: Mint verifier App token
+        id: app
+        if: ${{ steps.pre.outputs.skip != 'true' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.OVERDRAFTER_VERIFIER_APP_ID }}
+          private-key: ${{ secrets.OVERDRAFTER_VERIFIER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
+          permission-pull-requests: read
+
+      - name: Run Jev screen and write the marker
+        if: ${{ steps.pre.outputs.skip != 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: node scripts/jev-pr-screen.mjs --base-ref HEAD --caller "gha-${{ github.run_id }}" "$RUNNER_TEMP/jev-input.json" "$RUNNER_TEMP/jev-decisions.jsonl"
+
+      - name: Report the trusted marker
+        if: ${{ steps.pre.outputs.skip != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha=$(jq -r '.[0].sha' "$RUNNER_TEMP/jev-input.json")
+          gh api "repos/${REPOSITORY}/commits/${sha}/statuses?per_page=100" \
+            --jq '[.[] | select(.context == "jev-screen" and .creator.login == "overdrafter-verifier[bot]")][0] // "no verifier marker" | if type == "string" then . else "\(.creator.login) \(.state) \(.description)" end'

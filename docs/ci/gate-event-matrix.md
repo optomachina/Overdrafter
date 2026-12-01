@@ -22,6 +22,7 @@ The machine-readable rows live in the JSON. This page is the map of what each ev
 | `.github/workflows/claude-pr-review.yml` | pull_request_target, workflow_run, workflow_dispatch | | | |
 | `.github/workflows/companion-artifact.yml` | pull_request, push | commit | | |
 | `.github/workflows/companion-task.yml` | pull_request, push | commit | | |
+| `.github/workflows/jev-pr-screen.yml` | pull_request_target, workflow_dispatch | | | |
 | `.github/workflows/native-sql-proofs.yml` | pull_request, push, workflow_dispatch | commit | | |
 | `.github/workflows/ovd-merge-gate.yml` | pull_request_target, issue_comment, workflow_dispatch, merge_group | | checks_requested | |
 | `.github/workflows/pr-body-gate.yml` | pull_request, merge_group | | checks_requested | yes |

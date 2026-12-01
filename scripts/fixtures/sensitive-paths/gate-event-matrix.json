@@ -24,6 +24,10 @@
       "push": "commit"
     },
     {
+      "file": ".github/workflows/jev-pr-screen.yml",
+      "events": ["pull_request_target", "workflow_dispatch"]
+    },
+    {
       "file": ".github/workflows/native-sql-proofs.yml",
       "events": ["pull_request", "push", "workflow_dispatch"],
       "push": "commit"

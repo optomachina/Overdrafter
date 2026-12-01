@@ -26,7 +26,12 @@ import { join } from "node:path";
 export const MARKER_CONTEXT = "jev-screen";
 export const MARKER_VERSION = "v3";
 export const SCREENER_ID = "mjs";
-export const ALLOWED_AUTHORS = Object.freeze(["optomachina"]);
+/**
+ * The only trusted marker writer: the overdrafter-verifier GitHub App, via
+ * .github/workflows/jev-pr-screen.yml. Never the builder/merger account
+ * (optomachina), whose markers ovd-merge-gate discards as non-independent.
+ */
+export const ALLOWED_AUTHORS = Object.freeze(["overdrafter-verifier[bot]"]);
 export const DEFAULT_OWNER = "optomachina";
 export const DEFAULT_REPO = "Overdrafter";
 export const MARKER_TIERS = Object.freeze(["low", "normal", "risky"]);
