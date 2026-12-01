@@ -52,8 +52,10 @@ describe("AssemblyViewer", () => {
     try {
       render(<AssemblyViewer source={{ cacheKey: "partial", fileName: "Dolly Configs r3.step", loadStepBuffer: async () => new Uint8Array() }} missingReferences={["Dolly Frame 1515 v2.SLDPRT", "Pad Hanger Rod 1-4-20 Nylon.SLDPRT"]} />);
       expect(await screen.findByText("3D needs WebGL")).toBeInTheDocument();
-      expect(screen.getByRole("status")).toHaveTextContent("Incomplete assembly: 2 referenced files were not uploaded with it");
+      expect(screen.getByRole("status")).toHaveTextContent("Incomplete assembly: 2 referenced files were not found in this project");
       expect(screen.getByText("Pad Hanger Rod 1-4-20 Nylon.SLDPRT")).toBeInTheDocument();
+      // The side panel is hidden on small screens for a one-part result, so the notice must sit outside it.
+      expect(screen.getByRole("status").closest("details")).toBeNull();
       // One component left: explode and the costed BOM stay hidden, which is what prod showed.
       expect(screen.queryByRole("slider", { name: "Explode" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Costed BOM" })).not.toBeInTheDocument();

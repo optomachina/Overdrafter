@@ -220,36 +220,39 @@ export default function AssemblyViewer({ source, className, onClose, missingRefe
     scene.current?.fit(node.descendantMeshIndices);
   };
   const row = (node: AssemblyNode) => (<AssemblyTreeRow key={node.id} node={node} selected={selected} collapsed={collapsed} hidden={hidden} meshCount={result?.meshes.length ?? 0} rows={rows.current} onSelect={select} onHover={setHovered} onCollapse={setCollapsed} onHiddenChange={setHidden} />);
-  return (<div className={`flex h-full min-h-0 flex-col md:flex-row ${className ?? ""}`}>
-    {tree && !isAssemblyResult(result!) && (<p className="border-b p-3 text-sm font-medium md:hidden">{findPartName(tree)}</p>)}
-    <details open className={`${tree && !isAssemblyResult(result!) ? "hidden md:block" : ""} max-h-48 overflow-auto border-b p-3 md:max-h-none md:w-72 md:border-b-0 md:border-r`}>
-      <summary className="cursor-pointer md:hidden">Components</summary>
-      {missingReferences.length > 0 && <MissingReferencesNotice names={missingReferences} className="mb-3" />}
-      <Tabs value={tab} onValueChange={(value) => setTab(value as "tree" | "bom")}>
-        <TabsList>
-          <TabsTrigger value="tree">Components</TabsTrigger>
-          <TabsTrigger value="bom">BOM</TabsTrigger>
-        </TabsList>
-        <TabsContent value="tree">{tree && <ul role="tree">{row(tree)}</ul>}</TabsContent>
-        <TabsContent value="bom">
-          {tree && <ul>{summarizeBom(tree).map((item) => <li key={item.name}>{item.name} × {item.quantity}</li>)}</ul>}
-          {result && isAssemblyResult(result) && (
-            <Button className="mt-3" onClick={() => setCostedBomOpen(true)}>Costed BOM</Button>
-          )}
-        </TabsContent>
-      </Tabs>
-    </details>
-    {result && costedBomOpen && (
-      <Suspense fallback={null}>
-        <CostedBomDialog result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />
-      </Suspense>
-    )}
-    <div className="relative min-h-64 flex-1">
-      <div ref={host} className="absolute inset-0" />
-      {!result && !error && <p className="absolute inset-0 grid place-items-center">Loading and meshing STEP file…</p>}
-      {error && <p className="absolute inset-0 grid place-items-center">Couldn't read this STEP file</p>}
-      {webglError && <p className="absolute inset-0 grid place-items-center">3D needs WebGL</p>}
-      {result && <ViewerToolbar result={result} explode={explode} setExplode={setExplode} clip={clip} setClip={setClip} axis={axis} setAxis={setAxis} clipPosition={clipPosition} setClipPosition={setClipPosition} colorParts={colorParts} setColorParts={setColorParts} onFit={() => scene.current?.fit()} onShowAll={() => setHidden([])} onClose={onClose} />}
+  return (<div className={`flex h-full min-h-0 flex-col ${className ?? ""}`}>
+    {/* Outside the side panel, which is hidden on small screens when only one part is left. */}
+    {missingReferences.length > 0 && <MissingReferencesNotice names={missingReferences} className="m-2 max-h-32 shrink-0 overflow-auto" />}
+    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      {tree && !isAssemblyResult(result!) && (<p className="border-b p-3 text-sm font-medium md:hidden">{findPartName(tree)}</p>)}
+      <details open className={`${tree && !isAssemblyResult(result!) ? "hidden md:block" : ""} max-h-48 overflow-auto border-b p-3 md:max-h-none md:w-72 md:border-b-0 md:border-r`}>
+        <summary className="cursor-pointer md:hidden">Components</summary>
+        <Tabs value={tab} onValueChange={(value) => setTab(value as "tree" | "bom")}>
+          <TabsList>
+            <TabsTrigger value="tree">Components</TabsTrigger>
+            <TabsTrigger value="bom">BOM</TabsTrigger>
+          </TabsList>
+          <TabsContent value="tree">{tree && <ul role="tree">{row(tree)}</ul>}</TabsContent>
+          <TabsContent value="bom">
+            {tree && <ul>{summarizeBom(tree).map((item) => <li key={item.name}>{item.name} × {item.quantity}</li>)}</ul>}
+            {result && isAssemblyResult(result) && (
+              <Button className="mt-3" onClick={() => setCostedBomOpen(true)}>Costed BOM</Button>
+            )}
+          </TabsContent>
+        </Tabs>
+      </details>
+      {result && costedBomOpen && (
+        <Suspense fallback={null}>
+          <CostedBomDialog result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />
+        </Suspense>
+      )}
+      <div className="relative min-h-64 flex-1">
+        <div ref={host} className="absolute inset-0" />
+        {!result && !error && <p className="absolute inset-0 grid place-items-center">Loading and meshing STEP file…</p>}
+        {error && <p className="absolute inset-0 grid place-items-center">Couldn't read this STEP file</p>}
+        {webglError && <p className="absolute inset-0 grid place-items-center">3D needs WebGL</p>}
+        {result && <ViewerToolbar result={result} explode={explode} setExplode={setExplode} clip={clip} setClip={setClip} axis={axis} setAxis={setAxis} clipPosition={clipPosition} setClipPosition={setClipPosition} colorParts={colorParts} setColorParts={setColorParts} onFit={() => scene.current?.fit()} onShowAll={() => setHidden([])} onClose={onClose} />}
+      </div>
     </div>
   </div>);
 }

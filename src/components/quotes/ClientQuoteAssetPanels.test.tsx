@@ -254,7 +254,7 @@ describe("ClientCadPreviewPanel", () => {
   it("flags a partial assembly conversion and passes the missing files to the viewer", async () => {
     conversionMock.mockReturnValue({ data: { conversion: { status: "succeeded", missing_references: ["2426T65_Cardinal Caster.SLDPRT", "Dolly Frame Weldment TS1.5.SLDPRT"] }, derivedFile: cadFile }, isLoading: false } as never);
     render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "Dolly Configs r3.SLDASM" }} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Incomplete assembly: 2 referenced files were not uploaded with it");
+    expect(screen.getByRole("status")).toHaveTextContent("Incomplete assembly: 2 referenced files were not found in this project");
     expect(screen.getByText("Dolly Frame Weldment TS1.5.SLDPRT")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
     expect(await screen.findByText("Mock assembly viewer (2 missing)")).toBeInTheDocument();
