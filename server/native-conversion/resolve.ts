@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { referenceKey } from "./contract.js";
 
 export type ResolutionTier = "project" | "owner";
-export type ResolutionCandidate = { jobFileId: string; jobId: string; projectIds: string[]; fileName: string; createdAt: string };
+/** Owner-tier candidates carry no ids: the row is readable by the source job's collaborators, who may not see the uploader's other jobs. */
+export type ResolutionCandidate = { jobFileId?: string; jobId?: string; projectIds?: string[]; fileName: string; createdAt: string };
 export type ResolveResult = {
   resolved: Array<{ name: string; fileName: string; url: string; jobFileId: string; jobId: string; tier: ResolutionTier }>;
   missing: string[];
@@ -70,13 +71,19 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
 
   const liveJobs = (ids: string[]) => chunked(unique(ids), async chunk => rows<{ id: string }>(await db.from("jobs").select("id")
     .in("id", chunk).eq("organization_id", org).is("archived_at", null)).map(job => job.id));
-  const jobsOfProjects = (projectIds: string[]) => chunked(unique(projectIds), async chunk => rows<{ job_id: string }>(
-    await db.from("project_jobs").select("job_id").in("project_id", chunk)).map(link => link.job_id));
+  // Callers pass only project ids already verified to belong to the organization.
+  const linksOfProjects = (projectIds: string[]) => chunked(unique(projectIds), async chunk => rows<{ job_id: string; project_id: string }>(
+    await db.from("project_jobs").select("job_id,project_id").in("project_id", chunk)));
+  const jobsOfProjects = async (projectIds: string[]) => (await linksOfProjects(projectIds)).map(link => link.job_id);
 
-  // Tier "project": the source job and every job in a project the source job belongs to.
+  // Tier "project": the source job and every job in a same-organization project the source job belongs to.
+  let projectLinks: Array<{ job_id: string; project_id: string }> = [];
   async function projectTierJobs() {
-    const projects = rows<{ project_id: string }>(await db.from("project_jobs").select("project_id").eq("job_id", source.job_id));
-    return liveJobs([source.job_id, ...await jobsOfProjects(projects.map(p => p.project_id))]);
+    const linked = rows<{ project_id: string }>(await db.from("project_jobs").select("project_id").eq("job_id", source.job_id));
+    const projects = await chunked(unique(linked.map(link => link.project_id)), async chunk => rows<{ id: string }>(
+      await db.from("projects").select("id").in("id", chunk).eq("organization_id", org)).map(project => project.id));
+    projectLinks = await linksOfProjects(projects);
+    return liveJobs([source.job_id, ...projectLinks.map(link => link.job_id)]);
   }
   // Tier "owner": jobs the source's uploader created, and jobs in unarchived projects the uploader owns; same organization.
   async function ownerTierJobs(exclude: Set<string>) {
@@ -112,10 +119,11 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
     for (const [key, files] of byName) { outcome.set(key, { tier, files: files.sort(newestFirst) }); pending.delete(key); }
   }
 
-  const ambiguousJobs = unique([...outcome.values()].filter(entry => !identical(entry.files)).flatMap(entry => entry.files.slice(0, MAX_CANDIDATES).map(file => file.job_id)));
-  const links = await chunked(ambiguousJobs, async chunk => rows<{ job_id: string; project_id: string }>(
-    await db.from("project_jobs").select("job_id,project_id").in("job_id", chunk)));
-  const projectIds = (jobId: string) => unique(links.filter(link => link.job_id === jobId).map(link => link.project_id)).sort((a, b) => a.localeCompare(b));
+  // Only project-tier candidates carry ids; their project ids come from the source's own (same-organization) projects.
+  const projectIds = (jobId: string) => unique(projectLinks.filter(link => link.job_id === jobId).map(link => link.project_id)).sort((a, b) => a.localeCompare(b));
+  const candidate = (file: CadFile, tier: ResolutionTier): ResolutionCandidate => tier === "project"
+    ? { jobFileId: file.id, jobId: file.job_id, projectIds: projectIds(file.job_id), fileName: file.original_name, createdAt: file.created_at }
+    : { fileName: file.original_name, createdAt: file.created_at };
 
   const resolutions: ReferenceResolution[] = [];
   const withReferencers = (resolution: ReferenceResolution): ReferenceResolution => {
@@ -131,9 +139,10 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
       resolutions.push({ name, status: "missing", tier: null, jobFileId: null, jobId: null });
     } else if (identical(entry.files)) {
       chosen.push({ name, file: entry.files[0], tier: entry.tier });
-      resolutions.push({ name, status: "resolved", tier: entry.tier, jobFileId: entry.files[0].id, jobId: entry.files[0].job_id });
+      const ids = entry.tier === "project" ? { jobFileId: entry.files[0].id, jobId: entry.files[0].job_id } : { jobFileId: null, jobId: null };
+      resolutions.push({ name, status: "resolved", tier: entry.tier, ...ids });
     } else {
-      const candidates = entry.files.slice(0, MAX_CANDIDATES).map(file => ({ jobFileId: file.id, jobId: file.job_id, projectIds: projectIds(file.job_id), fileName: file.original_name, createdAt: file.created_at }));
+      const candidates = entry.files.slice(0, MAX_CANDIDATES).map(file => candidate(file, entry.tier));
       result.ambiguous.push({ name, tier: entry.tier, candidates });
       resolutions.push({ name, status: "ambiguous", tier: entry.tier, jobFileId: null, jobId: null, candidates });
     }

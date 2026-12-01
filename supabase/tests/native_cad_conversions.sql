@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(30);
+select plan(32);
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values ('00000000-0000-4000-8000-0000006e0011', 'authenticated', 'authenticated', 'native@example.test', now(), '{"provider":"email"}'::jsonb);
@@ -20,8 +20,12 @@ select ok(not has_function_privilege('anon', 'public.native_conversion_record_re
 select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-b', '[]'), 'P0001', 'conversion not claimed by worker', 'another worker cannot record resolutions');
 select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '{"name":"Pad.SLDPRT"}'), 'P0001', 'invalid reference resolutions', 'non-array resolutions rejected');
 select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[1]'), 'P0001', 'invalid reference resolutions', 'non-object resolution rejected');
+update public.native_cad_conversions set lease_expires_at = now() + interval '1 minute' where source_job_file_id = '00000000-0000-4000-8000-0000006e1001';
 select is(public.native_conversion_record_resolutions((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"Pad Hanger Rod 1-4-20 Nylon.SLDPRT","status":"missing","tier":null},{"name":"Dolly Frame Weldment TS1.5.SLDPRT","status":"resolved","tier":"project"}]'::jsonb), 2, 'worker records resolutions');
+select is((select lease_expires_at from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), now() + interval '10 minutes', 'recording extends the lease');
+update public.native_cad_conversions set lease_expires_at = now() + interval '20 minutes' where source_job_file_id = '00000000-0000-4000-8000-0000006e1001';
 select is(public.native_conversion_record_resolutions((select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"pad hanger rod 1-4-20 nylon.sldprt","status":"resolved","tier":"owner"}]'::jsonb), 2, 'same name merges');
+select is((select lease_expires_at from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), now() + interval '20 minutes', 'recording never shortens the lease');
 select is((select reference_resolutions from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'),
   '[{"name":"Dolly Frame Weldment TS1.5.SLDPRT","status":"resolved","tier":"project"},{"name":"pad hanger rod 1-4-20 nylon.sldprt","status":"resolved","tier":"owner"}]'::jsonb, 'later call wins for the same name');
 select throws_ok(format('select public.native_conversion_record_resolutions(%L, %L, %L::jsonb)', (select id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'worker-a', '[{"name":"Caster.SLDPRT","status":"missing","referencedBy":"Dolly Configs r3.SLDASM"}]'), 'P0001', 'invalid reference resolutions', 'referencedBy as a string rejected');
