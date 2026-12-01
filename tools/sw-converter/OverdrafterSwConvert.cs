@@ -287,6 +287,7 @@ class OverdrafterSwConvert
             string configuration = ActiveConfigurationName(doc);
             List<ReferencePlan.Instance> instances = new List<ReferencePlan.Instance>();
             if (type == (int)swDocumentTypes_e.swDocASSEMBLY) {
+                HashSet<string> folderNames = ReferencePlan.JobFolderNames(Directory.GetFiles(folder));
                 object[] components = ((AssemblyDoc)doc).GetComponents(false) as object[];
                 if (components != null) foreach (object entry in components) {
                     Component2 component = (Component2)entry;
@@ -294,9 +295,14 @@ class OverdrafterSwConvert
                     // missing, so a suppressed component still counts when its file does not exist.
                     string reference = component.GetPathName();
                     if (String.IsNullOrEmpty(reference)) continue;
+                    bool suppressed = component.IsSuppressed();
+                    // A suppressed component's path can be the as-saved one, so it is matched to the job folder by bare name.
+                    string present = ReferencePlan.JobFolderName(reference, folderNames);
+                    bool presentSuppressed = suppressed && present != null;
                     // Files present in the job folder are checked for dropped geometry (reported by bare name only).
-                    if (File.Exists(reference) && Inside(reference, folder)) instances.Add(new ReferencePlan.Instance(Path.GetFileName(reference), InstanceExportState(component)));
-                    if (component.IsSuppressed() && File.Exists(reference)) continue;
+                    if (presentSuppressed || (File.Exists(reference) && Inside(reference, folder)))
+                        instances.Add(new ReferencePlan.Instance(present != null ? present : Path.GetFileName(reference), InstanceExportState(component)));
+                    if (suppressed && (presentSuppressed || File.Exists(reference))) continue;
                     if (File.Exists(reference)) {
                         // Safety net for the isolation above: never export geometry loaded from outside the job folder.
                         if (!Inside(reference, folder)) throw new InvalidOperationException("A reference resolved outside the job folder");

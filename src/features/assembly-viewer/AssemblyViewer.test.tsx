@@ -69,7 +69,7 @@ describe("AssemblyViewer", () => {
       render(<AssemblyViewer source={{ cacheKey: "dropped", fileName: "Dolly Configs r3.step", loadStepBuffer: async () => new Uint8Array() }} exportedConfiguration="SheetMetal-Rivet"
         droppedReferences={[{ name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 }, { name: "Dolly Frame Weldment TS1.5.SLDPRT", reason: "suppressed", instances: 1 }]} />);
       expect(await screen.findByText("3D needs WebGL")).toBeInTheDocument();
-      expect(screen.getByRole("status")).toHaveTextContent("Not in the 3D view: 2 parts are turned off in configuration SheetMetal-Rivet");
+      expect(screen.getByRole("status")).toHaveTextContent("Not in the 3D view: 2 parts left out of configuration SheetMetal-Rivet");
       expect(screen.getByRole("status").closest("details")).toBeNull();
     } finally {
       loadOverride.value = null;

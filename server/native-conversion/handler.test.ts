@@ -100,10 +100,14 @@ describe("native conversion endpoint", () => {
     expect(warn).toHaveBeenCalledWith("native conversion export report skipped: record RPC unavailable");
     warn.mockRestore();
   });
-  it("rejects the completion when recording the export fails otherwise", async () => {
+  it("still completes when recording the export fails otherwise", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const f = fixture({ exportError: { code: "P0001" } });
-    expect((await f.request("complete", { ...complete, exportedConfiguration: "SheetMetal-Rivet" })).status).toBe(409);
-    expect(f.rpc).not.toHaveBeenCalledWith("native_conversion_complete", expect.anything());
+    expect(await (await f.request("complete", { ...complete, exportedConfiguration: "SheetMetal-Rivet" })).json()).toEqual({ ok: true, jobFileId: "derived-id" });
+    expect(f.rpc.mock.calls.filter(call => call[0] === "native_conversion_complete")).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("native conversion export report skipped: record RPC failed");
+    warn.mockRestore();
   });
   it("reports failures", async () => {
     const f = fixture(); expect(await (await f.request("fail", { id, worker: "worker-1", error: "failed" })).json()).toEqual({ ok: true, status: "queued" });

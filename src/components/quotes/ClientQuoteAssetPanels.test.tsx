@@ -271,7 +271,7 @@ describe("ClientCadPreviewPanel", () => {
     conversionMock.mockReturnValue({ data: { conversion: { status: "succeeded", missing_references: [], exportedConfiguration: "SheetMetal-Rivet", droppedReferences }, derivedFile: cadFile }, isLoading: false } as never);
     render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "Dolly Configs r3.SLDASM" }} />);
     expect(screen.getByText("Converted by SOLIDWORKS · Configuration: SheetMetal-Rivet")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Not in the 3D view: 2 parts are turned off in configuration SheetMetal-Rivet");
+    expect(screen.getByRole("status")).toHaveTextContent("Not in the 3D view: 2 parts left out of configuration SheetMetal-Rivet");
     expect(screen.getByText("Dolly Deck HDPE.SLDPRT: suppressed in this configuration")).toBeInTheDocument();
     expect(screen.queryByText(/Incomplete assembly/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));

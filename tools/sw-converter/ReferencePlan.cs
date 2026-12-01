@@ -110,6 +110,30 @@ static class ReferencePlan
         if (dropped.Count > MaxDroppedReferences) dropped.RemoveRange(MaxDroppedReferences, dropped.Count - MaxDroppedReferences);
         return dropped;
     }
+    // Bare names of the files directly in the job folder (case-insensitive); subfolders such as out/ are not listed.
+    public static HashSet<string> JobFolderNames(IEnumerable<string> files)
+    {
+        HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string file in files) {
+            string name = BareName(file);
+            if (name != null) names.Add(name);
+        }
+        return names;
+    }
+    // The bare name of a component's file when that name is in the job folder, else null. A suppressed component is not
+    // loaded, so its path can be the as-saved one from the uploader's machine; the name still identifies the upload.
+    public static string JobFolderName(string reference, HashSet<string> folderNames)
+    {
+        string name = BareName(reference);
+        return name != null && folderNames.Contains(name) ? name : null;
+    }
+    // The last segment of a Windows or forward-slash path, or null when it is not a safe file name.
+    static string BareName(string path)
+    {
+        if (String.IsNullOrEmpty(path)) return null;
+        string name = path.Substring(path.LastIndexOfAny(new char[] { '\\', '/' }) + 1);
+        try { return SafeName(name); } catch (InvalidOperationException) { return null; }
+    }
     public static string SafeName(string name)
     {
         if (String.IsNullOrWhiteSpace(name) || name == "." || name == ".." || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("/") || name.Contains("\\"))

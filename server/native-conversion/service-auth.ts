@@ -48,14 +48,16 @@ export function createNativeConversionRuntime(environment: Environment, client?:
       const filename = body.stepPath.slice(`derived/${body.id}/`.length);
       const objects = unwrap(await db.storage.from(source.storage_bucket).list(`derived/${body.id}`, { search: filename, limit: 1000 }));
       if (!objects.some(object => object.name === filename)) return null;
-      // Older runners send neither field. Before the migration is applied the RPC is missing: complete without the report.
+      // Older runners send neither field. The report is informational: if recording it fails (for example before the
+      // migration is applied), log one line and still complete, since the STEP is already uploaded.
       if (body.exportedConfiguration !== undefined || body.droppedReferences !== undefined) {
         const recorded = await db.rpc("native_conversion_record_export", { p_id: body.id, p_worker: body.worker,
           p_configuration: body.exportedConfiguration ?? null, p_dropped: body.droppedReferences ?? [] });
         if (recorded.error) {
           const code = (recorded.error as { code?: unknown }).code;
-          if (typeof code !== "string" || !missingFunction.has(code)) throw new Error("unavailable");
-          console.warn("native conversion export report skipped: record RPC unavailable");
+          console.warn(typeof code === "string" && missingFunction.has(code)
+            ? "native conversion export report skipped: record RPC unavailable"
+            : "native conversion export report skipped: record RPC failed");
         }
       }
       return unwrap(await db.rpc("native_conversion_complete", { p_id: body.id, p_worker: body.worker, p_step_path: body.stepPath,

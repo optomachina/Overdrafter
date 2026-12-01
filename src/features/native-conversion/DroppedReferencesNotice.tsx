@@ -20,7 +20,7 @@ export function DroppedReferencesNotice({ references, configuration, className }
   return (
     <div role="status" className={cn("rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs", className)}>
       <p className="font-medium">
-        Not in the 3D view: {count} {count === 1 ? "part is" : "parts are"} turned off in {configuration ? `configuration ${configuration}` : "the exported configuration"}
+        Not in the 3D view: {count} {count === 1 ? "part" : "parts"} left out of {configuration ? `configuration ${configuration}` : "the export"}
       </p>
       <ul className="mt-1 list-disc pl-4">
         {references.map((reference) => (

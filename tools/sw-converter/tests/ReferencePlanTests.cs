@@ -233,6 +233,22 @@ class ReferencePlanTests
         Check(Find(dropped, "Dolly Enclosure SM One-Piece Tray r3.SLDPRT") == null, "tray with one exported instance is kept");
         Check(Find(dropped, "Pad Hanger Rod 1-4-20 Nylon.SLDPRT") == null, "rods with exported instances are kept, case-insensitively");
     }
+    // (f2) A suppressed component is not loaded, so its path is the as-saved one from the uploader's machine. Its bare
+    // name is in the job folder, so it is present and dropped; a name not uploaded is not.
+    static void DroppedAsSavedPath()
+    {
+        HashSet<string> folderNames = ReferencePlan.JobFolderNames(new string[] {
+            "C:\\Temp\\job\\Dolly Configs r3.SLDASM", "C:\\Temp\\job\\dolly deck hdpe.sldprt", "C:\\Temp\\job\\Tray.SLDPRT" });
+        string deck = ReferencePlan.JobFolderName("C:\\Users\\x\\Documents\\WPT2 Dolly\\Dolly Deck HDPE.SLDPRT", folderNames);
+        Check(deck == "Dolly Deck HDPE.SLDPRT", "as-saved path matched to the job folder by bare name, case-insensitively");
+        Check(ReferencePlan.JobFolderName("C:\\Users\\x\\Documents\\WPT2 Dolly\\Frame.SLDPRT", folderNames) == null, "name not in the job folder");
+        Check(ReferencePlan.JobFolderName("", folderNames) == null && ReferencePlan.JobFolderName("C:\\Users\\x\\", folderNames) == null, "no bare name");
+        List<ReferencePlan.Instance> instances = new List<ReferencePlan.Instance>();
+        Add(instances, deck, ReferencePlan.ExportState.Suppressed, 1);
+        Add(instances, "Tray.SLDPRT", ReferencePlan.ExportState.Exported, 1);
+        List<ReferencePlan.Dropped> dropped = ReferencePlan.DroppedReferences(instances, "Dolly Configs r3.SLDASM");
+        Check(dropped.Count == 1 && dropped[0].Name == "Dolly Deck HDPE.SLDPRT" && dropped[0].Reason == "suppressed", "suppressed as-saved deck is dropped");
+    }
     // (g) Reason precedence, inheritance, the source file, name rules, configuration names and the cap.
     static void DroppedRules()
     {
@@ -274,6 +290,7 @@ class ReferencePlanTests
             Validation();
             JobFileLimit();
             DroppedDolly();
+            DroppedAsSavedPath();
             DroppedRules();
             Console.WriteLine("ReferencePlan tests passed"); return 0;
         } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
