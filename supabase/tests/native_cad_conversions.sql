@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(45);
+select plan(47);
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values ('00000000-0000-4000-8000-0000006e0011', 'authenticated', 'authenticated', 'native@example.test', now(), '{"provider":"email"}'::jsonb),
@@ -54,6 +54,14 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000006e0099', true);
 select throws_ok($sql$select public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001')$sql$, '42501', 'conversion not found', 'non-member cannot requeue');
 select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000006e0011', true);
+select is(public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001'), 'succeeded', 'a conversion that changed in the last 2 minutes is not requeued');
+reset role;
+select is((select status from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'succeeded', 'the cooldown leaves the conversion unchanged');
+-- touch_updated_at would overwrite a backdated updated_at; the trigger change rolls back with the test.
+alter table public.native_cad_conversions disable trigger touch_native_cad_conversions_updated_at;
+update public.native_cad_conversions set updated_at = now() - interval '3 minutes' where source_job_file_id = '00000000-0000-4000-8000-0000006e1001';
+alter table public.native_cad_conversions enable trigger touch_native_cad_conversions_updated_at;
+set local role authenticated;
 select is(public.native_conversion_requeue('00000000-0000-4000-8000-0000006e1001'), 'queued', 'owner requeues a succeeded conversion');
 reset role;
 select is((select status || ':' || attempts || ':' || coalesce(error, '-') || ':' || coalesce(claimed_by, '-') from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006e1001'), 'queued:0:-:-', 'requeue resets status, attempts, error and claim');

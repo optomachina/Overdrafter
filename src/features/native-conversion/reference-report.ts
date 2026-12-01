@@ -5,7 +5,8 @@
 
 export type ConversionStatus = "queued" | "claimed" | "succeeded" | "failed";
 export type ReferenceTier = "project" | "owner";
-export type ReferenceCandidate = { jobFileId: string; jobId: string; projectIds: string[]; fileName: string; createdAt: string };
+/** Owner-tier candidates carry no ids: the viewer may not be able to open the uploader's other jobs. */
+export type ReferenceCandidate = { jobFileId: string | null; jobId: string | null; projectIds: string[]; fileName: string; createdAt: string };
 export type ReferenceResolution = {
   name: string;
   status: "resolved" | "missing" | "ambiguous";
@@ -44,9 +45,18 @@ export const referenceKey = (name: string) => baseName(name).toLowerCase();
 
 function parseCandidate(value: unknown): ReferenceCandidate | null {
   if (!isRecord(value)) return null;
-  const jobFileId = text(value.jobFileId), jobId = text(value.jobId), fileName = text(value.fileName);
-  if (!jobFileId || !jobId || !fileName) return null;
-  return { jobFileId, jobId, fileName, projectIds: strings(value.projectIds), createdAt: text(value.createdAt) ?? "" };
+  const fileName = text(value.fileName);
+  if (!fileName) return null;
+  const jobFileId = text(value.jobFileId), jobId = text(value.jobId);
+  // Ids only count as a pair; a half-identified candidate is shown without a link.
+  const linked = jobFileId !== null && jobId !== null;
+  return {
+    jobFileId: linked ? jobFileId : null,
+    jobId: linked ? jobId : null,
+    fileName,
+    projectIds: strings(value.projectIds),
+    createdAt: text(value.createdAt) ?? "",
+  };
 }
 
 function parseResolution(value: unknown): ReferenceResolution | null {

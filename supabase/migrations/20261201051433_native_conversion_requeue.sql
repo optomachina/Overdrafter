@@ -1,6 +1,7 @@
 -- Lets a verified user who can edit the source file's job convert a finished native CAD file again, for example after
 -- uploading the files an assembly references. Only a 'succeeded' or 'failed' conversion is requeued; any other
--- status is returned unchanged. output_job_file_id, output_step_path and missing_references are kept, so the
+-- status is returned unchanged, as is a conversion whose row changed in the last 2 minutes (updated_at, kept by
+-- touch_native_cad_conversions_updated_at), so repeated clicks cannot keep the converter busy. output_job_file_id, output_step_path and missing_references are kept, so the
 -- part page keeps showing the last result until the new run completes (native_conversion_complete then inserts
 -- a new derived job_files row at its own per-claim path and repoints the conversion; job_files has no unique
 -- index on storage_path, so a second completion cannot collide). The claim resets reference_resolutions.
@@ -15,7 +16,8 @@ begin
   if not found or not public.user_can_edit_job(v_conversion.job_id) then
     raise exception 'conversion not found' using errcode = '42501';
   end if;
-  if v_conversion.status not in ('succeeded', 'failed') then
+  if v_conversion.status not in ('succeeded', 'failed')
+    or v_conversion.updated_at > now() - interval '2 minutes' then
     return v_conversion.status;
   end if;
   update public.native_cad_conversions

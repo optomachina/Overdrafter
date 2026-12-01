@@ -311,6 +311,8 @@ export function ClientCadPreviewPanel({
   const convertedFile = conversion.data?.derivedFile ?? null;
   const previewFile = isNative ? convertedFile : cadFile;
   const converting = conversion.isLoading || conversionStatus === "queued" || conversionStatus === "claimed";
+  // The latest run failed but an earlier one left a STEP: keep showing it, flagged as possibly out of date.
+  const staleAfterFailure = isNative && conversionStatus === "failed" && Boolean(convertedFile);
   const referenceReport = useMemo(() => buildAssemblyReferenceReport(conversionRow), [conversionRow]);
   const showReferences = Boolean(cadFile) && isAssembly && shouldShowReferenceReport(conversionStatus, referenceReport);
   const referencesPanel = (actions?: AssemblyReferenceActions, panelClassName?: string) => showReferences && cadFile ? (
@@ -333,7 +335,9 @@ export function ClientCadPreviewPanel({
       <div className="flex items-center gap-3">
         <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
       </div>
-      {isNative && previewable && previewSource && <p className="mt-2 text-xs text-muted-foreground">{converting ? "Converted by SOLIDWORKS · converting again…" : "Converted by SOLIDWORKS"}</p>}
+      {isNative && previewable && previewSource && !staleAfterFailure && <p className="mt-2 text-xs text-muted-foreground">{converting ? "Converted by SOLIDWORKS · converting again…" : "Converted by SOLIDWORKS"}</p>}
+      {/* Advisory, so no alert role: Playwright journeys assert that a page has no alert. */}
+      {staleAfterFailure && <p className="mt-2 rounded-[8px] border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-950 dark:text-amber-100">Couldn't convert this file again. Showing the previous conversion, which may be out of date. Upload a STEP export to see the latest version in 3D.</p>}
       {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
       <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">

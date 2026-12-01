@@ -974,7 +974,9 @@ export function useClientPartController(
   const assemblyReferenceActions = useMemo<AssemblyReferenceActions>(
     () => ({
       canEdit: canEditPart,
-      projectId: editableProjectId ?? partDetail?.projectIds[0] ?? null,
+      // Uploads land in the project, so they need owner/editor rights there; a creator who only views it cannot.
+      projectId: editableProjectId,
+      inProject: Boolean(partDetail?.projectIds.length),
       isSignedIn: Boolean(user),
       isVerifiedAuth,
       organizationId: partDetail?.job.organization_id,

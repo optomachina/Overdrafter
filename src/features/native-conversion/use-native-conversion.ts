@@ -20,6 +20,13 @@ type ConversionResult = { conversion: NativeConversion | null; derivedFile: JobF
 
 export const nativeConversionQueryKey = (sourceJobFileId: string | null) => ["native-conversion", sourceJobFileId] as const;
 export const NATIVE_CONVERSION_COLUMNS = "status, output_job_file_id, error, missing_references, reference_resolutions";
+/** The columns before reference_resolutions existed, for a database the reference-resolution migration has not reached. */
+export const LEGACY_NATIVE_CONVERSION_COLUMNS = "status, output_job_file_id, error, missing_references";
+const missingColumn = new Set(["42703", "PGRST204"]);
+const isMissingColumn = (error: unknown) => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && missingColumn.has(code);
+};
 const statuses = new Set<unknown>(["queued", "claimed", "succeeded", "failed"]);
 
 /** Typed view of a native_cad_conversions row; reference JSON is parsed defensively and never throws. */
@@ -41,9 +48,12 @@ export function useNativeConversion(sourceJobFileId: string | null, enabled: boo
     queryKey: nativeConversionQueryKey(sourceJobFileId),
     enabled: enabled && Boolean(sourceJobFileId),
     queryFn: async (): Promise<ConversionResult> => {
-      const result = await supabase.from("native_cad_conversions")
-        .select(NATIVE_CONVERSION_COLUMNS)
+      const select = (columns: string) => supabase.from("native_cad_conversions")
+        .select(columns)
         .eq("source_job_file_id", sourceJobFileId as string).maybeSingle();
+      let result = await select(NATIVE_CONVERSION_COLUMNS);
+      // Retry once without reference_resolutions, which parses to [], so the preview still works before the migration.
+      if (result.error && isMissingColumn(result.error)) result = await select(LEGACY_NATIVE_CONVERSION_COLUMNS);
       if (result.error) throw result.error;
       const conversion = parseNativeConversion(result.data);
       let derivedFile: JobFileRecord | null = null;

@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeEvent } from "react";
-import { CASTER, DECK, DOLLY, DOLLY_SUBASSEMBLY, FRAME, HANDLE, PAD, dollyCadFile, dollyConversion, renderWithProviders } from "./dolly-assembly.fixture";
+import { CASTER, DECK, DOLLY, DOLLY_SUBASSEMBLY, FRAME, HANDLE, PAD, WHEEL, dollyCadFile, dollyConversion, renderWithProviders } from "./dolly-assembly.fixture";
 
 const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
@@ -24,7 +24,7 @@ vi.mock("@/features/quotes/use-client-job-file-picker", () => ({
 import { AssemblyReferencesPanel, type AssemblyReferenceActions } from "./AssemblyReferencesPanel";
 import { buildAssemblyReferenceReport, type ConversionStatus } from "./reference-report";
 
-const editor: AssemblyReferenceActions = { canEdit: true, projectId: "project-1", isSignedIn: true, isVerifiedAuth: true, onUploaded: vi.fn(() => Promise.resolve()) };
+const editor: AssemblyReferenceActions = { canEdit: true, projectId: "project-1", inProject: true, isSignedIn: true, isVerifiedAuth: true, onUploaded: vi.fn(() => Promise.resolve()) };
 
 function renderPanel(status: ConversionStatus = "succeeded", actions?: AssemblyReferenceActions, overrides: Record<string, unknown> = {}) {
   return renderWithProviders(
@@ -48,13 +48,13 @@ describe("AssemblyReferencesPanel", () => {
 
   it("lists what the assembly needs, what is missing, what is ambiguous and what was found", () => {
     renderPanel();
-    expect(screen.getByRole("heading", { name: "This assembly needs these 5 files" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("2 found · 2 missing · 1 not sure");
+    expect(screen.getByRole("heading", { name: "This assembly needs these 6 files" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("2 found · 2 missing · 2 not sure");
     expect(screen.getByText(CASTER)).toBeInTheDocument();
     expect(screen.getByText(HANDLE)).toBeInTheDocument();
     expect(screen.getAllByText(`referenced by ${DOLLY}`).length).toBeGreaterThan(0);
-    expect(screen.getByText(`referenced by ${DOLLY_SUBASSEMBLY}`)).toBeInTheDocument();
-    expect(screen.getByText(/More than one file named/)).toHaveTextContent(`More than one file named ${PAD} in your projects — not used`);
+    expect(screen.getAllByText(`referenced by ${DOLLY_SUBASSEMBLY}`)[0]).toBeInTheDocument();
+    expect(screen.getAllByText(/More than one file named/)[0]).toHaveTextContent(`More than one file named ${PAD} in your projects — not used`);
     expect(screen.getAllByRole("link", { name: PAD }).map((link) => link.getAttribute("href"))).toEqual(["/parts/job-pad-a", "/parts/job-pad-b"]);
     expect(screen.getByText(/Remove or rename the duplicates/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: DECK })).not.toBeInTheDocument();
@@ -63,7 +63,10 @@ describe("AssemblyReferencesPanel", () => {
     fireEvent.click(toggle);
     const found = within(document.getElementById(toggle.getAttribute("aria-controls")!)!);
     expect(found.getByRole("link", { name: DECK })).toHaveAttribute("href", "/parts/job-deck");
-    expect(found.getByRole("link", { name: FRAME })).toHaveAttribute("href", "/parts/job-frame");
+    expect(found.getByText(FRAME).tagName).toBe("SPAN");
+    expect(screen.getAllByText(WHEEL).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: WHEEL })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/parts/null"], a[href="/parts/undefined"]')).toBeNull();
     expect(found.getByText(/this project/)).toBeInTheDocument();
     expect(found.getByText(/your other project/)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -79,10 +82,17 @@ describe("AssemblyReferencesPanel", () => {
     const { unmount } = renderPanel("succeeded", { ...editor, canEdit: false });
     expect(screen.queryByRole("button", { name: "Upload missing files" })).not.toBeInTheDocument();
     unmount();
-    renderPanel("succeeded", { ...editor, projectId: null });
+    renderPanel("succeeded", { ...editor, projectId: null, inProject: false });
     const button = screen.getByRole("button", { name: "Upload missing files" });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription(/Add this part to a project first/);
+  });
+
+  it("disables uploads for a job creator who can only view the project but permits reconversion", () => {
+    renderPanel("succeeded", { ...editor, projectId: null, inProject: true });
+    expect(screen.getByRole("button", { name: "Upload missing files" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Upload missing files" })).toHaveAccessibleDescription(/owner or editor/);
+    expect(screen.getByRole("button", { name: "Reconvert assembly" })).toBeEnabled();
   });
 
   it("uploads picked files into the assembly's project and waits for a running conversion", async () => {
@@ -105,6 +115,13 @@ describe("AssemblyReferencesPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reconvert assembly" }));
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["native-conversion", dollyCadFile.id] }));
     expect(mocks.rpc).toHaveBeenCalledWith("native_conversion_requeue", { p_source_job_file_id: dollyCadFile.id });
+  });
+
+  it("explains when the cooldown prevents reconversion", async () => {
+    mocks.rpc.mockResolvedValue({ data: "succeeded", error: null });
+    renderPanel("succeeded", editor);
+    fireEvent.click(screen.getByRole("button", { name: "Reconvert assembly" }));
+    expect(await screen.findByText(/wait two minutes/)).toBeInTheDocument();
   });
 
   it("says reconvert is not available yet when the RPC is missing", async () => {

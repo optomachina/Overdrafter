@@ -19,10 +19,16 @@ import {
 } from "./reference-report";
 import { nativeConversionQueryKey } from "./use-native-conversion";
 
-/** What the part page knows about the signed-in user; uploads and reconvert need edit rights on the part. */
+/**
+ * What the part page knows about the signed-in user. Reconvert needs edit rights on the part (user_can_edit_job);
+ * uploads also need owner or editor rights on one of the part's projects, which projectId names.
+ */
 export type AssemblyReferenceActions = Readonly<{
   canEdit: boolean;
+  /** A project of the part that the user owns or edits; null when there is none. */
   projectId: string | null;
+  /** Whether the part is in any project, so a viewer-only member gets the right explanation. */
+  inProject: boolean;
   isSignedIn: boolean;
   isVerifiedAuth: boolean;
   organizationId?: string;
@@ -41,6 +47,7 @@ type Props = Readonly<{
 
 const NATIVE_ACCEPT = ".sldprt,.sldasm";
 const NO_PROJECT_HINT = "Add this part to a project first. Uploaded files land in the assembly's project, where the converter looks for them.";
+const VIEWER_HINT = "Only an owner or editor of this part's project can upload files into it, where the converter looks for them.";
 const tierLabel: Record<ReferenceTier, string> = { project: "this project", owner: "your other project" };
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const partPath = (jobId: string) => `/parts/${jobId}`;
@@ -64,7 +71,7 @@ function MissingItem({ entry }: Readonly<{ entry: ReferenceReportEntry }>) {
       {entry.notLoaded ? (
         <span className="block text-xs text-muted-foreground">
           Found in{" "}
-          {entry.jobId ? <Link className={linkClass} to={partPath(entry.jobId)}>{entry.tier ? tierLabel[entry.tier] : "your files"}</Link> : "your files"}
+          {entry.jobId ? <Link className={linkClass} to={partPath(entry.jobId)}>{entry.tier ? tierLabel[entry.tier] : "your files"}</Link> : entry.tier ? tierLabel[entry.tier] : "your files"}
           , but SOLIDWORKS couldn't load it.
         </span>
       ) : null}
@@ -81,11 +88,12 @@ function AmbiguousItem({ entry }: Readonly<{ entry: ReferenceReportEntry }>) {
       <ReferencedBy entry={entry} />
       {entry.candidates.length > 0 ? (
         <ul className="mt-1 space-y-0.5 text-xs">
-          {entry.candidates.map((candidate) => {
+          {entry.candidates.map((candidate, index) => {
             const added = formatDate(candidate.createdAt);
+            // Owner-tier candidates carry no ids, so they are listed without a link.
             return (
-              <li key={candidate.jobFileId} className="min-w-0">
-                <Link className={linkClass} to={partPath(candidate.jobId)}>{candidate.fileName}</Link>
+              <li key={candidate.jobFileId ?? `${candidate.createdAt}-${index}`} className="min-w-0">
+                {candidate.jobId ? <Link className={linkClass} to={partPath(candidate.jobId)}>{candidate.fileName}</Link> : <span className="break-all">{candidate.fileName}</span>}
                 {added ? <span className="text-muted-foreground"> · added {added}</span> : null}
               </li>
             );
@@ -129,8 +137,9 @@ function ReferenceActions({ actions, sourceJobFileId, status, report }: Readonly
 }>) {
   const queryClient = useQueryClient();
   const hintId = useId();
+  const uploadHint = actions.inProject ? VIEWER_HINT : NO_PROJECT_HINT;
   const [upload, setUpload] = useState<UploadSummary | null>(null);
-  const [reconvert, setReconvert] = useState<"idle" | "pending" | "queued" | "unavailable">("idle");
+  const [reconvert, setReconvert] = useState<"idle" | "pending" | "queued" | "unavailable" | "cooldown">("idle");
   const expected = useMemo(
     () => new Set([...report.missing, ...report.ambiguous].map((entry) => referenceKey(entry.name))),
     [report],
@@ -142,7 +151,7 @@ function ReferenceActions({ actions, sourceJobFileId, status, report }: Readonly
     userId: actions.userId,
     onRequireAuth: actions.onRequireAuth,
     onFilesSelected: async (files) => {
-      if (!actions.projectId) throw new Error(NO_PROJECT_HINT);
+      if (!actions.projectId) throw new Error(uploadHint);
       const native = files.filter((file) => /\.(sldprt|sldasm)$/i.test(file.name));
       if (native.length === 0) throw new Error("Only .sldprt and .sldasm files can be uploaded here.");
       const result = await createJobsFromUploadFiles({ files: native, projectId: actions.projectId });
@@ -162,7 +171,7 @@ function ReferenceActions({ actions, sourceJobFileId, status, report }: Readonly
     setReconvert("pending");
     try {
       const outcome = await requestNativeReconversion(sourceJobFileId);
-      setReconvert(outcome === "unavailable" ? "unavailable" : "queued");
+      setReconvert(outcome === "unavailable" ? "unavailable" : outcome === "succeeded" || outcome === "failed" ? "cooldown" : "queued");
       if (outcome !== "unavailable") await queryClient.invalidateQueries({ queryKey: nativeConversionQueryKey(sourceJobFileId) });
     } catch (error) {
       console.error("Failed to requeue native conversion", error);
@@ -179,6 +188,7 @@ function ReferenceActions({ actions, sourceJobFileId, status, report }: Readonly
     if (status === "claimed") messages.push("The converter is running now. Reconvert when it finishes to use the new files.");
   }
   if (reconvert === "queued" && isConversionInProgress(status)) messages.push("Reconversion queued. This list updates when it finishes.");
+  if (reconvert === "cooldown") messages.push("Please wait two minutes after the last conversion before trying again.");
   if (reconvert === "unavailable") messages.push("Reconvert isn't available yet.");
 
   const uploadButton = (
@@ -197,9 +207,9 @@ function ReferenceActions({ actions, sourceJobFileId, status, report }: Readonly
                 {/* A disabled button gets no pointer or focus events, so the wrapper carries the tooltip. */}
                 <span tabIndex={0} className="inline-flex rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">{uploadButton}</span>
               </TooltipTrigger>
-              <TooltipContent className="max-w-xs">{NO_PROJECT_HINT}</TooltipContent>
+              <TooltipContent className="max-w-xs">{uploadHint}</TooltipContent>
             </Tooltip>
-            <span id={hintId} className="sr-only">{NO_PROJECT_HINT}</span>
+            <span id={hintId} className="sr-only">{uploadHint}</span>
           </TooltipProvider>
         )}
         {finished && (upload || unresolved) ? (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CASTER, DECK, DOLLY, DOLLY_SUBASSEMBLY, FRAME, HANDLE, PAD, dollyConversion } from "./dolly-assembly.fixture";
+import { CASTER, DECK, DOLLY, DOLLY_SUBASSEMBLY, FRAME, HANDLE, PAD, WHEEL, dollyConversion } from "./dolly-assembly.fixture";
 import {
   buildAssemblyReferenceReport,
   parseMissingReferences,
@@ -12,19 +12,20 @@ const names = (entries: Array<{ name: string }>) => entries.map((entry) => entry
 describe("buildAssemblyReferenceReport", () => {
   it("splits the Dolly references into found, missing and ambiguous", () => {
     const report = buildAssemblyReferenceReport(dollyConversion());
-    expect(report.needed).toBe(5);
+    expect(report.needed).toBe(6);
     expect(names(report.found)).toEqual([DECK, FRAME]);
-    expect(report.found.map((entry) => [entry.tier, entry.jobId])).toEqual([["project", "job-deck"], ["owner", "job-frame"]]);
+    expect(report.found.map((entry) => [entry.tier, entry.jobId])).toEqual([["project", "job-deck"], ["owner", null]]);
     expect(names(report.missing)).toEqual([CASTER, HANDLE]);
     expect(report.missing.map((entry) => entry.referencedBy)).toEqual([[DOLLY], [DOLLY_SUBASSEMBLY]]);
-    expect(names(report.ambiguous)).toEqual([PAD]);
+    expect(names(report.ambiguous)).toEqual([PAD, WHEEL]);
     expect(report.ambiguous[0].candidates.map((candidate) => candidate.jobId)).toEqual(["job-pad-a", "job-pad-b"]);
+    expect(report.ambiguous[1].candidates.map((candidate) => candidate.jobId)).toEqual([null, null]);
   });
 
   it("falls back to missing_references when nothing was resolved", () => {
     const report = buildAssemblyReferenceReport(dollyConversion("succeeded", { reference_resolutions: [] }));
-    expect(report.needed).toBe(3);
-    expect(names(report.missing)).toEqual([CASTER, HANDLE, PAD]);
+    expect(report.needed).toBe(4);
+    expect(names(report.missing)).toEqual([CASTER, HANDLE, PAD, WHEEL]);
     expect(report.missing.every((entry) => entry.referencedBy === null && entry.tier === null)).toBe(true);
     expect(report.found).toEqual([]);
   });
@@ -35,7 +36,7 @@ describe("buildAssemblyReferenceReport", () => {
     const deck = report.missing.find((entry) => entry.name === DECK);
     expect(deck).toMatchObject({ notLoaded: true, tier: "project", jobId: "job-deck" });
     expect(names(report.missing)).toEqual([DECK, CASTER, HANDLE, "Extra Bolt.sldprt"]);
-    expect(report.needed).toBe(6);
+    expect(report.needed).toBe(7);
   });
 
   it("ignores an earlier run's missing_references while a new run is claimed", () => {

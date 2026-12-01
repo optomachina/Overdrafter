@@ -256,11 +256,21 @@ describe("ClientCadPreviewPanel", () => {
   it("shows the reference check for a native assembly in the panel and in the viewer", async () => {
     conversionMock.mockReturnValue({ data: { conversion: dollyConversion(), derivedFile: cadFile }, isLoading: false } as never);
     renderWithProviders(<ClientCadPreviewPanel cadFile={dollyCadFile} />);
-    expect(screen.getByRole("heading", { name: "This assembly needs these 5 files" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "This assembly needs these 6 files" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
     expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
-    expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "This assembly needs these 5 files" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("heading", { name: "This assembly needs these 6 files" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    conversionMock.mockReturnValue({ data: null, isLoading: false });
+  });
+
+  it("keeps the previous STEP visible with a failure notice", async () => {
+    conversionMock.mockReturnValue({ data: { conversion: { status: "failed" }, derivedFile: cadFile }, isLoading: false } as never);
+    render(<ClientCadPreviewPanel cadFile={{ ...cadFile, original_name: "model.sldprt" }} />);
+    expect(screen.getByText(/Couldn't convert this file again/)).toHaveTextContent("Showing the previous conversion");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open 3D viewer" }));
+    expect(await screen.findByText("Mock assembly viewer")).toBeInTheDocument();
     conversionMock.mockReturnValue({ data: null, isLoading: false });
   });
 
