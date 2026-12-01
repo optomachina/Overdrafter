@@ -2362,10 +2362,13 @@ describe("Architect verdict header (ruling on checklist item 6, PR #993 comment 
     expect(errors({commitStatuses:marker("optomachina"),jevWriters:["optomachina"]})).toContain("jev_not_pass");
     const commits = [{author:{login:"builder"},committer:{login:"web-flow"}}];
     for (const login of ["builder","web-flow"]) expect(errors({commitStatuses:marker(login),jevWriters:[login],prAuthor:"author",commits})).toContain("jev_not_pass");
-    // Production trusts only the marker module's writers, which today are the builder/merger account.
+    // Production trusts only the marker module's writer (the verifier App), never the merger account.
     const input = sensitive({commitStatuses:marker("optomachina")});
     delete input.jevWriters;
     expect(reasonCodes(gate.evaluate(input))).toContain("jev_not_pass");
+    const fromVerifier = sensitive({commitStatuses:marker("overdrafter-verifier[bot]")});
+    delete fromVerifier.jevWriters;
+    expect(reasonCodes(gate.evaluate(fromVerifier))).not.toContain("jev_not_pass");
     expect(errors({})).toEqual([]);
   });
 
