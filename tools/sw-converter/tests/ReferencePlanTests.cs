@@ -206,6 +206,80 @@ class ReferencePlanTests
         }
         Check(fake.Urls.Count == 0, "limit checked before downloading");
     }
+    static void Add(List<ReferencePlan.Instance> instances, string name, ReferencePlan.ExportState state, int count)
+    {
+        for (int i = 0; i < count; i++) instances.Add(new ReferencePlan.Instance(name, state));
+    }
+    static ReferencePlan.Dropped Find(List<ReferencePlan.Dropped> dropped, string name)
+    {
+        return dropped.Find(delegate(ReferencePlan.Dropped d) { return String.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase); });
+    }
+    // (f) Dolly Configs r3.SLDASM saved in SheetMetal-Rivet: the deck and the weldment are suppressed, so they are dropped;
+    // one of two tray instances and 4 of 8 rods are suppressed, so those files still contribute geometry.
+    static void DroppedDolly()
+    {
+        ReferencePlan.ExportState exported = ReferencePlan.ExportState.Exported, suppressed = ReferencePlan.ExportState.Suppressed;
+        List<ReferencePlan.Instance> instances = new List<ReferencePlan.Instance>();
+        Add(instances, "Dolly Enclosure SM One-Piece Tray r3.SLDPRT", exported, 1);
+        Add(instances, "Dolly Enclosure SM One-Piece Tray r3.SLDPRT", suppressed, 1);
+        Add(instances, "Dolly Deck HDPE.SLDPRT", suppressed, 1);
+        Add(instances, "Dolly Frame Weldment TS1.5.SLDPRT", suppressed, 1);
+        Add(instances, "Pad Hanger Rod 1-4-20 Nylon.SLDPRT", suppressed, 4);
+        Add(instances, "pad hanger rod 1-4-20 nylon.sldprt", exported, 4);
+        List<ReferencePlan.Dropped> dropped = ReferencePlan.DroppedReferences(instances, "Dolly Configs r3.SLDASM");
+        Check(dropped.Count == 2, "only the deck and the weldment are dropped");
+        Check(dropped[0].Name == "Dolly Deck HDPE.SLDPRT" && dropped[1].Name == "Dolly Frame Weldment TS1.5.SLDPRT", "sorted by name");
+        Check(dropped[0].Reason == "suppressed" && dropped[0].Instances == 1 && dropped[1].Reason == "suppressed" && dropped[1].Instances == 1, "suppressed reason and instance count");
+        Check(Find(dropped, "Dolly Enclosure SM One-Piece Tray r3.SLDPRT") == null, "tray with one exported instance is kept");
+        Check(Find(dropped, "Pad Hanger Rod 1-4-20 Nylon.SLDPRT") == null, "rods with exported instances are kept, case-insensitively");
+    }
+    // (f2) A suppressed component is not loaded, so its path is the as-saved one from the uploader's machine. Its bare
+    // name is in the job folder, so it is present and dropped; a name not uploaded is not.
+    static void DroppedAsSavedPath()
+    {
+        HashSet<string> folderNames = ReferencePlan.JobFolderNames(new string[] {
+            "C:\\Temp\\job\\Dolly Configs r3.SLDASM", "C:\\Temp\\job\\dolly deck hdpe.sldprt", "C:\\Temp\\job\\Tray.SLDPRT" });
+        string deck = ReferencePlan.JobFolderName("C:\\Users\\x\\Documents\\WPT2 Dolly\\Dolly Deck HDPE.SLDPRT", folderNames);
+        Check(deck == "Dolly Deck HDPE.SLDPRT", "as-saved path matched to the job folder by bare name, case-insensitively");
+        Check(ReferencePlan.JobFolderName("C:\\Users\\x\\Documents\\WPT2 Dolly\\Frame.SLDPRT", folderNames) == null, "name not in the job folder");
+        Check(ReferencePlan.JobFolderName("", folderNames) == null && ReferencePlan.JobFolderName("C:\\Users\\x\\", folderNames) == null, "no bare name");
+        List<ReferencePlan.Instance> instances = new List<ReferencePlan.Instance>();
+        Add(instances, deck, ReferencePlan.ExportState.Suppressed, 1);
+        Add(instances, "Tray.SLDPRT", ReferencePlan.ExportState.Exported, 1);
+        List<ReferencePlan.Dropped> dropped = ReferencePlan.DroppedReferences(instances, "Dolly Configs r3.SLDASM");
+        Check(dropped.Count == 1 && dropped[0].Name == "Dolly Deck HDPE.SLDPRT" && dropped[0].Reason == "suppressed", "suppressed as-saved deck is dropped");
+    }
+    // (g) Reason precedence, inheritance, the source file, name rules, configuration names and the cap.
+    static void DroppedRules()
+    {
+        List<ReferencePlan.Instance> instances = new List<ReferencePlan.Instance>();
+        Add(instances, "Bracket.SLDPRT", ReferencePlan.ExportState.Suppressed, 2);
+        Add(instances, "Bracket.SLDPRT", ReferencePlan.ExportState.FailedLoad, 1);
+        Add(instances, "Envelope.SLDPRT", ReferencePlan.ExportState.Excluded, 1);
+        Add(instances, "Envelope.SLDPRT", ReferencePlan.ExportState.Suppressed, 1);
+        Add(instances, "Keepout.SLDASM", ReferencePlan.ExportState.Excluded, 3);
+        Add(instances, "Dolly Configs r3.sldasm", ReferencePlan.ExportState.Suppressed, 1);
+        Add(instances, "C:\\CAD\\Path.SLDPRT", ReferencePlan.ExportState.Suppressed, 1);
+        Add(instances, "..Dots.SLDPRT", ReferencePlan.ExportState.Suppressed, 1);
+        Add(instances, "Drawing.SLDDRW", ReferencePlan.ExportState.Suppressed, 1);
+        Add(instances, "Control\u0007.SLDPRT", ReferencePlan.ExportState.Suppressed, 1);
+        List<ReferencePlan.Dropped> dropped = ReferencePlan.DroppedReferences(instances, "Dolly Configs r3.SLDASM");
+        Check(dropped.Count == 3, "source and unreportable names are skipped");
+        Check(Find(dropped, "Bracket.SLDPRT").Reason == "failed_load" && Find(dropped, "Bracket.SLDPRT").Instances == 3, "failed_load wins");
+        Check(Find(dropped, "Envelope.SLDPRT").Reason == "suppressed", "suppressed wins over excluded");
+        Check(Find(dropped, "Keepout.SLDASM").Reason == "excluded" && Find(dropped, "Keepout.SLDASM").Instances == 3, "envelope only is excluded");
+        Check(ReferencePlan.DroppedReferences(new List<ReferencePlan.Instance>(), "Top.SLDASM").Count == 0, "no instances, nothing dropped");
+        Check(ReferencePlan.Inherit(ReferencePlan.ExportState.Suppressed, ReferencePlan.ExportState.FailedLoad) == ReferencePlan.ExportState.Suppressed, "suppressed parent wins over an unloaded child");
+        Check(ReferencePlan.Inherit(ReferencePlan.ExportState.Excluded, ReferencePlan.ExportState.Exported) == ReferencePlan.ExportState.Excluded, "envelope parent excludes its children");
+        Check(ReferencePlan.Inherit(ReferencePlan.ExportState.Exported, ReferencePlan.ExportState.Suppressed) == ReferencePlan.ExportState.Suppressed, "exported parent keeps the child's state");
+        Check(ReferencePlan.ReportableConfiguration("SheetMetal-Rivet") == "SheetMetal-Rivet", "configuration name kept");
+        Check(ReferencePlan.ReportableConfiguration("") == null && ReferencePlan.ReportableConfiguration(null) == null, "empty configuration is null");
+        Check(ReferencePlan.ReportableConfiguration(new string('c', 256)) == null && ReferencePlan.ReportableConfiguration("a\nb") == null, "long or control configuration is null");
+        List<ReferencePlan.Instance> many = new List<ReferencePlan.Instance>();
+        for (int i = 0; i < 600; i++) Add(many, "part" + i.ToString("D3") + ".sldprt", ReferencePlan.ExportState.Suppressed, 1);
+        List<ReferencePlan.Dropped> capped = ReferencePlan.DroppedReferences(many, "Top.SLDASM");
+        Check(capped.Count == ReferencePlan.MaxDroppedReferences && capped[0].Name == "part000.sldprt" && capped[499].Name == "part499.sldprt", "capped at 500 after sorting");
+    }
     static int Main()
     {
         try {
@@ -215,6 +289,9 @@ class ReferencePlanTests
             RefreshSucceeds();
             Validation();
             JobFileLimit();
+            DroppedDolly();
+            DroppedAsSavedPath();
+            DroppedRules();
             Console.WriteLine("ReferencePlan tests passed"); return 0;
         } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
     }

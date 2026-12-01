@@ -21,6 +21,22 @@ export function referencedByMap(value: unknown, names: string[]): value is Recor
   return record(value) && Object.entries(value).every(([name, files]) => names.includes(name) && Array.isArray(files)
     && files.length >= 1 && files.length <= 20 && files.every(referenceName));
 }
+export const dropReasons = ["suppressed", "excluded", "failed_load"] as const;
+export type DroppedReference = { name: string; reason: (typeof dropReasons)[number]; instances: number };
+/** C0 and C1 control characters and DEL, which the database rejects as [[:cntrl:]]. */
+function hasControl(value: string): boolean {
+  return [...value].some(char => char < " " || (char >= "\u007f" && char <= "\u009f"));
+}
+/** Optional complete field: the configuration SOLIDWORKS exported (null when unknown). */
+export function exportedConfiguration(value: unknown): value is string | null | undefined {
+  return value === undefined || value === null || (typeof value === "string" && value.length >= 1 && value.length <= 255 && !hasControl(value));
+}
+/** Optional complete field: referenced files present in the job folder that contributed no geometry to the STEP. */
+export function droppedReferences(value: unknown): value is DroppedReference[] | undefined {
+  return value === undefined || (Array.isArray(value) && value.length <= 500 && value.every(item => record(item)
+    && referenceName(item.name) && !hasControl(item.name) && dropReasons.includes(item.reason as DroppedReference["reason"])
+    && typeof item.instances === "number" && Number.isInteger(item.instances) && item.instances >= 1 && item.instances <= 100_000));
+}
 /** Resolution key: the full file name, case-insensitive (so .SLDPRT matches .sldprt). */
 export function referenceKey(name: string): string {
   return name.toLowerCase();

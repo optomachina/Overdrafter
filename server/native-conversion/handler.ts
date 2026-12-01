@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { record, referencedByMap, referenceName, stepPath, validId, validWorker } from "./contract.js";
+import { droppedReferences, exportedConfiguration, record, referencedByMap, referenceName, stepPath, validId, validWorker } from "./contract.js";
 import { ResolutionUnavailableError } from "./resolve.js";
 import type { NativeConversionRuntime } from "./service-auth.js";
 
@@ -21,7 +21,8 @@ export function createNativeConversionHandler(runtime: NativeConversionRuntime) 
     if (action === "complete" && (!validId(body.id) || !stepPath(body.id, body.stepPath) || typeof body.stepSha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.stepSha256)
       || typeof body.stepBytes !== "number" || !Number.isSafeInteger(body.stepBytes) || body.stepBytes <= 0 || body.stepBytes > 2_000_000_000
       || typeof body.swVersion !== "string" || body.swVersion.length > 500 || !Array.isArray(body.missingReferences) || body.missingReferences.length > 500
-      || !body.missingReferences.every(item => typeof item === "string" && item.length <= 500))) return reply({ error: "invalid_body" }, 400);
+      || !body.missingReferences.every(item => typeof item === "string" && item.length <= 500)
+      || !exportedConfiguration(body.exportedConfiguration) || !droppedReferences(body.droppedReferences))) return reply({ error: "invalid_body" }, 400);
     if (action === "resolve" && (!Array.isArray(body.names) || body.names.length < 1 || body.names.length > 500
       || !body.names.every(referenceName) || (body.referencedBy !== undefined && !referencedByMap(body.referencedBy, body.names)))) return reply({ error: "invalid_body" }, 400);
     if (action === "fail" && (typeof body.error !== "string" || body.error.length > 2000)) return reply({ error: "invalid_body" }, 400);

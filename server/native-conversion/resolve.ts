@@ -28,7 +28,8 @@ const MAX_ROWS = 20_000;
 const MAX_CANDIDATES = 50;
 const MAX_REFERENCED_BY = 20;
 const FILE_COLUMNS = "id,original_name,storage_bucket,storage_path,job_id,organization_id,content_sha256,created_at";
-const missingFunction = new Set(["PGRST202", "42883"]);
+/** PostgREST and Postgres codes for a function that does not exist yet (migration not applied). */
+export const missingFunction = new Set(["PGRST202", "42883"]);
 
 function rows<T>(result: Result): T[] {
   if (result.error || !Array.isArray(result.data)) throw new Error("unavailable");
