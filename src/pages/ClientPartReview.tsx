@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { Loader2, MoveLeft, MoveRight } from "lucide-react";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
-import { ClientWorkspaceShell } from "@/components/workspace/ClientWorkspaceShell";
+import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
 import { ProcurementHandoffPanel } from "@/components/quotes/ProcurementHandoffPanel";
 import { RequestSummaryBadges } from "@/components/quotes/RequestSummaryBadges";
 import { Badge } from "@/components/ui/badge";
@@ -76,28 +76,8 @@ const ClientPartReview = () => {
     : null;
 
   return (
-    <ClientWorkspaceShell
-      onLogoClick={() => navigate("/")}
-      sidebarContent={
-        <div className="space-y-1 py-2">
-          <div className="rounded-[10px] border border-border bg-muted px-3 py-3">
-            <p className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Review</p>
-            {partName ? (
-              <p className="mt-1.5 truncate text-sm font-medium text-foreground">{partName}</p>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate(`/parts/${jobId}`)}
-            className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2.5 text-left text-sm text-muted-foreground transition hover:bg-accent hover:text-foreground"
-          >
-            <MoveLeft className="h-3.5 w-3.5 shrink-0" />
-            Back to part
-          </button>
-        </div>
-      }
-    >
-      <div className="mx-auto flex w-full max-w-[960px] flex-1 flex-col gap-6 px-6 pb-10 pt-4">
+    <QuoteIntelligenceShell title={partName ?? "Review"}>
+      <div className="flex w-full max-w-[960px] flex-col gap-6">
         {workspaceQuery.isLoading ? (
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -230,7 +210,7 @@ const ClientPartReview = () => {
           </>
         )}
       </div>
-    </ClientWorkspaceShell>
+    </QuoteIntelligenceShell>
   );
 };
 

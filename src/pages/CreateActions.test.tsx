@@ -190,31 +190,20 @@ vi.mock("@/components/workspace/ClientWorkspaceShell", () => ({
   ),
 }));
 
-vi.mock("@/components/chat/WorkspaceSidebar", () => ({
-  WorkspaceSidebar: ({
-    onCreateJob,
-    onCreateProject,
-    onArchiveProject,
-    onArchivePart,
+vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
+  QuoteIntelligenceShell: ({
+    children,
+    uploadSlot,
+    accountSlot,
   }: {
-    onCreateJob?: () => void;
-    onCreateProject?: () => void;
-    onArchiveProject?: (projectId: string) => void;
-    onArchivePart?: (jobId: string) => void;
+    children?: ReactNode;
+    uploadSlot?: ReactNode;
+    accountSlot?: ReactNode;
   }) => (
     <div>
-      <button type="button" onClick={onCreateJob}>
-        New Job
-      </button>
-      <button type="button" onClick={onCreateProject}>
-        New Project
-      </button>
-      <button type="button" onClick={() => onArchiveProject?.("project-1")}>
-        Archive Sidebar Project
-      </button>
-      <button type="button" onClick={() => onArchivePart?.("job-1")}>
-        Archive Sidebar Part
-      </button>
+      <div>{uploadSlot}</div>
+      <div>{children}</div>
+      <div>{accountSlot}</div>
     </div>
   ),
 }));
@@ -563,13 +552,12 @@ describe("top-level create actions", () => {
     renderWithClient(<ClientHome />);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "New Project" })).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "New Job" }));
-    fireEvent.click(screen.getByRole("button", { name: "New Project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
 
-    expect(mockOpenFilePicker).toHaveBeenCalledTimes(2);
+    expect(mockOpenFilePicker).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Create project")).toBeNull();
   });
 
@@ -614,16 +602,15 @@ describe("top-level create actions", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "New Project" })).not.toBeNull();
+      expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
       expect(mockUseClientJobFilePicker.mock.calls.some(([options]) => (
         (options as { organizationId?: string }).organizationId === "org-shared-project"
       ))).toBe(true);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "New Job" }));
-    fireEvent.click(screen.getByRole("button", { name: "New Project" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upload" }));
 
-    expect(mockOpenFilePicker).toHaveBeenCalledTimes(2);
+    expect(mockOpenFilePicker).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Create project")).toBeNull();
   });
 
@@ -794,41 +781,4 @@ describe("top-level create actions", () => {
     });
   });
 
-  it("undoes archived sidebar projects with Ctrl+Z", async () => {
-    api.archiveProject.mockResolvedValue("project-1");
-    api.unarchiveProject.mockResolvedValue("project-1");
-
-    renderWithClient(<ClientHome />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Archive Sidebar Project" }));
-
-    await waitFor(() => {
-      expect(api.archiveProject).toHaveBeenCalledWith("project-1");
-    });
-
-    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
-
-    await waitFor(() => {
-      expect(api.unarchiveProject).toHaveBeenCalledWith("project-1");
-    });
-  });
-
-  it("undoes archived sidebar parts with Ctrl+Z", async () => {
-    api.archiveJob.mockResolvedValue("job-1");
-    api.unarchiveJob.mockResolvedValue("job-1");
-
-    renderWithClient(<ClientHome />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Archive Sidebar Part" }));
-
-    await waitFor(() => {
-      expect(api.archiveJob).toHaveBeenCalledWith("job-1");
-    });
-
-    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
-
-    await waitFor(() => {
-      expect(api.unarchiveJob).toHaveBeenCalledWith("job-1");
-    });
-  });
 });

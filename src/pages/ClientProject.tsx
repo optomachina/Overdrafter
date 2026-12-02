@@ -10,14 +10,11 @@ import {
   PanelRightOpen,
   Pencil,
   PlusSquare,
-  Search as SearchIcon,
 } from "lucide-react";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { ProjectMembersDialog } from "@/components/chat/ProjectMembersDialog";
 import { PromptComposer } from "@/components/chat/PromptComposer";
-import { SearchPartsDialog } from "@/components/chat/SearchPartsDialog";
 import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
-import { WorkspaceSidebar } from "@/components/chat/WorkspaceSidebar";
 import { ClientQuoteDecisionPanel } from "@/components/quotes/ClientQuoteDecisionPanel";
 import { ClientSourcingResultPanel } from "@/components/quotes/ClientSourcingResultPanel";
 import { ProjectNameDialog } from "@/components/projects/ProjectNameDialog";
@@ -33,8 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ClientWorkspaceShell } from "@/components/workspace/ClientWorkspaceShell";
-import { WorkspaceInlineSearch } from "@/components/workspace/WorkspaceInlineSearch";
+import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
 import { useWorkspaceNotifications } from "@/features/notifications/use-workspace-notifications";
 import { getClientItemPresentation, realPartDescription } from "@/features/quotes/client-presentation";
 import { formatTolerance } from "@/features/quotes/format-part-fields";
@@ -848,33 +844,20 @@ const ClientProject = () => {
     filteredJobs,
     dissolveProjectMutation,
     handleAddPartSubmit,
-    handleArchivePart,
-    handleArchiveProject,
-    handleAssignPartToProject,
     handleClearFocusedJob,
-    handleCreateProjectFromSelection,
     handleDeleteArchivedParts,
-    handleDissolveProject,
     handleInviteProjectMember,
     handleOpenJobDrawer,
-    handlePinPart,
-    handlePinProject,
-    handleRemovePartFromProject,
     handleRemoveProjectMember,
-    handleRenameProject,
     handleRequestProjectQuotes,
     handleSelectQuoteOption,
     handleSetJobVendorPreferences,
     handleSetProjectVendorPreferences,
     handleToggleInspector,
     handleUnarchivePart,
-    handleUnpinPart,
-    handleUnpinProject,
     navigate,
     newJobFilePicker,
     optionsByJobId,
-    prefetchPart,
-    prefetchProject,
     projectCollaborationUnavailable,
     projectId,
     projectInvitesQuery,
@@ -885,15 +868,12 @@ const ClientProject = () => {
     projectQuery,
     projectWorkspaceItemsQuery,
     projectPartCount,
-    resolveSidebarProjectIdsForJob,
     requestProjectQuotesMutation,
     automaticQuoteCollectionEnabled,
     canRenameProject,
     isQuoteCollectionModeLoading,
     isVerifiedAuth,
     setActiveFilter,
-    isSearchOpen,
-    setIsSearchOpen,
     setProjectName,
     setShowAddPart,
     setShowArchive,
@@ -906,15 +886,12 @@ const ClientProject = () => {
     showDissolve,
     showMembers,
     showRename,
-    sidebarPinsQuery,
-    sidebarProjects,
     signOut,
     sourcingResultsByJobId,
     summariesByJobId,
     updateProjectMutation,
     user,
     accessibleJobs,
-    accessibleProjects,
     isAuthInitializing,
     isInspectorOpen,
     workspaceItemsByJobId,
@@ -955,21 +932,6 @@ const ClientProject = () => {
     role: activeMembership?.role,
     userId: user?.id,
   });
-
-  const navigateToPartDestination = (jobId: string) => {
-    const job = accessibleJobs.find((candidate) => candidate.id === jobId);
-    const projectIdForPart = job ? resolveSidebarProjectIdsForJob(job)[0] ?? null : null;
-
-    if (projectIdForPart) {
-      navigate(appAwareHref(`/projects/${projectIdForPart}?part=${jobId}`));
-      return;
-    }
-
-    navigate(appAwareHref(`/parts/${jobId}`));
-  };
-  const navigateToPartWorkspace = (jobId: string) => {
-    navigate(appAwareHref(`/parts/${jobId}`));
-  };
 
   const quoteRequestViewModelsByJobId = useMemo(
     () =>
@@ -1143,29 +1105,6 @@ const ClientProject = () => {
     [activeFilter],
   );
 
-  const jobSearchTextById = useMemo(
-    () =>
-      new Map(
-        Array.from(workspaceItemsByJobId.entries()).map(([jobId, item]) => {
-          const requirement = item.part?.clientRequirement;
-          const approvedRequirement = item.part?.approvedRequirement;
-
-          return [
-            jobId,
-            [
-              requirement?.material ?? approvedRequirement?.material ?? "",
-              requirement?.finish ?? approvedRequirement?.finish ?? "",
-              requirement?.process ?? "",
-              requirement?.notes ?? "",
-              item.summary?.serviceNotes ?? "",
-            ]
-              .join(" ")
-              .trim(),
-          ];
-        }),
-      ),
-    [workspaceItemsByJobId],
-  );
 
   const focusedInspectorModel = useMemo(() => {
     if (!focusedJobId || !focusedWorkspaceItem) {
@@ -1268,87 +1207,43 @@ const ClientProject = () => {
     return null;
   }
 
-  const scopedProject = projectQuery.data
-    ? {
-        id: projectId,
-        name: projectQuery.data.name,
-        partCount: projectJobs.length,
-      }
-    : null;
-
   return (
     <>
-      <ClientWorkspaceShell
+      <QuoteIntelligenceShell
+        title={projectQuery.data?.name ?? "Project"}
         foundingBetaAccess={{
           organizationId: projectQuery.data?.organization_id,
           userId: user.id,
           enabled: isVerifiedAuth,
         }}
-        showSidebar={appMode !== "ios"}
-        onLogoClick={() => navigate(appAwareHref(appMode === "ios" ? "/parts" : "/"))}
-        headerContent={
-          <span className="truncate text-[15px] font-medium tracking-[-0.01em] text-foreground">
-            {projectQuery.data?.name ?? "Project"}
-          </span>
+        uploadSlot={
+          <>
+            <input
+              ref={newJobFilePicker.inputRef}
+              type="file"
+              accept={newJobFilePicker.accept}
+              multiple
+              className="sr-only"
+              onChange={newJobFilePicker.handleFileInputChange}
+              aria-label="Choose part files to upload"
+            />
+            <button
+              type="button"
+              aria-label="Upload"
+              onClick={newJobFilePicker.openFilePicker}
+              className="inline-flex h-11 w-11 items-center justify-center gap-2 border border-paper-hairline bg-paper-surface text-[12px] font-medium transition-colors hover:bg-paper-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red sm:h-auto sm:min-h-10 sm:w-auto sm:px-3"
+            >
+              <PlusSquare className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Upload</span>
+            </button>
+          </>
         }
-        topRightContent={
-          <WorkspaceInlineSearch
-            className="w-full md:w-[360px] md:max-w-[42vw]"
-            projects={accessibleProjects.map((project) => ({
-              id: project.project.id,
-              name: project.project.name,
-              partCount: project.partCount,
-            }))}
-            jobs={accessibleJobs}
-            summariesByJobId={summariesByJobId}
-            jobSearchTextById={jobSearchTextById}
-            scopedProject={scopedProject}
-            resolveProjectIdsForJob={resolveSidebarProjectIdsForJob}
-            onSelectProject={(nextProjectId) => navigate(appAwareHref(`/projects/${nextProjectId}`))}
-            onSelectPart={navigateToPartDestination}
-          />
-        }
-        sidebarRailActions={[
-          { label: "New Job", icon: PlusSquare, onClick: newJobFilePicker.openFilePicker },
-          { label: "Search", icon: SearchIcon, onClick: () => setIsSearchOpen(true) },
-        ]}
-        sidebarContent={
-          <WorkspaceSidebar
-            projects={sidebarProjects}
-            jobs={accessibleJobs}
-            summariesByJobId={summariesByJobId}
-            activeProjectId={projectId}
-            onCreateJob={newJobFilePicker.openFilePicker}
-            onCreateProject={projectCollaborationUnavailable ? undefined : newJobFilePicker.openFilePicker}
-            onSearch={() => setIsSearchOpen(true)}
-            storageScopeKey={user.id}
-            pinnedProjectIds={sidebarPinsQuery.data?.projectIds ?? []}
-            pinnedJobIds={sidebarPinsQuery.data?.jobIds ?? []}
-            onPinProject={handlePinProject}
-            onUnpinProject={handleUnpinProject}
-            onPinPart={handlePinPart}
-            onUnpinPart={handleUnpinPart}
-            onAssignPartToProject={handleAssignPartToProject}
-            onRemovePartFromProject={handleRemovePartFromProject}
-            onCreateProjectFromSelection={
-              projectCollaborationUnavailable ? undefined : handleCreateProjectFromSelection
-            }
-            onRenameProject={handleRenameProject}
-            onArchivePart={handleArchivePart}
-            onArchiveProject={handleArchiveProject}
-            onDissolveProject={handleDissolveProject}
-            onSelectProject={(nextProjectId) => navigate(appAwareHref(`/projects/${nextProjectId}`))}
-            onSelectPart={navigateToPartWorkspace}
-            onPrefetchProject={prefetchProject}
-            onPrefetchPart={prefetchPart}
-            resolveProjectIdsForJob={resolveSidebarProjectIdsForJob}
-          />
-        }
-        sidebarFooter={
+        accountSlot={
           <WorkspaceAccountMenu
-            user={user}
-            activeMembership={activeMembership}
             notificationCenter={notificationCenter}
+            user={user}
+            compact
+            activeMembership={activeMembership}
             onSignOut={signOut}
             onSignedOut={() => navigate(appAwareHref("/"), { replace: true })}
             archivedProjects={archivedProjectsQuery.data}
@@ -1753,7 +1648,7 @@ const ClientProject = () => {
             ) : null}
           </div>
         </div>
-      </ClientWorkspaceShell>
+      </QuoteIntelligenceShell>
 
       {isInspectorOpen && isMobile ? (
         <Sheet open={mobileDrawerOpen} onOpenChange={setMobileDrawerOpen}>
@@ -1785,28 +1680,6 @@ const ClientProject = () => {
           </SheetContent>
         </Sheet>
       ) : null}
-
-      <SearchPartsDialog
-        open={isSearchOpen}
-        onOpenChange={setIsSearchOpen}
-        projects={sidebarProjects}
-        jobs={accessibleJobs}
-        summariesByJobId={summariesByJobId}
-        onSelectProject={(nextProjectId) => navigate(appAwareHref(`/projects/${nextProjectId}`))}
-        onSelectPart={navigateToPartDestination}
-      />
-
-      <input
-        ref={newJobFilePicker.inputRef}
-        type="file"
-        multiple
-        accept={newJobFilePicker.accept}
-        onChange={(event) => {
-          void newJobFilePicker.handleFileInputChange(event);
-        }}
-        className="hidden"
-        aria-label="Create new job from files"
-      />
 
       <Dialog open={showAddPart} onOpenChange={setShowAddPart}>
         <DialogContent className="border-border bg-ws-overlay text-foreground">

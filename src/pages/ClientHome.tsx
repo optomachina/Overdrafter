@@ -1,8 +1,7 @@
 import { PlusSquare, Search, Upload, UploadCloud } from "lucide-react";
 import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
 import { ClientWorkspaceShell } from "@/components/workspace/ClientWorkspaceShell";
-import { SearchPartsDialog } from "@/components/chat/SearchPartsDialog";
-import { WorkspaceSidebar } from "@/components/chat/WorkspaceSidebar";
+import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
 import { AnonymousHomeLanding } from "@/components/quote-intelligence/AnonymousHomeLanding";
 import { SignInDialog } from "@/components/SignInDialog";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
@@ -30,34 +29,17 @@ const ClientHome = () => {
     archivedJobsQuery,
     archivedProjectsQuery,
     authDialogMode,
-    handleAssignPartToProject,
-    handleArchivePart,
-    handleArchiveProject,
-    handleCreateProjectFromSelection,
     handleDeleteArchivedParts,
-    handleDissolveProject,
-    handlePinPart,
-    handlePinProject,
-    handleRemovePartFromProject,
-    handleRenameProject,
     handleUnarchivePart,
-    handleUnpinPart,
-    handleUnpinProject,
     isAuthDialogOpen,
     isAuthInitializing,
     isPlatformAdmin,
     isVerifiedAuth,
-    isSearchOpen,
     navigate,
     newJobFilePicker,
     openAuth,
-    prefetchPart,
-    prefetchProject,
-    projectCollaborationUnavailable,
     resolveSidebarProjectIdsForJob,
     setIsAuthDialogOpen,
-    setIsSearchOpen,
-    sidebarPinsQuery,
     sidebarProjects,
     signOut,
     summariesByJobId,
@@ -262,7 +244,7 @@ const ClientHome = () => {
                   type="button"
                   variant="outline"
                   className="w-full justify-start rounded border-border bg-transparent text-foreground hover:bg-accent"
-                  onClick={() => setIsSearchOpen(true)}
+                  onClick={() => navigate("/search")}
                 >
                   <Search className="mr-2 h-4 w-4" />
                   Search projects and parts
@@ -423,52 +405,41 @@ const ClientHome = () => {
 
   return (
     <>
-      <ClientWorkspaceShell
+      <QuoteIntelligenceShell
+        title="Projects"
         foundingBetaAccess={{
           organizationId: activeMembership?.organizationId,
           userId: user.id,
           enabled: isVerifiedAuth,
         }}
-        showSidebar
-        onLogoClick={() => navigate("/")}
-        sidebarRailActions={[
-          { label: "New Job", icon: PlusSquare, onClick: newJobFilePicker.openFilePicker },
-          { label: "Search", icon: Search, onClick: () => setIsSearchOpen(true) },
-        ]}
-        sidebarContent={
-          <WorkspaceSidebar
-            projects={sidebarProjects}
-            jobs={accessibleJobs}
-            summariesByJobId={summariesByJobId}
-            onCreateJob={newJobFilePicker.openFilePicker}
-            onCreateProject={projectCollaborationUnavailable ? undefined : newJobFilePicker.openFilePicker}
-            onSearch={() => setIsSearchOpen(true)}
-            storageScopeKey={user.id}
-            pinnedProjectIds={sidebarPinsQuery.data?.projectIds ?? []}
-            pinnedJobIds={sidebarPinsQuery.data?.jobIds ?? []}
-            onPinProject={handlePinProject}
-            onUnpinProject={handleUnpinProject}
-            onPinPart={handlePinPart}
-            onUnpinPart={handleUnpinPart}
-            onAssignPartToProject={handleAssignPartToProject}
-            onRemovePartFromProject={handleRemovePartFromProject}
-            onCreateProjectFromSelection={projectCollaborationUnavailable ? undefined : handleCreateProjectFromSelection}
-            onRenameProject={handleRenameProject}
-            onArchivePart={handleArchivePart}
-            onArchiveProject={handleArchiveProject}
-            onDissolveProject={handleDissolveProject}
-            onSelectProject={(projectId) => navigate(`/projects/${projectId}`)}
-            onSelectPart={navigateToPartDestination}
-            onPrefetchProject={prefetchProject}
-            onPrefetchPart={prefetchPart}
-            resolveProjectIdsForJob={resolveSidebarProjectIdsForJob}
-          />
+        uploadSlot={
+          <>
+            <input
+              ref={newJobFilePicker.inputRef}
+              type="file"
+              accept={newJobFilePicker.accept}
+              multiple
+              className="sr-only"
+              onChange={newJobFilePicker.handleFileInputChange}
+              aria-label="Choose part files to upload"
+            />
+            <button
+              type="button"
+              aria-label="Upload"
+              onClick={newJobFilePicker.openFilePicker}
+              className="inline-flex h-11 w-11 items-center justify-center gap-2 border border-paper-hairline bg-paper-surface text-[12px] font-medium transition-colors hover:bg-paper-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red sm:h-auto sm:min-h-10 sm:w-auto sm:px-3"
+            >
+              <PlusSquare className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Upload</span>
+            </button>
+          </>
         }
-        sidebarFooter={
+        accountSlot={
           <WorkspaceAccountMenu
-            user={user}
-            activeMembership={activeMembership}
             notificationCenter={notificationCenter}
+            user={user}
+            compact
+            activeMembership={activeMembership}
             onSignOut={signOut}
             onSignedOut={() => navigate("/", { replace: true })}
             archivedProjects={archivedProjectsQuery.data}
@@ -484,29 +455,7 @@ const ClientHome = () => {
         sidebarProjects.length === 0
           ? renderOnboardContent()
           : renderSignedInContent()}
-      </ClientWorkspaceShell>
-
-      <input
-        ref={newJobFilePicker.inputRef}
-        type="file"
-        multiple
-        accept={newJobFilePicker.accept}
-        onChange={(event) => {
-          void newJobFilePicker.handleFileInputChange(event);
-        }}
-        className="hidden"
-        aria-label="Create new job from files"
-      />
-
-      <SearchPartsDialog
-        open={isSearchOpen}
-        onOpenChange={setIsSearchOpen}
-        projects={sidebarProjects}
-        jobs={accessibleJobs}
-        summariesByJobId={summariesByJobId}
-        onSelectProject={(projectId) => navigate(`/projects/${projectId}`)}
-        onSelectPart={navigateToPartDestination}
-      />
+      </QuoteIntelligenceShell>
 
       <SignInDialog
         open={isAuthDialogOpen}
