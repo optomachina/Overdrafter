@@ -19,8 +19,9 @@ import process from "node:process";
 
 import { isEntryPoint } from "./lib/entry-point.mjs";
 
+// Match the PR template sentence, not a checked line that merely mentions "CLA".
 export const CHECKBOX_AGREEMENT =
-  /^\s*[-*+]\s*\[x\]\s+.+\b(contributor license agreement|\bcla\.md\b|\bcla\b)\b/im;
+  /^\s*[-*+]\s*\[x\]\s+I have read and agree to the (Individual )?Contributor License Agreement\b/im;
 export const SIGNATURE_AGREEMENT =
   /^\s*Signed-off-CLA\s*:/im;
 

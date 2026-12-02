@@ -51,7 +51,7 @@ describe("isExemptAuthor", () => {
 describe("prBodyAgreesToCla", () => {
   it("accepts a checked CLA checkbox and a Signed-off-CLA line", () => {
     expect(prBodyAgreesToCla(agreedBody)).toBe(true);
-    expect(prBodyAgreesToCla("- [X] I agree to the contributor license agreement")).toBe(true);
+    expect(prBodyAgreesToCla("- [X] I have read and agree to the Contributor License Agreement")).toBe(true);
     expect(prBodyAgreesToCla("Signed-off-CLA: Alice Example")).toBe(true);
   });
 
@@ -61,6 +61,8 @@ describe("prBodyAgreesToCla", () => {
       prBodyAgreesToCla("<!--\n- [x] I have read and agree to the Individual Contributor License Agreement.\n-->"),
     ).toBe(false);
     expect(prBodyAgreesToCla("- [x] Docs updated")).toBe(false);
+    expect(prBodyAgreesToCla("- [x] I do not agree to the CLA")).toBe(false);
+    expect(prBodyAgreesToCla("- [x] I have not read the CLA")).toBe(false);
     expect(prBodyAgreesToCla("")).toBe(false);
   });
 });
