@@ -2288,6 +2288,111 @@ describe("ClientProject", () => {
   });
 
 
+describe("native part descriptions", () => {
+  it("shows the job title instead of the server's Untitled part placeholder", async () => {
+    const title = "Dolly Enclosure SM One-Piece Tray r6g";
+    const base = createWorkspaceItemFixture({ approvedRequirement: null, clientRequirement: null });
+    // A part number makes presentation.title "BRKT-001 rev A"; the description must still be the job title.
+    const summary = { ...base.summary!, partNumber: "BRKT-001", revision: "A", description: "Untitled part" };
+    api.fetchJobsByProject.mockResolvedValue([createProjectJobFixture({ jobId: "job-1", title })]);
+    api.fetchJobPartSummariesByJobIds.mockResolvedValue([summary]);
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([
+      { ...base, job: { ...base.job, title }, summary, part: base.part ? { ...base.part, name: title } : null },
+    ]);
+
+    renderWithClient("/projects/project-1");
+
+    const row = (await screen.findByText(title)).closest("tr");
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText("BRKT-001")).toBeInTheDocument();
+    expect(screen.queryByText(/untitled part/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("project rename", () => {
+  function setRole(currentUserRole: "owner" | "editor" | "viewer") {
+    api.fetchAccessibleProjects.mockResolvedValue([
+      {
+        project: { id: "project-1", name: "Bracket Project", description: "Rev C build", organization_id: "org-1" },
+        partCount: 3,
+        inviteCount: 0,
+        currentUserRole,
+      },
+    ]);
+  }
+
+  beforeEach(() => {
+    api.fetchProject.mockResolvedValue({ id: "project-1", name: "Bracket Project", description: "Rev C build" });
+    api.updateProject.mockResolvedValue("project-1");
+  });
+
+  it.each(["owner", "editor"] as const)("offers a rename button to an %s", async (role) => {
+    setRole(role);
+    renderWithClient("/projects/project-1");
+
+    expect(await screen.findByRole("button", { name: "Rename project" })).toBeInTheDocument();
+  });
+
+  it("hides the rename button from a viewer", async () => {
+    setRole("viewer");
+    renderWithClient("/projects/project-1");
+
+    await screen.findByRole("heading", { name: "Bracket Project" });
+    // The part count comes from the same summary as the role, so the role has loaded.
+    await screen.findByText("Parts: 3");
+    expect(screen.queryByRole("button", { name: "Rename project" })).not.toBeInTheDocument();
+    fireEvent.doubleClick(screen.getByRole("heading", { name: "Bracket Project" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("hides the rename button while the role is still loading", async () => {
+    api.fetchAccessibleProjects.mockReturnValue(new Promise(() => {}));
+    renderWithClient("/projects/project-1");
+
+    const heading = await screen.findByRole("heading", { name: "Bracket Project" });
+    expect(screen.queryByRole("button", { name: "Rename project" })).not.toBeInTheDocument();
+    fireEvent.doubleClick(heading);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens the dialog seeded with the name and saves the trimmed name with the existing description", async () => {
+    setRole("owner");
+    renderWithClient("/projects/project-1");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rename project" }));
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByPlaceholderText("Project name");
+    expect(input).toHaveValue("Bracket Project");
+
+    fireEvent.change(input, { target: { value: "  Dolly frame  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.updateProject).toHaveBeenCalledWith({
+        projectId: "project-1",
+        name: "Dolly frame",
+        description: "Rev C build",
+      }),
+    );
+  });
+
+  it("opens on a title double-click and drops a half-typed name on cancel", async () => {
+    setRole("editor");
+    renderWithClient("/projects/project-1");
+
+    fireEvent.doubleClick(await screen.findByRole("heading", { name: "Bracket Project" }));
+    let dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByPlaceholderText("Project name"), { target: { value: "Half typ" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Rename project" }));
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByPlaceholderText("Project name")).toHaveValue("Bracket Project");
+    expect(api.updateProject).not.toHaveBeenCalled();
+  });
+});
+
 describe("offline quote options", () => {
   it.each(["cold open", "workspace retry"])("shows loading during %s and recovers online", async (scenario) => {
     const item = createProjectSummaryWorkspaceItem({

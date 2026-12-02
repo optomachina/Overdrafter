@@ -663,7 +663,9 @@ export function useClientHomeController({
 
   const handleRenameProject = async (projectId: string, name: string) => {
     try {
-      await updateProject({ projectId, name });
+      const description = accessibleProjectsQuery.data?.find((entry) => entry.project.id === projectId)?.project
+        .description;
+      await updateProject({ projectId, name, description: description ?? undefined });
       await queryClient.invalidateQueries({ queryKey: ["client-projects"] });
       toast.success("Project updated.");
     } catch (error) {
