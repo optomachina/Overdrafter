@@ -776,8 +776,8 @@ A project is the commercial and workflow scope for mixed manufacturing requests.
 - quote rounds, curated quote packages, and downstream review or order records
 
 An assembly remains a technical structure nested inside a project. It should model engineering hierarchy such as
-subassemblies and parts, but it must not define the top-level information architecture for intake, navigation, or
-collaboration. Until immutable assembly/BOM identity ships, the Assemblies list holds only parts whose CAD file is a native
+subassemblies and parts. Projects remain the unit of intake, sharing, and collaboration; a cross-project Assemblies list
+is a sidebar destination beside Projects and Parts (owner-approved IA, 2026-12-01), not a replacement container. Until immutable assembly/BOM identity ships, the Assemblies list holds only parts whose CAD file is a native
 assembly and must not fabricate assembly membership.
 
 ## Quote launch identity bridge (As-built)
