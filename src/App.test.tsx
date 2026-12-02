@@ -79,8 +79,12 @@ vi.mock("./pages/ClientParts", () => ({
   default: () => <div>Client Parts Page</div>,
 }));
 
-vi.mock("./pages/ClientQuotes", () => ({
-  default: () => <div>Client Quotes Page</div>,
+vi.mock("./pages/ClientProjects", () => ({
+  default: () => <div>Client Projects Page</div>,
+}));
+
+vi.mock("./pages/ClientAssemblies", () => ({
+  default: () => <div>Client Assemblies Page</div>,
 }));
 
 vi.mock("./pages/ClientQuoteDetail", () => ({
@@ -189,7 +193,8 @@ describe("App routes", () => {
     ["shared client project route", "/projects/project-42", "Client Project Page"],
     ["part detail route", "/parts/job-42", "Client Part Page"],
     ["parts collection route", "/parts", "Client Parts Page"],
-    ["quotes collection route", "/quotes", "Client Quotes Page"],
+    ["projects collection route", "/projects", "Client Projects Page"],
+    ["assemblies collection route", "/assemblies", "Client Assemblies Page"],
     ["quote detail route", "/quotes/Q7K9MF", "Client Quote Detail Page"],
     ["global search route", "/search", "Client Search Page"],
     ["part review route", "/parts/job-42/review", "Client Part Review Page"],
@@ -201,6 +206,16 @@ describe("App routes", () => {
     render(<App />);
 
     expect(await screen.findByText(pageText)).toBeInTheDocument();
+  });
+
+  it("redirects the retired quotes collection to parts and keeps the query string", async () => {
+    window.history.pushState({}, "", "/quotes?app=ios&fixture=client-quoted");
+
+    render(<App />);
+
+    expect(await screen.findByText("Client Parts Page")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/parts");
+    expect(window.location.search).toBe("?app=ios&fixture=client-quoted");
   });
 
   it("renders the public Founding Beta terms route", async () => {

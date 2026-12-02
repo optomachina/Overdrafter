@@ -1,8 +1,18 @@
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
-  FileText,
+  FolderOpen,
+  Layers,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -43,10 +53,11 @@ type QuoteIntelligenceShellProps = {
   };
 };
 
+// Quotes live on the part, assembly and project they belong to; search is the box above these.
 const DESTINATIONS = [
+  { href: "/projects", label: "Projects", icon: FolderOpen },
+  { href: "/assemblies", label: "Assemblies", icon: Layers },
   { href: "/parts", label: "Parts", icon: Box },
-  { href: "/quotes", label: "Quotes", icon: FileText },
-  { href: "/search", label: "Search", icon: Search },
 ] as const;
 
 const DESKTOP_SIDEBAR_COLLAPSED_STORAGE_KEY = "workspace-shell.desktop-collapsed-v1";
@@ -120,6 +131,67 @@ function useSidebarCollapseState() {
   return [collapsed, setCollapsedFromUser] as const;
 }
 
+function searchHref(text: string) {
+  const query = text.trim();
+  return query ? `/search?q=${encodeURIComponent(query)}` : "/search";
+}
+
+type SidebarSearchProps = Readonly<{
+  collapsed: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  onExpand?: () => void;
+  onNavigate?: () => void;
+}>;
+
+function SidebarSearch({ collapsed, inputRef, onExpand, onNavigate }: SidebarSearchProps) {
+  const navigate = useNavigate();
+  const inputId = useId();
+  const [text, setText] = useState("");
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    navigate(searchHref(text));
+    onNavigate?.();
+  };
+
+  return (
+    <div className="flex h-[60px] items-center px-2">
+      {collapsed ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="Open search"
+              onClick={onExpand}
+              className="grid h-9 w-9 place-items-center rounded-[2px] text-paper-muted transition-colors hover:bg-paper-inset hover:text-paper-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red"
+            >
+              <Search className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={8} className={SHELL_TOOLTIP_CLASS_NAME}>
+            Search
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <form role="search" onSubmit={handleSubmit} className="w-full">
+          <label htmlFor={inputId} className="sr-only">
+            Search
+          </label>
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="search"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Search"
+            className="h-9 w-full rounded-[2px] border border-paper-hairline bg-paper-surface px-2.5 text-[13px] text-paper-ink outline-none transition-colors placeholder:text-paper-muted focus:border-paper-red focus:ring-1 focus:ring-paper-red"
+          />
+        </form>
+      )}
+    </div>
+  );
+}
+
 type DestinationNavigationProps = Readonly<{
   collapsed: boolean;
   onNavigate?: () => void;
@@ -180,6 +252,21 @@ type DesktopSidebarProps = Readonly<{
 }>;
 
 function DesktopSidebar({ collapsed, onCollapse, onExpand, onGoHome }: DesktopSidebarProps) {
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnExpandRef = useRef(false);
+
+  useEffect(() => {
+    if (!collapsed && focusSearchOnExpandRef.current) {
+      focusSearchOnExpandRef.current = false;
+      searchInputRef.current?.focus();
+    }
+  }, [collapsed]);
+
+  const handleSearchExpand = () => {
+    focusSearchOnExpandRef.current = true;
+    onExpand();
+  };
+
   const handleBrandClick = () => {
     if (collapsed) {
       onExpand();
@@ -242,6 +329,7 @@ function DesktopSidebar({ collapsed, onCollapse, onExpand, onGoHome }: DesktopSi
           <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} />
         </button>
       </div>
+      <SidebarSearch collapsed={collapsed} inputRef={searchInputRef} onExpand={handleSearchExpand} />
       <DestinationNavigation collapsed={collapsed} />
     </aside>
   );
@@ -280,6 +368,7 @@ function MobileNavigation({ open, onOpenChange }: MobileNavigationProps) {
             OverDrafter
           </SheetTitle>
         </SheetHeader>
+        <SidebarSearch collapsed={false} onNavigate={() => onOpenChange(false)} />
         <DestinationNavigation collapsed={false} onNavigate={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>

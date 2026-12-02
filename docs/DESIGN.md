@@ -69,6 +69,7 @@ Production should self-host or load via a licensed foundry CDN. During preview/p
 
 | Use | Size | Weight | Tracking |
 |---|---|---|---|
+| 2026-12-01 | Web navigation becomes `PROJECTS \| ASSEMBLIES \| PARTS` with a search box at the top of the rail; Quotes leaves the nav and `/quotes` redirects to Parts | Owner-approved IA mockups. A project is the job you share and deliver; assemblies and parts live inside it, and each quote belongs to the part, assembly, or project it prices, so a separate Quotes list duplicated those pages. Search moves from a destination to an always-present box. The `All \| Parts \| Assemblies` filter is retired because the rail now separates them. |
 | Filename hero | 44–48px | display 700 | -0.01em |
 | Section title | 28px | display 700 | -0.005em |
 | Subsection | 18px | display 700 | -0.005em |
@@ -174,9 +175,9 @@ Composition-first, not component-first. The application is laid out like an engi
 
 The July 28, 2026 launch direction supersedes the persistent left ledger as the default client entry shell while preserving it on legacy/internal construction surfaces.
 
-- Responsive web navigation is `PARTS | QUOTES | SEARCH`.
+- Responsive web navigation is `PROJECTS | ASSEMBLIES | PARTS`, with a search box at the top of the rail; quotes live on the part, assembly, and project they belong to.
 - Authenticated web uses one stable application frame: a 52px collapsed / 224px expanded left rail at tablet width and above, and a 224px navigation drawer on narrower screens. Collapsing changes rail width and label opacity only; navigation icon nodes remain mounted and position-stable.
-- The launch client routes—Parts, Quotes, Search, part detail, and quote detail—use one 56px page header and one primary workspace scroll container. Document-level scrolling and route-specific shell variants are not permitted within those launch surfaces; legacy project and review construction shells remain out of scope.
+- The launch client routes—Projects, Assemblies, Parts, Search, part detail, and quote detail—use one 56px page header and one primary workspace scroll container. Document-level scrolling and route-specific shell variants are not permitted within those launch surfaces; legacy project and review construction shells remain out of scope.
 - The launch web workspace uses one primary content column. Requirements and contextual controls render inline with the artifact and decision surface; a persistent right inspector is not part of the launch shell.
 - The approved iPhone shell is `INBOX | PARTS | QUOTES | MORE`, with a
   separate `ASK` action adjacent to the bottom destination bar. iPad may adapt
@@ -190,7 +191,7 @@ The July 28, 2026 launch direction supersedes the persistent left ledger as the 
 - Ask results prefer native tables, metric rows, entity links, warnings, and
   quote scatter specifications over chat prose. The conversation controls a
   structured workspace; it does not replace one.
-- `All | Parts | Assemblies` is one compact segmented filter over a single collection.
+- Assemblies and Parts are separate destinations over one part collection: a part with a native assembly CAD file (`.SLDASM`) lists only under Assemblies, and Parts lists everything else.
 - A part row leads with its isometric thumbnail and artifact identity. The 3D viewer appears only on request.
 - Quote detail uses progressive hierarchy: estimate/request context leads before responses; actual offers lead after responses arrive.
 - Buyer quote scatter uses independent fixed-size points: projected delivered calendar date on X, expected delivered cost (parts, shipping, tax and fees; "out-the-door") on Y; buyer-facing copy says "Expected delivered cost", never "OTD", which buyers read as on-time delivery (`OVD-571`, from the `OVD-569` projection). Never draw a connecting, trend, or Pareto line. Fill color encodes provider only; solid points are fully quoted, hollow dashed points are lower bounds (ship date without transit, or a subtotal without shipping, tax, or fees). Unknown values are listed beneath the chart, never plotted at zero or jittered. Overlapping options stay separate points and table rows.

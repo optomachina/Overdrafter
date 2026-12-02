@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuoteIntelligenceShell } from "./QuoteIntelligenceShell";
 
@@ -15,6 +15,31 @@ function renderShell(
       <QuoteIntelligenceShell title="Parts" {...props}>
         <p>Part collection</p>
       </QuoteIntelligenceShell>
+    </MemoryRouter>,
+  );
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
+}
+
+function renderShellWithLocation(initialEntry = "/parts") {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route
+          path="*"
+          element={
+            <>
+              <QuoteIntelligenceShell title="Parts">
+                <p>Part collection</p>
+              </QuoteIntelligenceShell>
+              <LocationProbe />
+            </>
+          }
+        />
+      </Routes>
     </MemoryRouter>,
   );
 }
@@ -61,9 +86,9 @@ describe("QuoteIntelligenceShell", () => {
     renderShell();
 
     const sidebar = screen.getByRole("complementary");
+    const projectsIcon = document.querySelector('svg[data-navigation-icon="Projects"]');
+    const assembliesIcon = document.querySelector('svg[data-navigation-icon="Assemblies"]');
     const partsIcon = document.querySelector('svg[data-navigation-icon="Parts"]');
-    const quotesIcon = document.querySelector('svg[data-navigation-icon="Quotes"]');
-    const searchIcon = document.querySelector('svg[data-navigation-icon="Search"]');
 
     expect(sidebar).toHaveAttribute("data-state", "expanded");
     expect(sidebar).toHaveStyle({ width: "224px" });
@@ -74,12 +99,69 @@ describe("QuoteIntelligenceShell", () => {
 
     expect(sidebar).toHaveAttribute("data-state", "collapsed");
     expect(sidebar).toHaveStyle({ width: "52px" });
+    expect(document.querySelector('svg[data-navigation-icon="Projects"]')).toBe(projectsIcon);
+    expect(document.querySelector('svg[data-navigation-icon="Assemblies"]')).toBe(assembliesIcon);
     expect(document.querySelector('svg[data-navigation-icon="Parts"]')).toBe(partsIcon);
-    expect(document.querySelector('svg[data-navigation-icon="Quotes"]')).toBe(quotesIcon);
-    expect(document.querySelector('svg[data-navigation-icon="Search"]')).toBe(searchIcon);
     expect(screen.getByRole("button", { name: "Open sidebar" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: "Open sidebar" })).toHaveClass("translate-y-1");
     expect(screen.getByRole("navigation", { name: "Primary" })).toHaveClass("pt-0");
+  });
+
+  it("lists exactly Projects, Assemblies and Parts, without Quotes or Search destinations", () => {
+    renderShell();
+
+    const navigation = screen.getByRole("navigation", { name: "Primary" });
+    const links = Array.from(navigation.querySelectorAll("a"));
+
+    expect(links.map((link) => link.textContent)).toEqual(["Projects", "Assemblies", "Parts"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/projects", "/assemblies", "/parts"]);
+    expect(screen.queryByRole("link", { name: "Quotes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Search" })).not.toBeInTheDocument();
+    for (const label of ["Projects", "Assemblies", "Parts"]) {
+      expect(document.querySelector(`svg[data-navigation-icon="${label}"]`)).toHaveAttribute("stroke-width", "1.5");
+    }
+  });
+
+  it("highlights a destination on its nested paths", () => {
+    renderShell({}, "/projects/project-123");
+
+    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Parts" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("submits the sidebar search box to the search page", () => {
+    renderShellWithLocation();
+
+    const input = screen.getByRole("searchbox", { name: "Search" });
+    expect(input).toHaveAttribute("placeholder", "Search");
+    fireEvent.change(input, { target: { value: "6061 bracket & plate" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/search?q=6061%20bracket%20%26%20plate");
+  });
+
+  it("sends an empty sidebar search to the search page without a query", () => {
+    renderShellWithLocation();
+
+    const input = screen.getByRole("searchbox", { name: "Search" });
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+    expect(screen.getByTestId("location").textContent).toBe("/search");
+  });
+
+  it("expands the collapsed rail and focuses the search box from the search button", () => {
+    renderShell();
+    const sidebar = screen.getByRole("complementary");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
+    expect(sidebar).toHaveAttribute("data-state", "collapsed");
+    expect(screen.queryByRole("searchbox", { name: "Search" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open search" }));
+
+    expect(sidebar).toHaveAttribute("data-state", "expanded");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveFocus();
   });
 
   it("keeps authenticated routes on one primary workspace without an inspector rail", () => {
@@ -107,6 +189,7 @@ describe("QuoteIntelligenceShell", () => {
     fireEvent.click(navigationTrigger);
 
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
     expect(navigationTrigger).toHaveAttribute("aria-expanded", "true");
     expect(navigationTrigger).toHaveAttribute("aria-haspopup", "dialog");
     expect(navigationTrigger).toHaveAttribute("aria-controls", screen.getByRole("dialog").id);

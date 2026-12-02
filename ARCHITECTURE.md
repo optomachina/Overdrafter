@@ -777,8 +777,8 @@ A project is the commercial and workflow scope for mixed manufacturing requests.
 
 An assembly remains a technical structure nested inside a project. It should model engineering hierarchy such as
 subassemblies and parts, but it must not define the top-level information architecture for intake, navigation, or
-collaboration. Until immutable assembly/BOM identity ships, `All | Parts | Assemblies` is a truthful collection filter
-and must not fabricate assembly membership.
+collaboration. Until immutable assembly/BOM identity ships, the Assemblies list holds only parts whose CAD file is a native
+assembly and must not fabricate assembly membership.
 
 ## Quote launch identity bridge (As-built)
 

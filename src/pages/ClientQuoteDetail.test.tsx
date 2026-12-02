@@ -166,7 +166,7 @@ function renderQuote(code: string) {
     <MemoryRouter initialEntries={[`/quotes/${code}`]}>
       <Routes>
         <Route path="/quotes/:quoteCode" element={<ClientQuoteDetail />} />
-        <Route path="/quotes" element={<div>Quotes collection</div>} />
+        <Route path="/parts" element={<div>Parts collection</div>} />
       </Routes>
     </MemoryRouter>,
     { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> },
