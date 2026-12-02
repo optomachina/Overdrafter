@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,8 @@ import ClientParts from "./ClientParts";
 
 const useClientHomeControllerMock = vi.fn();
 const workspaceMock = vi.fn();
+const refetchJobs = vi.fn();
+const refetchWorkspace = vi.fn();
 
 vi.mock("@/features/quotes/use-client-home-controller", () => ({
   useClientHomeController: (...args: unknown[]) => useClientHomeControllerMock(...args),
@@ -65,7 +67,7 @@ function mockController(jobs = JOBS, projects = [{ id: "project-1", name: "WPT2 
     isAuthInitializing: false,
     isVerifiedAuth: true,
     accessibleJobs: jobs,
-    accessibleJobsQuery: { isLoading: false, isError: false, refetch: vi.fn() },
+    accessibleJobsQuery: { isLoading: false, isError: false, refetch: refetchJobs },
     sidebarProjects: projects,
     summariesByJobId: new Map(),
     navigationModel: { partToProjectIds: new Map() },
@@ -87,6 +89,8 @@ function rowTitles() {
 
 describe("Assemblies and Parts lists", () => {
   beforeEach(() => {
+    refetchJobs.mockReset();
+    refetchWorkspace.mockReset();
     mockController();
     workspaceMock.mockReturnValue({
       factsByJobId: new Map(),
@@ -95,7 +99,7 @@ describe("Assemblies and Parts lists", () => {
         ["job-assembly-lower", metadata(["caster frame.sldasm"])],
         ["job-part", metadata(["Dolly Deck HDPE.SLDPRT", "Dolly Deck HDPE.step"])],
       ]),
-      workspaceQuery: { data: [], isLoading: false },
+      workspaceQuery: { data: [], isLoading: false, isError: false, refetch: refetchWorkspace },
     });
   });
 
@@ -126,5 +130,53 @@ describe("Assemblies and Parts lists", () => {
     expect(
       screen.getByText("Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here."),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["/assemblies", <ClientAssemblies key="assemblies" />, "Assemblies could not be loaded."],
+    ["/parts", <ClientParts key="parts" />, "Parts could not be loaded."],
+  ])("shows a retryable error on %s when the file metadata read fails", (path, page, message) => {
+    workspaceMock.mockReturnValue({
+      factsByJobId: new Map(),
+      metadataByJobId: new Map(),
+      workspaceQuery: { data: undefined, isLoading: false, isError: true, refetch: refetchWorkspace },
+    });
+
+    renderAt(path, page);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByText("No assemblies yet")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetchWorkspace).toHaveBeenCalledTimes(1);
+    expect(refetchJobs).not.toHaveBeenCalled();
+  });
+
+  it("separates an empty Parts list from a search with no matches", () => {
+    mockController([], []);
+    workspaceMock.mockReturnValue({
+      factsByJobId: new Map(),
+      metadataByJobId: new Map(),
+      workspaceQuery: { data: undefined, isLoading: false, isError: false, refetch: refetchWorkspace },
+    });
+
+    renderAt("/parts", <ClientParts />);
+
+    expect(screen.getByText("No parts yet")).toBeInTheDocument();
+    expect(screen.getByText("Upload a part package to add accessible artifacts.")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zzz" } });
+    expect(screen.getByText("No matching parts")).toBeInTheDocument();
+  });
+
+  it("uses assembly copy when an Assemblies search has no matches", () => {
+    renderAt("/assemblies", <ClientAssemblies />);
+
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "no-such-assembly" } });
+
+    expect(screen.getByText("No matching assemblies")).toBeInTheDocument();
+    expect(
+      screen.getByText("Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/upload a part package/)).not.toBeInTheDocument();
   });
 });

@@ -2,8 +2,9 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./test";
 
 const CLIENT_ROUTES = [
+  "/projects?fixture=client-quoted&debug=1",
+  "/assemblies?fixture=client-quoted&debug=1",
   "/parts?fixture=client-quoted&debug=1",
-  "/quotes?fixture=client-quoted&debug=1",
   "/search?fixture=client-quoted&debug=1",
   "/parts/fx-job-quoted-a?fixture=client-quoted&debug=1",
   "/quotes/Z5QF44?fixture=client-published&debug=1",
@@ -109,6 +110,22 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
     }
   });
 
+  test("redirects the retired /quotes list to Parts with its query intact", async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 751 });
+    await openClientRoute(page, "/quotes?fixture=client-quoted&debug=1");
+
+    await expect
+      .poll(() => {
+        const currentUrl = new URL(page.url());
+        return `${currentUrl.pathname}${currentUrl.search}`;
+      })
+      .toBe("/parts?fixture=client-quoted&debug=1");
+    const navigation = page.getByRole("navigation", { name: "Primary" });
+    await expect(navigation.getByRole("link", { name: "Parts", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(navigation.getByRole("link", { name: "Quotes", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("search")).toBeVisible();
+  });
+
   test("exits fixture mode without leaving fixture controls over the live app", async ({ page }) => {
     await page.setViewportSize({ width: 1512, height: 751 });
     await openClientRoute(page, "/parts/fx-job-quoted-a?fixture=client-quoted&debug=1");
@@ -132,7 +149,7 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
     await page.setViewportSize({ width: 1512, height: 751 });
     await openClientRoute(page, "/parts?fixture=client-quoted&debug=1");
 
-    const iconSelectors = ["Parts", "Quotes", "Search"].map(
+    const iconSelectors = ["Projects", "Assemblies", "Parts"].map(
       (label) => `svg[data-navigation-icon="${label}"]`,
     );
     const iconHandles = await Promise.all(
@@ -162,8 +179,9 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
       expect(retained).toBe(true);
     }
 
-    await page.getByRole("link", { name: "Quotes" }).hover();
-    const tooltip = page.getByRole("tooltip", { name: "Quotes" });
+    // Row links on /parts can also contain "parts", so hover the exact rail destination.
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Assemblies", exact: true }).hover();
+    const tooltip = page.getByRole("tooltip", { name: "Assemblies", exact: true });
     await expect(tooltip).toBeVisible();
     await expectTooltipAboveWorkspace(page, tooltip);
 

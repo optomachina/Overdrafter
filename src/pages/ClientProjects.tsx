@@ -51,8 +51,15 @@ export default function ClientProjects() {
         <div className="border-b border-paper-hairline py-14 text-center">
           <p className="font-display text-subsection">No projects yet</p>
           <p className="mx-auto mt-2 max-w-lg text-body-sm text-paper-muted">
-            Group parts into a project from the Parts list to share and deliver them together.
+            Upload a group of parts to start a project automatically.
           </p>
+          <button
+            type="button"
+            onClick={controller.newJobFilePicker.openFilePicker}
+            className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold"
+          >
+            Upload parts
+          </button>
         </div>
       );
     }

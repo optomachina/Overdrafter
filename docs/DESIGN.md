@@ -69,7 +69,6 @@ Production should self-host or load via a licensed foundry CDN. During preview/p
 
 | Use | Size | Weight | Tracking |
 |---|---|---|---|
-| 2026-12-01 | Web navigation becomes `PROJECTS \| ASSEMBLIES \| PARTS` with a search box at the top of the rail; Quotes leaves the nav and `/quotes` redirects to Parts | Owner-approved IA mockups. A project is the job you share and deliver; assemblies and parts live inside it, and each quote belongs to the part, assembly, or project it prices, so a separate Quotes list duplicated those pages. Search moves from a destination to an always-present box. The `All \| Parts \| Assemblies` filter is retired because the rail now separates them. |
 | Filename hero | 44–48px | display 700 | -0.01em |
 | Section title | 28px | display 700 | -0.005em |
 | Subsection | 18px | display 700 | -0.005em |
@@ -300,6 +299,7 @@ Reject any UI work that includes:
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2026-12-01 | Web navigation becomes `PROJECTS \| ASSEMBLIES \| PARTS` with a search box at the top of the rail; Quotes leaves the nav and `/quotes` redirects to Parts | Owner-approved IA mockups. A project is the job you share and deliver; assemblies and parts live inside it, and each quote belongs to the part, assembly, or project it prices, so a separate Quotes list duplicated those pages. Search moves from a destination to an always-present box. The `All \| Parts \| Assemblies` filter is retired because the rail now separates them. |
 | 2026-08-13 | Design context follows the narrow 1.0 customer and routes deferred capability detail to Linear | Keeps the design system aligned with the active product contract without making it another roadmap. |
 | 2026-04-25 | Initial design system created | `/design-consultation` ran with Codex + Claude subagent + competitive research (Xometry, Fictiv, Anduril, SpaceX, Hermeus, Onshape, Linear). All three voices independently converged on warm-bone-on-paper with single oxidized-red accent and mono filename hero. Memorable thing: "the most elegant way to get great parts fast." Reference class: Hadrian / Anduril / SpaceX, NOT Xometry / Fictiv. |
 | 2026-04-25 | Mono = Lab Mono (free) with Letter Gothic Mono on the future-license roadmap | Berkeley Mono rejected (no real ASME heritage). Courier Prime considered (real heritage, free, but slightly looser feel). Lab Mono picked as the modern Letter Gothic homage — same shape, free, ships now. Letter Gothic Mono is the eventual upgrade for authentic mechanical-drafting heritage. |

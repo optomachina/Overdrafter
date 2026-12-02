@@ -7,6 +7,7 @@ import ClientProjects from "./ClientProjects";
 
 const useClientHomeControllerMock = vi.fn();
 const refetchProjects = vi.fn();
+const openFilePicker = vi.fn();
 
 vi.mock("@/features/quotes/use-client-home-controller", () => ({
   useClientHomeController: (...args: unknown[]) => useClientHomeControllerMock(...args),
@@ -44,7 +45,7 @@ function mockController({
     accessibleJobsQuery: { isLoading: false, isError: false, refetch: vi.fn() },
     accessibleProjectsQuery: { ...projectsQuery, refetch: refetchProjects },
     sidebarProjects: projects,
-    newJobFilePicker: { accept: "", handleFileInputChange: vi.fn(), inputRef: { current: null }, openFilePicker: vi.fn() },
+    newJobFilePicker: { accept: "", handleFileInputChange: vi.fn(), inputRef: { current: null }, openFilePicker },
     signOut: vi.fn(),
   });
 }
@@ -60,6 +61,7 @@ function renderProjects(path = "/projects") {
 describe("ClientProjects", () => {
   beforeEach(() => {
     refetchProjects.mockReset();
+    openFilePicker.mockReset();
   });
 
   it("lists projects with part count and last update, linking to each project", () => {
@@ -93,13 +95,17 @@ describe("ClientProjects", () => {
     expect(screen.getByText("WPT2 Dolly").closest("a")).toHaveAttribute("href", "/projects/project-1?app=ios");
   });
 
-  it("shows an empty state", () => {
+  it("shows an empty state whose upload action starts a project", () => {
     mockController();
 
     renderProjects();
 
     expect(screen.getByText("No projects yet")).toBeInTheDocument();
+    expect(screen.getByText("Upload a group of parts to start a project automatically.")).toBeInTheDocument();
+    expect(screen.queryByText(/from the Parts list/)).not.toBeInTheDocument();
     expect(screen.queryAllByRole("link")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Upload parts" }));
+    expect(openFilePicker).toHaveBeenCalledTimes(1);
   });
 
   it("shows a loading state", () => {

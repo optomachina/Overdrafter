@@ -31,6 +31,7 @@ const SCOPE_COPY: Record<
     emptyTitle: string;
     emptyDescription: string;
     noMatchTitle: string;
+    noMatchDescription: string;
   }
 > = {
   parts: {
@@ -39,9 +40,10 @@ const SCOPE_COPY: Record<
     searchLabel: "Search parts",
     loading: "Loading accessible parts…",
     loadError: "Parts could not be loaded.",
-    emptyTitle: "No matching parts",
-    emptyDescription: "Change the search or upload a part package to add accessible artifacts.",
+    emptyTitle: "No parts yet",
+    emptyDescription: "Upload a part package to add accessible artifacts.",
     noMatchTitle: "No matching parts",
+    noMatchDescription: "Change the search or upload a part package to add accessible artifacts.",
   },
   assemblies: {
     title: "Assemblies",
@@ -52,6 +54,7 @@ const SCOPE_COPY: Record<
     emptyTitle: "No assemblies yet",
     emptyDescription: "Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here.",
     noMatchTitle: "No matching assemblies",
+    noMatchDescription: "Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts.",
   },
 };
 
@@ -233,13 +236,21 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
       );
     }
 
-    if (controller.accessibleJobsQuery.isError) {
+    // Assembly classification reads the workspace file metadata, so a failed metadata read
+    // must not fall through to an empty Assemblies list or assemblies listed as parts.
+    const failedQuery = controller.accessibleJobsQuery.isError
+      ? controller.accessibleJobsQuery
+      : jobIds.length > 0 && quoteWorkspace.workspaceQuery.isError
+        ? quoteWorkspace.workspaceQuery
+        : null;
+
+    if (failedQuery) {
       return (
         <div className="border-b border-paper-hairline py-12 text-center" role="alert">
           <p className="text-body-sm">{copy.loadError}</p>
           <button
             type="button"
-            onClick={() => void controller.accessibleJobsQuery.refetch()}
+            onClick={() => void failedQuery.refetch()}
             className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold"
           >
             Try again
@@ -255,7 +266,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         <div className="border-b border-paper-hairline py-14 text-center">
           <p className="font-display text-subsection">{isFiltered ? copy.noMatchTitle : copy.emptyTitle}</p>
           <p className="mx-auto mt-2 max-w-lg text-body-sm text-paper-muted">
-            {isFiltered ? "Change the search or upload a part package to add accessible artifacts." : copy.emptyDescription}
+            {isFiltered ? copy.noMatchDescription : copy.emptyDescription}
           </p>
         </div>
       );
