@@ -3,7 +3,7 @@ import { chromium } from "@playwright/test";
 // The fixture lane runs against the Vite dev server, which transforms each lazy
 // route chunk on first request. Without a warm-up, whichever parallel test hits a
 // route first spends its first-mount assertion budget waiting for compilation.
-const FIXTURE_WARMUP_ROUTES = [
+export const FIXTURE_WARMUP_ROUTES = [
   "/?debug=1",
   "/parts?fixture=client-quoted&debug=1",
   "/parts/fx-job-quoted-a?fixture=client-quoted&debug=1",

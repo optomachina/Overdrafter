@@ -34,6 +34,8 @@ import {
 } from "@/components/ui/tooltip";
 import { ClientShellSection } from "@/components/quote-intelligence/ClientShellPrimitives";
 import { FoundingBetaAccessNotice } from "@/components/quotes/FoundingBetaAccessNotice";
+import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
+import { buildAppAwareHref } from "@/features/quotes/quote-intelligence-view-model";
 import { cn } from "@/lib/utils";
 
 const jarvisDoorEnabled = import.meta.env.DEV || import.meta.env.JARVIS_PWA_ENABLED === "1";
@@ -131,9 +133,19 @@ function useSidebarCollapseState() {
   return [collapsed, setCollapsedFromUser] as const;
 }
 
-function searchHref(text: string) {
+type AppMode = "ios" | null;
+
+function workspaceHref(href: string, appMode: AppMode, search: string) {
+  return withLocalFixtureContext(buildAppAwareHref(href, appMode), search);
+}
+
+function searchHref(text: string, appMode: AppMode, search: string) {
   const query = text.trim();
-  return query ? `/search?q=${encodeURIComponent(query)}` : "/search";
+  return workspaceHref(query ? `/search?q=${encodeURIComponent(query)}` : "/search", appMode, search);
+}
+
+function isDestinationActive(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(`${href}/`);
 }
 
 type SidebarSearchProps = Readonly<{
@@ -145,12 +157,20 @@ type SidebarSearchProps = Readonly<{
 
 function SidebarSearch({ collapsed, inputRef, onExpand, onNavigate }: SidebarSearchProps) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const inputId = useId();
-  const [text, setText] = useState("");
+  const appMode = searchParams.get("app") === "ios" ? "ios" : null;
+  const routeQuery = location.pathname === "/search" ? (searchParams.get("q") ?? "") : "";
+  const [text, setText] = useState(routeQuery);
+
+  useEffect(() => {
+    setText(routeQuery);
+  }, [routeQuery]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    navigate(searchHref(text));
+    navigate(searchHref(text, appMode, location.search));
     onNavigate?.();
   };
 
@@ -203,10 +223,10 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
   return (
     <nav aria-label="Primary" className="flex flex-col gap-1 px-2 pb-2 pt-0">
       {DESTINATIONS.map(({ href, label, icon: Icon }) => {
-        const active = location.pathname === href || location.pathname.startsWith(`${href}/`);
+        const active = isDestinationActive(location.pathname, href);
         const link = (
           <NavLink
-            to={href}
+            to={workspaceHref(href, null, location.search)}
             aria-current={active ? "page" : undefined}
             onClick={onNavigate}
             className={cn(
@@ -238,6 +258,35 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
               </TooltipContent>
             ) : null}
           </Tooltip>
+        );
+      })}
+    </nav>
+  );
+}
+
+// The native iOS tabs predate Projects and Assemblies, so the web shell carries the collections.
+function IosCollectionNavigation() {
+  const location = useLocation();
+
+  return (
+    <nav
+      aria-label="Collections"
+      className="grid shrink-0 grid-cols-3 gap-1 border-b border-paper-hairline bg-paper px-3 py-1 sm:px-4"
+    >
+      {DESTINATIONS.map(({ href, label }) => {
+        const active = isDestinationActive(location.pathname, href);
+        return (
+          <NavLink
+            key={href}
+            to={workspaceHref(href, "ios", location.search)}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "grid min-h-11 place-items-center rounded-[2px] font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-muted transition-colors hover:bg-paper-inset hover:text-paper-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red",
+              active && "bg-paper-inset text-paper-ink",
+            )}
+          >
+            {label}
+          </NavLink>
         );
       })}
     </nav>
@@ -510,6 +559,7 @@ export function QuoteIntelligenceShell({
             title={title}
             uploadSlot={uploadSlot}
           />
+          {isIosApp ? <IosCollectionNavigation /> : null}
           <FixturePanel />
           <FoundingBetaAccessNotice
             organizationId={foundingBetaAccess?.organizationId}

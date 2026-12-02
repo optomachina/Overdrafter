@@ -218,6 +218,15 @@ describe("App routes", () => {
     expect(window.location.search).toBe("?app=ios&fixture=client-quoted");
   });
 
+  it("redirects the retired quotes collection to parts inside the iOS app", async () => {
+    window.history.pushState({}, "", "/quotes?app=ios");
+
+    render(<App />);
+
+    expect(await screen.findByText("Client Parts Page")).toBeInTheDocument();
+    expect(`${window.location.pathname}${window.location.search}`).toBe("/parts?app=ios");
+  });
+
   it("renders the public Founding Beta terms route", async () => {
     window.history.pushState({}, "", "/legal/beta-terms");
 

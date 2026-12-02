@@ -223,6 +223,75 @@ describe("QuoteIntelligenceShell", () => {
     expect(screen.getByRole("link", { name: "OverDrafter" })).toHaveAttribute("href", "/parts?app=ios");
   });
 
+  it("gives the iOS app a collection row that keeps app mode", () => {
+    renderShell({}, "/assemblies/assembly-7?app=ios");
+
+    const collections = screen.getByRole("navigation", { name: "Collections" });
+    const links = within(collections).getAllByRole("link");
+
+    expect(links.map((link) => link.textContent)).toEqual(["Projects", "Assemblies", "Parts"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/projects?app=ios",
+      "/assemblies?app=ios",
+      "/parts?app=ios",
+    ]);
+    expect(within(collections).getByRole("link", { name: "Assemblies" })).toHaveAttribute("aria-current", "page");
+    expect(within(collections).getByRole("link", { name: "Parts" })).not.toHaveAttribute("aria-current");
+    for (const link of links) {
+      expect(link).toHaveClass("min-h-11", "rounded-[2px]", "font-mono", "text-[11px]", "uppercase");
+    }
+  });
+
+  it("does not render the iOS collection row on the web", () => {
+    renderShell();
+
+    expect(screen.queryByRole("navigation", { name: "Collections" })).not.toBeInTheDocument();
+  });
+
+  it("seeds the sidebar search from the search page query", () => {
+    renderShell({}, "/search?q=6061%20bracket");
+
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveValue("6061 bracket");
+  });
+
+  it("leaves the sidebar search empty away from the search page", () => {
+    renderShell({}, "/parts?q=6061");
+
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveValue("");
+  });
+
+  describe("with local fixture mode", () => {
+    beforeEach(() => {
+      vi.stubEnv("VITE_ENABLE_FIXTURE_MODE", "1");
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("carries fixture context through sidebar search and destinations", () => {
+      renderShellWithLocation("/parts?fixture=client-quoted&debug=1");
+
+      expect(screen.getByRole("link", { name: "Assemblies" })).toHaveAttribute(
+        "href",
+        "/assemblies?fixture=client-quoted&debug=1",
+      );
+      const input = screen.getByRole("searchbox", { name: "Search" });
+      fireEvent.change(input, { target: { value: "bracket" } });
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+
+      expect(screen.getByTestId("location").textContent).toBe("/search?q=bracket&fixture=client-quoted&debug=1");
+    });
+
+    it("carries fixture context and app mode through the iOS collection row", () => {
+      renderShell({}, "/parts?app=ios&fixture=client-quoted");
+
+      expect(
+        within(screen.getByRole("navigation", { name: "Collections" })).getByRole("link", { name: "Projects" }),
+      ).toHaveAttribute("href", "/projects?app=ios&fixture=client-quoted");
+    });
+  });
+
   it("restores the persisted desktop preference after a narrow viewport", () => {
     globalThis.localStorage.setItem("workspace-shell.desktop-collapsed-v1", "0");
     let viewportChangeListener: ((event: MediaQueryListEvent) => void) | undefined;

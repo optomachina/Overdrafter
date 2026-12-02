@@ -31,13 +31,20 @@ export default function ClientProjects() {
       );
     }
 
-    if (controller.accessibleProjectsQuery.isError) {
+    if (controller.accessibleProjectsQuery.isError || controller.accessibleJobsQuery.isError) {
       return (
         <div className="border-b border-paper-hairline py-12 text-center" role="alert">
           <p className="text-body-sm">Projects could not be loaded.</p>
           <button
             type="button"
-            onClick={() => void controller.accessibleProjectsQuery.refetch()}
+            onClick={() => {
+              if (controller.accessibleProjectsQuery.isError) {
+                void controller.accessibleProjectsQuery.refetch();
+              }
+              if (controller.accessibleJobsQuery.isError) {
+                void controller.accessibleJobsQuery.refetch();
+              }
+            }}
             className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold"
           >
             Try again

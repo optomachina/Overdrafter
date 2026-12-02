@@ -203,6 +203,7 @@ The July 28, 2026 launch direction supersedes the persistent left ledger as the 
   the native shell owns Parts/Quotes/Search. In the approved target it may
   suppress Inbox/Parts/Quotes/More and Search-under-More navigation. Both
   versions retain account, upload, and page actions.
+- Because the first-beta native tabs predate Projects and Assemblies, `?app=ios` shows a compact `PROJECTS | ASSEMBLIES | PARTS` row directly below the 56px header (mono uppercase 11px labels, 2px radius, 44px tap height, inset fill on the active item, no shadow). Remains: the native Quotes tab should become Assemblies in a later iOS change, after which this row can go.
 - PDM, marketplace, estimate, and supplier-benchmark controls remain hidden until their data contracts are approved and available.
 - Future estimates show a range and ranked approximate cost drivers for the uploaded design as-is. Sparse evidence widens the range; no customer-facing confidence score is shown.
 - Future supplier outcome comparisons are post-event and anonymized, with minimum-cohort, privacy, data-purpose, and competition-review gates before price, lead-time, or response-latency placement is exposed.

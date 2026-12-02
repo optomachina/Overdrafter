@@ -386,7 +386,7 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
       await setProbePhase(page, "outsider");
       await submitSignIn(page, OUTSIDER_EMAIL, PASSWORD);
       await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
-      await expect(page.getByText("No matching parts")).toBeVisible();
+      await expect(page.getByText("No parts yet")).toBeVisible();
 
       // The outsider revisits the previous client's routes inside the same document.
       await navigateWithinApp(page, reviewPath);
