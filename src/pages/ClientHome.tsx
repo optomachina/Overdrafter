@@ -1,7 +1,9 @@
-import { PlusSquare, Search, Upload, UploadCloud } from "lucide-react";
+import { Search, Upload, UploadCloud } from "lucide-react";
 import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
 import { ClientWorkspaceShell } from "@/components/workspace/ClientWorkspaceShell";
 import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
+import { WorkspaceUploadControl } from "@/components/quote-intelligence/WorkspaceUploadControl";
+import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import { AnonymousHomeLanding } from "@/components/quote-intelligence/AnonymousHomeLanding";
 import { SignInDialog } from "@/components/SignInDialog";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
@@ -117,9 +119,9 @@ const ClientHome = () => {
   const renderOnboardContent = () => {
     return (
       <div className="mx-auto flex w-full max-w-[620px] flex-1 flex-col px-6 py-10">
-        <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground mb-2.5">
+        <h2 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground mb-2.5">
           Upload your first part package to get started.
-        </h1>
+        </h2>
 
         <p className="text-[15px] leading-[1.65] text-muted-foreground mb-7">
           Drop your STEP files and PDF drawings together. OverDrafter will extract specs from your drawings, match files
@@ -223,9 +225,9 @@ const ClientHome = () => {
             <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
               <div className="min-w-0">
                 <p className="ws-section-label">Workspace</p>
-                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+                <h2 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
                   Keep projects moving with the next highest-impact action.
-                </h1>
+                </h2>
                 <p className="mt-2 text-sm text-muted-foreground">
                   Prioritize parts awaiting selection, jump into active projects, or upload new files when new work arrives.
                 </p>
@@ -244,7 +246,7 @@ const ClientHome = () => {
                   type="button"
                   variant="outline"
                   className="w-full justify-start rounded border-border bg-transparent text-foreground hover:bg-accent"
-                  onClick={() => navigate("/search")}
+                  onClick={() => navigate(withLocalFixtureContext("/search"))}
                 >
                   <Search className="mr-2 h-4 w-4" />
                   Search projects and parts
@@ -413,26 +415,12 @@ const ClientHome = () => {
           enabled: isVerifiedAuth,
         }}
         uploadSlot={
-          <>
-            <input
-              ref={newJobFilePicker.inputRef}
-              type="file"
-              accept={newJobFilePicker.accept}
-              multiple
-              className="sr-only"
-              onChange={newJobFilePicker.handleFileInputChange}
-              aria-label="Choose part files to upload"
-            />
-            <button
-              type="button"
-              aria-label="Upload"
-              onClick={newJobFilePicker.openFilePicker}
-              className="inline-flex h-11 w-11 items-center justify-center gap-2 border border-paper-hairline bg-paper-surface text-[12px] font-medium transition-colors hover:bg-paper-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red sm:h-auto sm:min-h-10 sm:w-auto sm:px-3"
-            >
-              <PlusSquare className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Upload</span>
-            </button>
-          </>
+          <WorkspaceUploadControl
+            inputRef={newJobFilePicker.inputRef}
+            accept={newJobFilePicker.accept}
+            onChange={newJobFilePicker.handleFileInputChange}
+            onOpen={newJobFilePicker.openFilePicker}
+          />
         }
         accountSlot={
           <WorkspaceAccountMenu

@@ -132,9 +132,9 @@ const ClientProjectReview = () => {
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div>
                 <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Review</p>
-                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+                <h2 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
                   {projectQuery.data?.name ?? "Project"}
-                </h1>
+                </h2>
                 <p className="mt-2 text-sm text-muted-foreground">
                   Final review of selected vendors, delivery timing, project totals, and procurement handoff details before OverDrafter follow-up.
                 </p>

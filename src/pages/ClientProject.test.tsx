@@ -2050,7 +2050,32 @@ describe("ClientProject", () => {
     expect(await screen.findByTestId("shell-header")).toHaveTextContent("Bracket Project");
     expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
     expect(screen.queryByLabelText("/ Search")).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "Search project parts" })).not.toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search project parts" })).toBeInTheDocument();
+  });
+
+  it("opens Trash and Dissolve from the project header", async () => {
+    renderWithClient("/projects/project-1");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Move to Trash" }));
+    expect(await screen.findByRole("heading", { name: /Delete .* project/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Dissolve project" }));
+    expect(await screen.findByRole("heading", { name: "Dissolve project" })).toBeInTheDocument();
+  });
+
+  it("filters the project ledger from the in-page search box", async () => {
+    renderWithClient("/projects/project-1");
+
+    await waitFor(() => {
+      expect(screen.getByText("BRKT-001")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search project parts" }), {
+      target: { value: "no-such-part" },
+    });
+    expect(screen.getByText("No parts match the current project filter.")).toBeInTheDocument();
+    expect(screen.queryByText("BRKT-001")).not.toBeInTheDocument();
   });
 
   it("logs structured archived delete failures through the account menu callback", async () => {

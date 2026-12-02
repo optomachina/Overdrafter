@@ -9,7 +9,6 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Pencil,
-  PlusSquare,
 } from "lucide-react";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { ProjectMembersDialog } from "@/components/chat/ProjectMembersDialog";
@@ -31,6 +30,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
+import { WorkspaceUploadControl } from "@/components/quote-intelligence/WorkspaceUploadControl";
 import { useWorkspaceNotifications } from "@/features/notifications/use-workspace-notifications";
 import { getClientItemPresentation, realPartDescription } from "@/features/quotes/client-presentation";
 import { formatTolerance } from "@/features/quotes/format-part-fields";
@@ -870,6 +870,7 @@ const ClientProject = () => {
     projectPartCount,
     requestProjectQuotesMutation,
     automaticQuoteCollectionEnabled,
+    canDissolveProject,
     canRenameProject,
     isQuoteCollectionModeLoading,
     isVerifiedAuth,
@@ -918,6 +919,7 @@ const ClientProject = () => {
     setMobileDrawerOpen,
   } = useClientProjectController();
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
+  const [projectSearch, setProjectSearch] = useState("");
 
   // The dialog always starts from, and on close returns to, the saved name.
   const handleRenameDialogOpenChange = (open: boolean) => {
@@ -1105,6 +1107,24 @@ const ClientProject = () => {
     [activeFilter],
   );
 
+  const visibleJobs = useMemo(() => {
+    const query = projectSearch.trim().toLowerCase();
+    if (!query) {
+      return filteredJobs;
+    }
+
+    return filteredJobs.filter((job) => {
+      const workspaceItem = workspaceItemsByJobId.get(job.id) ?? null;
+      const summary = workspaceItem?.summary ?? summariesByJobId.get(job.id) ?? null;
+      const presentation = getClientItemPresentation(job, summary);
+      return [presentation.title, presentation.description, job.title, job.description]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    });
+  }, [filteredJobs, projectSearch, summariesByJobId, workspaceItemsByJobId]);
+
 
   const focusedInspectorModel = useMemo(() => {
     if (!focusedJobId || !focusedWorkspaceItem) {
@@ -1217,26 +1237,12 @@ const ClientProject = () => {
           enabled: isVerifiedAuth,
         }}
         uploadSlot={
-          <>
-            <input
-              ref={newJobFilePicker.inputRef}
-              type="file"
-              accept={newJobFilePicker.accept}
-              multiple
-              className="sr-only"
-              onChange={newJobFilePicker.handleFileInputChange}
-              aria-label="Choose part files to upload"
-            />
-            <button
-              type="button"
-              aria-label="Upload"
-              onClick={newJobFilePicker.openFilePicker}
-              className="inline-flex h-11 w-11 items-center justify-center gap-2 border border-paper-hairline bg-paper-surface text-[12px] font-medium transition-colors hover:bg-paper-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red sm:h-auto sm:min-h-10 sm:w-auto sm:px-3"
-            >
-              <PlusSquare className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Upload</span>
-            </button>
-          </>
+          <WorkspaceUploadControl
+            inputRef={newJobFilePicker.inputRef}
+            accept={newJobFilePicker.accept}
+            onChange={newJobFilePicker.handleFileInputChange}
+            onOpen={newJobFilePicker.openFilePicker}
+          />
         }
         accountSlot={
           <WorkspaceAccountMenu
@@ -1258,12 +1264,12 @@ const ClientProject = () => {
           <UploadResumeBanner projectId={projectId} />
           <div>
             <div className="flex items-center gap-2">
-              <h1
+              <h2
                 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground"
                 onDoubleClick={canRenameProject ? () => handleRenameDialogOpenChange(true) : undefined}
               >
                 {projectQuery.data?.name ?? "Project"}
-              </h1>
+              </h2>
               {canRenameProject ? (
                 <Button
                   type="button"
@@ -1373,12 +1379,43 @@ const ClientProject = () => {
               >
                 Share
               </Button>
+              {canDissolveProject ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-full border-border bg-transparent text-foreground hover:bg-accent"
+                    onClick={() => setShowArchive(true)}
+                  >
+                    Move to Trash
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-full border-border bg-transparent text-foreground hover:bg-accent"
+                    onClick={() => setShowDissolve(true)}
+                  >
+                    Dissolve project
+                  </Button>
+                </>
+              ) : null}
             </div>
           </div>
 
           <div className="rounded-lg border border-ws-border-subtle bg-ws-card p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex flex-1 flex-wrap items-center gap-2">
+                <label className="sr-only" htmlFor="project-parts-search">
+                  Search project parts
+                </label>
+                <input
+                  id="project-parts-search"
+                  type="search"
+                  value={projectSearch}
+                  onChange={(event) => setProjectSearch(event.target.value)}
+                  placeholder="Search project parts"
+                  className="h-10 min-w-[12rem] flex-1 rounded-full border border-border bg-transparent px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-paper-red focus:ring-1 focus:ring-paper-red"
+                />
                 <Button
                   type="button"
                   variant="outline"
@@ -1442,7 +1479,7 @@ const ClientProject = () => {
                   <div className="flex min-h-[240px] items-center justify-center">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
-                ) : filteredJobs.length === 0 ? (
+                ) : visibleJobs.length === 0 ? (
                   <div className="px-6 py-12 text-center text-muted-foreground">No parts match the current project filter.</div>
                 ) : (
                   <Table className="w-full min-w-[760px] text-foreground">
@@ -1475,7 +1512,7 @@ const ClientProject = () => {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredJobs.map((job) => {
+                    {visibleJobs.map((job) => {
                       const workspaceItem = workspaceItemsByJobId.get(job.id) ?? null;
                       const summary = workspaceItem?.summary ?? summariesByJobId.get(job.id) ?? null;
                       const presentation = getClientItemPresentation(job, summary);

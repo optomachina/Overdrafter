@@ -1,9 +1,9 @@
 import { useMemo, type ReactNode } from "react";
-import { PlusSquare } from "lucide-react";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
 import { QuoteIntelligenceLanding } from "@/components/quote-intelligence/QuoteIntelligenceLanding";
 import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
+import { WorkspaceUploadControl } from "@/components/quote-intelligence/WorkspaceUploadControl";
 import { SignInDialog } from "@/components/SignInDialog";
 import { useClientWorkspaceNotifications } from "@/features/notifications/use-client-workspace-notifications";
 import type { useClientHomeController } from "@/features/quotes/use-client-home-controller";
@@ -50,26 +50,12 @@ export function ClientWorkspaceListFrame({
   }
 
   const uploadSlot = (
-    <>
-      <input
-        ref={controller.newJobFilePicker.inputRef}
-        type="file"
-        accept={controller.newJobFilePicker.accept}
-        multiple
-        className="sr-only"
-        onChange={controller.newJobFilePicker.handleFileInputChange}
-        aria-label="Choose part files to upload"
-      />
-      <button
-        type="button"
-        aria-label="Upload"
-        onClick={controller.newJobFilePicker.openFilePicker}
-        className="inline-flex h-11 w-11 items-center justify-center gap-2 border border-paper-hairline bg-paper-surface text-[12px] font-medium transition-colors hover:bg-paper-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red sm:h-auto sm:min-h-10 sm:w-auto sm:px-3"
-      >
-        <PlusSquare className="h-4 w-4" aria-hidden="true" />
-        <span className="hidden sm:inline">Upload</span>
-      </button>
-    </>
+    <WorkspaceUploadControl
+      inputRef={controller.newJobFilePicker.inputRef}
+      accept={controller.newJobFilePicker.accept}
+      onChange={controller.newJobFilePicker.handleFileInputChange}
+      onOpen={controller.newJobFilePicker.openFilePicker}
+    />
   );
   const accountSlot = (
     <WorkspaceAccountMenu
