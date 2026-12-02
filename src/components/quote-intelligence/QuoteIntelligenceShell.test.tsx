@@ -71,6 +71,20 @@ describe("QuoteIntelligenceShell", () => {
     expect(container.querySelectorAll('[data-workspace-scroll="primary"]')).toHaveLength(1);
   });
 
+  it("keeps the chrome title from competing with an in-page heading on detail routes", () => {
+    render(
+      <MemoryRouter initialEntries={["/projects/project-1"]}>
+        <QuoteIntelligenceShell title="Synthetic quote comparison" titleAsHeading={false}>
+          <h1>Synthetic quote comparison</h1>
+        </QuoteIntelligenceShell>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Synthetic quote comparison" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Synthetic quote comparison", level: 1 })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "Synthetic quote comparison" })).toHaveLength(1);
+  });
+
   it("contains active fixture controls inside the application frame", () => {
     const { container } = renderShell({}, "/parts?fixture=client-quoted&debug=1");
 
@@ -122,11 +136,38 @@ describe("QuoteIntelligenceShell", () => {
     }
   });
 
-  it("highlights a destination on its nested paths", () => {
-    renderShell({}, "/projects/project-123");
+  it.each([
+    ["/projects/project-123", "Projects"],
+    ["/projects/project-123/review", "Projects"],
+    ["/assemblies/fx-job-quoted-a", "Assemblies"],
+    ["/parts/fx-job-quoted-a", "Parts"],
+    ["/parts/fx-job-published/review", "Parts"],
+  ] as const)("highlights %s as %s", (path, active) => {
+    renderShell({}, path);
 
-    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Parts" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: active })).toHaveAttribute("aria-current", "page");
+    for (const label of ["Projects", "Assemblies", "Parts"] as const) {
+      if (label !== active) {
+        expect(screen.getByRole("link", { name: label })).not.toHaveAttribute("aria-current");
+      }
+    }
+  });
+
+  it("keeps the shared sidebar on Trash and quote detail without a primary destination", () => {
+    for (const path of ["/trash", "/quotes/Z5QF44"]) {
+      const { unmount } = renderShell({}, path);
+      const navigation = screen.getByRole("navigation", { name: "Primary" });
+      expect(Array.from(navigation.querySelectorAll("a")).map((link) => link.textContent)).toEqual([
+        "Projects",
+        "Assemblies",
+        "Parts",
+      ]);
+      for (const label of ["Projects", "Assemblies", "Parts"]) {
+        expect(screen.getByRole("link", { name: label })).not.toHaveAttribute("aria-current");
+      }
+      unmount();
+    }
   });
 
   it("submits the sidebar search box to the search page", () => {

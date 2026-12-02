@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { WorkspaceSidebarProject } from "@/components/chat/WorkspaceSidebar";
+import type { WorkspaceSidebarProject } from "@/features/quotes/client-workspace";
 import {
   buildSidebarProjectIdsByJobId,
   buildSidebarProjects,

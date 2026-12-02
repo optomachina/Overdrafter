@@ -3,10 +3,15 @@ import { test, expect } from "./test";
 
 const CLIENT_ROUTES = [
   "/projects?fixture=client-quoted&debug=1",
+  "/projects/fx-project-quoted?fixture=client-quoted&debug=1",
+  "/projects/fx-project-published/review?fixture=client-published&debug=1",
   "/assemblies?fixture=client-quoted&debug=1",
+  "/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1",
   "/parts?fixture=client-quoted&debug=1",
-  "/search?fixture=client-quoted&debug=1",
   "/parts/fx-job-quoted-a?fixture=client-quoted&debug=1",
+  "/parts/fx-job-published/review?fixture=client-published&debug=1",
+  "/search?fixture=client-quoted&debug=1",
+  "/trash?fixture=client-quoted&debug=1",
   "/quotes/Z5QF44?fixture=client-published&debug=1",
 ] as const;
 
@@ -107,6 +112,27 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
       await expect(page.locator('[data-workspace-scroll="primary"]')).toHaveCount(1);
       await expect(page.getByRole("navigation", { name: "Primary" })).toHaveCount(1);
       await expectNoDocumentOverflow(page);
+    }
+  });
+
+  test("highlights Projects inside a project and keeps the same destinations on detail routes", async ({ page }) => {
+    await page.setViewportSize({ width: 1512, height: 751 });
+
+    const cases = [
+      ["/projects/fx-project-quoted?fixture=client-quoted&debug=1", "Projects"],
+      ["/projects/fx-project-published/review?fixture=client-published&debug=1", "Projects"],
+      ["/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1", "Assemblies"],
+      ["/parts/fx-job-quoted-a?fixture=client-quoted&debug=1", "Parts"],
+      ["/parts/fx-job-published/review?fixture=client-published&debug=1", "Parts"],
+    ] as const;
+
+    for (const [route, active] of cases) {
+      await openClientRoute(page, route);
+      const navigation = page.getByRole("navigation", { name: "Primary" });
+      await expect(navigation.getByRole("link", { name: "Projects", exact: true })).toBeVisible();
+      await expect(navigation.getByRole("link", { name: "Assemblies", exact: true })).toBeVisible();
+      await expect(navigation.getByRole("link", { name: "Parts", exact: true })).toBeVisible();
+      await expect(navigation.getByRole("link", { name: active, exact: true })).toHaveAttribute("aria-current", "page");
     }
   });
 

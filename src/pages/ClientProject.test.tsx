@@ -16,7 +16,6 @@ import type {
 } from "@/features/quotes/types";
 import { createClientQuoteWorkspaceItemFixture } from "@/features/quotes/client-workspace-fixtures";
 import { parseRequestIntake } from "@/features/quotes/request-intake";
-import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import ClientProject from "./ClientProject";
 import { useClientProjectController } from "@/features/quotes/use-client-project-controller";
 
@@ -194,41 +193,25 @@ let lastComposerSubmit:
   | ((input: { prompt: string; files: File[]; clear: () => void }) => Promise<void>)
   | null = null;
 
-vi.mock("@/components/workspace/ClientWorkspaceShell", () => ({
-  ClientWorkspaceShell: ({
+vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
+  QuoteIntelligenceShell: ({
     children,
-    sidebarContent,
-    sidebarFooter,
-    headerContent,
-    topRightContent,
+    title,
+    uploadSlot,
+    accountSlot,
   }: {
     children?: ReactNode;
-    sidebarContent?: ReactNode;
-    sidebarFooter?: ReactNode;
-    headerContent?: ReactNode;
-    topRightContent?: ReactNode;
+    title?: string;
+    uploadSlot?: ReactNode;
+    accountSlot?: ReactNode;
   }) => (
     <div>
-      <div data-testid="shell-header">{headerContent}</div>
-      <div data-testid="shell-top-right">{topRightContent}</div>
-      <div>{sidebarContent}</div>
+      <div data-testid="shell-header">{title}</div>
+      <div data-testid="shell-upload">{uploadSlot}</div>
       <div>{children}</div>
-      <div>{sidebarFooter}</div>
+      <div>{accountSlot}</div>
     </div>
   ),
-}));
-
-vi.mock("@/components/chat/WorkspaceSidebar", () => ({
-  WorkspaceSidebar: (props: Record<string, unknown>) => {
-    return (
-      <div>
-        <button type="button" onClick={() => void (props.onPrefetchProject as ((id: string) => void) | undefined)?.("project-2")}>
-          Prefetch project
-        </button>
-        Sidebar
-      </div>
-    );
-  },
 }));
 
 vi.mock("@/components/chat/WorkspaceAccountMenu", () => ({
@@ -1849,27 +1832,6 @@ describe("ClientProject", () => {
     });
   });
 
-  it("passes collaboration-disabled project prefetch through to the sidebar callback", async () => {
-    api.isProjectCollaborationSchemaUnavailable.mockReturnValue(true);
-
-    renderWithClient("/projects/project-1");
-
-    await waitFor(() => {
-      expect(screen.getByText("Sidebar")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Prefetch project" }));
-
-    expect(prefetchProjectPage).toHaveBeenCalledWith(expect.anything(), "project-2", {
-      accessScope: createWorkspaceAccessScope({
-        userId: "user-1",
-        organizationId: "org-1",
-        role: "client",
-      }),
-      enabled: false,
-    });
-  });
-
   it("requests quotes for ready project parts", async () => {
     renderWithClient("/projects/project-1");
 
@@ -2082,144 +2044,38 @@ describe("ClientProject", () => {
     expect(screen.queryByText("BW")).not.toBeInTheDocument();
   });
 
-  it("renders the inline search in the shell header and removes the old body search", async () => {
+  it("puts the project in the shared shell with an Upload action", async () => {
     renderWithClient("/projects/project-1");
 
-    expect(await screen.findByTestId("shell-top-right")).toBeInTheDocument();
-    expect(screen.getByLabelText("/ Search")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "Search project parts" })).not.toBeInTheDocument();
+    expect(await screen.findByTestId("shell-header")).toHaveTextContent("Bracket Project");
+    expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("/ Search")).not.toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search project parts" })).toBeInTheDocument();
   });
 
-  it("filters autosuggest results across projects and parts and navigates on selection", async () => {
-    api.fetchAccessibleProjects.mockResolvedValue([
-      {
-        project: {
-          id: "project-1",
-          name: "Bracket Project",
-          organization_id: "org-1",
-          created_at: "2026-03-01T00:00:00Z",
-          updated_at: "2026-03-02T00:00:00Z",
-        },
-        partCount: 1,
-        inviteCount: 0,
-        currentUserRole: "owner",
-      },
-      {
-        project: {
-          id: "project-2",
-          name: "Valve Project",
-          organization_id: "org-1",
-          created_at: "2026-03-03T00:00:00Z",
-          updated_at: "2026-03-04T00:00:00Z",
-        },
-        partCount: 1,
-        inviteCount: 0,
-        currentUserRole: "owner",
-      },
-    ]);
-    api.fetchAccessibleJobs.mockResolvedValue([
-      {
-        id: "job-1",
-        organization_id: "org-1",
-        project_id: "project-1",
-        created_by: "user-1",
-        title: "Bracket",
-        description: null,
-        status: "ready_to_quote",
-        source: "client_home",
-        active_pricing_policy_id: null,
-        tags: [],
-        requested_service_kinds: ["manufacturing_quote"],
-        primary_service_kind: "manufacturing_quote",
-        service_notes: null,
-        requested_quote_quantities: [10],
-        requested_by_date: "2026-04-15",
-        archived_at: null,
-        created_at: "2026-03-01T00:00:00Z",
-        updated_at: "2026-03-01T00:00:00Z",
-        selected_vendor_quote_offer_id: null,
-      },
-      {
-        id: "job-2",
-        organization_id: "org-1",
-        project_id: "project-2",
-        created_by: "user-1",
-        title: "Valve Housing",
-        description: "Machined housing",
-        status: "ready_to_quote",
-        source: "client_home",
-        active_pricing_policy_id: null,
-        tags: ["housing"],
-        requested_service_kinds: ["manufacturing_quote"],
-        primary_service_kind: "manufacturing_quote",
-        service_notes: null,
-        requested_quote_quantities: [5],
-        requested_by_date: "2026-04-15",
-        archived_at: null,
-        created_at: "2026-03-02T00:00:00Z",
-        updated_at: "2026-03-02T00:00:00Z",
-        selected_vendor_quote_offer_id: null,
-      },
-    ]);
-    api.fetchJobPartSummariesByJobIds.mockResolvedValue([
-      {
-        jobId: "job-1",
-        partNumber: "BRKT-001",
-        revision: "A",
-        description: "Bracket",
-        quantity: 10,
-        importedBatch: null,
-        requestedServiceKinds: ["manufacturing_quote"],
-        primaryServiceKind: "manufacturing_quote",
-        serviceNotes: null,
-        requestedQuoteQuantities: [10],
-        requestedByDate: "2026-04-15",
-        selectedSupplier: null,
-        selectedPriceUsd: null,
-        selectedLeadTimeBusinessDays: null,
-      },
-      {
-        jobId: "job-2",
-        partNumber: "VALV-001",
-        revision: "B",
-        description: "Valve Housing",
-        quantity: 5,
-        importedBatch: null,
-        requestedServiceKinds: ["manufacturing_quote"],
-        primaryServiceKind: "manufacturing_quote",
-        serviceNotes: null,
-        requestedQuoteQuantities: [5],
-        requestedByDate: "2026-04-15",
-        selectedSupplier: null,
-        selectedPriceUsd: null,
-        selectedLeadTimeBusinessDays: null,
-      },
-    ]);
-
+  it("opens Trash and Dissolve from the project header", async () => {
     renderWithClient("/projects/project-1");
 
-    const searchInput = (await screen.findByLabelText("/ Search")) as HTMLInputElement;
-    fireEvent.change(searchInput, { target: { value: "valve" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Move to Trash" }));
+    expect(await screen.findByRole("heading", { name: /Delete .* project/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear Bracket Project search scope" }));
+    fireEvent.click(screen.getByRole("button", { name: "Dissolve project" }));
+    expect(await screen.findByRole("heading", { name: "Dissolve project" })).toBeInTheDocument();
+  });
 
-    expect(await screen.findByText("Valve Project")).toBeInTheDocument();
-    expect(screen.getByText("VALV-001 rev B")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("Valve Project"));
-    await waitFor(() => {
-      expect(screen.getByTestId("location-path")).toHaveTextContent("/projects/project-2");
-    });
-
-    fireEvent.change(screen.getByLabelText("/ Search"), {
-      target: { value: "housing" },
-    });
-    fireEvent.click(screen.getByText("VALV-001 rev B"));
+  it("filters the project ledger from the in-page search box", async () => {
+    renderWithClient("/projects/project-1");
 
     await waitFor(() => {
-      expect(screen.getByTestId("location-path")).toHaveTextContent("/projects/project-2");
-      expect(screen.getByTestId("location-search")).toHaveTextContent("?part=job-2");
+      expect(screen.getByText("BRKT-001")).toBeInTheDocument();
     });
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search project parts" }), {
+      target: { value: "no-such-part" },
+    });
+    expect(screen.getByText("No parts match the current project filter.")).toBeInTheDocument();
+    expect(screen.queryByText("BRKT-001")).not.toBeInTheDocument();
   });
 
   it("logs structured archived delete failures through the account menu callback", async () => {
