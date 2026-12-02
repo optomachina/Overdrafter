@@ -95,3 +95,5 @@ Parent relayed (01:05 AZ): Blaine answered card t835s2955 'Yes, build it that wa
 - [x] free-quote-sql failure = closed migration manifest (expected 186, got 187); fix = pin migration in scripts/fixtures/free-quote-ci-source.json + scripts/free-quote-ci-profile.mjs (as #1092 did) AFTER migration content is final.
 - [x] Jev r2 triage: H2 fix-now (0.98); H1 keep-mitigation 0.57 vs fence 0.43 (toss-up) → implementing DB fence trigger anyway to avoid a residual high; QA after r2 = Codex re-review + Jev (0.72).
 - [~] Repair r2 (last round) running via Codex: repair2-prompt.txt, log repair2-codex.log
+- [x] Repair r2 committed 1a1b7925 (02:13 AZ): DB fence trigger on 4 storage-ref tables; private.job_trash_causes + api_archive_project override (search_path '' + grants) + cause-based project restore; resolved-empty assemblies; migration pinned in free-quote manifest; 4 RPCs added to privilege allowlists; purge service-role client moved to server/trash-purge/service-auth.ts (auth-classified). Local: tsc ok, 66 files/1050 tests, free-quote profile 71/71, agent-contract valid, SD lint clean for this migration.
+- [~] QA r3 (Codex read-only on 1a1b7925) + CI on 1a1b7925
