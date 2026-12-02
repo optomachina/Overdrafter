@@ -255,7 +255,7 @@ describe("quote collection", () => {
       filterPartCollection(items, filter, parseEngineeringQuery("")).map((item) => item.id).sort();
 
     expect(ids("assemblies")).toEqual(["job-assembly"]);
-    expect(ids("parts")).toEqual(["job-part", "project-1"]);
+    expect(ids("parts")).toEqual(["job-part"]);
     expect(ids("all")).toEqual(["job-assembly", "job-part", "project-1"]);
   });
 

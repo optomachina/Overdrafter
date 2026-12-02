@@ -446,7 +446,7 @@ export function filterPartCollection(
   return items
     .filter((item) =>
       filter === "all" ||
-      (filter === "assemblies" ? item.kind === "part" && item.isAssembly : !item.isAssembly))
+      (filter === "assemblies" ? item.kind === "part" && item.isAssembly : item.kind === "part" && !item.isAssembly))
     .map((item) => {
       const match = matchSearchFields(item.searchFields, query);
       return match ? { ...item, ...match } : null;

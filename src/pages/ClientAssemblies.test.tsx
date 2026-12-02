@@ -112,11 +112,11 @@ describe("Assemblies and Parts lists", () => {
     expect(screen.queryByText("WPT2 Dolly")).not.toBeInTheDocument();
   });
 
-  it("keeps native assemblies off Parts and drops the type filter", () => {
+  it("keeps native assemblies and project groups off Parts and drops the type filter", () => {
     renderAt("/parts", <ClientParts />);
 
     expect(screen.getByRole("heading", { name: "Parts", level: 1 })).toBeInTheDocument();
-    expect(rowTitles().sort()).toEqual(["Dolly Deck HDPE", "WPT2 Dolly"]);
+    expect(rowTitles().sort()).toEqual(["Dolly Deck HDPE"]);
     expect(screen.queryByRole("group", { name: "Part type" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assemblies" })).not.toBeInTheDocument();
   });
