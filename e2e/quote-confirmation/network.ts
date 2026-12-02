@@ -63,6 +63,10 @@ export class QuoteBrowserBackend {
         this.calls.push({ name, input });
         return this.respond(route, name, input);
       }
+      // Used in (slice 3) reads conversions that reference this part; this fixture has none.
+      if (request.method() === "GET" && url.pathname === "/rest/v1/native_cad_conversions") {
+        return this.json(route, []);
+      }
       // Every app API, object read, upload, auth call and mutation outside the allowlist
       // is aborted before network send. Only the built entry and hashed assets go to preview.
       const isEntry = url.pathname === "/e2e/quote-confirmation/index.html";

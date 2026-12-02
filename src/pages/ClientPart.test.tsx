@@ -10,6 +10,7 @@ import { useClientPartController } from "@/features/quotes/use-client-part-contr
 import { supabase } from "@/integrations/supabase/client";
 import { deriveFanoutApprovalReference } from "@/features/quotes/provider-fanout-dispatch";
 import ClientPart from "./ClientPart";
+import { createQuoteDisplayCode } from "@/features/quotes/quote-intelligence-view-model";
 
 const {
   api,
@@ -305,6 +306,12 @@ vi.mock("@/features/quotes/client-workspace-fixtures", async (importOriginal) =>
 vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({
   VersionHistoryPanel: (props: { jobFileId: string | null }) => (
     <section data-testid="version-history" data-job-file-id={props.jobFileId ?? ""}>Version history</section>
+  ),
+}));
+
+vi.mock("@/features/native-conversion/UsedInPanel", () => ({
+  UsedInPanel: (props: { jobId: string; namesByJobId: ReadonlyMap<string, string> }) => (
+    <section data-testid="used-in" data-job-id={props.jobId}>{[...props.namesByJobId.values()].join("|")}</section>
   ),
 }));
 
@@ -1365,6 +1372,52 @@ describe("ClientPart", () => {
     } finally {
       fixtureMode.enabled = false;
     }
+  });
+
+  it("mounts Used in for this job, naming assemblies only from the viewer's accessible jobs", async () => {
+    renderWithClient("/parts/job-1");
+
+    const usedIn = await screen.findByTestId("used-in");
+    expect(usedIn).toHaveAttribute("data-job-id", "job-1");
+    expect(usedIn).toHaveTextContent("BRKT-001");
+  });
+
+  it("does not mount the Supabase-backed Used in panel in fixture mode", async () => {
+    fixtureMode.enabled = true;
+
+    try {
+      renderWithClient("/parts/job-1");
+
+      await screen.findByTestId("part-viewer-row");
+      expect(screen.queryByTestId("used-in")).not.toBeInTheDocument();
+    } finally {
+      fixtureMode.enabled = false;
+    }
+  });
+
+  it("links the quote detail once the part has a quote request", async () => {
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      latestQuoteRequest: {
+        id: "request-1",
+        job_id: "job-1",
+        status: "received",
+        requested_vendors: ["xometry"],
+        created_at: "2026-03-02T00:00:00Z",
+        updated_at: "2026-03-02T00:00:00Z",
+      },
+    }));
+
+    renderWithClient("/parts/job-1");
+
+    const code = createQuoteDisplayCode("job-1");
+    expect(await screen.findByRole("link", { name: `Quote ${code}` })).toHaveAttribute("href", `/quotes/${code}`);
+  });
+
+  it("shows no quote detail link before the part has a quote", async () => {
+    renderWithClient("/parts/job-1");
+
+    await screen.findByTestId("part-viewer-row");
+    expect(screen.queryByRole("link", { name: /^Quote [A-Z0-9]{6}$/ })).not.toBeInTheDocument();
   });
 
   it("shares the Part URL with a copy-link fallback", async () => {
