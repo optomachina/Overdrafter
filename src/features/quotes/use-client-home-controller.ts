@@ -955,5 +955,6 @@ export function useClientHomeController({
     workspaceItemsByJobId,
     accessibleJobs: sidebarJobs,
     accessibleJobsQuery,
+    accessibleProjectsQuery,
   };
 }

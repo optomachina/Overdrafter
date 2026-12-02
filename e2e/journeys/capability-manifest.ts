@@ -108,9 +108,9 @@ export const capabilityManifest: readonly CapabilitySurface[] = [
     linearIssue: "OVD-825",
     entryPoints: [
       { kind: "route", path: "/" },
-      { kind: "route", path: "/quotes" },
+      { kind: "route", path: "/parts" },
       { kind: "route", path: "/quotes/:quoteCode" },
-      { kind: "link", from: "/", to: "/quotes" },
+      { kind: "link", from: "/", to: "/parts" },
     ],
   },
   {

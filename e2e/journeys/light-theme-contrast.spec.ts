@@ -153,7 +153,7 @@ test.describe("OVD-1032 both-theme rendered contrast", () => {
       await expect(stats.getByText("Selected", { exact: true })).toBeVisible();
       await measureSurface(page, stats, `${theme}-package-stat-strip`, testInfo);
 
-      await page.goto("/quotes");
+      await page.goto("/parts");
       await page.getByRole("button", { name: /open account menu/i }).click();
       await page.getByRole("menuitem", { name: /^Notifications/ }).click();
       const notifications = page.getByRole("dialog", { name: "Notifications", exact: true });

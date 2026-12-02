@@ -7,18 +7,18 @@ test.describe("Client shell notifications", { tag: "@fixture" }, () => {
     test.setTimeout(120_000);
     await context.clearPermissions();
     const fixtureUrl = (route: string) => `${route}?fixture=client-published`;
-    await page.goto(fixtureUrl("/quotes"));
+    // No list links to quotes since the Quotes destination left the nav. Z5QF44 is the
+    // short code for fx-job-published, pinned by client-workspace-fixtures.test.ts.
+    const quotePath = "/quotes/Z5QF44";
+    await page.goto(fixtureUrl(quotePath));
     await page.locator("[data-client-shell]").waitFor();
-    // Follow the actual short-code route generated for the accessible fixture job.
-    const quoteHref = await page.locator('a[href^="/quotes/"]').first().getAttribute("href");
-    expect(quoteHref).toBeTruthy();
-    const quotePath = new URL(quoteHref!, page.url()).pathname;
+    await expect(page).toHaveURL(new RegExp(`${quotePath}\\?`));
 
     for (const theme of ["light", "dark"] as const) {
       await page.evaluate((value) => localStorage.setItem("theme", value), theme);
       for (const width of [1280, 375]) {
         await page.setViewportSize({ width, height: 900 });
-        for (const route of ["/parts", "/quotes", "/search", quotePath]) {
+        for (const route of ["/projects", "/assemblies", "/parts", "/search", quotePath]) {
           await test.step(`${theme}, ${width}px, ${route}`, async () => {
             await page.goto(fixtureUrl(route));
             await page.locator("[data-client-shell]").waitFor();

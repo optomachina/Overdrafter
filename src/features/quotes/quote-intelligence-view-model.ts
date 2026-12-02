@@ -109,6 +109,7 @@ export type PartCollectionItem = SearchableItem & {
   process: string | null;
 };
 
+/** `parts` keeps part rows that are not native assemblies (project groups live on Projects); `assemblies` keeps only native assemblies. */
 export type PartCollectionFilter = "all" | "parts" | "assemblies";
 
 export type QuoteCollectionItem = SearchableItem & {
@@ -443,7 +444,9 @@ export function filterPartCollection(
   query: ParsedEngineeringQuery,
 ): PartCollectionItem[] {
   return items
-    .filter((item) => filter === "all" || (item.kind === "part" && item.isAssembly === (filter === "assemblies")))
+    .filter((item) =>
+      filter === "all" ||
+      (filter === "assemblies" ? item.kind === "part" && item.isAssembly : item.kind === "part" && !item.isAssembly))
     .map((item) => {
       const match = matchSearchFields(item.searchFields, query);
       return match ? { ...item, ...match } : null;

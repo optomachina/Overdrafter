@@ -174,9 +174,9 @@ Composition-first, not component-first. The application is laid out like an engi
 
 The July 28, 2026 launch direction supersedes the persistent left ledger as the default client entry shell while preserving it on legacy/internal construction surfaces.
 
-- Responsive web navigation is `PARTS | QUOTES | SEARCH`.
+- Responsive web navigation is `PROJECTS | ASSEMBLIES | PARTS`, with a search box at the top of the rail; quotes live on the part, assembly, and project they belong to.
 - Authenticated web uses one stable application frame: a 52px collapsed / 224px expanded left rail at tablet width and above, and a 224px navigation drawer on narrower screens. Collapsing changes rail width and label opacity only; navigation icon nodes remain mounted and position-stable.
-- The launch client routes—Parts, Quotes, Search, part detail, and quote detail—use one 56px page header and one primary workspace scroll container. Document-level scrolling and route-specific shell variants are not permitted within those launch surfaces; legacy project and review construction shells remain out of scope.
+- The launch client routes—Projects, Assemblies, Parts, Search, part detail, and quote detail—use one 56px page header and one primary workspace scroll container. Document-level scrolling and route-specific shell variants are not permitted within those launch surfaces; legacy project and review construction shells remain out of scope.
 - The launch web workspace uses one primary content column. Requirements and contextual controls render inline with the artifact and decision surface; a persistent right inspector is not part of the launch shell.
 - The approved iPhone shell is `INBOX | PARTS | QUOTES | MORE`, with a
   separate `ASK` action adjacent to the bottom destination bar. iPad may adapt
@@ -190,7 +190,7 @@ The July 28, 2026 launch direction supersedes the persistent left ledger as the 
 - Ask results prefer native tables, metric rows, entity links, warnings, and
   quote scatter specifications over chat prose. The conversation controls a
   structured workspace; it does not replace one.
-- `All | Parts | Assemblies` is one compact segmented filter over a single collection.
+- Assemblies and Parts are separate destinations over one part collection: a part with a native assembly CAD file (`.SLDASM`) lists only under Assemblies, and Parts lists everything else.
 - A part row leads with its isometric thumbnail and artifact identity. The 3D viewer appears only on request.
 - Quote detail uses progressive hierarchy: estimate/request context leads before responses; actual offers lead after responses arrive.
 - Buyer quote scatter uses independent fixed-size points: projected delivered calendar date on X, expected delivered cost (parts, shipping, tax and fees; "out-the-door") on Y; buyer-facing copy says "Expected delivered cost", never "OTD", which buyers read as on-time delivery (`OVD-571`, from the `OVD-569` projection). Never draw a connecting, trend, or Pareto line. Fill color encodes provider only; solid points are fully quoted, hollow dashed points are lower bounds (ship date without transit, or a subtotal without shipping, tax, or fees). Unknown values are listed beneath the chart, never plotted at zero or jittered. Overlapping options stay separate points and table rows.
@@ -203,6 +203,7 @@ The July 28, 2026 launch direction supersedes the persistent left ledger as the 
   the native shell owns Parts/Quotes/Search. In the approved target it may
   suppress Inbox/Parts/Quotes/More and Search-under-More navigation. Both
   versions retain account, upload, and page actions.
+- Because the first-beta native tabs predate Projects and Assemblies, `?app=ios` shows a compact `PROJECTS | ASSEMBLIES | PARTS` row directly below the 56px header (mono uppercase 11px labels, 2px radius, 44px tap height, inset fill on the active item, no shadow). Remains: the native Quotes tab should become Assemblies in a later iOS change, after which this row can go.
 - PDM, marketplace, estimate, and supplier-benchmark controls remain hidden until their data contracts are approved and available.
 - Future estimates show a range and ranked approximate cost drivers for the uploaded design as-is. Sparse evidence widens the range; no customer-facing confidence score is shown.
 - Future supplier outcome comparisons are post-event and anonymized, with minimum-cohort, privacy, data-purpose, and competition-review gates before price, lead-time, or response-latency placement is exposed.
@@ -299,6 +300,7 @@ Reject any UI work that includes:
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2026-12-01 | Web navigation becomes `PROJECTS \| ASSEMBLIES \| PARTS` with a search box at the top of the rail; Quotes leaves the nav and `/quotes` redirects to Parts | Owner-approved IA mockups. A project is the job you share and deliver; assemblies and parts live inside it, and each quote belongs to the part, assembly, or project it prices, so a separate Quotes list duplicated those pages. Search moves from a destination to an always-present box. The `All \| Parts \| Assemblies` filter is retired because the rail now separates them. |
 | 2026-08-13 | Design context follows the narrow 1.0 customer and routes deferred capability detail to Linear | Keeps the design system aligned with the active product contract without making it another roadmap. |
 | 2026-04-25 | Initial design system created | `/design-consultation` ran with Codex + Claude subagent + competitive research (Xometry, Fictiv, Anduril, SpaceX, Hermeus, Onshape, Linear). All three voices independently converged on warm-bone-on-paper with single oxidized-red accent and mono filename hero. Memorable thing: "the most elegant way to get great parts fast." Reference class: Hadrian / Anduril / SpaceX, NOT Xometry / Fictiv. |
 | 2026-04-25 | Mono = Lab Mono (free) with Letter Gothic Mono on the future-license roadmap | Berkeley Mono rejected (no real ASME heritage). Courier Prime considered (real heritage, free, but slightly looser feel). Lab Mono picked as the modern Letter Gothic homage — same shape, free, ships now. Letter Gothic Mono is the eventual upgrade for authentic mechanical-drafting heritage. |
