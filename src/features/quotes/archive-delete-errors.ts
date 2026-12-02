@@ -1,12 +1,12 @@
 import { getUserFacingErrorMessage, toUserFacingError } from "@/lib/error-message";
 
-const ARCHIVED_DELETE_FALLBACK_MESSAGE = "Failed to delete archived part.";
+const ARCHIVED_DELETE_FALLBACK_MESSAGE = "Failed to permanently delete part.";
 const ARCHIVED_DELETE_RELATED_RECORDS_MESSAGE =
-  "Failed to delete archived part because related records still exist.";
+  "Failed to permanently delete part because related records still exist.";
 const ARCHIVED_DELETE_EDGE_UNREACHABLE_MESSAGE =
-  "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.";
+  "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.";
 const ARCHIVED_DELETE_EDGE_NOT_DEPLOYED_MESSAGE =
-  "Archived part deletion is unavailable in this environment because the cleanup service is not deployed.";
+  "Permanent deletion is unavailable in this environment because the cleanup service is not deployed.";
 
 export type ArchivedDeleteFailureCategory =
   | "edge_unreachable"

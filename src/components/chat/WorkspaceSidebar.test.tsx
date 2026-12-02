@@ -669,11 +669,11 @@ describe("WorkspaceSidebar", () => {
     expect(screen.getByText("Edit project")).toBeInTheDocument();
     expect(screen.getByText("Pin")).toBeInTheDocument();
     expect(screen.getByText("Edit project name")).toBeInTheDocument();
-    expect(screen.getByText("Archive Project")).toBeInTheDocument();
+    expect(screen.getByText("Delete project")).toBeInTheDocument();
     expect(screen.getByText("Dissolve project")).toBeInTheDocument();
   });
 
-  it("shows Archive Project for seeded batch rows", () => {
+  it("shows Delete project for seeded batch rows", () => {
     renderSidebar({
       projects: [
         {
@@ -706,7 +706,7 @@ describe("WorkspaceSidebar", () => {
 
     fireEvent.contextMenu(screen.getAllByText("QB00001")[0]!);
 
-    expect(screen.getByText("Archive Project")).toBeInTheDocument();
+    expect(screen.getByText("Delete project")).toBeInTheDocument();
   });
 
   it("shows the shared part actions in the part context menu", () => {
@@ -722,7 +722,7 @@ describe("WorkspaceSidebar", () => {
     expect(screen.getByText("Edit part")).toBeInTheDocument();
     expect(screen.getByText("Rename part")).toBeInTheDocument();
     expect(screen.getByText("Add to project")).toBeInTheDocument();
-    expect(screen.getByText("Archive part")).toBeInTheDocument();
+    expect(screen.getByText("Delete part")).toBeInTheDocument();
     expect(screen.getByText("Pin")).toBeInTheDocument();
   });
 
@@ -750,10 +750,10 @@ describe("WorkspaceSidebar", () => {
       fireEvent.contextMenu(screen.getAllByText("Project One")[0]!);
     });
     act(() => {
-      fireEvent.click(screen.getByText("Archive Project"));
+      fireEvent.click(screen.getByText("Delete project"));
     });
     act(() => {
-      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     });
     expect(onArchiveProject).toHaveBeenCalledWith("project-1");
 

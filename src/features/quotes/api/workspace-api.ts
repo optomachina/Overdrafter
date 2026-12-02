@@ -672,7 +672,7 @@ export async function fetchPartDetailByJobId(jobId: string): Promise<PartDetailA
   }
 
   if (workspaceItem.job.archived_at) {
-    throw new Error("Archived parts are only available from the Archive panel.");
+    throw new Error("Parts in Trash are only available from Trash.");
   }
 
   const summary = workspaceItem.summary ?? null;

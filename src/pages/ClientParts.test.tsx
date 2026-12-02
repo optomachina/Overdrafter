@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,10 +73,13 @@ vi.mock("@/components/chat/WorkspaceAccountMenu", () => ({
 }));
 
 function renderParts() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter initialEntries={["/parts"]}>
-      <ClientParts />
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/parts"]}>
+        <ClientParts />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -168,5 +172,67 @@ describe("ClientParts prefetch (OVD-1033 P2-11)", () => {
 
     expect(prefetchPartMock).toHaveBeenCalledTimes(1);
     expect(prefetchPartMock).toHaveBeenCalledWith("job-4");
+  });
+});
+
+describe("ClientParts bulk select and Unused", () => {
+  beforeEach(() => {
+    useClientHomeControllerMock.mockReturnValue({
+      user: { id: "user-1", email: "client@example.com" },
+      activeMembership: { organizationId: "org-1", role: "client" },
+      isAuthInitializing: false,
+      isVerifiedAuth: true,
+      accessibleJobs: ROWS.filter((row) => row.kind === "part").map((row) => ({ id: row.id })),
+      accessibleJobsQuery: { isLoading: false, isError: false, refetch: vi.fn() },
+      sidebarProjects: [],
+      summariesByJobId: new Map(),
+      // Parts 1 and 2 sit in a project; the rest are in no project and no assembly.
+      navigationModel: { partToProjectIds: new Map([["job-1", ["project-1"]], ["job-2", ["project-1"]]]) },
+      workspaceAccessScope: "user-1:org-1:client",
+      newJobFilePicker: { accept: "", handleFileInputChange: vi.fn(), inputRef: { current: null }, openFilePicker: vi.fn() },
+      prefetchPart: prefetchPartMock,
+      prefetchProject: prefetchProjectMock,
+      handleCreateProjectFromSelection: vi.fn(),
+      signOut: vi.fn(),
+    });
+  });
+
+  it("marks parts no assembly or project uses as Unused and filters to them", () => {
+    renderParts();
+
+    expect(screen.getAllByTitle("Not used by any assembly or project")).toHaveLength(8);
+    fireEvent.click(screen.getByRole("button", { name: "Unused" }));
+
+    expect(screen.getAllByRole("link")).toHaveLength(8);
+    expect(screen.queryByText("Part 1")).not.toBeInTheDocument();
+    expect(screen.getByText("Part 3")).toBeInTheDocument();
+  });
+
+  it("shows a checkbox per row and a bulk bar once a row is selected", () => {
+    renderParts();
+
+    expect(screen.getAllByRole("checkbox", { name: /^Select Part/ })).toHaveLength(10);
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Part 2" }));
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    expect(bar).toHaveTextContent("1 part selected");
+
+    // With a selection, a plain row click selects that row instead of opening it.
+    const notCancelled = fireEvent.click(rowLink("Part 5"));
+    expect(notCancelled).toBe(false);
+    expect(screen.getByRole("checkbox", { name: "Select Part 5" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select Part 2" })).not.toBeChecked();
+  });
+
+  it("drops rows hidden by the Unused filter from the selection", () => {
+    renderParts();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Part 1" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Part 3" }));
+    expect(screen.getByRole("region", { name: "Bulk actions" })).toHaveTextContent("2 parts selected");
+
+    fireEvent.click(screen.getByRole("button", { name: "Unused" }));
+    expect(screen.getByRole("region", { name: "Bulk actions" })).toHaveTextContent("1 part selected");
   });
 });

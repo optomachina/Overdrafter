@@ -81,10 +81,10 @@ const {
       updateProject: vi.fn(),
       uploadFilesToJob: vi.fn(),
     },
-    toastMock: {
+    toastMock: Object.assign(vi.fn(), {
       error: vi.fn(),
       success: vi.fn(),
-    },
+    }),
   }));
 
 vi.mock("@/hooks/use-app-session", () => ({
@@ -768,7 +768,7 @@ describe("top-level create actions", () => {
     });
   });
 
-  it("archives the current part from the header actions menu", async () => {
+  it("moves the current part to Trash from the header actions menu", async () => {
     api.archiveJob.mockResolvedValue("job-1");
 
     renderWithClient(
@@ -784,7 +784,10 @@ describe("top-level create actions", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /more part actions/i }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: /archive part/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /delete part/i }));
+    const confirm = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(within(confirm).getByRole("button", { name: "Delete" })).toBeEnabled());
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
 
     await waitFor(() => {
       expect(api.archiveJob).toHaveBeenCalledWith("job-1");

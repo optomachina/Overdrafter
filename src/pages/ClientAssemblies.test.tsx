@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,7 +92,12 @@ function LocationEcho() {
 }
 
 function renderAt(path: string, page: ReactNode) {
-  return render(<MemoryRouter initialEntries={[path]}><LocationEcho />{page}</MemoryRouter>);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}><LocationEcho />{page}</MemoryRouter>
+    </QueryClientProvider>,
+  );
 }
 
 const METADATA = new Map([

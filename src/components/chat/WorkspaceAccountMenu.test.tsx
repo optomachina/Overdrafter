@@ -443,7 +443,7 @@ describe("WorkspaceAccountMenu", () => {
     );
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
     const projectHeading = await screen.findByRole("heading", { name: "Archived Project" });
     const partHeading = screen.getByRole("heading", { name: "Archived Part" });
@@ -459,19 +459,20 @@ describe("WorkspaceAccountMenu", () => {
     expect(partCard).toHaveClass("min-w-0", "overflow-hidden");
     expect(partActions).toHaveClass("absolute", "right-0", "top-0", "opacity-0");
     expect(footerActions).toHaveClass("sm:flex-row", "sm:justify-between");
-    expect(screen.getByRole("button", { name: "Unarchive" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete permanently" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Trash" })).toHaveAttribute("href", "/trash");
     expect(within(footerActions).getByRole("button", { name: "Back to Help center" })).toBeInTheDocument();
     expect(within(footerActions).getByRole("button", { name: "Delete all" })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Unarchive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() => {
       expect(onUnarchivePart).toHaveBeenCalledWith("job-1");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete archived part?")).toBeInTheDocument();
+    expect(within(dialog).getByText("Delete permanently?")).toBeInTheDocument();
     expect(onDeleteArchivedParts).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -494,10 +495,10 @@ describe("WorkspaceAccountMenu", () => {
     );
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
     const partActions = await screen.findByTestId("archived-part-actions-job-1");
-    expect(screen.getByRole("button", { name: "Unarchive" })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: "Restore" })).not.toHaveFocus();
     expect(partActions).toHaveClass("opacity-0", "group-hover/item:opacity-100", "focus-within:opacity-100");
     expect(partActions).not.toHaveClass("pointer-events-none");
     expect(partActions).not.toHaveClass("group-focus-within/item:opacity-100");
@@ -507,14 +508,14 @@ describe("WorkspaceAccountMenu", () => {
     render(<ArchiveMenuStatefulHarness initialJobs={archivedJobsWithSecondEntry} />);
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
-    fireEvent.click(within(await screen.findByTestId("archived-part-card-job-1")).getByRole("button", { name: "Unarchive" }));
+    fireEvent.click(within(await screen.findByTestId("archived-part-card-job-1")).getByRole("button", { name: "Restore" }));
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Archived Part" })).not.toBeInTheDocument();
     });
 
-    fireEvent.click(within(screen.getByTestId("archived-part-card-job-2")).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByTestId("archived-part-card-job-2")).getByRole("button", { name: "Delete permanently" }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
 
@@ -528,18 +529,18 @@ describe("WorkspaceAccountMenu", () => {
     render(<ArchiveMenuStatefulHarness initialJobs={archivedJobsWithSecondEntry} />);
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete all" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete all archived parts?")).toBeInTheDocument();
+    expect(within(dialog).getByText("Delete all parts in Trash permanently?")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete all" }));
 
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Archived Part" })).not.toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Archived Part Two" })).not.toBeInTheDocument();
       expect(screen.getByRole("heading", { name: "Archived Project" })).toBeInTheDocument();
-      expect(screen.queryByText("No archived items yet.")).not.toBeInTheDocument();
+      expect(screen.queryByText("Trash is empty.")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Delete all" })).toBeDisabled();
     });
   });
@@ -548,7 +549,7 @@ describe("WorkspaceAccountMenu", () => {
     render(<ArchiveMenuStatefulHarness initialJobs={archivedJobsWithSecondEntry} />);
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete all" }));
 
     const dialog = await screen.findByRole("alertdialog");
@@ -569,8 +570,8 @@ describe("WorkspaceAccountMenu", () => {
       render(<ArchiveMenuStatefulHarness initialJobs={archivedJobs} rejectDelete />);
 
       await openMainMenu();
-      fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Delete permanently" }));
 
       const dialog = await screen.findByRole("alertdialog");
       fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -598,10 +599,10 @@ describe("WorkspaceAccountMenu", () => {
     );
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
-    expect(await screen.findByText("No archived items yet.")).toBeInTheDocument();
-    expect(screen.queryByText("0 archived parts")).not.toBeInTheDocument();
+    expect(await screen.findByText("Trash is empty.")).toBeInTheDocument();
+    expect(screen.queryByText("0 parts in Trash")).not.toBeInTheDocument();
     expect(screen.getByTestId("archive-footer-actions")).toContainElement(
       screen.getByRole("button", { name: "Delete all" }),
     );

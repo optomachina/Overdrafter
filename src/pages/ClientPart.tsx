@@ -1,3 +1,4 @@
+import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useMatch, useSearchParams } from "react-router-dom";
@@ -177,6 +178,7 @@ function writeStoredSubscribed(storageScopeKey: string, jobId: string, subscribe
 }
 
 const ClientPart = () => {
+  const [confirmTrash, setConfirmTrash] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const appAwareHref = (href: string) => buildAppAwareHref(href, appMode);
@@ -965,14 +967,13 @@ const ClientPart = () => {
                           onSelect={(event) => {
                             event.preventDefault();
                             setIsPartOptionsOpen(false);
-                            setIsPartArchiveBusy(true);
-                            void handleArchivePart(jobId).finally(() => setIsPartArchiveBusy(false));
+                            setConfirmTrash(true);
                           }}
                           disabled={isPartArchiveBusy}
                           className={STATUS_TONE.action}
                         >
                           <Archive className="mr-2 h-4 w-4" />
-                          Archive part
+                          Delete part
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -1346,6 +1347,9 @@ const ClientPart = () => {
         </DialogContent>
       </Dialog>
 
+      {confirmTrash ? <SingleTrashDialog item={{ id: jobId, name: currentPartName, kind: "part" }} jobs={accessibleJobs}
+        isBusy={isPartArchiveBusy} onClose={() => setConfirmTrash(false)}
+        onConfirm={() => { setIsPartArchiveBusy(true); void handleArchivePart(jobId).then(() => setConfirmTrash(false)).finally(() => setIsPartArchiveBusy(false)); }} /> : null}
       <Dialog open={isVersionHistoryOpen} onOpenChange={setIsVersionHistoryOpen}>
         <DialogContent className="max-w-3xl border-border bg-ws-overlay text-foreground">
           <DialogHeader>

@@ -4941,6 +4941,7 @@ export type Database = {
       }
       api_delete_archived_job: { Args: { p_job_id: string }; Returns: string }
       api_delete_archived_jobs: { Args: { p_job_ids: string[] }; Returns: Json }
+      api_delete_trashed_project: { Args: { p_project_id: string }; Returns: string }
       api_delete_project: { Args: { p_project_id: string }; Returns: string }
       api_dissolve_project: { Args: { p_project_id: string }; Returns: string }
       api_enqueue_debug_vendor_quote: {
@@ -5589,6 +5590,20 @@ export type Database = {
         }
         Returns: Json
       }
+      api_trash_items: {
+        Args: { p_job_ids?: string[]; p_project_ids?: string[] }
+        Returns: Json
+      }
+      api_restore_items: {
+        Args: { p_job_ids?: string[]; p_project_ids?: string[] }
+        Returns: Json
+      }
+      purge_expired_trash: {
+        Args: { p_limit?: number; p_older_than?: unknown }
+        Returns: Json
+      }
+      claim_storage_cleanup: { Args: { p_limit?: number }; Returns: { id: number; bucket: string; path: string }[] }
+      complete_storage_cleanup: { Args: { p_done: number[]; p_failed: Json }; Returns: undefined }
       api_unarchive_job: { Args: { p_job_id: string }; Returns: string }
       api_unarchive_project: { Args: { p_project_id: string }; Returns: string }
       api_clear_client_part_requested_by_date: { Args: { p_job_id: string }; Returns: string }

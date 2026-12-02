@@ -2226,13 +2226,13 @@ describe("ClientProject", () => {
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     api.deleteArchivedJobs.mockRejectedValueOnce({
       message:
-        "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+        "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
       reporting: {
         operation: "archived_delete",
         fallbackPath: "job-archive-fallback",
         failureCategory: "edge_unreachable",
         failureSummary:
-          "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+          "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
         likelyCause: "The app could not reach the job-archive-fallback Edge Function endpoint.",
         recommendedChecks: [
           "Verify Edge Function deployment status for job-archive-fallback.",
@@ -2254,11 +2254,11 @@ describe("ClientProject", () => {
       await expect(
         (lastAccountMenuProps!.onDeleteArchivedParts as (jobIds: string[]) => Promise<void>)(["job-1"]),
       ).rejects.toThrow(
-        "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+        "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
       );
 
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+        "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
       );
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         "Archived part delete failed",
@@ -2267,10 +2267,10 @@ describe("ClientProject", () => {
           organizationId: "org-1",
           userId: "user-1",
           message:
-            "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+            "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
           error: expect.objectContaining({
             message:
-              "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+              "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
           }),
           reporting: expect.objectContaining({
             operation: "archived_delete",

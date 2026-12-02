@@ -1,0 +1,4 @@
+
+## Trash purge
+
+`archived_at` is the Trash timestamp. The daily Vercel cron `/api/trash-purge` uses `CRON_SECRET`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`. It atomically deletes expired rows and queues storage candidates, then claims and removes them through the Storage API. Failed claims retry after 15 minutes, up to 10 attempts; monitor failed and exhausted queue entries. To run manually, send an authenticated GET to the deployed cron endpoint with `Authorization: Bearer <CRON_SECRET>` using an approved secret handling method. Do not expose the secret in logs or shell history. A new upload could deduplicate onto a path between claim and Storage deletion; this accepted window also exists for manual permanent deletion. Manual permanent deletion still uses its existing cleanup path. Deployment and migration application require separate authorization.
