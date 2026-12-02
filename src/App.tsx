@@ -193,6 +193,7 @@ const App = () => {
                 <Route path="/" element={<Index />} />
                 <Route path="/projects" element={<ClientProjects />} />
                 <Route path="/assemblies" element={<ClientAssemblies />} />
+                <Route path="/assemblies/:jobId" element={<ClientPart />} />
                 <Route path="/parts" element={<ClientParts />} />
                 <Route path="/projects/:projectId" element={<ClientProject />} />
                 <Route path="/projects/:projectId/review" element={<ClientProjectReview />} />

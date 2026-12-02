@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AssemblyReferencesPanel, type AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
 import { buildAssemblyReferenceReport, shouldShowReferenceReport } from "@/features/native-conversion/reference-report";
 import { useNativeConversion } from "@/features/native-conversion/use-native-conversion";
+import type { BomLine } from "@/features/assembly-viewer/assembly-tree";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import {
   createCadPreviewSourceFromJobFile,
@@ -295,11 +296,14 @@ export function ClientCadPreviewPanel({
   cadFile,
   className,
   referenceActions,
+  onAssemblyBom,
 }: {
   cadFile: JobFileRecord | null;
   className?: string;
   /** Upload and reconvert controls for a native assembly's referenced files; omitted where the page is read-only. */
   referenceActions?: AssemblyReferenceActions;
+  /** Instance counts from the 3D viewer's STEP parse, reported once the viewer has read the file, with that file's id. */
+  onAssemblyBom?: (bom: BomLine[], previewJobFileId: string) => void;
 }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   const isNative = Boolean(cadFile && /\.(sldasm|sldprt)$/i.test(cadFile.original_name));
@@ -331,6 +335,12 @@ export function ClientCadPreviewPanel({
     [previewFile],
   );
   const previewable = previewFile ? isStepPreviewableFile(previewFile.original_name) : false;
+  // The viewer reports counts for the source it parsed; tag them with that file so a reconversion's new STEP is never mixed in.
+  const previewFileId = previewFile?.id ?? null;
+  const handleBom = useMemo(
+    () => (onAssemblyBom && previewFileId ? (bom: BomLine[]) => onAssemblyBom(bom, previewFileId) : undefined),
+    [onAssemblyBom, previewFileId],
+  );
 
   return (
     <section className={cn("rounded-[26px] border border-border bg-ws-card p-5", className)}>
@@ -341,7 +351,7 @@ export function ClientCadPreviewPanel({
       {/* Advisory, so no alert role: Playwright journeys assert that a page has no alert. */}
       {staleAfterFailure && <p className="mt-2 rounded-[8px] border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-950 dark:text-amber-100">Couldn't convert this file again. Showing the previous conversion, which may be out of date. Upload a STEP export to see the latest version in 3D.</p>}
       {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
-      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} onBom={handleBom} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
         {!cadFile ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">

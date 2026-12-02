@@ -103,12 +103,12 @@ describe("Assemblies and Parts lists", () => {
     });
   });
 
-  it("lists only native SOLIDWORKS assemblies, linking to the part page", () => {
+  it("lists only native SOLIDWORKS assemblies, linking to the assembly detail", () => {
     renderAt("/assemblies", <ClientAssemblies />);
 
     expect(screen.getByRole("heading", { name: "Assemblies", level: 1 })).toBeInTheDocument();
     expect(rowTitles().sort()).toEqual(["Caster Frame", "Dolly Configs r3"]);
-    expect(screen.getByText("Dolly Configs r3").closest("a")).toHaveAttribute("href", "/parts/job-assembly");
+    expect(screen.getByText("Dolly Configs r3").closest("a")).toHaveAttribute("href", "/assemblies/job-assembly");
     expect(screen.queryByText("WPT2 Dolly")).not.toBeInTheDocument();
   });
 

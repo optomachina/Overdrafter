@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { OcctReadResult } from "occt-import-js";
 import type { CadPreviewSource } from "@/lib/cad-preview";
-import { buildAssemblyTree, explodeOffsets, isAssemblyResult, summarizeBom, type AssemblyNode, type MeshBounds } from "./assembly-tree";
+import { buildAssemblyTree, explodeOffsets, isAssemblyResult, summarizeBom, type AssemblyNode, type BomLine, type MeshBounds } from "./assembly-tree";
 import { loadAssembly } from "./parse-step";
 const CostedBomDialog = lazy(() => import("../assembly-bom/CostedBomDialog").then((module) => ({ default: module.CostedBomDialog })));
 
@@ -15,12 +15,14 @@ type SceneHandle = {
   fit: (indices?: number[]) => void;
   update: () => void;
 };
-export default function AssemblyViewer({ source, className, onClose, references }: Readonly<{
+export default function AssemblyViewer({ source, className, onClose, references, onBom }: Readonly<{
   source: CadPreviewSource;
   className?: string;
   onClose?: () => void;
   /** Shown above the component tree, e.g. the native assembly's reference check. */
   references?: ReactNode;
+  /** Receives the parsed STEP's instance counts, so the page need not parse the STEP again. */
+  onBom?: (bom: BomLine[]) => void;
 }>) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<SceneHandle | null>(null);
@@ -40,6 +42,13 @@ export default function AssemblyViewer({ source, className, onClose, references 
   const [clipPosition, setClipPosition] = useState(50);
   const [colorParts, setColorParts] = useState(false);
   const tree = useMemo(() => result ? buildAssemblyTree(result) : null, [result]);
+  const bom = useMemo(() => tree ? summarizeBom(tree) : null, [tree]);
+  const onBomRef = useRef(onBom);
+  onBomRef.current = onBom;
+  useEffect(() => {
+    if (bom)
+      onBomRef.current?.(bom);
+  }, [bom]);
   const state = useRef({ selected, hovered, hidden, explode, clip, axis, clipPosition, colorParts });
   state.current = { selected, hovered, hidden, explode, clip, axis, clipPosition, colorParts };
   useEffect(() => {
@@ -235,7 +244,7 @@ export default function AssemblyViewer({ source, className, onClose, references 
           </TabsList>
           <TabsContent value="tree">{tree && <ul role="tree">{row(tree)}</ul>}</TabsContent>
           <TabsContent value="bom">
-            {tree && <ul>{summarizeBom(tree).map((item) => <li key={item.name}>{item.name} × {item.quantity}</li>)}</ul>}
+            {bom && <ul>{bom.map((item) => <li key={item.name}>{item.name} × {item.quantity}</li>)}</ul>}
             {result && isAssemblyResult(result) && (
               <Button className="mt-3" onClick={() => setCostedBomOpen(true)}>Costed BOM</Button>
             )}

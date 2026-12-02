@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useAppSession } from "@/hooks/use-app-session";
 import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagnostics";
@@ -294,6 +294,8 @@ export function useClientPartController(
   const { jobId: routeJobIdParam = "" } = useParams();
   const routeJobId = explicitJobId ?? routeJobIdParam;
   const navigate = useNavigate();
+  // /assemblies/:jobId renders this page too; a canonical redirect stays under the path it came from.
+  const routeBase = useLocation().pathname.startsWith("/assemblies/") ? "/assemblies" : "/parts";
   const queryClient = useQueryClient();
   const { user, activeMembership, isPlatformAdmin, signOut, isAuthInitializing, isVerifiedAuth, hasCachedSession } = useAppSession();
   const [showMoveDialog, setShowMoveDialog] = useState(false);
@@ -940,18 +942,19 @@ export function useClientPartController(
         ),
         exact: true,
       });
-      navigate(`/parts/${resolvedJobId}`, { replace: true });
+      navigate(`${routeBase}/${resolvedJobId}`, { replace: true });
       return;
     }
 
     if (partDetail?.job?.id && partDetail.job.id !== routeJobId) {
-      navigate(`/parts/${partDetail.job.id}`, { replace: true });
+      navigate(`${routeBase}/${partDetail.job.id}`, { replace: true });
     }
   }, [
     navigate,
     partDetail?.job?.id,
     queryClient,
     resolvedJobId,
+    routeBase,
     routeJobId,
     workspaceAccessScope,
   ]);

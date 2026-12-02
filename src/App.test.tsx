@@ -199,6 +199,7 @@ describe("App routes", () => {
     ["parts collection route", "/parts", "Client Parts Page"],
     ["projects collection route", "/projects", "Client Projects Page"],
     ["assemblies collection route", "/assemblies", "Client Assemblies Page"],
+    ["assembly detail route", "/assemblies/job-42", "Client Part Page"],
     ["quote detail route", "/quotes/Q7K9MF", "Client Quote Detail Page"],
     ["global search route", "/search", "Client Search Page"],
     ["part review route", "/parts/job-42/review", "Client Part Review Page"],
