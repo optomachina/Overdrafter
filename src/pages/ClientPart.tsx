@@ -1,6 +1,6 @@
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useMatch, useSearchParams } from "react-router-dom";
 import {
   Archive,
   Bell,
@@ -29,6 +29,8 @@ import { requestAccountSettingsPanel } from "@/components/chat/account-settings-
 import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
 import { PartProductDataBar } from "@/components/quotes/PartProductDataBar";
 import { PartViewerRow } from "@/components/quotes/PartViewerRow";
+import type { BomLine } from "@/features/assembly-viewer/assembly-tree";
+import { AssemblyDetailSection } from "@/features/native-conversion/AssemblyDetail";
 import { QuoteSelectionFunctionBar } from "@/components/quotes/QuoteSelectionFunctionBar";
 import { SavedNeedByNotice } from "@/components/quotes/SavedNeedByNotice";
 import { PartInfoPanel } from "@/components/workspace/PartInfoPanel";
@@ -303,6 +305,10 @@ const ClientPart = () => {
   const partDeadline = usePartDeadline(partDetail?.part?.id);
 
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(selectedQuoteOption?.key ?? null);
+  // /assemblies/:jobId renders this page under the Assemblies destination.
+  const underAssemblies = Boolean(useMatch("/assemblies/:jobId"));
+  // The 3D viewer's STEP counts, kept only for the CAD file they were read from.
+  const [assemblyBom, setAssemblyBom] = useState<{ fileId: string; bom: BomLine[] } | null>(null);
   const [comments, setComments] = useState<LocalComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [isActivityOpen, setIsActivityOpen] = useState(false);
@@ -371,7 +377,7 @@ const ClientPart = () => {
     // A persisted session means the user is probably signed in: draw the shell now and keep
     // part data and the account menu gated on the verified `user`.
     return hasCachedSession ? (
-      <QuoteIntelligenceShell title="Part">
+      <QuoteIntelligenceShell title={underAssemblies ? "Assemblies" : "Part"}>
         <div className="flex min-h-[320px] flex-1 items-center justify-center" role="status" aria-label="Restoring your part workspace">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -722,7 +728,7 @@ const ClientPart = () => {
         onConfirm={handleConfirmQuoteRequest}
       />
       <QuoteIntelligenceShell
-        title={displayPartTitle || "Part"}
+        title={underAssemblies ? `Assemblies / ${displayPartTitle || "Assembly"}` : displayPartTitle || "Part"}
         foundingBetaAccess={{
           organizationId: partDetail?.job.organization_id,
           userId: user.id,
@@ -972,6 +978,13 @@ const ClientPart = () => {
                     isLoading={isDrawingPreviewLoading}
                     onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
                     referenceActions={assemblyReferenceActions}
+                    onAssemblyBom={(bom) => cadFile && setAssemblyBom({ fileId: cadFile.id, bom })}
+                  />
+                  <AssemblyDetailSection
+                    cadFile={cadFile}
+                    stepBom={assemblyBom && assemblyBom.fileId === cadFile?.id ? assemblyBom.bom : null}
+                    accessScope={workspaceAccessScope}
+                    enabled={Boolean(user) && isVerifiedAuth}
                   />
                   <section aria-labelledby="part-information-heading" className="border-t border-border pt-4">
                     <h2 id="part-information-heading" className="sr-only">Part summary</h2>

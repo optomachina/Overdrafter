@@ -86,6 +86,29 @@ export function sheetMetalRivetConversion(status: ConversionStatus = "succeeded"
   });
 }
 
+// The assembly detail view over SheetMetal-Rivet, plus an owner-tier caster that resolved without ids and a handle
+// left out as an envelope (excluded). Tray is priced (selected), deck is priced (lowest of 3), pad has no quote.
+export const assemblyDetailResolutions = [
+  ...sheetMetalRivetResolutions,
+  { name: CASTER, status: "resolved", tier: "owner", jobFileId: null, jobId: null, referencedBy: [DOLLY] },
+  { name: HANDLE, status: "dropped", reason: "excluded", instances: 2, tier: "project", jobFileId: "file-handle", jobId: "job-handle", referencedBy: [DOLLY] },
+];
+
+export function assemblyDetailConversion(overrides: Record<string, unknown> = {}) {
+  return sheetMetalRivetConversion("succeeded", { reference_resolutions: assemblyDetailResolutions, ...overrides });
+}
+
+/** Leaf instance counts as the 3D viewer's STEP parse reports them (product names carry no extension). */
+export const assemblyDetailStepBom = [
+  { name: "Dolly Enclosure SM One-Piece Tray r3", quantity: 2 },
+  { name: "PAD HANGER ROD 1-4-20 NYLON", quantity: 4 },
+];
+
+export const assemblyDetailQuotes = new Map([
+  ["job-tray", { unitPriceUsd: 12.5, source: "selected" as const, optionCount: 2 }],
+  ["job-deck", { unitPriceUsd: 40, source: "lowest" as const, optionCount: 3 }],
+]);
+
 export function renderWithProviders(ui: ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return {

@@ -594,6 +594,7 @@ function renderWithClient(initialEntry: string) {
           <LocationEcho />
           <Routes>
             <Route path="/parts/:jobId" element={<ClientPart />} />
+            <Route path="/assemblies/:jobId" element={<ClientPart />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -1248,6 +1249,21 @@ describe("ClientPart", () => {
     expect(screen.queryByRole("menuitem", { name: /previous revision/i })).not.toBeInTheDocument();
     expect(screen.queryByText("This part could not be loaded.")).not.toBeInTheDocument();
     expect(api.fetchPartDetailByJobId).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the part page under /assemblies/:jobId with an Assemblies title", async () => {
+    renderWithClient("/assemblies/job-1");
+
+    await screen.findByText("Quote decision panel");
+    expect(lastShellProps?.title).toBe("Assemblies / BRKT-001 rev A");
+    expect(screen.getByTestId("location-path")).toHaveTextContent("/assemblies/job-1");
+  });
+
+  it("keeps a canonical redirect under /assemblies", async () => {
+    api.resolveClientPartDetailRoute.mockResolvedValue({ routeId: "part-1", jobId: "job-1", source: "part" });
+    renderWithClient("/assemblies/part-1");
+
+    await waitFor(() => expect(screen.getByTestId("location-path")).toHaveTextContent("/assemblies/job-1"));
   });
 
   it("shows no Review order handoff in the default build (OVD-1011)", async () => {

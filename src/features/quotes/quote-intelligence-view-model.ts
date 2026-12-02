@@ -396,13 +396,16 @@ export function buildPartCollection({
         ? ""
         : `${metadata.tightestToleranceInch} in tolerance`;
 
+    const isAssembly = (metadata?.fileNames ?? []).some(isAssemblyUploadFile);
+
     return {
       id: job.id,
       kind: "part",
-      isAssembly: (metadata?.fileNames ?? []).some(isAssemblyUploadFile),
+      isAssembly,
       title: presentation.title,
       description,
-      href: buildAppAwareHref(`/parts/${job.id}`, appMode),
+      // The same part page answers both paths; an assembly opens under Assemblies.
+      href: buildAppAwareHref(`/${isAssembly ? "assemblies" : "parts"}/${job.id}`, appMode),
       statusLabel: jobStateLabel(job.status),
       reference,
       revision: summary?.revision ?? null,

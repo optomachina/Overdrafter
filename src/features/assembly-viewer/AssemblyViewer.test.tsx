@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { OcctReadResult } from "occt-import-js";
 import AssemblyViewer from "./AssemblyViewer";
@@ -46,6 +46,12 @@ describe("AssemblyViewer", () => {
     expect(screen.getByText("Plate × 1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Costed BOM" })).toBeInTheDocument();
     expect(screen.getByRole("slider", { name: "Explode" })).toBeInTheDocument();
+  });
+  it("reports the parsed STEP's instance counts once, for the page's bill of materials", async () => {
+    const onBom = vi.fn();
+    render(<AssemblyViewer source={{ cacheKey: "bom", fileName: "test.step", loadStepBuffer: async () => new Uint8Array() }} onBom={onBom} />);
+    await waitFor(() => expect(onBom).toHaveBeenCalledTimes(1));
+    expect(onBom).toHaveBeenCalledWith([{ name: "Bolt", quantity: 2 }, { name: "Plate", quantity: 1 }]);
   });
   it("shows the reference check outside the side panel when a partial native conversion dropped files", async () => {
     loadOverride.value = partialDolly;
