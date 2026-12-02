@@ -1,5 +1,5 @@
 import { STATUS_TONE } from "@/components/quotes/status-tone";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useMatch, useSearchParams } from "react-router-dom";
 import {
   Archive,
@@ -31,6 +31,8 @@ import { PartProductDataBar } from "@/components/quotes/PartProductDataBar";
 import { PartViewerRow } from "@/components/quotes/PartViewerRow";
 import { AssemblyDetailSection } from "@/features/native-conversion/AssemblyDetail";
 import type { KeyedStepBom } from "@/features/native-conversion/assembly-bom";
+import { UsedInPanel } from "@/features/native-conversion/UsedInPanel";
+import { useQuoteReferences } from "@/components/quote-intelligence/useQuoteReferences";
 import { QuoteSelectionFunctionBar } from "@/components/quotes/QuoteSelectionFunctionBar";
 import { SavedNeedByNotice } from "@/components/quotes/SavedNeedByNotice";
 import { PartInfoPanel } from "@/components/workspace/PartInfoPanel";
@@ -71,7 +73,12 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useWorkspaceNotifications } from "@/features/notifications/use-workspace-notifications";
-import { buildAppAwareHref } from "@/features/quotes/quote-intelligence-view-model";
+import {
+  buildAppAwareHref,
+  buildQuoteDetailHref,
+  createQuoteDisplayCode,
+} from "@/features/quotes/quote-intelligence-view-model";
+import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import { useClientPartController } from "@/features/quotes/use-client-part-controller";
 import { toPanelDeadline } from "@/features/quotes/api/part-deadline-api";
 import { usePartDeadline } from "@/features/quotes/use-part-deadline";
@@ -264,6 +271,7 @@ const ClientPart = () => {
     showRenameDialog,
     signOut,
     summary,
+    summariesByJobId,
     user,
     accessibleJobs,
     isAuthInitializing,
@@ -310,6 +318,12 @@ const ClientPart = () => {
   // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
   // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
   const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);
+  // "Used in" names assemblies only from jobs the viewer can already read.
+  const accessibleJobNames = useMemo(
+    () => new Map(accessibleJobs.map((job) => [job.id, getClientItemPresentation(job, summariesByJobId.get(job.id)).title])),
+    [accessibleJobs, summariesByJobId],
+  );
+  const quoteReference = useQuoteReferences(jobId ? [jobId] : []).get(jobId) ?? null;
   const [comments, setComments] = useState<LocalComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [isActivityOpen, setIsActivityOpen] = useState(false);
@@ -987,6 +1001,14 @@ const ClientPart = () => {
                     accessScope={workspaceAccessScope}
                     enabled={Boolean(user) && isVerifiedAuth}
                   />
+                  {/* Reads native_cad_conversions directly; fixture parts have no conversion rows. */}
+                  {isFixtureModeEnabled() ? null : (
+                    <UsedInPanel
+                      jobId={jobId}
+                      namesByJobId={accessibleJobNames}
+                      enabled={Boolean(user) && isVerifiedAuth}
+                    />
+                  )}
                   <section aria-labelledby="part-information-heading" className="border-t border-border pt-4">
                     <h2 id="part-information-heading" className="sr-only">Part summary</h2>
                     <PartProductDataBar
@@ -1014,6 +1036,18 @@ const ClientPart = () => {
                 aria-label="Quote information"
                 className="scroll-mt-6 space-y-4 border-t border-border pt-5"
               >
+                {/* The quote detail page replaces the removed Quotes list; link it once the part has a quote. */}
+                {hasPublishedPackage || partDetail.latestQuoteRequest || quoteReference ? (
+                  <p className="flex flex-wrap items-baseline gap-x-3 font-mono text-[12px]">
+                    <Link
+                      to={buildQuoteDetailHref(createQuoteDisplayCode(jobId), appMode)}
+                      className="font-semibold text-paper-red underline-offset-2 hover:underline"
+                    >
+                      Quote {createQuoteDisplayCode(jobId)}
+                    </Link>
+                    {quoteReference ? <span className="text-muted-foreground">{quoteReference}</span> : null}
+                  </p>
+                ) : null}
                 {sourcingResult?.outcome === "unsupported_package" ? (
                   <ClientSourcingResultPanel
                     result={sourcingResult}

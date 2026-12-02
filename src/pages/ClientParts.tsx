@@ -9,6 +9,13 @@ import {
   parseEngineeringQuery,
 } from "@/features/quotes/quote-intelligence-view-model";
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
+import { summarizeLinkedPartQuotes } from "@/features/quotes/linked-part-quotes";
+import {
+  PART_QUOTE_FILTER_PARAM,
+  filterPartsByQuoteState,
+  parsePartQuoteFilter,
+  type PartQuoteFilter,
+} from "@/features/quotes/part-quote-filter";
 import { useClientHomeController } from "@/features/quotes/use-client-home-controller";
 import { useQuoteIntelligenceWorkspace } from "@/features/quotes/use-quote-intelligence-workspace";
 import type { CadPreviewAssetRecord } from "@/features/quotes/types";
@@ -32,6 +39,8 @@ const SCOPE_COPY: Record<
     emptyDescription: string;
     noMatchTitle: string;
     noMatchDescription: string;
+    needsQuoteEmpty: string;
+    quotedEmpty: string;
   }
 > = {
   parts: {
@@ -44,6 +53,8 @@ const SCOPE_COPY: Record<
     emptyDescription: "Upload a part package to add accessible artifacts.",
     noMatchTitle: "No matching parts",
     noMatchDescription: "Change the search or upload a part package to add accessible artifacts.",
+    needsQuoteEmpty: "No parts need a quote.",
+    quotedEmpty: "No quoted parts yet.",
   },
   assemblies: {
     title: "Assemblies",
@@ -55,8 +66,16 @@ const SCOPE_COPY: Record<
     emptyDescription: "Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here.",
     noMatchTitle: "No matching assemblies",
     noMatchDescription: "Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts.",
+    needsQuoteEmpty: "No assemblies need a quote.",
+    quotedEmpty: "No quoted assemblies yet.",
   },
 };
+
+const QUOTE_FILTERS: Array<{ value: PartQuoteFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "needs", label: "Needs quote" },
+  { value: "quoted", label: "Quoted" },
+];
 
 function PartPreview({
   asset,
@@ -149,8 +168,16 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
   const rowPrefetch = useRowPrefetch((kind, id) =>
     kind === "part" ? controller.prefetchPart(id) : controller.prefetchProject(id),
   );
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
+  const requestedQuoteFilter = parsePartQuoteFilter(searchParams.get(PART_QUOTE_FILTER_PARAM));
+  const setQuoteFilter = (next: PartQuoteFilter) =>
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      if (next === "all") params.delete(PART_QUOTE_FILTER_PARAM);
+      else params.set(PART_QUOTE_FILTER_PARAM, next);
+      return params;
+    }, { replace: true });
   const [query, setQuery] = useState("");
   const parsedQuery = useMemo(() => parseEngineeringQuery(query), [query]);
   const jobIds = useMemo(() => controller.accessibleJobs.map((job) => job.id), [controller.accessibleJobs]);
@@ -218,9 +245,22 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
       quoteWorkspace.metadataByJobId,
     ],
   );
+  // Quote state comes only from the workspace rows already loaded for this list.
+  const quoteStateReady = jobIds.length === 0 || Boolean(quoteWorkspace.workspaceQuery.data);
+  const quotedJobIds = useMemo(
+    () => summarizeLinkedPartQuotes(quoteWorkspace.workspaceQuery.data ?? []),
+    [quoteWorkspace.workspaceQuery.data],
+  );
+  // Until quote data loads, only All can be answered; the URL keeps the requested filter for when it does.
+  const quoteFilter = quoteStateReady ? requestedQuoteFilter : "all";
+  const quoteFilterUnavailableTitle = quoteStateReady
+    ? undefined
+    : quoteWorkspace.workspaceQuery.isError
+      ? "Quote data could not be loaded, so quote filters are unavailable."
+      : "Checking quotes…";
   const rows = useMemo(
-    () => filterPartCollection(collection, scope, parsedQuery),
-    [collection, scope, parsedQuery],
+    () => filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds),
+    [collection, scope, parsedQuery, quoteFilter, quotedJobIds],
   );
 
   function renderParts() {
@@ -261,6 +301,16 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
 
     if (rows.length === 0) {
       const isFiltered = query.trim().length > 0;
+
+      if (!isFiltered && quoteFilter !== "all") {
+        return (
+          <div className="border-b border-paper-hairline py-14 text-center">
+            <p className="font-display text-subsection">
+              {quoteFilter === "needs" ? copy.needsQuoteEmpty : copy.quotedEmpty}
+            </p>
+          </div>
+        );
+      }
 
       return (
         <div className="border-b border-paper-hairline py-14 text-center">
@@ -342,6 +392,26 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
             />
           </span>
         </label>
+        <div className="mt-3 inline-flex w-fit rounded-[2px] border border-paper-hairline" role="group" aria-label="Quote state">
+          {QUOTE_FILTERS.map((option) => {
+            const unavailable = option.value !== "all" && !quoteStateReady;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={quoteFilter === option.value}
+                disabled={unavailable}
+                title={unavailable ? quoteFilterUnavailableTitle : undefined}
+                onClick={() => setQuoteFilter(option.value)}
+                className={`min-h-11 border-r border-paper-hairline px-4 text-[12px] font-medium last:border-r-0 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  quoteFilter === option.value ? "bg-paper-ink text-paper" : "bg-paper-surface text-paper-muted hover:text-paper-ink"
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {parsedQuery.chips.length > 0 ? (

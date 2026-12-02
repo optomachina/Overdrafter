@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ClientAssemblies from "./ClientAssemblies";
 import ClientParts from "./ClientParts";
@@ -21,6 +21,12 @@ vi.mock("@/features/notifications/use-client-workspace-notifications", () => ({
 
 vi.mock("@/features/quotes/use-quote-intelligence-workspace", () => ({
   useQuoteIntelligenceWorkspace: () => workspaceMock(),
+}));
+
+// Quote facts per row are summarizeLinkedPartQuotes' job (covered by its own tests); here a row is quoted when flagged.
+vi.mock("@/features/quotes/linked-part-quotes", () => ({
+  summarizeLinkedPartQuotes: (items: Array<{ job: { id: string }; quoted?: boolean }>) =>
+    new Map(items.filter((item) => item.quoted).map((item) => [item.job.id, { unitPriceUsd: 10, source: "lowest", optionCount: 1 }])),
 }));
 
 vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
@@ -79,9 +85,29 @@ function mockController(jobs = JOBS, projects = [{ id: "project-1", name: "WPT2 
   });
 }
 
-function renderAt(path: string, page: ReactNode) {
-  return render(<MemoryRouter initialEntries={[path]}>{page}</MemoryRouter>);
+function LocationEcho() {
+  const location = useLocation();
+  return <output data-testid="location">{location.pathname}{location.search}</output>;
 }
+
+function renderAt(path: string, page: ReactNode) {
+  return render(<MemoryRouter initialEntries={[path]}><LocationEcho />{page}</MemoryRouter>);
+}
+
+const METADATA = new Map([
+  ["job-assembly", metadata(["Dolly Configs r3.SLDASM", "Dolly Configs r3.step"])],
+  ["job-assembly-lower", metadata(["caster frame.sldasm"])],
+  ["job-part", metadata(["Dolly Deck HDPE.SLDPRT", "Dolly Deck HDPE.step"])],
+  ["job-part-quoted", metadata(["Cardinal Caster.SLDPRT"])],
+]);
+
+function mockQuotes(quotedJobIds: string[], query: Record<string, unknown> = { isLoading: false, isError: false }) {
+  const data = query.isLoading || query.isError ? undefined
+    : [...METADATA.keys()].map((id) => ({ job: { id }, files: [], part: null, quoted: quotedJobIds.includes(id) }));
+  workspaceMock.mockReturnValue({ factsByJobId: new Map(), metadataByJobId: METADATA, workspaceQuery: { data, ...query } });
+}
+
+const quoteFilter = (name: string) => within(screen.getByRole("group", { name: "Quote state" })).getByRole("button", { name });
 
 function rowTitles() {
   return screen.queryAllByRole("link").map((link) => link.querySelector(".font-display")?.textContent);
@@ -178,5 +204,85 @@ describe("Assemblies and Parts lists", () => {
       screen.getByText("Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/upload a part package/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Needs quote / Quoted filter", () => {
+  beforeEach(() => {
+    mockController([...JOBS, makeJob("job-part-quoted", "Cardinal Caster")]);
+    mockQuotes(["job-part-quoted", "job-assembly"]);
+  });
+
+  it("defaults to All, with project groups listed", () => {
+    renderAt("/parts", <ClientParts />);
+
+    expect(quoteFilter("All")).toHaveAttribute("aria-pressed", "true");
+    expect(rowTitles().sort()).toEqual(["Cardinal Caster", "Dolly Deck HDPE", "WPT2 Dolly"]);
+  });
+
+  it("splits parts by real quote state, leaves project groups out of both, and syncs ?quote= keeping other params", () => {
+    renderAt("/parts?fixture=dolly", <ClientParts />);
+
+    fireEvent.click(quoteFilter("Needs quote"));
+    expect(screen.getByTestId("location")).toHaveTextContent("/parts?fixture=dolly&quote=needs");
+    expect(quoteFilter("Needs quote")).toHaveAttribute("aria-pressed", "true");
+    expect(rowTitles()).toEqual(["Dolly Deck HDPE"]);
+
+    fireEvent.click(quoteFilter("Quoted"));
+    expect(screen.getByTestId("location")).toHaveTextContent("/parts?fixture=dolly&quote=quoted");
+    expect(rowTitles()).toEqual(["Cardinal Caster"]);
+
+    fireEvent.click(quoteFilter("All"));
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/parts\?fixture=dolly$/);
+    expect(rowTitles()).toHaveLength(3);
+  });
+
+  it("reads the filter from the URL and treats unknown values as All", () => {
+    const { unmount } = renderAt("/assemblies?quote=quoted", <ClientAssemblies />);
+    expect(rowTitles()).toEqual(["Dolly Configs r3"]);
+    unmount();
+
+    const needs = renderAt("/assemblies?quote=needs", <ClientAssemblies />);
+    expect(rowTitles()).toEqual(["Caster Frame"]);
+    needs.unmount();
+
+    renderAt("/assemblies?quote=bogus", <ClientAssemblies />);
+    expect(quoteFilter("All")).toHaveAttribute("aria-pressed", "true");
+    expect(rowTitles().sort()).toEqual(["Caster Frame", "Dolly Configs r3"]);
+  });
+
+  it.each([
+    ["/parts?quote=needs", ["job-part", "job-part-quoted"], "No parts need a quote."],
+    ["/parts?quote=quoted", [], "No quoted parts yet."],
+    ["/assemblies?quote=needs", ["job-assembly", "job-assembly-lower"], "No assemblies need a quote."],
+    ["/assemblies?quote=quoted", [], "No quoted assemblies yet."],
+  ])("explains an empty %s", (path, quoted, copy) => {
+    mockQuotes(quoted);
+
+    renderAt(path, path.startsWith("/parts") ? <ClientParts /> : <ClientAssemblies />);
+
+    expect(screen.getByText(copy)).toBeInTheDocument();
+  });
+
+  it("disables the quote filters while quote data is unavailable, keeping All", () => {
+    mockQuotes([], { isLoading: false, isError: true });
+
+    renderAt("/parts?quote=quoted", <ClientParts />);
+
+    expect(quoteFilter("All")).toHaveAttribute("aria-pressed", "true");
+    expect(quoteFilter("All")).toBeEnabled();
+    expect(quoteFilter("Needs quote")).toBeDisabled();
+    expect(quoteFilter("Quoted")).toHaveAttribute("title", "Quote data could not be loaded, so quote filters are unavailable.");
+    expect(rowTitles().sort()).toEqual(["Cardinal Caster", "Dolly Deck HDPE", "WPT2 Dolly"]);
+  });
+
+  it("disables the quote filters while quotes are loading", () => {
+    mockQuotes([], { isLoading: true, isError: false });
+
+    renderAt("/assemblies", <ClientAssemblies />);
+
+    expect(quoteFilter("Needs quote")).toBeDisabled();
+    expect(quoteFilter("Quoted")).toHaveAttribute("title", "Checking quotes…");
+    expect(quoteFilter("All")).toBeEnabled();
   });
 });
