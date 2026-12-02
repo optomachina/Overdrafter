@@ -28,6 +28,8 @@ const toTarget = (items: readonly TrashItem[]): TrashTarget => ({
   projectIds: items.filter((item) => item.kind === "project").map((item) => item.id),
 });
 
+const targetNames = (items: readonly TrashItem[]) => new Map(items.map((item) => [`${item.kind === "project" ? "project" : "job"}:${item.id}`, item.name]));
+
 const itemsLabel = (count: number) => (count === 1 ? "1 item" : `${count} items`);
 
 function formatTrashed(item: TrashItem, cutover: string | null): string {
@@ -93,7 +95,7 @@ export default function ClientTrash() {
 
   const handleRestore = (targets: TrashItem[]) =>
     void run(async () => {
-      await restore(toTarget(targets));
+      await restore(toTarget(targets), { names: targetNames(targets) });
       selection.clear();
     });
 
@@ -101,7 +103,7 @@ export default function ClientTrash() {
     if (!confirm) return;
     const targets = confirm.items;
     void run(async () => {
-      await deletePermanently(toTarget(targets));
+      await deletePermanently(toTarget(targets), targetNames(targets));
       setConfirm(null);
       selection.clear();
     });

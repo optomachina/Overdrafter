@@ -16,10 +16,11 @@ export const UNDO_TOAST_DURATION_MS = 8_000;
 
 const countOf = (result: TrashTarget) => result.jobIds.length + result.projectIds.length;
 
-function reportFailures(result: TrashResult, verb: string) {
+function reportFailures(result: TrashResult, verb: string, names?: ReadonlyMap<string, string>) {
   if (result.failures.length === 0) return;
   const count = result.failures.length;
-  toast.error(`${count} ${count === 1 ? "item" : "items"} could not be ${verb}. ${result.failures[0].message}`);
+  const details = result.failures.map((failure) => `${names?.get(`${failure.kind}:${failure.id}`) ?? failure.id}: ${failure.message}`).join("; ");
+  toast.error(`${count} ${count === 1 ? "item" : "items"} could not be ${verb}. ${details}`);
 }
 
 /** Delete (to Trash), Undo, Restore and Delete permanently for lists and the Trash view. */
@@ -31,10 +32,10 @@ export function useTrashActions() {
   }, [queryClient]);
 
   const restore = useCallback(
-    async (target: TrashTarget, options: { quiet?: boolean } = {}) => {
+    async (target: TrashTarget, options: { quiet?: boolean; names?: ReadonlyMap<string, string> } = {}) => {
       const result = await restoreItems(target);
       await refresh();
-      reportFailures(result, "restored");
+      reportFailures(result, "restored", options.names);
       const restored = countOf(result);
       if (restored > 0 && !options.quiet) {
         toast.success(restored === 1 ? "Restored." : `${restored} items restored.`);
@@ -71,10 +72,10 @@ export function useTrashActions() {
   );
 
   const deletePermanently = useCallback(
-    async (target: TrashTarget) => {
+    async (target: TrashTarget, names?: ReadonlyMap<string, string>) => {
       const result = await deleteItemsPermanently(target);
       await refresh();
-      reportFailures(result, "deleted permanently");
+      reportFailures(result, "deleted permanently", names);
       const deleted = countOf(result);
       if (deleted > 0) {
         toast.success(deleted === 1 ? "Deleted permanently." : `${deleted} items deleted permanently.`);

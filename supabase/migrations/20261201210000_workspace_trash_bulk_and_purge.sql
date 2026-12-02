@@ -1,5 +1,6 @@
 -- Workspace Trash: bulk delete/restore and the 30-day purge.
--- Cleanup claims fence new storage references until removal is completed.
+-- Cleanup claims fence new storage references until removal is completed; a per-path
+-- advisory lock serializes reference writes with purge queueing and claims.
 --
 -- Product contract: the UI word "Delete" moves a project, assembly or part to
 -- Trash. Trash reuses the existing archive model: archived_at on public.jobs and
@@ -64,6 +65,14 @@ create table private.job_trash_causes (
 alter table private.job_trash_causes enable row level security;
 revoke all on private.job_trash_causes from public, anon, authenticated;
 
+-- One transaction-scoped advisory lock per storage path. Reference writers (fence
+-- trigger), purge queueing and cleanup claims all take it, so a reference write that
+-- is still uncommitted holds the path until it commits or rolls back.
+create or replace function private.storage_path_lock_key(p_bucket text, p_path text)
+returns bigint language sql immutable set search_path = ''
+as $$ select pg_catalog.hashtextextended(p_bucket || '/' || p_path, 20261201) $$;
+revoke all on function private.storage_path_lock_key(text, text) from public, anon, authenticated;
+
 create or replace function private.fence_storage_reference()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare v_row private.storage_cleanup_queue%rowtype;
@@ -71,6 +80,7 @@ begin
   if new.storage_path is null then return new; end if;
   if tg_op = 'UPDATE' and new.storage_bucket is not distinct from old.storage_bucket
      and new.storage_path is not distinct from old.storage_path then return new; end if;
+  perform pg_catalog.pg_advisory_xact_lock(private.storage_path_lock_key(new.storage_bucket, new.storage_path));
   select * into v_row from private.storage_cleanup_queue q
     where q.storage_bucket = new.storage_bucket and q.storage_path = new.storage_path
       and q.done_at is null for update;
@@ -578,6 +588,7 @@ declare
   v_limit integer := least(greatest(coalesce(p_limit, 50), 1), 1000);
   v_project record;
   v_job_id uuid;
+  v_path record;
   v_result jsonb;
   v_deleted_project_ids uuid[] := array[]::uuid[];
   v_deleted_job_ids uuid[] := array[]::uuid[];
@@ -634,11 +645,21 @@ begin
   loop
     begin
       v_result := private.trash_hard_delete_jobs(array[v_job_id]);
-      insert into private.storage_cleanup_queue (storage_bucket, storage_path, source)
-      select item ->> 'bucket', item ->> 'path', 'trash_purge'
-      from jsonb_array_elements(coalesce(v_result -> 'storageObjects', '[]'::jsonb)) item
-      where item ->> 'bucket' is not null and item ->> 'path' is not null
-      on conflict (storage_bucket, storage_path) where done_at is null do nothing;
+      -- Wait out any uncommitted reference write to each path (sorted to keep lock
+      -- order stable), then re-check references in a fresh statement snapshot.
+      for v_path in
+        select distinct item ->> 'bucket' as bucket, item ->> 'path' as path
+        from jsonb_array_elements(coalesce(v_result -> 'storageObjects', '[]'::jsonb)) item
+        where item ->> 'bucket' is not null and item ->> 'path' is not null
+        order by 1, 2
+      loop
+        perform pg_catalog.pg_advisory_xact_lock(private.storage_path_lock_key(v_path.bucket, v_path.path));
+        if not public.storage_path_is_referenced(v_path.bucket, v_path.path) then
+          insert into private.storage_cleanup_queue (storage_bucket, storage_path, source)
+          values (v_path.bucket, v_path.path, 'trash_purge')
+          on conflict (storage_bucket, storage_path) where done_at is null do nothing;
+        end if;
+      end loop;
       v_deleted_job_ids := v_deleted_job_ids || array(
         select value::uuid from jsonb_array_elements_text(v_result -> 'deletedJobIds') as deleted(value)
       );
@@ -692,6 +713,10 @@ begin
     order by q.id limit least(greatest(coalesce(p_limit, 100), 1), 1000)
     for update skip locked
   loop
+    -- A reference write to this path is in flight; leave it for the next run.
+    if not pg_catalog.pg_try_advisory_xact_lock(private.storage_path_lock_key(v_row.storage_bucket, v_row.storage_path)) then
+      continue;
+    end if;
     if exists (select 1 from public.organization_file_blobs b where b.storage_bucket = v_row.storage_bucket and b.storage_path = v_row.storage_path)
       or exists (select 1 from public.drawing_preview_assets a where a.storage_bucket = v_row.storage_bucket and a.storage_path = v_row.storage_path)
       or exists (select 1 from public.vendor_quote_artifacts a where a.storage_bucket = v_row.storage_bucket and a.storage_path = v_row.storage_path)

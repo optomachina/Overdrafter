@@ -579,10 +579,16 @@ export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
   }
 
   const jobIds = jobs.map((job) => job.id);
-  const [summaries, projectMemberships] = await Promise.all([
+  const [summaries, projectMemberships, filesResult] = await Promise.all([
     fetchJobPartSummariesByJobIds(jobIds),
     fetchProjectJobMembershipsByJobIds(jobIds),
+    // Only used to label assemblies in Trash; never block the list on it.
+    Promise.resolve()
+      .then(() => supabase.from("job_files").select("job_id, original_name").in("job_id", jobIds))
+      .catch(() => null),
   ]);
+  const files: { job_id: string; original_name: string }[] =
+    filesResult && !filesResult.error && Array.isArray(filesResult.data) ? filesResult.data : [];
 
   const projectIds = [...new Set(projectMemberships.map((membership) => membership.project_id))];
   const projectNamesResult =
@@ -602,6 +608,7 @@ export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
   return jobs.map((job) => ({
     job,
     summary: summariesByJobId.get(job.id) ?? null,
+    fileNames: files.filter((file) => file.job_id === job.id).map((file) => file.original_name),
     projectNames: [
       ...new Set(
         projectMemberships

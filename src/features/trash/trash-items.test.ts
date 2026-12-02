@@ -29,6 +29,11 @@ describe("Trash items", () => {
     expect(items[2]).toMatchObject({ kind: "part", meta: "Part · WPT2 Dolly" });
   });
 
+  it("labels assembly files using the shared upload classification", () => {
+    const assembly = { ...job("job-a", "Gearbox", "2026-11-20T00:00:00Z"), fileNames: ["Gearbox.SLDASM"] };
+    expect(buildTrashItems([assembly])[0]).toMatchObject({ key: "part:job-a", kind: "part", meta: "Assembly" });
+  });
+
   it("searches by name, project and tag with every term required", () => {
     expect(filterTrashItems(items, "caster").map((item) => item.id)).toEqual(["job-1"]);
     expect(filterTrashItems(items, "dolly caster").map((item) => item.id)).toEqual(["job-1"]);
