@@ -5,8 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import ClientTrash from "./ClientTrash";
+import type { ArchivedJobSummary, ArchivedProjectSummary } from "@/features/quotes/types";
 
-const state = vi.hoisted(() => ({ jobs: [] as any[], projects: [] as any[], restore: vi.fn(), remove: vi.fn(), success: vi.fn(), error: vi.fn() }));
+const state = vi.hoisted(() => ({ jobs: [] as ArchivedJobSummary[], projects: [] as ArchivedProjectSummary[], restore: vi.fn(), remove: vi.fn(), success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: state.success, error: state.error }) }));
 vi.mock("@/components/quote-intelligence/ClientWorkspaceListFrame", () => ({ ClientWorkspaceListFrame: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/features/quotes/client-workspace-fixtures", () => ({ getActiveClientWorkspaceGateway: () => null }));
@@ -18,7 +19,7 @@ vi.mock("@/features/quotes/use-client-home-controller", () => ({ useClientHomeCo
 vi.mock("@/features/quotes/use-client-workspace-data", () => ({ invalidateClientWorkspaceQueries: async (client: QueryClient) => { await client.invalidateQueries({ queryKey: ["test-jobs"] }); await client.invalidateQueries({ queryKey: ["test-projects"] }); } }));
 vi.mock("@/features/trash/trash-api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/features/trash/trash-api")>()), restoreItems: state.restore, deleteItemsPermanently: state.remove }));
 
-const makeJob = (id: string, title: string, fileNames: string[]) => ({ job: { id, title, description: null, tags: [], archived_at: "2026-11-20T00:00:00Z" }, summary: null, projectNames: [], fileNames });
+const makeJob = (id: string, title: string, fileNames: string[]) => ({ job: { id, title, description: null, tags: [], archived_at: "2026-11-20T00:00:00Z" }, summary: null, projectNames: [], fileNames }) as unknown as ArchivedJobSummary;
 const target = { jobIds: ["assembly", "part"], projectIds: ["project"] };
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -32,7 +33,7 @@ describe("Trash interactions", () => {
     vi.clearAllMocks();
     vi.useRealTimers();
     state.jobs = [makeJob("assembly", "Gearbox", ["Gearbox.SLDASM"]), makeJob("part", "Plate", ["Plate.SLDPRT"])];
-    state.projects = [{ project: { id: "project", name: "Fixture", description: null, archived_at: "2026-11-20T00:00:00Z" }, partCount: 2 }];
+    state.projects = [{ project: { id: "project", name: "Fixture", description: null, archived_at: "2026-11-20T00:00:00Z" }, partCount: 2 } as unknown as ArchivedProjectSummary];
     const perform = async (ids: typeof target) => {
       state.jobs = state.jobs.filter((item) => !ids.jobIds.includes(item.job.id));
       state.projects = state.projects.filter((item) => !ids.projectIds.includes(item.project.id));
