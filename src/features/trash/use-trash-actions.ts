@@ -53,7 +53,10 @@ export function useTrashActions() {
       reportFailures(result, "deleted");
       if (countOf(result) > 0) {
         const moved: TrashTarget = { jobIds: result.jobIds, projectIds: result.projectIds };
-        toast(`${label} deleted`, {
+        const count = countOf(result);
+        const successLabel = count === countOf(target) ? label : label.replace(/^\d+ (.+)$/, (_, noun: string) =>
+          `${count} ${count === 1 ? noun.replace(/ies$/, "y").replace(/s$/, "") : noun}`);
+        toast(`${successLabel} deleted`, {
           description: `In Trash for ${TRASH_RETENTION_DAYS} days.`,
           duration: UNDO_TOAST_DURATION_MS,
           action: {

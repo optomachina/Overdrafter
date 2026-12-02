@@ -2,7 +2,7 @@
 // Bulk calls go through api_trash_items / api_restore_items (20261201210000); a database the
 // migration has not reached falls back to the single-item archive RPCs.
 import type { Json } from "@/integrations/supabase/types";
-import { archiveJob, deleteArchivedJobs, unarchiveJob } from "@/features/quotes/api/archive-api";
+import { archiveJob, deleteArchivedJobs, normalizeArchivedJobDeleteResult, unarchiveJob } from "@/features/quotes/api/archive-api";
 import { archiveProject, unarchiveProject } from "@/features/quotes/api/projects-api";
 import { callRpc } from "@/features/quotes/api/shared/rpc";
 import { isMissingFunctionError } from "@/features/quotes/api/shared/schema-errors";
@@ -102,12 +102,22 @@ export function restoreItems(target: TrashTarget): Promise<TrashResult> {
   );
 }
 
+/** Locks the rows before the owner-checked delete so a concurrent restore cannot be deleted. */
+async function deleteTrashedJobs(jobIds: string[]) {
+  if (getActiveClientWorkspaceGateway()) return deleteArchivedJobs(jobIds);
+  const { data, error } = await callRpc("api_delete_trashed_jobs", { p_job_ids: jobIds });
+  if (!error) return normalizeArchivedJobDeleteResult(data);
+  // A database without 20261201210000 only has the older unlocked delete.
+  if (isMissingFunctionError(error, "api_delete_trashed_jobs")) return deleteArchivedJobs(jobIds);
+  throw error;
+}
+
 /** Deletes trashed items for good through the existing delete paths. */
 export async function deleteItemsPermanently(target: TrashTarget): Promise<TrashResult> {
   const result: TrashResult = { jobIds: [], projectIds: [], failures: [] };
   const jobIds = unique(target.jobIds);
   if (jobIds.length > 0) {
-    const deleted = await deleteArchivedJobs(jobIds);
+    const deleted = await deleteTrashedJobs(jobIds);
     result.jobIds.push(...deleted.deletedJobIds);
     result.failures.push(...deleted.failures.map((failure) => ({ kind: "job" as const, id: failure.jobId, message: failure.message })));
   }

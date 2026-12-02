@@ -79,6 +79,7 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   ('public.api_declare_job_export_status(uuid,text,text,uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_delete_archived_job(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_delete_archived_jobs(uuid[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.api_delete_trashed_jobs(uuid[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_delete_trashed_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_delete_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_dissolve_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),

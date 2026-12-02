@@ -71,7 +71,7 @@ export const REVIEWED_APPENDED_MIGRATIONS = Object.freeze([
   reviewedMigration('supabase/migrations/20261201174500_native_conversion_dropped_references.sql', 'converter-dropped-references', 'a2a3ec9218aafd22cff00aeff1b5da713c5863fc32167abc62203bcbba5b9c6e'),
   reviewedMigration('supabase/migrations/20261201184904_native_conversion_requeue.sql', 'converter-reference-check', 'add10c81d5f7db90d1065dda0bb5f6773472551e6def5c2702d86a9c8618c880'),
   reviewedMigration('supabase/migrations/20261201200000_project_rename_editors.sql', 'OVD-1185', '4580c176e01821117ef8c050cd0e1251624d21cee750952bf688e4bd1efb205d'),
-  reviewedMigration('supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql', 'workspace-trash', 'b31d34a726504569062d1c90a3cc39d30ec35b8d6e317b4db280dd98ab75f2b8'),
+  reviewedMigration('supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql', 'workspace-trash', 'ad53077f05d1d7b914600c5c446503ccfbe36ea098a009e3ea89d25ba524dd8a'),
 ]);
 
 export function reviewedMigrationCount(reviewed = REVIEWED_APPENDED_MIGRATIONS) {

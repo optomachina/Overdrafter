@@ -143,6 +143,13 @@ begin
     raise exception 'You do not have permission to archive this project.';
   end if;
 
+  -- Serialize concurrent project trashing for shared jobs: lock member jobs in a
+  -- stable order before reading which of their projects are still live.
+  perform 1 from public.jobs j
+  where j.id in (select pj.job_id from public.project_jobs pj where pj.project_id = v_project.id)
+  order by j.id
+  for update;
+
   update public.projects
   set
     archived_at = v_timestamp,
@@ -415,6 +422,27 @@ end;
 $$;
 revoke all on function public.api_delete_trashed_project(uuid) from public, anon;
 grant execute on function public.api_delete_trashed_project(uuid) to authenticated, service_role;
+
+-- Permanent delete from Trash. Locks every requested job row (stable order) before the
+-- existing owner-checked delete reads archived_at, so a concurrent restore either
+-- commits first (the job is then no longer archived and is refused) or waits.
+create or replace function public.api_delete_trashed_jobs(p_job_ids uuid[])
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_verified_auth();
+  perform 1 from public.jobs j
+  where j.id = any(coalesce(p_job_ids, array[]::uuid[]))
+  order by j.id
+  for update;
+  return public.api_delete_archived_jobs(p_job_ids);
+end;
+$$;
+revoke all on function public.api_delete_trashed_jobs(uuid[]) from public, anon;
+grant execute on function public.api_delete_trashed_jobs(uuid[]) to authenticated, service_role;
 
 -- Same delete plan as public.api_delete_archived_jobs (20261010100000, OVD-631),
 -- minus the caller check and the storage.objects delete. Keep the two in step.

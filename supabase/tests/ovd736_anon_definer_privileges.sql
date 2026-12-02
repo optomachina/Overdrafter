@@ -297,6 +297,7 @@ insert into ovd736_authenticated_allowlist (sig, reason) values
   ('public.api_approve_job_requirements(uuid,jsonb)', 'signed in RPC: called from src/features/quotes/api/extraction-api.ts'),
   ('public.api_archive_job(uuid)', 'signed in RPC: called from src/features/quotes/api/archive-api.ts'),
   ('public.api_archive_project(uuid)', 'signed in RPC: called from src/features/quotes/api/projects-api.ts'),
+  ('public.api_delete_trashed_jobs(uuid[])', 'signed in RPC: called from src/features/trash/trash-api.ts (workspace Trash)'),
   ('public.api_delete_trashed_project(uuid)', 'signed in RPC: called from src/features/trash/trash-api.ts (workspace Trash)'),
   ('public.api_restore_items(uuid[],uuid[])', 'signed in RPC: called from src/features/trash/trash-api.ts (workspace Trash)'),
   ('public.api_trash_items(uuid[],uuid[])', 'signed in RPC: called from src/features/trash/trash-api.ts (workspace Trash)'),

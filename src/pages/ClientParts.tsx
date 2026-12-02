@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Box, FolderKanban, Search } from "lucide-react";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
+import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
+import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
+import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
 import { BulkSelectList } from "@/components/bulk/BulkSelectList";
 import { UnusedBadge, UnusedFilter } from "@/components/bulk/UnusedFilter";
 import { usePartCollectionBulk } from "@/features/trash/use-part-collection-bulk";
@@ -182,6 +185,10 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
       return params;
     }, { replace: true });
   const [query, setQuery] = useState("");
+  const archivedJobs = useMemo(() => controller.archivedJobsQuery.data?.filter((entry) =>
+    (entry.fileNames ?? []).some(isAssemblyUploadFile) === (scope === "assemblies"),
+  ), [controller.archivedJobsQuery.data, scope]);
+  const trashMatchCount = useTrashMatchCount(archivedJobs, undefined, query);
   const parsedQuery = useMemo(() => parseEngineeringQuery(query), [query]);
   const jobIds = useMemo(() => controller.accessibleJobs.map((job) => job.id), [controller.accessibleJobs]);
   const quoteWorkspace = useQuoteIntelligenceWorkspace(
@@ -414,6 +421,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
             />
           </span>
         </label>
+        <TrashMatchesLink count={trashMatchCount} query={query} />
         <div className="mt-3 inline-flex w-fit rounded-[2px] border border-paper-hairline" role="group" aria-label="Quote state">
           {QUOTE_FILTERS.map((option) => {
             const unavailable = option.value !== "all" && !quoteStateReady;

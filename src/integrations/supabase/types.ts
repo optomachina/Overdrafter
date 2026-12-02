@@ -4941,6 +4941,7 @@ export type Database = {
       }
       api_delete_archived_job: { Args: { p_job_id: string }; Returns: string }
       api_delete_archived_jobs: { Args: { p_job_ids: string[] }; Returns: Json }
+      api_delete_trashed_jobs: { Args: { p_job_ids: string[] }; Returns: Json }
       api_delete_trashed_project: { Args: { p_project_id: string }; Returns: string }
       api_delete_project: { Args: { p_project_id: string }; Returns: string }
       api_dissolve_project: { Args: { p_project_id: string }; Returns: string }
