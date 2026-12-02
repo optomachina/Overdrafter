@@ -107,8 +107,10 @@ async function deleteTrashedJobs(jobIds: string[]) {
   if (getActiveClientWorkspaceGateway()) return deleteArchivedJobs(jobIds);
   const { data, error } = await callRpc("api_delete_trashed_jobs", { p_job_ids: jobIds });
   if (!error) return normalizeArchivedJobDeleteResult(data);
-  // A database without 20261201210000 only has the older unlocked delete.
-  if (isMissingFunctionError(error, "api_delete_trashed_jobs")) return deleteArchivedJobs(jobIds);
+  // Never fall back to the older unlocked delete: it can remove a job restored concurrently.
+  if (isMissingFunctionError(error, "api_delete_trashed_jobs")) {
+    throw new Error("Permanent delete is unavailable until the database update is applied. Try again later.");
+  }
   throw error;
 }
 

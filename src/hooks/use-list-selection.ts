@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
+const NON_TEXT_INPUT_TYPES = new Set(["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color"]);
+
 /** True when keyboard input belongs to a text field, so Ctrl/Cmd+A selects its text instead of rows. */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
-  return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
+  if (tag === "input") {
+    // Row and header checkboxes keep focus after a click; Ctrl/Cmd+A should still select rows.
+    const type = (target as HTMLInputElement).type.toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return tag === "textarea" || tag === "select" || target.isContentEditable === true;
 }
 
 /** An open dialog or menu owns Escape and Ctrl/Cmd+A, so the list waits until it closes. */

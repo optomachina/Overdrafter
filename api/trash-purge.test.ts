@@ -61,4 +61,30 @@ describe("trash purge cron", () => {
     expect((await handler(request("Bearer secret"))).status).toBe(500);
     expect(rpc).toHaveBeenCalledTimes(2);
   });
+  it("does not claim cleanup rows once the deadline has passed", async () => {
+    let t = 0;
+    const rpc = vi.fn(async (name: string) => {
+      if (name === "purge_expired_trash") { t += 25_000; return { data: { deletedJobIds: [], deletedProjectIds: [], failures: [] }, error: null }; }
+      return { data: [], error: null };
+    });
+    const handler = createTrashPurgeHandler({ secret: "secret", now: () => t, client: () => ({ rpc, storage: { from: () => ({ remove: vi.fn() }) } }) });
+    expect((await handler(request("Bearer secret"))).status).toBe(200);
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(["purge_expired_trash"]);
+  });
+  it("drains cleanup in batches and attempts every claimed row", async () => {
+    const batches = [Array.from({ length: 20 }, (_, i) => ({ id: i + 1, bucket: "b", path: `p${i}` })), [{ id: 21, bucket: "b", path: "p20" }]];
+    const rpc = vi.fn(async (name: string) => {
+      if (name === "purge_expired_trash") return { data: { deletedJobIds: [], deletedProjectIds: [], failures: [] }, error: null };
+      if (name === "claim_storage_cleanup") return { data: batches.shift() ?? [], error: null };
+      if (name === "storage_path_is_referenced") return { data: false, error: null };
+      return { data: null, error: null };
+    });
+    const remove = vi.fn(async () => ({ error: null }));
+    const handler = createTrashPurgeHandler({ secret: "secret", client: () => ({ rpc, storage: { from: () => ({ remove }) } }) });
+    const response = await handler(request("Bearer secret"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ removed: 21, failed: 0 });
+    expect(rpc.mock.calls.filter(([name]) => name === "claim_storage_cleanup")).toHaveLength(2);
+    expect(remove).toHaveBeenCalledTimes(21);
+  });
 });

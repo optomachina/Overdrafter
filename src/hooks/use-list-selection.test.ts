@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { useListSelection } from "./use-list-selection";
+import { isEditableTarget, useListSelection } from "./use-list-selection";
 
 const IDS = ["a", "b", "c", "d", "e"];
 const plain = { shiftKey: false, metaKey: false, ctrlKey: false };
@@ -121,5 +121,17 @@ describe("useListSelection", () => {
     expect(result.current.allSelected).toBe(true);
     act(() => result.current.setAllFromHeader(false));
     expect(result.current.selectedCount).toBe(0);
+  });
+});
+
+describe("isEditableTarget", () => {
+  it("treats text fields as editable but not checkboxes", () => {
+    const text = document.createElement("input");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    expect(isEditableTarget(text)).toBe(true);
+    expect(isEditableTarget(document.createElement("textarea"))).toBe(true);
+    expect(isEditableTarget(checkbox)).toBe(false);
+    expect(isEditableTarget(document.createElement("button"))).toBe(false);
   });
 });

@@ -55,6 +55,7 @@ alter table private.storage_cleanup_queue enable row level security;
 revoke all on private.storage_cleanup_queue from public, anon, authenticated;
 revoke all on sequence private.storage_cleanup_queue_id_seq from public, anon, authenticated;
 create unique index storage_cleanup_queue_pending_path on private.storage_cleanup_queue (storage_bucket, storage_path) where done_at is null;
+create index storage_cleanup_queue_path on private.storage_cleanup_queue (storage_bucket, storage_path);
 
 create table private.job_trash_causes (
   job_id uuid not null references public.jobs(id) on delete cascade,
@@ -135,12 +136,13 @@ begin
     raise exception 'Project % not found.', p_project_id;
   end if;
 
-  if v_project.archived_at is not null then
-    return v_project.id;
-  end if;
-
+  -- Authorize before the idempotent return so non-members cannot probe Trash state.
   if not public.user_can_edit_project(v_project.id) then
     raise exception 'You do not have permission to archive this project.';
+  end if;
+
+  if v_project.archived_at is not null then
+    return v_project.id;
   end if;
 
   -- Serialize concurrent project trashing for shared jobs: lock member jobs in a
@@ -413,7 +415,9 @@ set search_path = ''
 as $$
 begin
   perform public.require_verified_auth();
-  perform 1 from public.projects where id = p_project_id and archived_at is not null for update;
+  perform 1 from public.projects
+  where id = p_project_id and archived_at is not null and public.user_can_edit_project(id)
+  for update;
   if not found then
     raise exception 'Project not found in Trash.';
   end if;
@@ -436,6 +440,7 @@ begin
   perform public.require_verified_auth();
   perform 1 from public.jobs j
   where j.id = any(coalesce(p_job_ids, array[]::uuid[]))
+    and public.user_can_destructively_edit_job(j.id)
   order by j.id
   for update;
   return public.api_delete_archived_jobs(p_job_ids);

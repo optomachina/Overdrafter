@@ -21,15 +21,13 @@ describe("deleteItemsPermanently", () => {
     expect(result.jobIds).toEqual(["job-1"]);
   });
 
-  it("falls back to the older delete only when the locking RPC is missing", async () => {
+  it("refuses instead of using the unlocked delete when the locking RPC is missing", async () => {
     mocks.callRpc.mockResolvedValue({
       data: null,
       error: { code: "PGRST202", message: "Could not find the function public.api_delete_trashed_jobs(p_job_ids) in the schema cache" },
     });
-    mocks.deleteArchivedJobs.mockResolvedValue({ deletedJobIds: ["job-2"], failures: [] });
-    const result = await deleteItemsPermanently({ jobIds: ["job-2"], projectIds: [] });
-    expect(mocks.deleteArchivedJobs).toHaveBeenCalledWith(["job-2"]);
-    expect(result.jobIds).toEqual(["job-2"]);
+    await expect(deleteItemsPermanently({ jobIds: ["job-2"], projectIds: [] })).rejects.toThrow(/unavailable/);
+    expect(mocks.deleteArchivedJobs).not.toHaveBeenCalled();
   });
 
   it("does not fall back on other errors", async () => {

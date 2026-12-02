@@ -1,5 +1,7 @@
 import { constantTimeEqual } from "../mobile-auth/crypto.js";
 
+const CLEANUP_BATCH = 20;
+
 type CleanupRow = { id: number; bucket: string; path: string };
 
 export type CleanupClient = {
@@ -31,34 +33,41 @@ export function createTrashPurgeHandler(config: { secret?: string; client: () =>
         if (data.failures.length) purgeFailed = true;
         if (data.deletedJobIds.length < 50 && data.deletedProjectIds.length < 50) break;
       }
-      const claimed = await client.rpc("claim_storage_cleanup", { p_limit: 100 });
-      if (claimed.error) throw new Error("claim failed");
-      const done: number[] = [];
-      const failed: { id: number; error: string }[] = [];
-      const referenced: number[] = [];
-      for (const row of claimed.data as CleanupRow[]) {
-        if (now() >= deadline) {
-          failed.push({ id: row.id, error: "Cleanup deadline reached" });
-          continue;
-        }
-        try {
-          const check = await client.rpc("storage_path_is_referenced", { p_bucket: row.bucket, p_path: row.path });
-          if (check.error || typeof check.data !== "boolean") {
-            failed.push({ id: row.id, error: "Reference check failed" });
-            continue;
-          }
-          if (check.data) { referenced.push(row.id); continue; }
-          const result = await client.storage.from(row.bucket).remove([row.path]);
-          if (result.error && String(result.error.statusCode ?? result.error.status) !== "404") {
+      // Claim small batches only while time remains, and attempt every claimed row, so
+      // claim attempts are never spent on rows the run did not try to remove.
+      let removed = 0;
+      let failedCount = 0;
+      for (let batch = 0; batch < 10 && now() < deadline; batch++) {
+        const claimed = await client.rpc("claim_storage_cleanup", { p_limit: CLEANUP_BATCH });
+        if (claimed.error) throw new Error("claim failed");
+        const rows = (claimed.data ?? []) as CleanupRow[];
+        if (rows.length === 0) break;
+        const done: number[] = [];
+        const failed: { id: number; error: string }[] = [];
+        const referenced: number[] = [];
+        for (const row of rows) {
+          try {
+            const check = await client.rpc("storage_path_is_referenced", { p_bucket: row.bucket, p_path: row.path });
+            if (check.error || typeof check.data !== "boolean") {
+              failed.push({ id: row.id, error: "Reference check failed" });
+              continue;
+            }
+            if (check.data) { referenced.push(row.id); continue; }
+            const result = await client.storage.from(row.bucket).remove([row.path]);
+            if (result.error && String(result.error.statusCode ?? result.error.status) !== "404") {
+              failed.push({ id: row.id, error: "Storage removal failed" });
+            } else done.push(row.id);
+          } catch {
             failed.push({ id: row.id, error: "Storage removal failed" });
-          } else done.push(row.id);
-        } catch {
-          failed.push({ id: row.id, error: "Storage removal failed" });
+          }
         }
+        const completed = await client.rpc("complete_storage_cleanup", { p_done: done, p_failed: failed, p_referenced: referenced });
+        if (completed.error) throw new Error("completion failed");
+        removed += done.length;
+        failedCount += failed.length;
+        if (rows.length < CLEANUP_BATCH) break;
       }
-      const completed = await client.rpc("complete_storage_cleanup", { p_done: done, p_failed: failed, p_referenced: referenced });
-      if (completed.error) throw new Error("completion failed");
-      return Response.json({ removed: done.length, failed: failed.length, purgeFailed }, { status: failed.length || purgeFailed ? 500 : 200 });
+      return Response.json({ removed, failed: failedCount, purgeFailed }, { status: failedCount || purgeFailed ? 500 : 200 });
     } catch {
       return new Response("Trash cleanup failed", { status: 500 });
     }
