@@ -10,7 +10,7 @@ apply prod migration, admin-merge, or file Linear tickets. Local build + local Q
 - [x] Codex round 2 done; checkpoint commit 4a7d7eee (local)
 - [x] Codex round 3 stopped: valid restore-vs-storage race in two-phase design; no changes
 - [x] Codex round 4: atomic delete+durable storage_cleanup_queue design + single-delete parity (owner commits after)
-- [ ] then rebase onto main (#1095 merged 11:38 PM AZ) + wire DeletedPartRow into assembly detail; #1096 slice 3 still open
+- [x] rebased onto main with #1095 and #1096; wired deleted parts into assembly detail
 - [ ] local QA (codex read-only + sonnet) on local diff
 - [ ] STOP: push / PR / hosted review / backup+prod migration / merge / Linear need explicit owner OK
 
@@ -45,7 +45,6 @@ apply prod migration, admin-merge, or file Linear tickets. Local build + local Q
 - Manual permanent deletion / Empty Trash still uses the existing client-side Storage cleanup rather than the durable queue; conversion is deferred.
 - Automatic retention requires authorized deployment and migration application; neither was performed.
 - Audit remaining client-facing archive wording and finish conversion where appropriate.
-- Integrate DeletedPartRow / markDeletedBomParts / sumLiveBomPrices into #1095 assembly detail, including restore and exclusion from totals; coordinate ClientParts and Unused filter with slice 3.
 - Browser end-to-end and database access, concurrency, rollback, and migration verification remain outstanding; migration was not applied. Independent local QA remains outstanding.
 
 ## Verification checkpoint (round 2)
@@ -65,3 +64,15 @@ apply prod migration, admin-merge, or file Linear tickets. Local build + local Q
 - [x] B: Extracted the bulk confirmation for reuse by single part, assembly and project actions; part confirmations load assembly usage and show its names, and existing archive actions retain Undo. Added used/unused part confirmation tests and updated the part-page action test.
 - SQL access, concurrency and rollback tests, browser evidence and independent QA remain outstanding; no migration was applied. Rebase and DeletedPartRow integration with #1095 and coordination with slice 3 remain outstanding. No commit, push, network, Supabase or production action was performed.
 - Final local verification: `npm run lint` and `npm run typecheck` passed; `npx vitest run src/hooks src/components src/features src/pages api` passed (294 files, 3,787 tests). Security-definer lint passed (7 functions), migration collision check and `git diff --check` passed. The 22-assertion SQL privilege file was updated but not run.
+
+## Resume log (Grok Bot executor, 2026-12-02 ~00:40 AZ)
+- [x] Codex round 4 committed; squashed to one commit; tag bulk-trash-pre-rebase = pre-rebase squash 9926b39a
+- [x] Rebased onto origin/main 83ccc01c (#1093/#1095/#1096). Conflicts in ClientParts.tsx (quote filter + bulk/unused combined) and ClientAssemblies.test.tsx resolved. HEAD 143b93bc. lint/typecheck green; related vitest 298 files / 3846 tests pass.
+- [x] DeletedPartRow integrated into the BOM and nested parts; Restore refreshes workspace queries. The current BOM has no prices or total; sumLiveBomPrices remains covered by its existing test for future pricing.
+- [ ] local QA trio (codex terra RO + sonnet; hosted needs PR) -> qa-local.sh
+- [ ] STOP before push/PR/prod backup+migration/merge/Linear unless explicit owner OK (only pt835u on record: a design question)
+
+## Continuation (Codex, 2026-12-02, assembly integration)
+- Reused the part page’s archived-jobs query to mark deleted references in the BOM and nested tree. Restore uses the Trash action and invalidates workspace queries; deleted rows show no price. The current assembly detail has no price or total, so no pricing was added; the existing sumLiveBomPrices test verifies exclusion for future totals.
+- Targeted tests cover the deleted label, both views, Restore and archived-jobs invalidation. Browser evidence remains outstanding. No commit, network, Supabase, or production operation was performed.
+- Final checks: `npm run lint`, `npm run typecheck`, and `npx vitest run src/features src/components src/pages` passed (287 files, 3,679 tests); `git diff --check` passed.

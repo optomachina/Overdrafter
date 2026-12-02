@@ -1,5 +1,9 @@
 import { useId, useMemo } from "react";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { DeletedPartRow } from "@/components/bulk/DeletedPartRow";
+import { markDeletedBomParts, type BomRowState } from "@/features/trash/deleted-bom-parts";
+import { useTrashActions } from "@/features/trash/use-trash-actions";
 import type { BomLine } from "@/features/assembly-viewer/assembly-tree";
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import { summarizeLinkedPartQuotes, unavailableQuoteJobIds, type LinkedPartQuote } from "@/features/quotes/linked-part-quotes";
@@ -51,9 +55,11 @@ const STATE_FLAG: Record<AssemblyPartState, string> = {
   not_found: "Not found",
 };
 
-function TreeNodes({ nodes, quantityByKey, nested = false }: Readonly<{
+function TreeNodes({ nodes, quantityByKey, deletedJobIds, onRestore, nested = false }: Readonly<{
   nodes: AssemblyTreeNode[];
   quantityByKey: ReadonlyMap<string, number | null>;
+  deletedJobIds: ReadonlySet<string>;
+  onRestore: (jobId: string) => Promise<unknown>;
   nested?: boolean;
 }>) {
   return (
@@ -63,7 +69,9 @@ function TreeNodes({ nodes, quantityByKey, nested = false }: Readonly<{
         const suffix = node.dropReason ? DROP_SUFFIX[node.dropReason] : null;
         return (
           <li key={node.id} className="border-t border-paper-hairline first:border-t-0">
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 py-2">
+            {node.jobId && deletedJobIds.has(node.jobId) ? (
+              <DeletedPartRow name={node.name} quantity={quantity} onRestore={() => onRestore(node.jobId!)} />
+            ) : <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 py-2">
               <span className={cn("min-w-0", node.state !== "in_view" && "text-paper-muted")}>
                 {node.state === "not_found"
                   ? <span className="min-w-0 break-words">{node.name}</span>
@@ -73,8 +81,8 @@ function TreeNodes({ nodes, quantityByKey, nested = false }: Readonly<{
                 </span>
               </span>
               {quantity == null ? null : <span className="whitespace-nowrap font-mono text-[11px] text-paper-muted">×{quantity}</span>}
-            </div>
-            {node.children.length > 0 ? <TreeNodes nodes={node.children} quantityByKey={quantityByKey} nested /> : null}
+            </div>}
+            {node.children.length > 0 ? <TreeNodes nodes={node.children} quantityByKey={quantityByKey} deletedJobIds={deletedJobIds} onRestore={onRestore} nested /> : null}
           </li>
         );
       })}
@@ -82,11 +90,13 @@ function TreeNodes({ nodes, quantityByKey, nested = false }: Readonly<{
   );
 }
 
-function NestedParts({ report, rows, stepBom, exportReport }: Readonly<{
+function NestedParts({ report, rows, stepBom, exportReport, deletedJobIds, onRestore }: Readonly<{
   report: AssemblyReferenceReport;
   rows: AssemblyBomRow[];
   stepBom: readonly BomLine[] | null | undefined;
   exportReport: ExportReportState;
+  deletedJobIds: ReadonlySet<string>;
+  onRestore: (jobId: string) => Promise<unknown>;
 }>) {
   const tree = useMemo(() => buildAssemblyPartTree(report, stepBom, exportReport), [report, stepBom, exportReport]);
   const quantityByKey = new Map(rows.map((row) => [row.key, row.quantity]));
@@ -96,7 +106,7 @@ function NestedParts({ report, rows, stepBom, exportReport }: Readonly<{
       <p className={cn(micro, "border-b border-paper-hairline px-4 py-2.5 text-paper-muted")}>Nested parts</p>
       <div className="px-4 py-2 text-sm">
         {tree.length > 0
-          ? <TreeNodes nodes={tree} quantityByKey={quantityByKey} />
+          ? <TreeNodes nodes={tree} quantityByKey={quantityByKey} deletedJobIds={deletedJobIds} onRestore={onRestore} />
           : <p className="py-2 text-paper-muted">No parts recorded yet.</p>}
         {anyNotFound ? <p className="pt-1 text-xs text-paper-muted">Upload or fix the parts not found in the reference check above.</p> : null}
       </div>
@@ -124,9 +134,9 @@ function quotesFooter(rows: AssemblyBomRow[], quotes: AssemblyQuoteState): strin
   return `Quote data is unavailable for ${count} ${count === 1 ? "part" : "parts"}.`;
 }
 
-function BillOfMaterials({ rows, quotes }: Readonly<{ rows: AssemblyBomRow[]; quotes: AssemblyQuoteState }>) {
+function BillOfMaterials({ rows, quotes, onRestore }: Readonly<{ rows: BomRowState<AssemblyBomRow>[]; quotes: AssemblyQuoteState; onRestore: (jobId: string) => Promise<unknown> }>) {
   const headingId = useId();
-  const footer = quotesFooter(rows, quotes);
+  const footer = quotesFooter(rows.filter((row) => !row.isDeleted), quotes);
   const th = cn(micro, "border-b border-paper-hairline bg-paper-surface px-4 py-2.5 text-left text-paper-muted");
   const td = "border-b border-paper-hairline px-4 py-3 align-top";
   const num = "text-right tabular-nums whitespace-nowrap";
@@ -146,10 +156,12 @@ function BillOfMaterials({ rows, quotes }: Readonly<{ rows: AssemblyBomRow[]; qu
           <tbody>
             {rows.map((row) => (
               <tr key={row.key} className="last:[&>td]:border-b-0">
+                {row.isDeleted && row.jobId ? <td className={td} colSpan={4}><DeletedPartRow name={row.name} quantity={row.quantity} onRestore={() => onRestore(row.jobId!)} /></td> : <>
                 <td className={td}><PartName name={row.name} jobId={row.jobId} /></td>
                 <td className={cn(td, num, row.quantity == null && "text-paper-muted")}>{row.quantity ?? DASH}</td>
                 <td className={td}>{quoteLabel(row, quotes)}</td>
                 <td className={cn(td, "whitespace-nowrap", !row.inView && "text-paper-muted")}>{row.state === "in_view" || row.state === "unknown" ? STATE_FLAG[row.state] : "Not in 3D view"}</td>
+                </>}
               </tr>
             ))}
           </tbody>
@@ -170,6 +182,8 @@ type Props = Readonly<{
   stepBom?: readonly BomLine[] | null;
   quotes: AssemblyQuoteState;
   className?: string;
+  deletedJobIds?: ReadonlySet<string>;
+  onRestore?: (jobId: string) => Promise<unknown>;
 }>;
 
 const EXPORT_REPORT_NOTE: Record<ConversionStatus, string> = {
@@ -179,12 +193,15 @@ const EXPORT_REPORT_NOTE: Record<ConversionStatus, string> = {
   succeeded: "This conversion did not report which parts it exported; parts are confirmed in view once the 3D viewer has read them.",
 };
 
+const EMPTY_JOB_IDS: ReadonlySet<string> = new Set();
+const noopRestore = async () => {};
+
 /** Read-only assembly overview: the exported configuration, its nested parts, and a BOM without prices (prices ship in a follow-up). */
-export function AssemblyDetail({ conversion, stepBom, quotes, className }: Props) {
+export function AssemblyDetail({ conversion, stepBom, quotes, className, deletedJobIds = EMPTY_JOB_IDS, onRestore = noopRestore }: Props) {
   const headingId = useId();
   const report = useMemo(() => buildAssemblyReferenceReport(conversion), [conversion]);
   const exportReport = exportReportState(conversion, report);
-  const rows = useMemo(() => buildAssemblyBom(report, stepBom, exportReport), [report, stepBom, exportReport]);
+  const rows = useMemo(() => markDeletedBomParts(buildAssemblyBom(report, stepBom, exportReport), deletedJobIds), [report, stepBom, exportReport, deletedJobIds]);
   return (
     <section aria-labelledby={headingId} className={cn("min-w-0 space-y-4 border-t border-paper-hairline pt-4", className)}>
       <div>
@@ -194,22 +211,31 @@ export function AssemblyDetail({ conversion, stepBom, quotes, className }: Props
         {exportReport === "reported" ? null : <p className="mt-1 text-xs text-paper-muted">{EXPORT_REPORT_NOTE[conversion.status]}</p>}
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <NestedParts report={report} rows={rows} stepBom={stepBom} exportReport={exportReport} />
-        <BillOfMaterials rows={rows} quotes={quotes} />
+        <NestedParts report={report} rows={rows} stepBom={stepBom} exportReport={exportReport} deletedJobIds={deletedJobIds} onRestore={onRestore} />
+        <BillOfMaterials rows={rows} quotes={quotes} onRestore={onRestore} />
       </div>
     </section>
   );
 }
 
 /** The part page's assembly section: shown for a native assembly once its conversion row exists. */
-export function AssemblyDetailSection({ cadFile, stepBom, accessScope, enabled, className }: Readonly<{
+export function AssemblyDetailSection({ cadFile, stepBom, accessScope, enabled, className, archivedJobIds }: Readonly<{
   cadFile: JobFileRecord | null | undefined;
   /** The viewer's STEP counts, used only while they belong to this conversion's current output. */
   stepBom?: KeyedStepBom | null;
   accessScope: WorkspaceAccessScope;
   enabled: boolean;
   className?: string;
+  archivedJobIds?: ReadonlySet<string>;
 }>) {
+  const { restore } = useTrashActions();
+  const onRestore = async (jobId: string) => {
+    try {
+      await restore({ jobIds: [jobId], projectIds: [] });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Restore failed.");
+    }
+  };
   const isAssembly = Boolean(cadFile && /\.sldasm$/i.test(cadFile.original_name));
   // Same query key as the CAD panel, so this reads the cached row instead of a second request.
   const conversionQuery = useNativeConversion(cadFile?.id ?? null, isAssembly);
@@ -232,5 +258,5 @@ export function AssemblyDetailSection({ cadFile, stepBom, accessScope, enabled, 
     unavailableJobIds: unavailableQuoteJobIds(workspaceQuery.data ?? []),
   }), [jobIds.length, queryEnabled, workspaceQuery.data, workspaceQuery.isError]);
   if (!isAssembly || !conversion) return null;
-  return <AssemblyDetail conversion={conversion} stepBom={stepBomForConversion(stepBom, conversion)} quotes={quotes} className={className} />;
+  return <AssemblyDetail conversion={conversion} stepBom={stepBomForConversion(stepBom, conversion)} quotes={quotes} className={className} deletedJobIds={archivedJobIds} onRestore={onRestore} />;
 }
