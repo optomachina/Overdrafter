@@ -23,7 +23,7 @@ vi.mock("@/features/quotes/use-quote-intelligence-workspace", () => ({
 const renderSection = (enabled: boolean) =>
   renderWithProviders(<AssemblyDetailSection cadFile={dollyCadFile} accessScope="client" enabled={enabled} />);
 const quoteCell = (name: string) =>
-  within(within(screen.getByRole("table")).getByText(name).closest("tr") as HTMLElement).getAllByRole("cell")[4].textContent;
+  within(within(screen.getByRole("table")).getByText(name).closest("tr") as HTMLElement).getAllByRole("cell")[2].textContent;
 const unreadable = (jobId: string): ClientQuoteWorkspaceItem => {
   const item = createClientQuoteWorkspaceItemFixture();
   return { ...item, job: { ...item.job, id: jobId }, quoteDataStatus: "schema_unavailable", quoteDataMessage: "Quote tables unavailable." };
@@ -52,6 +52,6 @@ describe("AssemblyDetailSection quote status", () => {
     // The owner-tier caster has no job to read, so it still needs a quote.
     expect(quoteCell("Caster 4in")).toBe("Needs quote");
     expect(screen.queryByText("No quotes yet.")).not.toBeInTheDocument();
-    expect(screen.getByText("Quote data is unavailable for 4 parts, so prices are incomplete.")).toBeInTheDocument();
+    expect(screen.getByText("Quote data is unavailable for 4 parts.")).toBeInTheDocument();
   });
 });

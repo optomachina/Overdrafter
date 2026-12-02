@@ -118,56 +118,22 @@ describe("AssemblyDetail", () => {
 
   it("counts BOM quantities from dropped instances and STEP counts, and shows — when unknown", () => {
     renderDetail();
-    expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual(["Dolly Enclosure SM One-Piece Tray r3", "2", "$12.50 @ 2", "$25.00", "Selected", "In view"]);
-    expect(bomRow("Caster 4in")).toEqual(["Caster 4in", "—", "—", "—", "Needs quote", "In view"]);
-    expect(bomRow("Dolly Deck HDPE")).toEqual(["Dolly Deck HDPE", "1", "$40.00 @ 1", "$40.00", "Lowest of 3", "Not in 3D view"]);
-    expect(bomRow("Dolly Handle")).toEqual(["Dolly Handle", "2", "—", "—", "Needs quote", "Not in 3D view"]);
-    expect(bomRow("RX Pad Mockup")).toEqual(["RX Pad Mockup", "—", "—", "—", "Needs quote", "Not in 3D view"]);
+    expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual(["Dolly Enclosure SM One-Piece Tray r3", "2", "Selected", "In view"]);
+    expect(bomRow("Caster 4in")).toEqual(["Caster 4in", "—", "Needs quote", "In view"]);
+    expect(bomRow("Dolly Deck HDPE")).toEqual(["Dolly Deck HDPE", "1", "Lowest of 3", "Not in 3D view"]);
+    expect(bomRow("Dolly Handle")).toEqual(["Dolly Handle", "2", "Needs quote", "Not in 3D view"]);
+    expect(bomRow("RX Pad Mockup")).toEqual(["RX Pad Mockup", "—", "Needs quote", "Not in 3D view"]);
+    expect(bomRow("Pad Hanger Rod 1-4-20 Nylon")).toEqual(["Pad Hanger Rod 1-4-20 Nylon", "4", "Lowest of 2", "In view"]);
+    expect(screen.queryByRole("columnheader", { name: "Unit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Ext." })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("$");
   });
 
-  it("never extends a unit price quoted at a different quantity", () => {
-    renderDetail();
-    // Quoted at 100 pcs, 4 in the BOM: the real unit price is shown with its quantity, and Ext. stays empty.
-    expect(bomRow("Pad Hanger Rod 1-4-20 Nylon")).toEqual([
-      "Pad Hanger Rod 1-4-20 Nylon", "4", "$4.20 @ 100", "—Quoted at a different quantity", "Lowest of 2", "In view",
-    ]);
-    expect(screen.getByTitle("Quoted at a different quantity")).toBeInTheDocument();
-    expect(document.body.textContent).not.toContain("$16.80");
-  });
-
-  it("leaves Ext. empty when the quoted quantity is unknown", () => {
-    renderDetail({ quotes: ready(new Map([["job-tray", { unitPriceUsd: 12.5, totalPriceUsd: 25, source: "selected", optionCount: 1, quotedQuantity: null }]])) });
-    expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
-      "Dolly Enclosure SM One-Piece Tray r3", "2", "$12.50", "—Quoted quantity unknown", "Selected", "In view",
-    ]);
-    expect(screen.getByText("No quoted subtotal — 0 of 3 lines are quoted at their BOM quantity")).toBeInTheDocument();
-  });
-
-  it("sums only in-configuration lines quoted at their BOM quantity, and says what it covers", () => {
-    renderDetail();
-    const footer = within(screen.getByRole("status"));
-    // The dropped deck shows $40.00 on its row but is not in the exported configuration, so it is not summed.
-    expect(footer.getByText("Quoted subtotal $25.00 — 1 of 3 lines")).toBeInTheDocument();
-    expect(footer.getByText("Excludes parts not in this configuration.")).toBeInTheDocument();
-    expect(footer.queryByText(/Mixes Selected/)).not.toBeInTheDocument();
-  });
-
-  it("notes when the subtotal mixes Selected and Lowest-of-N prices", () => {
-    renderDetail({ quotes: ready(new Map([
-      ...assemblyDetailQuotes,
-      ["job-pad", { unitPriceUsd: 4.2, totalPriceUsd: 16.8, source: "lowest", optionCount: 2, quotedQuantity: 4 }],
-    ])) });
-    const footer = within(screen.getByRole("status"));
-    expect(footer.getByText("Quoted subtotal $41.80 — 2 of 3 lines")).toBeInTheDocument();
-    expect(footer.getByText("Mixes Selected quotes with Lowest-of-N prices, so it is not one supplier's total.")).toBeInTheDocument();
-  });
-
-  it("shows no in-view quantity before the viewer has parsed the STEP, and leaves Ext. empty", () => {
+  it("shows no in-view quantity before the viewer has parsed the STEP", () => {
     renderDetail({ stepBom: null });
     expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
-      "Dolly Enclosure SM One-Piece Tray r3", "—", "$12.50 @ 2", "—BOM quantity unknown", "Selected", "In view",
+      "Dolly Enclosure SM One-Piece Tray r3", "—", "Selected", "In view",
     ]);
-    expect(screen.getByText("No quoted subtotal — 0 of 3 lines are quoted at their BOM quantity")).toBeInTheDocument();
   });
 
   it("shows no price at all without quote data", () => {
@@ -177,43 +143,20 @@ describe("AssemblyDetail", () => {
     expect(within(table).queryByText("Selected")).not.toBeInTheDocument();
     expect(within(table).getAllByText("Needs quote")).toHaveLength(10);
     expect(within(table).queryByText(/Quoted at/)).not.toBeInTheDocument();
-    expect(screen.getByText("No quotes yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("$");
   });
 
   it("does not claim a part needs a quote while quotes load or after they fail", () => {
     const { unmount } = renderDetail({ quotes: { status: "loading", byJobId: new Map(), unavailableJobIds: new Set() } });
-    expect(bomRow("Dolly Deck HDPE")[4]).toBe("Checking");
-    expect(bomRow("Caster 4in")[4]).toBe("Needs quote");
+    expect(bomRow("Dolly Deck HDPE")[2]).toBe("Checking");
+    expect(bomRow("Caster 4in")[2]).toBe("Needs quote");
     expect(screen.getByText("Checking quotes…")).toBeInTheDocument();
     unmount();
 
     renderDetail({ quotes: { status: "error", byJobId: new Map(), unavailableJobIds: new Set() } });
-    expect(bomRow("Dolly Deck HDPE")[4]).toBe("Unavailable");
+    expect(bomRow("Dolly Deck HDPE")[2]).toBe("Unavailable");
     expect(screen.getByText("Couldn't load quotes.")).toBeInTheDocument();
-  });
-});
-
-describe("AssemblyDetail quoted totals", () => {
-  it("shows the quote's own total as Ext., never unit × quantity", () => {
-    // Quoted at 4 pcs with a setup charge: the real total is $19.30, not 4 × $4.20.
-    renderDetail({ quotes: ready(new Map([
-      ...assemblyDetailQuotes,
-      ["job-pad", { unitPriceUsd: 4.2, totalPriceUsd: 19.3, source: "selected", optionCount: 2, quotedQuantity: 4 }],
-    ])) });
-    expect(bomRow("Pad Hanger Rod 1-4-20 Nylon")).toEqual(["Pad Hanger Rod 1-4-20 Nylon", "4", "$4.20 @ 4", "$19.30", "Selected", "In view"]);
-    expect(document.body.textContent).not.toContain("$16.80");
-    expect(screen.getByText("Quoted subtotal $44.30 — 2 of 3 lines")).toBeInTheDocument();
-  });
-
-  it("leaves Ext. empty and out of the subtotal when the quote has no total", () => {
-    renderDetail({ quotes: ready(new Map([
-      ["job-tray", { unitPriceUsd: 12.5, totalPriceUsd: null, source: "selected", optionCount: 1, quotedQuantity: 2 }],
-    ])) });
-    expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
-      "Dolly Enclosure SM One-Piece Tray r3", "2", "$12.50 @ 2", "—Quote has no total", "Selected", "In view",
-    ]);
-    expect(screen.getByText("No quoted subtotal — 0 of 3 lines are quoted at their BOM quantity")).toBeInTheDocument();
   });
 });
 
@@ -226,7 +169,7 @@ describe("AssemblyDetail export membership", () => {
   it("confirms resolved parts in view when the runner reported its export check", () => {
     renderDetail();
     expect(flag("Caster 4in")).toBe("Caster 4in · In view");
-    expect(bomRow("Caster 4in")[5]).toBe("In view");
+    expect(bomRow("Caster 4in")[3]).toBe("In view");
     expect(screen.queryByText(/Incomplete report|did not report which parts/)).not.toBeInTheDocument();
   });
 
@@ -234,22 +177,18 @@ describe("AssemblyDetail export membership", () => {
     renderDetail({ conversion: conversion(unreported), stepBom: null });
     expect(flag("Dolly Enclosure SM One-Piece Tray r3")).toBe("Dolly Enclosure SM One-Piece Tray r3 · In view not confirmed");
     expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
-      "Dolly Enclosure SM One-Piece Tray r3", "—", "$12.50 @ 2", "—BOM quantity unknown", "Selected", "In view not confirmed",
+      "Dolly Enclosure SM One-Piece Tray r3", "—", "Selected", "In view not confirmed",
     ]);
     expect(screen.getByText(/did not report which parts it exported/)).toBeInTheDocument();
-    expect(screen.getByText("No quoted subtotal — no lines are confirmed in the exported configuration")).toBeInTheDocument();
-    expect(screen.getByText("Excludes 6 parts not confirmed in the exported configuration.")).toBeInTheDocument();
   });
 
   it("confirms a part the parsed STEP contains even when the runner reported no export check", () => {
     renderDetail({ conversion: conversion(unreported) });
     expect(flag("Dolly Enclosure SM One-Piece Tray r3")).toBe("Dolly Enclosure SM One-Piece Tray r3 · In view×2");
     expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
-      "Dolly Enclosure SM One-Piece Tray r3", "2", "$12.50 @ 2", "$25.00", "Selected", "In view",
+      "Dolly Enclosure SM One-Piece Tray r3", "2", "Selected", "In view",
     ]);
     expect(flag("Caster 4in")).toBe("Caster 4in · In view not confirmed");
-    expect(screen.getByText("Quoted subtotal $25.00 — 1 of 2 lines")).toBeInTheDocument();
-    expect(screen.getByText("Excludes 4 parts not confirmed in the exported configuration.")).toBeInTheDocument();
   });
 
   it.each([
@@ -268,21 +207,20 @@ describe("AssemblyDetail export membership", () => {
 describe("AssemblyDetail quote health", () => {
   it("shows Unavailable, not Needs quote, for a job whose quote data could not be read", () => {
     renderDetail({ quotes: ready(assemblyDetailQuotes, new Set(["job-handle"])) });
-    expect(bomRow("Dolly Handle")[4]).toBe("Unavailable");
-    expect(bomRow("Caster 4in")[4]).toBe("Needs quote");
-    expect(screen.getByText("Quote data is unavailable for 1 part, so prices are incomplete.")).toBeInTheDocument();
+    expect(bomRow("Dolly Handle")[2]).toBe("Unavailable");
+    expect(bomRow("Caster 4in")[2]).toBe("Needs quote");
+    expect(screen.getByText("Quote data is unavailable for 1 part.")).toBeInTheDocument();
   });
 
   it("does not say No quotes yet when the only missing quotes are unreadable", () => {
     renderDetail({ quotes: ready(new Map(), new Set(["job-tray", "job-deck"])) });
-    expect(bomRow("Dolly Deck HDPE")[4]).toBe("Unavailable");
-    expect(screen.queryByText("No quotes yet.")).not.toBeInTheDocument();
-    expect(screen.getByText("Quote data is unavailable for 2 parts, so prices are incomplete.")).toBeInTheDocument();
+    expect(bomRow("Dolly Deck HDPE")[2]).toBe("Unavailable");
+    expect(screen.getByText("Quote data is unavailable for 2 parts.")).toBeInTheDocument();
   });
 
   it("reports quotes as unavailable in a view that cannot read them", () => {
     renderDetail({ quotes: { status: "unavailable", byJobId: new Map(), unavailableJobIds: new Set() } });
-    expect(bomRow("Dolly Deck HDPE")[4]).toBe("Unavailable");
+    expect(bomRow("Dolly Deck HDPE")[2]).toBe("Unavailable");
     expect(screen.getByText("Quotes are not available in this view.")).toBeInTheDocument();
   });
 });

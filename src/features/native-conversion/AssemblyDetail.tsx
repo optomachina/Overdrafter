@@ -5,7 +5,6 @@ import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import { summarizeLinkedPartQuotes, unavailableQuoteJobIds, type LinkedPartQuote } from "@/features/quotes/linked-part-quotes";
 import type { JobFileRecord } from "@/features/quotes/types";
 import { useQuoteIntelligenceWorkspace } from "@/features/quotes/use-quote-intelligence-workspace";
-import { formatCurrency } from "@/features/quotes/utils";
 import type { WorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import { cn } from "@/lib/utils";
 import {
@@ -105,78 +104,29 @@ function NestedParts({ report, rows, stepBom, exportReport }: Readonly<{
   );
 }
 
-type ExtNote = "different_quantity" | "unknown_quoted_quantity" | "unknown_quantity" | "no_total";
-const EXT_NOTE: Record<ExtNote, string> = {
-  different_quantity: "Quoted at a different quantity",
-  unknown_quoted_quantity: "Quoted quantity unknown",
-  unknown_quantity: "BOM quantity unknown",
-  no_total: "Quote has no total",
-};
-
-type PricedLine = {
-  row: AssemblyBomRow;
-  quote: LinkedPartQuote | null;
-  /** The quote's own total, only when it was quoted at exactly the BOM quantity. Never unit × quantity. */
-  ext: number | null;
-  extNote: ExtNote | null;
-  label: string;
-};
-
-function priceLine(row: AssemblyBomRow, quotes: AssemblyQuoteState): PricedLine {
+function quoteLabel(row: AssemblyBomRow, quotes: AssemblyQuoteState): string {
   const quote = row.jobId ? quotes.byJobId.get(row.jobId) ?? null : null;
   if (!quote) {
-    const label = !row.jobId ? "Needs quote"
-      : quotes.status === "loading" ? "Checking"
-      : quotes.status !== "ready" || quotes.unavailableJobIds.has(row.jobId) ? "Unavailable"
-      : "Needs quote";
-    return { row, quote: null, ext: null, extNote: null, label };
+    if (!row.jobId) return "Needs quote";
+    if (quotes.status === "loading") return "Checking";
+    if (quotes.status !== "ready" || quotes.unavailableJobIds.has(row.jobId)) return "Unavailable";
+    return "Needs quote";
   }
-  const label = quote.source === "selected" ? "Selected" : `Lowest of ${quote.optionCount}`;
-  // A quote holds only at the quantity it was quoted for: Ext. is its own total, never a unit price extended.
-  const extNote: ExtNote | null = row.quantity == null ? "unknown_quantity"
-    : quote.quotedQuantity == null ? "unknown_quoted_quantity"
-    : quote.quotedQuantity !== row.quantity ? "different_quantity"
-    : quote.totalPriceUsd == null ? "no_total"
-    : null;
-  return { row, quote, ext: extNote === null ? quote.totalPriceUsd : null, extNote, label };
+  return quote.source === "selected" ? "Selected" : `Lowest of ${quote.optionCount}`;
 }
 
-const partCount = (count: number) => `${count} ${count === 1 ? "part" : "parts"}`;
-
-function subtotalFooter(priced: PricedLine[], quotes: AssemblyQuoteState) {
-  if (quotes.status === "loading") return ["Checking quotes…"];
-  if (quotes.status === "error") return ["Couldn't load quotes."];
-  if (quotes.status === "unavailable") return ["Quotes are not available in this view."];
-  const unavailable = priced.filter((line) => line.label === "Unavailable").length;
-  const unavailableNote = `Quote data is unavailable for ${partCount(unavailable)}, so prices are incomplete.`;
-  if (priced.every((line) => line.quote === null)) return [unavailable > 0 ? unavailableNote : "No quotes yet."];
-  // Only parts confirmed in the exported configuration count; dropped parts keep their per-row price but are not
-  // built, and parts not confirmed in view are not counted.
-  const configuration = priced.filter((line) => line.row.state === "in_view");
-  const summed = configuration.filter((line) => line.ext !== null);
-  const subtotal = summed.reduce((sum, line) => sum + (line.ext as number), 0);
-  const lines = [configuration.length === 0
-    ? "No quoted subtotal — no lines are confirmed in the exported configuration"
-    : summed.length === 0
-    ? `No quoted subtotal — 0 of ${configuration.length} lines are quoted at their BOM quantity`
-    : `Quoted subtotal ${formatCurrency(subtotal)} — ${summed.length} of ${configuration.length} lines`];
-  const sources = new Set(summed.map((line) => line.quote?.source));
-  if (sources.has("selected") && sources.has("lowest")) {
-    lines.push("Mixes Selected quotes with Lowest-of-N prices, so it is not one supplier's total.");
-  }
-  if (priced.some((line) => line.row.state === "dropped" && line.quote)) {
-    lines.push("Excludes parts not in this configuration.");
-  }
-  const unconfirmed = priced.filter((line) => line.row.state === "unknown").length;
-  if (unconfirmed > 0) lines.push(`Excludes ${partCount(unconfirmed)} not confirmed in the exported configuration.`);
-  if (unavailable > 0) lines.push(unavailableNote);
-  return lines;
+function quotesFooter(rows: AssemblyBomRow[], quotes: AssemblyQuoteState): string | null {
+  if (quotes.status === "loading") return "Checking quotes…";
+  if (quotes.status === "error") return "Couldn't load quotes.";
+  if (quotes.status === "unavailable") return "Quotes are not available in this view.";
+  const count = rows.filter((row) => row.jobId && quotes.unavailableJobIds.has(row.jobId)).length;
+  if (count === 0) return null;
+  return `Quote data is unavailable for ${count} ${count === 1 ? "part" : "parts"}.`;
 }
 
 function BillOfMaterials({ rows, quotes }: Readonly<{ rows: AssemblyBomRow[]; quotes: AssemblyQuoteState }>) {
   const headingId = useId();
-  const priced = rows.map((row) => priceLine(row, quotes));
-  const [footer, ...footnotes] = subtotalFooter(priced, quotes);
+  const footer = quotesFooter(rows, quotes);
   const th = cn(micro, "border-b border-paper-hairline bg-paper-surface px-4 py-2.5 text-left text-paper-muted");
   const td = "border-b border-paper-hairline px-4 py-3 align-top";
   const num = "text-right tabular-nums whitespace-nowrap";
@@ -184,42 +134,32 @@ function BillOfMaterials({ rows, quotes }: Readonly<{ rows: AssemblyBomRow[]; qu
     <section aria-labelledby={headingId} className="min-w-0">
       <h3 id={headingId} className="mb-3 text-base font-medium">Bill of materials</h3>
       <div className="overflow-x-auto rounded-[2px] border border-paper-hairline">
-        <table className="w-full min-w-[640px] border-collapse font-mono text-[13px] text-paper-data">
+        <table className="w-full min-w-[480px] border-collapse font-mono text-[13px] text-paper-data">
           <thead>
             <tr>
               <th scope="col" className={th}>Part</th>
               <th scope="col" className={cn(th, "text-right")}>Qty</th>
-              <th scope="col" className={cn(th, "text-right")}>Unit</th>
-              <th scope="col" className={cn(th, "text-right")}>Ext.</th>
               <th scope="col" className={th}>Quote</th>
               <th scope="col" className={th}>3D</th>
             </tr>
           </thead>
           <tbody>
-            {priced.map(({ row, quote, ext, extNote, label }) => (
+            {rows.map((row) => (
               <tr key={row.key} className="last:[&>td]:border-b-0">
                 <td className={td}><PartName name={row.name} jobId={row.jobId} /></td>
                 <td className={cn(td, num, row.quantity == null && "text-paper-muted")}>{row.quantity ?? DASH}</td>
-                <td className={cn(td, num, quote === null && "text-paper-muted")}>
-                  {quote === null ? DASH : formatCurrency(quote.unitPriceUsd)}
-                  {quote?.quotedQuantity != null ? <span className="text-paper-muted"> @ {quote.quotedQuantity}</span> : null}
-                </td>
-                <td className={cn(td, num, ext === null && "text-paper-muted")}>
-                  {ext !== null ? formatCurrency(ext) : extNote ? (
-                    <span title={EXT_NOTE[extNote]}><span aria-hidden="true">{DASH}</span><span className="sr-only">{EXT_NOTE[extNote]}</span></span>
-                  ) : DASH}
-                </td>
-                <td className={td}>{label}</td>
+                <td className={td}>{quoteLabel(row, quotes)}</td>
                 <td className={cn(td, "whitespace-nowrap", !row.inView && "text-paper-muted")}>{row.state === "in_view" || row.state === "unknown" ? STATE_FLAG[row.state] : "Not in 3D view"}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <div role="status" className="mt-3 border border-paper-hairline bg-paper px-4 py-3 text-[13px] text-paper-muted">
-        <p>{footer}</p>
-        {footnotes.map((note) => <p key={note} className="mt-1 text-xs">{note}</p>)}
-      </div>
+      {footer ? (
+        <div role="status" className="mt-3 border border-paper-hairline bg-paper px-4 py-3 text-[13px] text-paper-muted">
+          <p>{footer}</p>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -239,7 +179,7 @@ const EXPORT_REPORT_NOTE: Record<ConversionStatus, string> = {
   succeeded: "This conversion did not report which parts it exported; parts are confirmed in view once the 3D viewer has read them.",
 };
 
-/** Read-only assembly overview: the exported configuration, its nested parts, and a BOM priced only from real quotes. */
+/** Read-only assembly overview: the exported configuration, its nested parts, and a BOM without prices (prices ship in a follow-up). */
 export function AssemblyDetail({ conversion, stepBom, quotes, className }: Props) {
   const headingId = useId();
   const report = useMemo(() => buildAssemblyReferenceReport(conversion), [conversion]);
