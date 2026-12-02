@@ -171,7 +171,7 @@ describe("App routes", () => {
     vi.stubEnv("DEV", true);
     render(<App />);
     expect(await screen.findByText("Index Page")).toBeInTheDocument();
-    expect(screen.getByTestId("annotation-toolbar")).toBeInTheDocument();
+    expect(await screen.findByTestId("annotation-toolbar")).toBeInTheDocument();
   });
 
   it.each(["/?embed=1", "/?app=ios"])("omits annotations for %s", async (path) => {

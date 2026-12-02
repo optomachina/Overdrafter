@@ -639,3 +639,13 @@ Then verify:
 - `/apple-touch-icon.png`
 
 If the browser still shows an old icon, use a hard refresh or a fresh/private browser profile. Favicons are commonly cached independently from the page HTML.
+
+## License
+
+Copyright (C) 2026 Blaine Wilson
+
+OverDrafter is licensed under the GNU Affero General Public License, version 3
+only. See [LICENSE](LICENSE) for the full text.
+
+Contributions are accepted under the [Individual Contributor License Agreement](CLA.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).

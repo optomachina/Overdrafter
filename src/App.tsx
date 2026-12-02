@@ -1,4 +1,3 @@
-import { AnnotationToolbar } from "@/components/debug/AnnotationToolbar";
 import { lazy, Suspense } from "react";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
@@ -64,6 +63,10 @@ const EngineeringWorkbench = import.meta.env.DEV && import.meta.env.VITE_ENABLE_
   : null;
 const EngineeringInbox = import.meta.env.DEV && import.meta.env.VITE_ENABLE_ENGINEERING_WORKBENCH === "1"
   ? lazy(() => import("./pages/EngineeringInbox"))
+  : null;
+// Dev-only annotation tool (agentation). The dynamic import is eliminated from production builds.
+const AnnotationToolbar = import.meta.env.DEV
+  ? lazy(() => import("@/components/debug/AnnotationToolbar").then((m) => ({ default: m.AnnotationToolbar })))
   : null;
 // Hosted admin entry: compiled out unless the public build flag is exactly "1"; the server allowlist still decides access.
 const EngineeringAdminRoute = import.meta.env.VITE_ENABLE_ENGINEERING_ADMIN_ROUTE === "1"
@@ -171,7 +174,11 @@ const App = () => {
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <DiagnosticsBootstrap />
           <ExtractionLauncher hideFloatingButton />
-          {shouldRenderAgentation() && <AnnotationToolbar />}
+          {AnnotationToolbar && shouldRenderAgentation() && (
+            <Suspense fallback={null}>
+              <AnnotationToolbar />
+            </Suspense>
+          )}
           <AppErrorBoundary>
             <Suspense fallback={<output className="block p-8">Loading page…</output>}>
               <Routes>
