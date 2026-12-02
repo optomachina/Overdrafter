@@ -76,7 +76,7 @@ const ClientPartReview = () => {
     : null;
 
   return (
-    <QuoteIntelligenceShell title={partName ?? "Review"}>
+    <QuoteIntelligenceShell title={partName ?? "Review"} titleAsHeading={false}>
       <div className="flex w-full max-w-[960px] flex-col gap-6">
         {workspaceQuery.isLoading ? (
           <div className="flex min-h-[320px] items-center justify-center">
@@ -91,9 +91,9 @@ const ClientPartReview = () => {
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div>
                 <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Review</p>
-                <h2 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
                   {getClientItemPresentation(workspaceQuery.data.job, workspaceQuery.data.summary).title}
-                </h2>
+                </h1>
                 <p className="mt-2 text-sm text-muted-foreground">
                   Confirm the selected quote and capture shipping, billing, and PO handoff details before OverDrafter follow-up.
                 </p>

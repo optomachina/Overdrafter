@@ -120,7 +120,7 @@ const ClientProjectReview = () => {
   }
 
   return (
-    <QuoteIntelligenceShell title={projectQuery.data?.name ?? "Review"}>
+    <QuoteIntelligenceShell title={projectQuery.data?.name ?? "Review"} titleAsHeading={false}>
       <div className="flex w-full max-w-[1100px] flex-col gap-6">
         {areQuoteOptionsLoading(projectJobsQuery, workspaceQuery) ? (
           <div className="flex min-h-[320px] items-center justify-center">
@@ -132,9 +132,9 @@ const ClientProjectReview = () => {
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div>
                 <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Review</p>
-                <h2 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
                   {projectQuery.data?.name ?? "Project"}
-                </h2>
+                </h1>
                 <p className="mt-2 text-sm text-muted-foreground">
                   Final review of selected vendors, delivery timing, project totals, and procurement handoff details before OverDrafter follow-up.
                 </p>

@@ -42,6 +42,8 @@ const jarvisDoorEnabled = import.meta.env.DEV || import.meta.env.JARVIS_PWA_ENAB
 
 type QuoteIntelligenceShellProps = {
   readonly title: string;
+  /** List pages use the chrome title as the page h1. Detail pages pass false and keep their own in-page h1. */
+  readonly titleAsHeading?: boolean;
   readonly eyebrow?: string;
   readonly description?: string;
   readonly uploadSlot?: ReactNode;
@@ -431,6 +433,7 @@ type WorkspaceHeaderProps = Readonly<{
   mobileNavigationTriggerRef: RefObject<HTMLButtonElement | null>;
   onOpenMobileNavigation: () => void;
   title: string;
+  titleAsHeading: boolean;
   uploadSlot?: ReactNode;
 }>;
 
@@ -441,6 +444,7 @@ function WorkspaceHeader({
   mobileNavigationTriggerRef,
   onOpenMobileNavigation,
   title,
+  titleAsHeading,
   uploadSlot,
 }: WorkspaceHeaderProps) {
   return (
@@ -467,9 +471,18 @@ function WorkspaceHeader({
         </NavLink>
       )}
 
-      <h1 className="min-w-0 truncate font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-ink">
-        {title}
-      </h1>
+      {titleAsHeading ? (
+        <h1 className="min-w-0 truncate font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-ink">
+          {title}
+        </h1>
+      ) : (
+        <p
+          aria-hidden="true"
+          className="min-w-0 truncate font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-ink"
+        >
+          {title}
+        </p>
+      )}
 
       <div className="ml-auto flex min-w-0 items-center gap-2">
         {jarvisDoorEnabled ? (
@@ -491,6 +504,7 @@ function WorkspaceHeader({
 
 export function QuoteIntelligenceShell({
   title,
+  titleAsHeading = true,
   eyebrow,
   description,
   uploadSlot,
@@ -557,6 +571,7 @@ export function QuoteIntelligenceShell({
             mobileNavigationTriggerRef={mobileNavigationTriggerRef}
             onOpenMobileNavigation={() => setMobileNavigationOpen(true)}
             title={title}
+            titleAsHeading={titleAsHeading}
             uploadSlot={uploadSlot}
           />
           {isIosApp ? <IosCollectionNavigation /> : null}

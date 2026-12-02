@@ -1231,6 +1231,7 @@ const ClientProject = () => {
     <>
       <QuoteIntelligenceShell
         title={projectQuery.data?.name ?? "Project"}
+        titleAsHeading={false}
         foundingBetaAccess={{
           organizationId: projectQuery.data?.organization_id,
           userId: user.id,
@@ -1242,6 +1243,7 @@ const ClientProject = () => {
             accept={newJobFilePicker.accept}
             onChange={newJobFilePicker.handleFileInputChange}
             onOpen={newJobFilePicker.openFilePicker}
+            inputAriaLabel="Create new job from files"
           />
         }
         accountSlot={
@@ -1264,12 +1266,12 @@ const ClientProject = () => {
           <UploadResumeBanner projectId={projectId} />
           <div>
             <div className="flex items-center gap-2">
-              <h2
+              <h1
                 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground"
                 onDoubleClick={canRenameProject ? () => handleRenameDialogOpenChange(true) : undefined}
               >
                 {projectQuery.data?.name ?? "Project"}
-              </h2>
+              </h1>
               {canRenameProject ? (
                 <Button
                   type="button"

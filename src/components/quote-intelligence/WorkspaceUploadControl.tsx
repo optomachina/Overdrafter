@@ -6,6 +6,7 @@ type WorkspaceUploadControlProps = Readonly<{
   accept: string;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void | Promise<void>;
   onOpen: () => void;
+  inputAriaLabel?: string;
 }>;
 
 export function WorkspaceUploadControl({
@@ -13,6 +14,7 @@ export function WorkspaceUploadControl({
   accept,
   onChange,
   onOpen,
+  inputAriaLabel = "Choose part files to upload",
 }: WorkspaceUploadControlProps) {
   return (
     <>
@@ -25,7 +27,7 @@ export function WorkspaceUploadControl({
         className="sr-only"
         onChange={onChange}
         aria-hidden="true"
-        aria-label="Choose part files to upload"
+        aria-label={inputAriaLabel}
       />
       <button
         type="button"

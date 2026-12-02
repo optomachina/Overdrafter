@@ -18,4 +18,18 @@ describe("WorkspaceUploadControl", () => {
     expect(screen.getByLabelText("Choose part files to upload")).toHaveAttribute("tabIndex", "-1");
     expect(screen.getByRole("button", { name: "Upload" })).toBeInTheDocument();
   });
+
+  it("can keep the project-page file input label used by upload journeys", () => {
+    render(
+      <WorkspaceUploadControl
+        inputRef={createRef<HTMLInputElement>()}
+        accept=".step"
+        onChange={vi.fn()}
+        onOpen={vi.fn()}
+        inputAriaLabel="Create new job from files"
+      />,
+    );
+
+    expect(screen.getByLabelText("Create new job from files")).toHaveAttribute("tabIndex", "-1");
+  });
 });

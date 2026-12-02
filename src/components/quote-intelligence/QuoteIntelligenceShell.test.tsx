@@ -71,6 +71,20 @@ describe("QuoteIntelligenceShell", () => {
     expect(container.querySelectorAll('[data-workspace-scroll="primary"]')).toHaveLength(1);
   });
 
+  it("keeps the chrome title from competing with an in-page heading on detail routes", () => {
+    render(
+      <MemoryRouter initialEntries={["/projects/project-1"]}>
+        <QuoteIntelligenceShell title="Synthetic quote comparison" titleAsHeading={false}>
+          <h1>Synthetic quote comparison</h1>
+        </QuoteIntelligenceShell>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("heading", { name: "Synthetic quote comparison" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Synthetic quote comparison", level: 1 })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { name: "Synthetic quote comparison" })).toHaveLength(1);
+  });
+
   it("contains active fixture controls inside the application frame", () => {
     const { container } = renderShell({}, "/parts?fixture=client-quoted&debug=1");
 
