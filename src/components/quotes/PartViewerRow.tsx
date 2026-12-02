@@ -20,7 +20,7 @@ type PartViewerRowProps = {
   readonly isLoading: boolean;
   readonly onOpenDialog?: () => void;
   readonly referenceActions?: AssemblyReferenceActions;
-  readonly onAssemblyBom?: (bom: BomLine[]) => void;
+  readonly onAssemblyBom?: (bom: BomLine[], previewJobFileId: string) => void;
 };
 
 export function PartViewerRow({

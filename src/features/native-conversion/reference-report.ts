@@ -27,7 +27,7 @@ export type ReferenceReportEntry = Omit<ReferenceResolution, "status" | "reason"
   notLoaded: boolean;
 };
 /** A file SOLIDWORKS had but left out of the STEP, so it is not in the 3D view. */
-export type DroppedReportEntry = Pick<ReferenceResolution, "name" | "tier" | "jobFileId" | "jobId"> & {
+export type DroppedReportEntry = Pick<ReferenceResolution, "name" | "tier" | "jobFileId" | "jobId" | "referencedBy"> & {
   reason: DropReason;
   instances: number;
 };
@@ -126,8 +126,8 @@ const entry = ({ name, tier, jobFileId, jobId, candidates, referencedBy }: Refer
   ({ name, tier, jobFileId, jobId, candidates, referencedBy, notLoaded });
 const missingOnly = (name: string): ReferenceReportEntry =>
   ({ name, tier: null, jobFileId: null, jobId: null, candidates: [], referencedBy: null, notLoaded: false });
-const droppedEntry = ({ name, tier, jobFileId, jobId, reason, instances }: ReferenceResolution): DroppedReportEntry =>
-  ({ name, tier, jobFileId, jobId, reason: reason as DropReason, instances: instances as number });
+const droppedEntry = ({ name, tier, jobFileId, jobId, referencedBy, reason, instances }: ReferenceResolution): DroppedReportEntry =>
+  ({ name, tier, jobFileId, jobId, referencedBy, reason: reason as DropReason, instances: instances as number });
 
 /**
  * reference_resolutions is the primary source. When it is empty (conversions finished before reference resolution

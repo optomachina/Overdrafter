@@ -30,8 +30,8 @@ describe("buildAssemblyReferenceReport", () => {
     const report = buildAssemblyReferenceReport(sheetMetalRivetConversion());
     expect(names(report.found)).toEqual([TRAY, PAD]);
     expect(report.dropped).toEqual([
-      { name: DECK, reason: "suppressed", instances: 1, tier: "project", jobFileId: "file-deck", jobId: "job-deck" },
-      { name: FRAME, reason: "suppressed", instances: 1, tier: "owner", jobFileId: null, jobId: null },
+      { name: DECK, reason: "suppressed", instances: 1, tier: "project", jobFileId: "file-deck", jobId: "job-deck", referencedBy: [DOLLY] },
+      { name: FRAME, reason: "suppressed", instances: 1, tier: "owner", jobFileId: null, jobId: null, referencedBy: [DOLLY] },
     ]);
     expect(names(report.missing)).toEqual([RIVET_CASTER, RX_PAD, FRAME_1515, MCMASTER_47065T245]);
     expect(report.ambiguous).toEqual([]);

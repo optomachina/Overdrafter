@@ -9,7 +9,7 @@ vi.mock("@/features/quotes/sourcing-result", () => ({
 }));
 
 const option = (key: string, unitPriceUsd: number, extra: Partial<ClientQuoteSelectionOption> = {}) =>
-  ({ key, unitPriceUsd, isSelectable: true, excluded: false, ...extra }) as ClientQuoteSelectionOption;
+  ({ key, unitPriceUsd, requestedQuantity: 10, isSelectable: true, excluded: false, ...extra }) as ClientQuoteSelectionOption;
 const item = (id: string) => ({ job: { id } }) as unknown as ClientQuoteWorkspaceItem;
 
 describe("summarizeLinkedPartQuote", () => {
@@ -18,9 +18,9 @@ describe("summarizeLinkedPartQuote", () => {
   });
 
   it("prefers the part's selected option", () => {
-    const selected = option("b", 9);
+    const selected = option("b", 9, { requestedQuantity: 100 });
     resolveMock.mockReturnValue({ options: [option("a", 4), selected], selectedOption: selected });
-    expect(summarizeLinkedPartQuote(item("job-1"))).toEqual({ unitPriceUsd: 9, source: "selected", optionCount: 2 });
+    expect(summarizeLinkedPartQuote(item("job-1"))).toEqual({ unitPriceUsd: 9, source: "selected", optionCount: 2, quotedQuantity: 100 });
   });
 
   it("falls back to the lowest selectable, non-excluded option", () => {
@@ -28,7 +28,15 @@ describe("summarizeLinkedPartQuote", () => {
       options: [option("a", 7), option("b", 3, { isSelectable: false }), option("c", 2, { excluded: true }), option("d", 5)],
       selectedOption: null,
     });
-    expect(summarizeLinkedPartQuote(item("job-1"))).toEqual({ unitPriceUsd: 5, source: "lowest", optionCount: 2 });
+    expect(summarizeLinkedPartQuote(item("job-1"))).toEqual({ unitPriceUsd: 5, source: "lowest", optionCount: 2, quotedQuantity: 10 });
+  });
+
+  it("leaves the quoted quantity unknown rather than guessing one", () => {
+    const selected = option("a", 4, { requestedQuantity: 0 });
+    resolveMock.mockReturnValue({ options: [selected], selectedOption: selected });
+    expect(summarizeLinkedPartQuote(item("job-1"))?.quotedQuantity).toBeNull();
+    resolveMock.mockReturnValue({ options: [option("b", 4, { requestedQuantity: Number.NaN })], selectedOption: null });
+    expect(summarizeLinkedPartQuote(item("job-1"))?.quotedQuantity).toBeNull();
   });
 
   it("returns nothing when there is no real price", () => {

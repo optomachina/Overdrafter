@@ -1,5 +1,5 @@
 import type { BomLine } from "@/features/assembly-viewer/assembly-tree";
-import { referenceKey, type AssemblyReferenceReport } from "./reference-report";
+import { referenceKey, type AssemblyReferenceReport, type ConversionStatus, type DropReason } from "./reference-report";
 
 const CAD_EXTENSION = /\.(sldprt|sldasm|step|stp)$/i;
 /** A referenced file's name as a part name: the CAD extension is dropped. */
@@ -7,10 +7,14 @@ export const displayPartName = (name: string) => name.replace(CAD_EXTENSION, "")
 /** STEP product names and referenced file names match case-insensitively, without the extension. */
 const stepKey = (name: string) => displayPartName(name).trim().toLowerCase();
 
+/** "in_view": exported in the STEP; "dropped": left out of the exported configuration; "not_found": missing or ambiguous. */
+export type AssemblyPartState = "in_view" | "dropped" | "not_found";
+
 export type AssemblyBomRow = {
   key: string;
   name: string;
   jobId: string | null;
+  state: AssemblyPartState;
   inView: boolean;
   /** Instances in the exported configuration; null when neither the converter nor the STEP reported a count. */
   quantity: number | null;
@@ -27,14 +31,82 @@ export function buildAssemblyBom(report: AssemblyReferenceReport, stepBom?: read
   }
   const rows: AssemblyBomRow[] = [];
   const seen = new Set<string>();
-  const add = (name: string, jobId: string | null, inView: boolean, quantity: number | null) => {
+  const add = (name: string, jobId: string | null, state: AssemblyPartState, quantity: number | null) => {
     const key = referenceKey(name);
     if (seen.has(key)) return;
     seen.add(key);
-    rows.push({ key, name: displayPartName(name), jobId, inView, quantity });
+    rows.push({ key, name: displayPartName(name), jobId, state, inView: state === "in_view", quantity });
   };
-  for (const entry of report.found) add(entry.name, entry.jobId, true, stepCounts.get(stepKey(entry.name)) ?? null);
-  for (const entry of report.dropped) add(entry.name, entry.jobId, false, entry.instances);
-  for (const entry of [...report.missing, ...report.ambiguous]) add(entry.name, null, false, null);
+  for (const entry of report.found) add(entry.name, entry.jobId, "in_view", stepCounts.get(stepKey(entry.name)) ?? null);
+  for (const entry of report.dropped) add(entry.name, entry.jobId, "dropped", entry.instances);
+  for (const entry of [...report.missing, ...report.ambiguous]) add(entry.name, null, "not_found", null);
   return rows;
+}
+
+/** The 3D viewer's STEP counts, tagged with the converted STEP (job file) they were read from. */
+export type KeyedStepBom = Readonly<{ outputJobFileId: string; bom: readonly BomLine[] }>;
+
+/**
+ * STEP counts only describe the reference report of the run that produced that STEP. A reconversion writes a new
+ * output file, and while a run is queued, claimed or failed the report may belong to a different run than the STEP
+ * on screen, so counts from any other output, or outside a succeeded run, are discarded rather than combined.
+ */
+export function stepBomForConversion(
+  keyed: KeyedStepBom | null | undefined,
+  conversion: Readonly<{ status: ConversionStatus; output_job_file_id: string | null }> | null | undefined,
+): readonly BomLine[] | null {
+  if (!keyed || !conversion || conversion.status !== "succeeded" || !conversion.output_job_file_id) return null;
+  return keyed.outputJobFileId === conversion.output_job_file_id ? keyed.bom : null;
+}
+
+export type AssemblyTreeNode = {
+  /** Unique per position in the tree: a part used by two subassemblies appears under both. */
+  id: string;
+  key: string;
+  name: string;
+  jobId: string | null;
+  state: AssemblyPartState;
+  dropReason: DropReason | null;
+  children: AssemblyTreeNode[];
+};
+
+type TreeEntry = Omit<AssemblyTreeNode, "id" | "children"> & { parents: string[] | null };
+
+/**
+ * Nests each referenced file under the referenced subassemblies that reference it (referencedBy). An entry is top
+ * level when it has no recorded parents, or when any parent is not itself in the report (the root assembly, or a
+ * parent the converter did not record). A cycle is cut where it would repeat an ancestor, and an entry reachable only
+ * through a cycle falls back to top level, so every entry appears at least once.
+ */
+export function buildAssemblyPartTree(report: AssemblyReferenceReport): AssemblyTreeNode[] {
+  const entries = new Map<string, TreeEntry>();
+  const add = (name: string, jobId: string | null, state: AssemblyPartState, dropReason: DropReason | null, referencedBy: string[] | null) => {
+    const key = referenceKey(name);
+    if (entries.has(key)) return;
+    entries.set(key, { key, name: displayPartName(name), jobId, state, dropReason, parents: referencedBy?.map(referenceKey) ?? null });
+  };
+  for (const entry of report.found) add(entry.name, entry.jobId, "in_view", null, entry.referencedBy);
+  for (const entry of report.dropped) add(entry.name, entry.jobId, "dropped", entry.reason, entry.referencedBy);
+  for (const entry of [...report.missing, ...report.ambiguous]) add(entry.name, null, "not_found", null, entry.referencedBy);
+
+  const childrenOf = new Map<string, string[]>();
+  const roots: string[] = [];
+  for (const entry of entries.values()) {
+    const parents = (entry.parents ?? []).filter((parent) => parent !== entry.key);
+    const known = [...new Set(parents.filter((parent) => entries.has(parent)))];
+    if (parents.length === 0 || known.length < parents.length) roots.push(entry.key);
+    for (const parent of known) childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), entry.key]);
+  }
+
+  const placed = new Set<string>();
+  const build = (key: string, path: readonly string[]): AssemblyTreeNode => {
+    placed.add(key);
+    const { name, jobId, state, dropReason } = entries.get(key) as TreeEntry;
+    const ancestors = [...path, key];
+    const children = (childrenOf.get(key) ?? []).filter((child) => !ancestors.includes(child)).map((child) => build(child, ancestors));
+    return { id: ancestors.join("/"), key, name, jobId, state, dropReason, children };
+  };
+  const tree = roots.map((key) => build(key, []));
+  for (const key of entries.keys()) if (!placed.has(key)) tree.push(build(key, []));
+  return tree;
 }

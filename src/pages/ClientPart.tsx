@@ -29,8 +29,8 @@ import { requestAccountSettingsPanel } from "@/components/chat/account-settings-
 import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
 import { PartProductDataBar } from "@/components/quotes/PartProductDataBar";
 import { PartViewerRow } from "@/components/quotes/PartViewerRow";
-import type { BomLine } from "@/features/assembly-viewer/assembly-tree";
 import { AssemblyDetailSection } from "@/features/native-conversion/AssemblyDetail";
+import type { KeyedStepBom } from "@/features/native-conversion/assembly-bom";
 import { QuoteSelectionFunctionBar } from "@/components/quotes/QuoteSelectionFunctionBar";
 import { SavedNeedByNotice } from "@/components/quotes/SavedNeedByNotice";
 import { PartInfoPanel } from "@/components/workspace/PartInfoPanel";
@@ -307,8 +307,9 @@ const ClientPart = () => {
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(selectedQuoteOption?.key ?? null);
   // /assemblies/:jobId renders this page under the Assemblies destination.
   const underAssemblies = Boolean(useMatch("/assemblies/:jobId"));
-  // The 3D viewer's STEP counts, kept only for the CAD file they were read from.
-  const [assemblyBom, setAssemblyBom] = useState<{ fileId: string; bom: BomLine[] } | null>(null);
+  // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
+  // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
+  const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);
   const [comments, setComments] = useState<LocalComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [isActivityOpen, setIsActivityOpen] = useState(false);
@@ -978,11 +979,11 @@ const ClientPart = () => {
                     isLoading={isDrawingPreviewLoading}
                     onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
                     referenceActions={assemblyReferenceActions}
-                    onAssemblyBom={(bom) => cadFile && setAssemblyBom({ fileId: cadFile.id, bom })}
+                    onAssemblyBom={(bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
                   />
                   <AssemblyDetailSection
                     cadFile={cadFile}
-                    stepBom={assemblyBom && assemblyBom.fileId === cadFile?.id ? assemblyBom.bom : null}
+                    stepBom={assemblyBom}
                     accessScope={workspaceAccessScope}
                     enabled={Boolean(user) && isVerifiedAuth}
                   />

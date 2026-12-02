@@ -8,13 +8,16 @@ import { useQuoteIntelligenceWorkspace } from "@/features/quotes/use-quote-intel
 import { formatCurrency } from "@/features/quotes/utils";
 import type { WorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import { cn } from "@/lib/utils";
-import { buildAssemblyBom, displayPartName, type AssemblyBomRow } from "./assembly-bom";
 import {
-  buildAssemblyReferenceReport,
-  referenceKey,
-  type AssemblyReferenceReport,
-  type DropReason,
-} from "./reference-report";
+  buildAssemblyBom,
+  buildAssemblyPartTree,
+  stepBomForConversion,
+  type AssemblyBomRow,
+  type AssemblyPartState,
+  type AssemblyTreeNode,
+  type KeyedStepBom,
+} from "./assembly-bom";
+import { buildAssemblyReferenceReport, type AssemblyReferenceReport, type DropReason } from "./reference-report";
 import { useNativeConversion, type NativeConversion } from "./use-native-conversion";
 
 /** Real quote data for the linked part jobs; a job missing from byJobId has no quote the viewer can read. */
@@ -24,7 +27,7 @@ export type AssemblyQuoteState = Readonly<{
 }>;
 
 const partHref = (jobId: string) => withLocalFixtureContext(`/parts/${jobId}`);
-const DROP_SUFFIX: Record<DropReason, string | null> = { suppressed: null, excluded: "excluded", failed_load: "did not load" };
+const DROP_SUFFIX: Record<DropReason, string> = { suppressed: "suppressed", excluded: "excluded", failed_load: "did not load" };
 const micro = "font-mono text-[10px] font-medium uppercase tracking-[0.1em]";
 const DASH = "—";
 
@@ -35,82 +38,112 @@ function PartName({ name, jobId, className }: Readonly<{ name: string; jobId: st
     : <span className={cn("min-w-0 break-words", className)}>{name}</span>;
 }
 
+const STATE_FLAG: Record<AssemblyPartState, string> = { in_view: "In view", dropped: "Not in 3D view", not_found: "Not found" };
+
+function TreeNodes({ nodes, quantityByKey, nested = false }: Readonly<{
+  nodes: AssemblyTreeNode[];
+  quantityByKey: ReadonlyMap<string, number | null>;
+  nested?: boolean;
+}>) {
+  return (
+    <ul className={cn(nested && "ml-3 border-l border-paper-hairline pl-3")}>
+      {nodes.map((node) => {
+        const quantity = quantityByKey.get(node.key);
+        const suffix = node.dropReason ? DROP_SUFFIX[node.dropReason] : null;
+        return (
+          <li key={node.id} className="border-t border-paper-hairline first:border-t-0">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 py-2">
+              <span className={cn("min-w-0", node.state !== "in_view" && "text-paper-muted")}>
+                {node.state === "not_found"
+                  ? <span className="min-w-0 break-words">{node.name}</span>
+                  : <PartName name={node.name} jobId={node.jobId} />}
+                <span className={cn("font-mono text-[11px]", node.state === "dropped" ? "text-paper-red" : "text-paper-muted")}>
+                  {` · ${STATE_FLAG[node.state]}`}{suffix ? ` · ${suffix}` : null}
+                </span>
+              </span>
+              {quantity == null ? null : <span className="whitespace-nowrap font-mono text-[11px] text-paper-muted">×{quantity}</span>}
+            </div>
+            {node.children.length > 0 ? <TreeNodes nodes={node.children} quantityByKey={quantityByKey} nested /> : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function NestedParts({ report, rows }: Readonly<{ report: AssemblyReferenceReport; rows: AssemblyBomRow[] }>) {
+  const tree = useMemo(() => buildAssemblyPartTree(report), [report]);
   const quantityByKey = new Map(rows.map((row) => [row.key, row.quantity]));
-  const notFound = [...report.missing, ...report.ambiguous];
-  const itemClass = "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-2 border-t border-paper-hairline py-2 first:border-t-0";
-  const quantity = (key: string) => {
-    const value = quantityByKey.get(key);
-    return value == null ? null : <span className="whitespace-nowrap font-mono text-[11px] text-paper-muted">×{value}</span>;
-  };
+  const anyNotFound = rows.some((row) => row.state === "not_found");
   return (
     <section aria-label="Nested parts" className="min-w-0 rounded-[2px] border border-paper-hairline">
       <p className={cn(micro, "border-b border-paper-hairline px-4 py-2.5 text-paper-muted")}>Nested parts</p>
       <div className="px-4 py-2 text-sm">
-        {report.found.length > 0 ? (
-          <ul aria-label="In 3D view">
-            {report.found.map((entry) => (
-              <li key={entry.name} className={itemClass}>
-                <PartName name={displayPartName(entry.name)} jobId={entry.jobId} />
-                {quantity(referenceKey(entry.name))}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="py-2 text-paper-muted">No parts recorded in the 3D view yet.</p>
-        )}
-        {report.dropped.length > 0 ? (
-          <div className="mt-4">
-            <h4 className={cn(micro, "pb-1 pt-2 text-paper-red")}>Not in 3D view (suppressed in this configuration)</h4>
-            <ul>
-              {report.dropped.map((entry) => {
-                const suffix = DROP_SUFFIX[entry.reason];
-                return (
-                  <li key={entry.name} className={itemClass}>
-                    <span className="min-w-0 text-paper-muted">
-                      <PartName name={displayPartName(entry.name)} jobId={entry.jobId} />
-                      {suffix ? <span className="font-mono text-[11px]"> · {suffix}</span> : null}
-                    </span>
-                    <span className="whitespace-nowrap font-mono text-[11px] text-paper-muted">×{entry.instances}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ) : null}
-        {notFound.length > 0 ? (
-          <div className="mt-4 text-paper-muted">
-            <h4 className={cn(micro, "pb-1 pt-2")}>Not found</h4>
-            <ul>
-              {notFound.map((entry) => <li key={entry.name} className={itemClass}><span className="min-w-0 break-words">{displayPartName(entry.name)}</span></li>)}
-            </ul>
-            <p className="pt-1 text-xs">Upload or fix these in the reference check above.</p>
-          </div>
-        ) : null}
+        {tree.length > 0
+          ? <TreeNodes nodes={tree} quantityByKey={quantityByKey} />
+          : <p className="py-2 text-paper-muted">No parts recorded yet.</p>}
+        {anyNotFound ? <p className="pt-1 text-xs text-paper-muted">Upload or fix the parts not found in the reference check above.</p> : null}
       </div>
     </section>
   );
 }
 
-function quoteCells(row: AssemblyBomRow, quotes: AssemblyQuoteState) {
+type ExtNote = "different_quantity" | "unknown_quoted_quantity" | "unknown_quantity";
+const EXT_NOTE: Record<ExtNote, string> = {
+  different_quantity: "Quoted at a different quantity",
+  unknown_quoted_quantity: "Quoted quantity unknown",
+  unknown_quantity: "BOM quantity unknown",
+};
+
+type PricedLine = {
+  row: AssemblyBomRow;
+  quote: LinkedPartQuote | null;
+  /** Unit price × BOM quantity, only when the quote was priced at exactly the BOM quantity. */
+  ext: number | null;
+  extNote: ExtNote | null;
+  label: string;
+};
+
+function priceLine(row: AssemblyBomRow, quotes: AssemblyQuoteState): PricedLine {
   const quote = row.jobId ? quotes.byJobId.get(row.jobId) ?? null : null;
   if (!quote) {
     const label = row.jobId && quotes.status === "loading" ? "Checking" : row.jobId && quotes.status === "error" ? "Unavailable" : "Needs quote";
-    return { unit: null, ext: null, label };
+    return { row, quote: null, ext: null, extNote: null, label };
   }
   const label = quote.source === "selected" ? "Selected" : `Lowest of ${quote.optionCount}`;
-  return { unit: quote.unitPriceUsd, ext: row.quantity == null ? null : quote.unitPriceUsd * row.quantity, label };
+  // A unit price holds only at the quantity it was quoted for; never extend it to another quantity.
+  const extNote: ExtNote | null = row.quantity == null ? "unknown_quantity"
+    : quote.quotedQuantity == null ? "unknown_quoted_quantity"
+    : quote.quotedQuantity !== row.quantity ? "different_quantity"
+    : null;
+  return { row, quote, ext: extNote === null ? quote.unitPriceUsd * (row.quantity as number) : null, extNote, label };
+}
+
+function subtotalFooter(priced: PricedLine[], quotes: AssemblyQuoteState) {
+  if (quotes.status === "loading") return ["Checking quotes…"];
+  if (quotes.status === "error") return ["Couldn't load quotes."];
+  if (priced.every((line) => line.quote === null)) return ["No quotes yet."];
+  // Only parts in the exported configuration count; dropped parts keep their per-row price but are not built.
+  const configuration = priced.filter((line) => line.row.state === "in_view");
+  const summed = configuration.filter((line) => line.ext !== null);
+  const subtotal = summed.reduce((sum, line) => sum + (line.ext as number), 0);
+  const lines = [summed.length === 0
+    ? `No quoted subtotal — 0 of ${configuration.length} lines are quoted at their BOM quantity`
+    : `Quoted subtotal ${formatCurrency(subtotal)} — ${summed.length} of ${configuration.length} lines`];
+  const sources = new Set(summed.map((line) => line.quote?.source));
+  if (sources.has("selected") && sources.has("lowest")) {
+    lines.push("Mixes Selected quotes with Lowest-of-N prices, so it is not one supplier's total.");
+  }
+  if (priced.some((line) => line.row.state === "dropped" && line.quote)) {
+    lines.push("Excludes parts not in this configuration.");
+  }
+  return lines;
 }
 
 function BillOfMaterials({ rows, quotes }: Readonly<{ rows: AssemblyBomRow[]; quotes: AssemblyQuoteState }>) {
   const headingId = useId();
-  const priced = rows.map((row) => ({ row, ...quoteCells(row, quotes) }));
-  const known = priced.filter((line) => line.ext !== null);
-  const subtotal = known.reduce((sum, line) => sum + (line.ext ?? 0), 0);
-  const footer = quotes.status === "loading" ? "Checking quotes…"
-    : quotes.status === "error" ? "Couldn't load quotes."
-    : known.length === 0 ? "No quotes yet."
-    : `Quoted subtotal ${formatCurrency(subtotal)} across ${known.length} of ${rows.length} lines`;
+  const priced = rows.map((row) => priceLine(row, quotes));
+  const [footer, ...footnotes] = subtotalFooter(priced, quotes);
   const th = cn(micro, "border-b border-paper-hairline bg-paper-surface px-4 py-2.5 text-left text-paper-muted");
   const td = "border-b border-paper-hairline px-4 py-3 align-top";
   const num = "text-right tabular-nums whitespace-nowrap";
@@ -130,12 +163,19 @@ function BillOfMaterials({ rows, quotes }: Readonly<{ rows: AssemblyBomRow[]; qu
             </tr>
           </thead>
           <tbody>
-            {priced.map(({ row, unit, ext, label }) => (
+            {priced.map(({ row, quote, ext, extNote, label }) => (
               <tr key={row.key} className="last:[&>td]:border-b-0">
                 <td className={td}><PartName name={row.name} jobId={row.jobId} /></td>
                 <td className={cn(td, num, row.quantity == null && "text-paper-muted")}>{row.quantity ?? DASH}</td>
-                <td className={cn(td, num, unit === null && "text-paper-muted")}>{unit === null ? DASH : formatCurrency(unit)}</td>
-                <td className={cn(td, num, ext === null && "text-paper-muted")}>{ext === null ? DASH : formatCurrency(ext)}</td>
+                <td className={cn(td, num, quote === null && "text-paper-muted")}>
+                  {quote === null ? DASH : formatCurrency(quote.unitPriceUsd)}
+                  {quote?.quotedQuantity != null ? <span className="text-paper-muted"> @ {quote.quotedQuantity}</span> : null}
+                </td>
+                <td className={cn(td, num, ext === null && "text-paper-muted")}>
+                  {ext !== null ? formatCurrency(ext) : extNote ? (
+                    <span title={EXT_NOTE[extNote]}><span aria-hidden="true">{DASH}</span><span className="sr-only">{EXT_NOTE[extNote]}</span></span>
+                  ) : DASH}
+                </td>
                 <td className={td}>{label}</td>
                 <td className={cn(td, "whitespace-nowrap", !row.inView && "text-paper-muted")}>{row.inView ? "In view" : "Not in 3D view"}</td>
               </tr>
@@ -143,7 +183,10 @@ function BillOfMaterials({ rows, quotes }: Readonly<{ rows: AssemblyBomRow[]; qu
           </tbody>
         </table>
       </div>
-      <p role="status" className="mt-3 border border-paper-hairline bg-paper px-4 py-3 text-[13px] text-paper-muted">{footer}</p>
+      <div role="status" className="mt-3 border border-paper-hairline bg-paper px-4 py-3 text-[13px] text-paper-muted">
+        <p>{footer}</p>
+        {footnotes.map((note) => <p key={note} className="mt-1 text-xs">{note}</p>)}
+      </div>
     </section>
   );
 }
@@ -179,7 +222,8 @@ export function AssemblyDetail({ conversion, stepBom, quotes, className }: Props
 /** The part page's assembly section: shown for a native assembly once its conversion row exists. */
 export function AssemblyDetailSection({ cadFile, stepBom, accessScope, enabled, className }: Readonly<{
   cadFile: JobFileRecord | null | undefined;
-  stepBom?: readonly BomLine[] | null;
+  /** The viewer's STEP counts, used only while they belong to this conversion's current output. */
+  stepBom?: KeyedStepBom | null;
   accessScope: WorkspaceAccessScope;
   enabled: boolean;
   className?: string;
@@ -200,5 +244,5 @@ export function AssemblyDetailSection({ cadFile, stepBom, accessScope, enabled, 
     byJobId: summarizeLinkedPartQuotes(workspaceQuery.data ?? []),
   }), [jobIds.length, workspaceQuery.data, workspaceQuery.isError]);
   if (!isAssembly || !conversion) return null;
-  return <AssemblyDetail conversion={conversion} stepBom={stepBom} quotes={quotes} className={className} />;
+  return <AssemblyDetail conversion={conversion} stepBom={stepBomForConversion(stepBom, conversion)} quotes={quotes} className={className} />;
 }

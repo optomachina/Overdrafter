@@ -87,7 +87,8 @@ export function sheetMetalRivetConversion(status: ConversionStatus = "succeeded"
 }
 
 // The assembly detail view over SheetMetal-Rivet, plus an owner-tier caster that resolved without ids and a handle
-// left out as an envelope (excluded). Tray is priced (selected), deck is priced (lowest of 3), pad has no quote.
+// left out as an envelope (excluded). Tray is quoted at its BOM quantity (selected), the dropped deck is quoted at its
+// instance count (lowest of 3), the pad is quoted at 100 pcs against 4 in the BOM, and the handle has no quote.
 export const assemblyDetailResolutions = [
   ...sheetMetalRivetResolutions,
   { name: CASTER, status: "resolved", tier: "owner", jobFileId: null, jobId: null, referencedBy: [DOLLY] },
@@ -105,8 +106,9 @@ export const assemblyDetailStepBom = [
 ];
 
 export const assemblyDetailQuotes = new Map([
-  ["job-tray", { unitPriceUsd: 12.5, source: "selected" as const, optionCount: 2 }],
-  ["job-deck", { unitPriceUsd: 40, source: "lowest" as const, optionCount: 3 }],
+  ["job-tray", { unitPriceUsd: 12.5, source: "selected" as const, optionCount: 2, quotedQuantity: 2 }],
+  ["job-deck", { unitPriceUsd: 40, source: "lowest" as const, optionCount: 3, quotedQuantity: 1 }],
+  ["job-pad", { unitPriceUsd: 4.2, source: "lowest" as const, optionCount: 2, quotedQuantity: 100 }],
 ]);
 
 export function renderWithProviders(ui: ReactElement) {
