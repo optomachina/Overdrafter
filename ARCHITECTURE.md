@@ -55,9 +55,9 @@ document records only architectural boundaries that must survive promotion.
   payment elements
 - email/password authentication is the supported first-release path inside the app; social OAuth controls are hidden
   in `?app=ios` workspaces
-- the native tabs still read Parts, Quotes, and Search; `/quotes` now redirects to Parts, so `?app=ios` web pages show a
-  `Projects | Assemblies | Parts` row under the header. Remains: the native Quotes tab becomes Assemblies in a later
-  iOS change
+- the native tabs still read Parts, Quotes, and Search; on the web `/quotes` redirects to Parts, but `/quotes?app=ios` keeps
+  the quote list for the native Quotes tab, and `?app=ios` pages show a `Projects | Assemblies | Parts` row under the
+  header. Remains: the native Quotes tab becomes Assemblies in a later iOS change, after which `/quotes?app=ios` can redirect too
 
 **Approved target**
 

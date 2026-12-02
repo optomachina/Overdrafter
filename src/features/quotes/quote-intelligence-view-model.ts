@@ -109,7 +109,7 @@ export type PartCollectionItem = SearchableItem & {
   process: string | null;
 };
 
-/** `parts` keeps project groups and every part except native assemblies; `assemblies` keeps only native assemblies. */
+/** `parts` keeps part rows that are not native assemblies (project groups live on Projects); `assemblies` keeps only native assemblies. */
 export type PartCollectionFilter = "all" | "parts" | "assemblies";
 
 export type QuoteCollectionItem = SearchableItem & {

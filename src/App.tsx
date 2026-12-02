@@ -34,6 +34,7 @@ const DevLogin = lazy(() => import("./pages/DevLogin"));
 const ClientProject = lazy(() => import("./pages/ClientProject"));
 const ClientPart = lazy(() => import("./pages/ClientPart"));
 const ClientParts = lazy(() => import("./pages/ClientParts"));
+const ClientQuotes = lazy(() => import("./pages/ClientQuotes"));
 const ClientAssemblies = lazy(() => import("./pages/ClientAssemblies"));
 const ClientProjects = lazy(() => import("./pages/ClientProjects"));
 const ClientQuoteDetail = lazy(() => import("./pages/ClientQuoteDetail"));
@@ -69,9 +70,13 @@ const EngineeringAdminRoute = import.meta.env.VITE_ENABLE_ENGINEERING_ADMIN_ROUT
   ? lazy(() => import("./pages/EngineeringAdminRoute"))
   : null;
 
-// Quotes left the primary navigation; old /quotes links land on Parts with their query intact.
+// Quotes left the web navigation; old /quotes links land on Parts with their query intact.
+// The native iOS app still opens /quotes?app=ios from its Quotes tab, so it keeps the quote list until that tab changes.
 function QuotesCollectionRedirect() {
   const location = useLocation();
+  if (new URLSearchParams(location.search).get("app") === "ios") {
+    return <ClientQuotes />;
+  }
   return <Navigate replace to={{ pathname: "/parts", search: location.search, hash: location.hash }} />;
 }
 

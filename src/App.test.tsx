@@ -79,6 +79,10 @@ vi.mock("./pages/ClientParts", () => ({
   default: () => <div>Client Parts Page</div>,
 }));
 
+vi.mock("./pages/ClientQuotes", () => ({
+  default: () => <div>Client Quotes Page</div>,
+}));
+
 vi.mock("./pages/ClientProjects", () => ({
   default: () => <div>Client Projects Page</div>,
 }));
@@ -209,22 +213,23 @@ describe("App routes", () => {
   });
 
   it("redirects the retired quotes collection to parts and keeps the query string", async () => {
-    window.history.pushState({}, "", "/quotes?app=ios&fixture=client-quoted");
+    window.history.pushState({}, "", "/quotes?fixture=client-quoted#top");
 
     render(<App />);
 
     expect(await screen.findByText("Client Parts Page")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/parts");
-    expect(window.location.search).toBe("?app=ios&fixture=client-quoted");
+    expect(window.location.search).toBe("?fixture=client-quoted");
+    expect(window.location.hash).toBe("#top");
   });
 
-  it("redirects the retired quotes collection to parts inside the iOS app", async () => {
+  it("keeps the quote list at /quotes inside the iOS app while its native Quotes tab exists", async () => {
     window.history.pushState({}, "", "/quotes?app=ios");
 
     render(<App />);
 
-    expect(await screen.findByText("Client Parts Page")).toBeInTheDocument();
-    expect(`${window.location.pathname}${window.location.search}`).toBe("/parts?app=ios");
+    expect(await screen.findByText("Client Quotes Page")).toBeInTheDocument();
+    expect(`${window.location.pathname}${window.location.search}`).toBe("/quotes?app=ios");
   });
 
   it("renders the public Founding Beta terms route", async () => {
