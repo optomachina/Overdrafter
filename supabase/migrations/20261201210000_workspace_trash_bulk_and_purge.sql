@@ -1,7 +1,5 @@
 -- Workspace Trash: bulk delete/restore and the 30-day purge.
--- Accepted residual risk: a new upload may deduplicate onto a path between
--- the final reference check and Storage deletion. Follow-up: fence uploads and cleanup
--- with a shared ownership protocol (filed separately).
+-- Cleanup claims fence new storage references until removal is completed.
 --
 -- Product contract: the UI word "Delete" moves a project, assembly or part to
 -- Trash. Trash reuses the existing archive model: archived_at on public.jobs and
@@ -56,6 +54,168 @@ alter table private.storage_cleanup_queue enable row level security;
 revoke all on private.storage_cleanup_queue from public, anon, authenticated;
 revoke all on sequence private.storage_cleanup_queue_id_seq from public, anon, authenticated;
 create unique index storage_cleanup_queue_pending_path on private.storage_cleanup_queue (storage_bucket, storage_path) where done_at is null;
+
+create table private.job_trash_causes (
+  job_id uuid not null references public.jobs(id) on delete cascade,
+  project_id uuid not null references public.projects(id) on delete cascade,
+  created_at timestamptz default now(),
+  primary key (job_id, project_id)
+);
+alter table private.job_trash_causes enable row level security;
+revoke all on private.job_trash_causes from public, anon, authenticated;
+
+create or replace function private.fence_storage_reference()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare v_row private.storage_cleanup_queue%rowtype;
+begin
+  if new.storage_path is null then return new; end if;
+  if tg_op = 'UPDATE' and new.storage_bucket is not distinct from old.storage_bucket
+     and new.storage_path is not distinct from old.storage_path then return new; end if;
+  select * into v_row from private.storage_cleanup_queue q
+    where q.storage_bucket = new.storage_bucket and q.storage_path = new.storage_path
+      and q.done_at is null for update;
+  if found then
+    if v_row.claimed_at is not null then
+      raise exception using errcode = 'P0001', message = 'storage_cleanup_in_progress';
+    end if;
+    update private.storage_cleanup_queue set done_at = now(), last_error = 're-referenced' where id = v_row.id;
+  elsif exists (select 1 from private.storage_cleanup_queue q where q.storage_bucket = new.storage_bucket
+      and q.storage_path = new.storage_path and q.done_at is not null and q.last_error is null)
+    and not exists (select 1 from storage.objects o where o.bucket_id = new.storage_bucket and o.name = new.storage_path) then
+    raise exception using errcode = 'P0001', message = 'file_upload_object_missing';
+  end if;
+  return new;
+end; $$;
+revoke all on function private.fence_storage_reference() from public, anon, authenticated;
+grant execute on function private.fence_storage_reference() to service_role;
+
+drop trigger if exists fence_storage_reference on public.organization_file_blobs;
+create trigger fence_storage_reference before insert or update of storage_bucket, storage_path on public.organization_file_blobs
+  for each row execute function private.fence_storage_reference();
+drop trigger if exists fence_storage_reference on public.job_files;
+create trigger fence_storage_reference before insert or update of storage_bucket, storage_path on public.job_files
+  for each row execute function private.fence_storage_reference();
+drop trigger if exists fence_storage_reference on public.drawing_preview_assets;
+create trigger fence_storage_reference before insert or update of storage_bucket, storage_path on public.drawing_preview_assets
+  for each row execute function private.fence_storage_reference();
+drop trigger if exists fence_storage_reference on public.vendor_quote_artifacts;
+create trigger fence_storage_reference before insert or update of storage_bucket, storage_path on public.vendor_quote_artifacts
+  for each row execute function private.fence_storage_reference();
+
+create or replace function public.api_archive_project(
+  p_project_id uuid
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_project public.projects%rowtype;
+  v_timestamp timestamptz := timezone('utc', now());
+begin
+  perform public.require_verified_auth();
+
+  select *
+  into v_project
+  from public.projects
+  where id = p_project_id;
+
+  if v_project.id is null then
+    raise exception 'Project % not found.', p_project_id;
+  end if;
+
+  if v_project.archived_at is not null then
+    return v_project.id;
+  end if;
+
+  if not public.user_can_edit_project(v_project.id) then
+    raise exception 'You do not have permission to archive this project.';
+  end if;
+
+  update public.projects
+  set
+    archived_at = v_timestamp,
+    updated_at = v_timestamp
+  where id = v_project.id;
+
+  -- Record all archived memberships when the last live project trashes a job.
+  -- Jobs already independently trashed have no causes and remain independent.
+  insert into private.job_trash_causes (job_id, project_id)
+  select distinct j.id, membership.project_id
+  from public.project_jobs current_membership
+  join public.jobs j on j.id = current_membership.job_id
+  join public.project_jobs membership on membership.job_id = j.id
+  join public.projects project on project.id = membership.project_id and project.archived_at is not null
+  where current_membership.project_id = v_project.id
+    and ((j.archived_at is null and not exists (
+      select 1 from public.project_jobs live_membership join public.projects live_project
+        on live_project.id = live_membership.project_id
+      where live_membership.job_id = j.id and live_project.archived_at is null
+    )) or (j.archived_at is not null and exists (
+      select 1 from private.job_trash_causes cause where cause.job_id = j.id
+    )))
+  on conflict do nothing;
+
+  with affected_jobs as (
+    select distinct project_job.job_id
+    from public.project_jobs project_job
+    where project_job.project_id = v_project.id
+  ),
+  remaining_projects as (
+    select
+      affected_jobs.job_id,
+      (
+        select other_project.id
+        from public.project_jobs other_membership
+        join public.projects other_project on other_project.id = other_membership.project_id
+        where other_membership.job_id = affected_jobs.job_id
+          and other_membership.project_id <> v_project.id
+          and other_project.archived_at is null
+        order by other_membership.created_at asc
+        limit 1
+      ) as next_project_id
+    from affected_jobs
+  )
+  update public.jobs job_row
+  set
+    archived_at = case
+      when remaining_projects.next_project_id is null then coalesce(job_row.archived_at, v_timestamp)
+      else job_row.archived_at
+    end,
+    project_id = remaining_projects.next_project_id,
+    updated_at = v_timestamp
+  from remaining_projects
+  where job_row.id = remaining_projects.job_id;
+
+  perform public.log_audit_event(
+    v_project.organization_id,
+    'project.archived',
+    jsonb_build_object('projectId', v_project.id, 'name', v_project.name),
+    null,
+    null
+  );
+
+  return v_project.id;
+end;
+$$;
+revoke all on function public.api_archive_project(uuid) from public, anon;
+grant execute on function public.api_archive_project(uuid) to authenticated, service_role;
+
+
+create or replace function private.clear_job_trash_causes_on_restore()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if old.archived_at is not null and new.archived_at is null then
+    delete from private.job_trash_causes where job_id = new.id;
+  end if;
+  return new;
+end; $$;
+revoke all on function private.clear_job_trash_causes_on_restore() from public, anon, authenticated;
+grant execute on function private.clear_job_trash_causes_on_restore() to service_role;
+drop trigger if exists clear_job_trash_causes_on_restore on public.jobs;
+create trigger clear_job_trash_causes_on_restore after update of archived_at on public.jobs
+  for each row execute function private.clear_job_trash_causes_on_restore();
 
 create index if not exists idx_jobs_archived_at_trash
   on public.jobs (archived_at)
@@ -145,8 +305,13 @@ begin
   if v_project.archived_at is not null then
     update public.projects set archived_at = null, updated_at = now() where id = p_project_id;
     update public.jobs job set archived_at = null, project_id = coalesce(job.project_id, p_project_id), updated_at = now()
-    where job.archived_at = v_project.archived_at
-      and exists (select 1 from public.project_jobs pj where pj.project_id = p_project_id and pj.job_id = job.id);
+    where job.archived_at is not null and (
+      exists (select 1 from private.job_trash_causes c where c.project_id = p_project_id and c.job_id = job.id)
+      or (job.archived_at = v_project.archived_at
+        and not exists (select 1 from private.job_trash_causes c where c.job_id = job.id)
+        and exists (select 1 from public.project_jobs pj where pj.project_id = p_project_id and pj.job_id = job.id))
+    );
+    delete from private.job_trash_causes where project_id = p_project_id;
     perform public.log_audit_event(v_project.organization_id, 'project.unarchived',
       jsonb_build_object('projectId', p_project_id, 'name', v_project.name), null, null);
   end if;
@@ -261,6 +426,7 @@ begin
   into v_job_ids
   from public.jobs job
   where job.id = any(coalesce(p_job_ids, array[]::uuid[]))
+    and job.archived_at is not null
     and greatest(job.archived_at, (select cutover_at from private.trash_settings where singleton)) < now() - interval '30 days';
 
   if coalesce(array_length(v_job_ids, 1), 0) = 0 then

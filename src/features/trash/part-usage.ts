@@ -15,7 +15,9 @@ export function buildAssemblyUsesByPartId(
   for (const assembly of assemblies) {
     if (!assembly.sourceJobFileId) continue;
     const seen = new Set<string>();
-    for (const resolution of parseReferenceResolutions(resolutionsBySourceFileId.get(assembly.sourceJobFileId))) {
+    const data = resolutionsBySourceFileId.get(assembly.sourceJobFileId);
+    const raw = data && typeof data === "object" && !Array.isArray(data) ? (data as { reference_resolutions?: unknown }).reference_resolutions : data;
+    for (const resolution of parseReferenceResolutions(raw)) {
       const partId = resolution.jobId;
       // A dropped file is still in the assembly, only left out of the exported configuration.
       if ((resolution.status !== "resolved" && resolution.status !== "dropped") || !partId) continue;
@@ -47,8 +49,11 @@ export function joinNames(names: readonly string[]): string {
 /** Missing conversion data means the absence of a known use is not evidence of no use. */
 export function hasIncompleteAssemblyUsage(assemblies: readonly AssemblySource[], resolutions: ReadonlyMap<string, unknown>): boolean {
   return assemblies.some(({ sourceJobFileId }) => {
-    const raw = sourceJobFileId ? resolutions.get(sourceJobFileId) : null;
-    if (!Array.isArray(raw) || raw.length === 0) return true;
+    const data = sourceJobFileId ? resolutions.get(sourceJobFileId) : null;
+    const conversion = data && typeof data === "object" && !Array.isArray(data) ? data as { status?: unknown; missing_references?: unknown; reference_resolutions?: unknown } : null;
+    const raw = conversion ? conversion.reference_resolutions : data;
+    if (conversion && (conversion.status !== "succeeded" || !Array.isArray(conversion.missing_references) || conversion.missing_references.length > 0)) return true;
+    if (!Array.isArray(raw) || (raw.length === 0 && !conversion)) return true;
     const parsed = parseReferenceResolutions(raw);
     return parsed.length !== raw.length || parsed.some((entry) =>
       (entry.status !== "resolved" && entry.status !== "dropped") || !entry.jobId,

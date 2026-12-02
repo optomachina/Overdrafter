@@ -128,6 +128,9 @@ export async function findDuplicateUploadSelections(files: File[]): Promise<stri
 
 function toJobFileUploadError(error: unknown, fileName: string): unknown {
   const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
+  if (message === "storage_cleanup_in_progress") {
+    return new Error("File is being cleaned up, try again in a moment");
+  }
   if (message === "file_upload_empty") {
     return new Error(getEmptyQuoteFileMessage(fileName));
   }

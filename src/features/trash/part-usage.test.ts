@@ -69,3 +69,11 @@ it("treats missing source files and conversion resolutions as incomplete", () =>
   expect(hasIncompleteAssemblyUsage([{ id: "a", title: "A", sourceJobFileId: "file" }], new Map())).toBe(true);
   expect(hasIncompleteAssemblyUsage([{ id: "a", title: "A", sourceJobFileId: "file" }], new Map([["file", []]]))).toBe(true);
 });
+
+ it("allows unused parts when a successful assembly has no references", () => {
+  const assemblies = [{ id: "a", title: "A", sourceJobFileId: "file" }];
+  const data = new Map<string, unknown>([["file", { status: "succeeded", missing_references: [], reference_resolutions: [] }]]);
+  expect(hasIncompleteAssemblyUsage(assemblies, data)).toBe(false);
+  expect(isPartUnused("other", buildAssemblyUsesByPartId(assemblies, data), new Map())).toBe(true);
+  expect(hasIncompleteAssemblyUsage(assemblies, new Map([["file", { status: "queued", missing_references: [], reference_resolutions: [] }]]))).toBe(true);
+});

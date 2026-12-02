@@ -10,11 +10,11 @@ async function loadResolutions(sourceJobFileIds: readonly string[]): Promise<Map
   if (sourceJobFileIds.length === 0 || getActiveClientWorkspaceGateway()) return byId;
   const { data, error } = await supabase
     .from("native_cad_conversions")
-    .select("source_job_file_id, reference_resolutions")
+    .select("source_job_file_id, status, missing_references, reference_resolutions")
     .in("source_job_file_id", [...sourceJobFileIds]);
   if (error) throw error;
-  for (const row of (data ?? []) as { source_job_file_id: string | null; reference_resolutions: unknown }[]) {
-    if (row.source_job_file_id) byId.set(row.source_job_file_id, row.reference_resolutions);
+  for (const row of (data ?? []) as { source_job_file_id: string | null; status: string; missing_references: unknown; reference_resolutions: unknown }[]) {
+    if (row.source_job_file_id) byId.set(row.source_job_file_id, row);
   }
   return byId;
 }

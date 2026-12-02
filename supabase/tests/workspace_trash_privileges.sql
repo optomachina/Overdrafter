@@ -4,7 +4,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(26);
+select plan(35);
 
 select ok(
   not has_function_privilege('anon', 'public.api_trash_items(uuid[],uuid[])', 'EXECUTE'),
@@ -83,6 +83,45 @@ select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-0000000
 select public.api_restore_items(array[]::uuid[], array['c0000000-0000-4000-8000-000000000004'::uuid]);
 select ok((select archived_at is not null from public.jobs where id = 'c0000000-0000-4000-8000-000000000005'), 'independently trashed job stays in Trash');
 select ok((select archived_at is null from public.jobs where id = 'c0000000-0000-4000-8000-000000000006'), 'job trashed with project is restored');
+
+-- Cleanup queue fences references to pending, claimed, and removed objects.
+insert into private.storage_cleanup_queue (storage_bucket, storage_path, source, claimed_at, done_at) values
+ ('job-files', 'fence-pending', 'test', null, null),
+ ('job-files', 'fence-claimed', 'test', now(), null),
+ ('job-files', 'fence-removed', 'test', null, now());
+insert into public.organization_file_blobs (organization_id, content_sha256, storage_path)
+values ('c0000000-0000-4000-8000-000000000003', 'fence-pending', 'fence-pending');
+select is((select last_error from private.storage_cleanup_queue where storage_path = 'fence-pending'), 're-referenced', 'pending cleanup is spared');
+select throws_ok($$ insert into public.organization_file_blobs (organization_id, content_sha256, storage_path) values ('c0000000-0000-4000-8000-000000000003', 'fence-claimed', 'fence-claimed') $$, 'P0001', 'storage_cleanup_in_progress', 'claimed cleanup blocks reference');
+select throws_ok($$ insert into public.organization_file_blobs (organization_id, content_sha256, storage_path) values ('c0000000-0000-4000-8000-000000000003', 'fence-removed', 'fence-removed') $$, 'P0001', 'file_upload_object_missing', 'removed object blocks reference');
+
+insert into public.projects (id, organization_id, owner_user_id, name) values
+ ('c0000000-0000-4000-8000-000000000010', 'c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'A'),
+ ('c0000000-0000-4000-8000-000000000011', 'c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'B');
+insert into public.project_memberships (project_id, user_id, role) values
+ ('c0000000-0000-4000-8000-000000000010', 'c0000000-0000-4000-8000-000000000001', 'owner'),
+ ('c0000000-0000-4000-8000-000000000011', 'c0000000-0000-4000-8000-000000000001', 'owner');
+insert into public.jobs (id, organization_id, created_by, title, archived_at) values
+ ('c0000000-0000-4000-8000-000000000012', 'c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'Shared', null),
+ ('c0000000-0000-4000-8000-000000000013', 'c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'Independent', now() - interval '1 hour');
+insert into public.project_jobs (project_id, job_id, created_by)
+select p.id, j.id, 'c0000000-0000-4000-8000-000000000001' from public.projects p cross join public.jobs j
+where p.id in ('c0000000-0000-4000-8000-000000000010', 'c0000000-0000-4000-8000-000000000011')
+  and j.id in ('c0000000-0000-4000-8000-000000000012', 'c0000000-0000-4000-8000-000000000013');
+select public.api_archive_project('c0000000-0000-4000-8000-000000000010');
+select public.api_archive_project('c0000000-0000-4000-8000-000000000011');
+select is((select count(*) from private.job_trash_causes where job_id = 'c0000000-0000-4000-8000-000000000012'), 2::bigint, 'both projects recorded');
+select public.api_unarchive_project('c0000000-0000-4000-8000-000000000010');
+select ok((select archived_at is null from public.jobs where id = 'c0000000-0000-4000-8000-000000000012'), 'restore A restores shared job');
+select public.api_unarchive_project('c0000000-0000-4000-8000-000000000011');
+select ok((select archived_at is not null from public.jobs where id = 'c0000000-0000-4000-8000-000000000013'), 'independent job remains trashed');
+select public.api_archive_project('c0000000-0000-4000-8000-000000000010');
+select public.api_archive_project('c0000000-0000-4000-8000-000000000011');
+select public.api_unarchive_project('c0000000-0000-4000-8000-000000000011');
+select ok((select archived_at is null from public.jobs where id = 'c0000000-0000-4000-8000-000000000012'), 'restore B restores shared job');
+select public.api_unarchive_project('c0000000-0000-4000-8000-000000000010');
+select ok((select archived_at is not null from public.jobs where id = 'c0000000-0000-4000-8000-000000000013'), 'independent job remains trashed in reverse order');
+select is((select count(*) from private.job_trash_causes where job_id = 'c0000000-0000-4000-8000-000000000012'), 0::bigint, 'restored job has no causes');
 
 -- Unauthenticated callers are refused before any item is touched.
 set local role authenticated;
