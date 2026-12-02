@@ -38,6 +38,7 @@ const ClientAssemblies = lazy(() => import("./pages/ClientAssemblies"));
 const ClientProjects = lazy(() => import("./pages/ClientProjects"));
 const ClientQuoteDetail = lazy(() => import("./pages/ClientQuoteDetail"));
 const ClientSearch = lazy(() => import("./pages/ClientSearch"));
+const ClientTrash = lazy(() => import("./pages/ClientTrash"));
 const ClientPartReview = lazy(() => import("./pages/ClientPartReview"));
 const ClientProjectReview = lazy(() => import("./pages/ClientProjectReview"));
 const SharedInvite = lazy(() => import("./pages/SharedInvite"));
@@ -202,6 +203,7 @@ const App = () => {
                 <Route path="/quotes" element={<QuotesCollectionRedirect />} />
                 <Route path="/quotes/:quoteCode" element={<ClientQuoteDetail />} />
                 <Route path="/search" element={<ClientSearch />} />
+                <Route path="/trash" element={<ClientTrash />} />
                 <Route path="/shared/:inviteToken" element={<SharedInvite />} />
                 <Route path="/jobs/new" element={<JobCreate />} />
                 <Route path="/internal/admin" element={<InternalAdmin />} />

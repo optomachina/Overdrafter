@@ -3,9 +3,9 @@ import { getActiveClientWorkspaceGateway } from "@/features/quotes/client-worksp
 export const PROJECT_COLLABORATION_UNAVAILABLE_MESSAGE =
   "Projects are unavailable in this environment until the shared workspace schema is applied.";
 export const JOB_ARCHIVING_UNAVAILABLE_MESSAGE =
-  "Part archiving is unavailable in this environment until the archive schema is applied.";
+  "Deleting parts is unavailable in this environment until the required schema is applied.";
 export const ARCHIVED_JOB_DELETE_UNAVAILABLE_MESSAGE =
-  "Archived part deletion is unavailable until the latest archive delete migrations are applied and the PostgREST schema cache is refreshed.";
+  "Permanent deletion is unavailable until the latest deletion migrations are applied and the PostgREST schema cache is refreshed.";
 export const PROJECT_NOT_FOUND_MESSAGE = "Project not found.";
 export const CLIENT_INTAKE_EXPECTED_MIGRATION = "20260313143000_add_request_service_intent.sql";
 export const CLIENT_INTAKE_DRIFT_MESSAGE =

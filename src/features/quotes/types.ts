@@ -909,6 +909,7 @@ export type ClientQuoteWorkspaceItem = {
 };
 
 export type ArchivedJobSummary = {
+  fileNames?: string[];
   job: JobRecord;
   summary: JobPartSummary | null;
   projectNames: string[];

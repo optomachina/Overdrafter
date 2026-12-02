@@ -685,9 +685,8 @@ export function useClientHomeController({
           await invalidateClientWorkspaceQueries(queryClient);
         },
       });
-      toast.success("Part archived. Press Ctrl+Z to undo.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to archive part.");
+      toast.error(error instanceof Error ? error.message : "Failed to delete part.");
       throw error;
     }
   };
@@ -703,9 +702,8 @@ export function useClientHomeController({
           await invalidateClientWorkspaceQueries(queryClient);
         },
       });
-      toast.success("Project archived. Press Ctrl+Z to undo.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to archive project.");
+      toast.error(error instanceof Error ? error.message : "Failed to delete project.");
       throw error;
     }
   };
@@ -716,7 +714,7 @@ export function useClientHomeController({
       await invalidateClientWorkspaceQueries(queryClient);
       toast.success("Part restored.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to unarchive part.");
+      toast.error(error instanceof Error ? error.message : "Failed to restore part.");
       throw error;
     }
   };
@@ -725,7 +723,7 @@ export function useClientHomeController({
     const normalizedIds = [...new Set(jobIds)];
 
     if (normalizedIds.length === 0) {
-      toast.error("No archived parts selected.");
+      toast.error("No parts in Trash selected.");
       return;
     }
 
@@ -736,8 +734,8 @@ export function useClientHomeController({
       if (result.failures.length === 0) {
         toast.success(
           result.deletedJobIds.length === 1
-            ? "Archived part deleted."
-            : `${result.deletedJobIds.length} archived parts deleted.`,
+            ? "Part deleted permanently."
+            : `${result.deletedJobIds.length} parts deleted permanently.`,
         );
         return;
       }
@@ -750,11 +748,11 @@ export function useClientHomeController({
               ...failure.reporting,
               partIds: failure.reporting.partIds.length > 0 ? failure.reporting.partIds : normalizedIds,
             })
-          : new Error(failure?.message ?? "Failed to delete archived parts.");
+          : new Error(failure?.message ?? "Failed to permanently delete parts.");
       }
 
       toast.error(
-        `Deleted ${result.deletedJobIds.length} archived parts, but ${result.failures.length} could not be removed.`,
+        `Deleted ${result.deletedJobIds.length} parts permanently, but ${result.failures.length} could not be removed.`,
       );
     } catch (error) {
       const surfacedError = toArchivedDeleteError(error);

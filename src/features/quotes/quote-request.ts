@@ -66,7 +66,7 @@ function buildBlockerReasons(input: {
   const clientRequirement = part?.clientRequirement ?? null;
 
   if (job.archived_at) {
-    reasons.push("Archived parts cannot request quotes.");
+    reasons.push("Parts in Trash cannot request quotes.");
   }
 
   if (job.status === "closed" || job.status === "client_selected") {

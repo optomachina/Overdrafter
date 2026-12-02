@@ -58,5 +58,20 @@ export function useArchiveUndo() {
 
   return useCallback((entry: ArchiveUndoEntry) => {
     archiveUndoStack.push(entry);
+    toast(`${entry.label} deleted`, {
+      description: "In Trash for 30 days.",
+      duration: 8_000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          const index = archiveUndoStack.indexOf(entry);
+          if (index < 0) return;
+          archiveUndoStack.splice(index, 1);
+          void entry.undo().then(() => toast.success(`${entry.label} restored.`)).catch((error: unknown) => {
+            toast.error(error instanceof Error ? error.message : `Failed to restore ${entry.label.toLowerCase()}.`);
+          });
+        },
+      },
+    });
   }, []);
 }

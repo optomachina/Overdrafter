@@ -1,3 +1,4 @@
+import { TrashDeleteDialog } from "@/components/bulk/TrashDeleteDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -1838,28 +1839,11 @@ const ClientProject = () => {
         onSubmit={() => updateProjectMutation.mutate(projectName.trim())}
       />
 
-      <Dialog open={showArchive} onOpenChange={setShowArchive}>
-        <DialogContent className="border-border bg-ws-overlay text-foreground">
-          <DialogHeader>
-            <DialogTitle>Archive project</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              Parts only in this project will also be archived.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              className="border-border bg-transparent text-foreground hover:bg-accent"
-              onClick={() => setShowArchive(false)}
-            >
-              Cancel
-            </Button>
-            <Button disabled={archiveProjectMutation.isPending} onClick={() => archiveProjectMutation.mutate()}>
-              {archiveProjectMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Archive"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <TrashDeleteDialog items={showArchive ? [{ id: projectId, name: projectQuery.data?.name ?? "Project" }] : null}
+        noun={{ one: "project", many: "projects" }}
+        warning={{ title: "Project contents", body: "Parts only in this project move to Trash with it.", lines: [] }}
+        isBusy={archiveProjectMutation.isPending} onClose={() => setShowArchive(false)}
+        onConfirm={() => archiveProjectMutation.mutate()} />
 
       <Dialog open={showDissolve} onOpenChange={setShowDissolve}>
         <DialogContent className="border-border bg-ws-overlay text-foreground">

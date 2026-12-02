@@ -1,11 +1,14 @@
 import "@testing-library/jest-dom/vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createClientQuoteWorkspaceItemFixture } from "@/features/quotes/client-workspace-fixtures";
 import type { ClientQuoteWorkspaceItem } from "@/features/quotes/types";
 import { AssemblyDetailSection } from "./AssemblyDetail";
 import { assemblyDetailConversion, dollyCadFile, renderWithProviders } from "./dolly-assembly.fixture";
 import { parseNativeConversion } from "./use-native-conversion";
+
+const restoreItems = vi.hoisted(() => vi.fn());
+vi.mock("@/features/trash/trash-api", () => ({ restoreItems }));
 
 const workspace = vi.hoisted(() => ({ data: undefined as ClientQuoteWorkspaceItem[] | undefined, isError: false, enabled: [] as boolean[] }));
 
@@ -54,4 +57,20 @@ describe("AssemblyDetailSection quote status", () => {
     expect(screen.queryByText("No quotes yet.")).not.toBeInTheDocument();
     expect(screen.getByText("Quote data is unavailable for 4 parts.")).toBeInTheDocument();
   });
+});
+
+it("shows a trashed part in both views and restores it with workspace refresh", async () => {
+  restoreItems.mockResolvedValue({ jobIds: ["job-tray"], projectIds: [], failures: [] });
+  const props = { cadFile: dollyCadFile, accessScope: "client" as const, enabled: true };
+  const view = renderWithProviders(<AssemblyDetailSection {...props} archivedJobIds={new Set(["job-tray"])} />);
+  const invalidate = vi.spyOn(view.queryClient, "invalidateQueries");
+  const bom = within(screen.getByRole("table"));
+  const deleted = bom.getByTestId("deleted-part-row");
+  expect(deleted).toHaveTextContent("Deleted part");
+  expect(deleted).toHaveTextContent("Dolly Enclosure SM One-Piece Tray r3");
+  expect(deleted).not.toHaveTextContent("$");
+  expect(within(screen.getByRole("region", { name: "Nested parts" })).getByText("Deleted part")).toBeInTheDocument();
+  fireEvent.click(within(deleted).getByRole("button", { name: "Restore" }));
+  await waitFor(() => expect(restoreItems).toHaveBeenCalledWith({ jobIds: ["job-tray"], projectIds: [] }));
+  await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["archived-jobs"] }));
 });

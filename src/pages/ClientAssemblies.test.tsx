@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,6 +73,7 @@ function mockController(jobs = JOBS, projects = [{ id: "project-1", name: "WPT2 
     activeMembership: { organizationId: "org-1", role: "client" },
     isAuthInitializing: false,
     isVerifiedAuth: true,
+    archivedJobsQuery: { data: [] },
     accessibleJobs: jobs,
     accessibleJobsQuery: { isLoading: false, isError: false, refetch: refetchJobs },
     sidebarProjects: projects,
@@ -91,7 +93,12 @@ function LocationEcho() {
 }
 
 function renderAt(path: string, page: ReactNode) {
-  return render(<MemoryRouter initialEntries={[path]}><LocationEcho />{page}</MemoryRouter>);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}><LocationEcho />{page}</MemoryRouter>
+    </QueryClientProvider>,
+  );
 }
 
 const METADATA = new Map([
@@ -128,6 +135,23 @@ describe("Assemblies and Parts lists", () => {
       workspaceQuery: { data: [], isLoading: false, isError: false, refetch: refetchWorkspace },
     });
   });
+
+  it.each([ ["/parts", <ClientParts key="p" />, "part"], ["/assemblies", <ClientAssemblies key="a" />, "assembly"] ])(
+    "shows matching archived %s jobs even without live matches", (path, page, kind) => {
+      mockController([], []);
+      const archivedJobs = ["part", "assembly"].map((type) => ({
+        job: { ...makeJob(type, "Hidden bracket"), archived_at: "2026-12-01T00:00:00Z" },
+        summary: null, projectNames: [], fileNames: [type === "assembly" ? "bracket.SLDASM" : "bracket.SLDPRT"],
+      }));
+      const original = useClientHomeControllerMock.getMockImplementation()!;
+      useClientHomeControllerMock.mockImplementation((...args) => ({ ...original(...args), archivedJobsQuery: { data: archivedJobs } }));
+      renderAt(path, page);
+      expect(screen.queryByText(/match in Trash/)).not.toBeInTheDocument();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Hidden bracket" } });
+      expect(screen.getByRole("link", { name: "1 match in Trash" })).toHaveAttribute("href", "/trash?q=Hidden%20bracket");
+      expect(screen.getByText(`No matching ${kind === "part" ? "parts" : "assemblies"}`)).toBeInTheDocument();
+    },
+  );
 
   it("lists only native SOLIDWORKS assemblies, linking to the assembly detail", () => {
     renderAt("/assemblies", <ClientAssemblies />);

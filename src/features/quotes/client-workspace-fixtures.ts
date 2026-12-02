@@ -2514,6 +2514,7 @@ export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null
           archived_at: new Date().toISOString(),
         },
         summary,
+        fileNames: (state.workspaceByJobId[jobId]?.files ?? []).map((file) => file.original_name),
         projectNames,
       });
       syncProjectCounts(state);

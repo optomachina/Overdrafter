@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Box, FolderKanban, Search } from "lucide-react";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
+import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
+import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
+import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { BulkSelectList } from "@/components/bulk/BulkSelectList";
+import { UnusedBadge, UnusedFilter } from "@/components/bulk/UnusedFilter";
+import { usePartCollectionBulk } from "@/features/trash/use-part-collection-bulk";
 import { ClientWorkspaceListFrame } from "@/components/quote-intelligence/ClientWorkspaceListFrame";
 import {
   buildPartCollection,
@@ -179,6 +185,10 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
       return params;
     }, { replace: true });
   const [query, setQuery] = useState("");
+  const archivedJobs = useMemo(() => controller.archivedJobsQuery.data?.filter((entry) =>
+    (entry.fileNames ?? []).some(isAssemblyUploadFile) === (scope === "assemblies"),
+  ), [controller.archivedJobsQuery.data, scope]);
+  const trashMatchCount = useTrashMatchCount(archivedJobs, undefined, query);
   const parsedQuery = useMemo(() => parseEngineeringQuery(query), [query]);
   const jobIds = useMemo(() => controller.accessibleJobs.map((job) => job.id), [controller.accessibleJobs]);
   const quoteWorkspace = useQuoteIntelligenceWorkspace(
@@ -258,9 +268,20 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
     : quoteWorkspace.workspaceQuery.isError
       ? "Quote data could not be loaded, so quote filters are unavailable."
       : "Checking quotes…";
+  const [showUnusedOnly, setShowUnusedOnly] = useState(false);
+  const bulk = usePartCollectionBulk({
+    scope,
+    collection,
+    workspaceItems: quoteWorkspace.workspaceQuery.data,
+    projectIdsByJobId: controller.navigationModel.partToProjectIds,
+    onCreateProject: controller.handleCreateProjectFromSelection,
+  });
   const rows = useMemo(
-    () => filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds),
-    [collection, scope, parsedQuery, quoteFilter, quotedJobIds],
+    () =>
+      filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds)
+        .filter((row) => !showUnusedOnly || bulk.unusedIds.has(row.id))
+        .map(bulk.toBulkRow),
+    [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly],
   );
 
   function renderParts() {
@@ -299,9 +320,9 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
       );
     }
 
-    if (rows.length === 0) {
-      const isFiltered = query.trim().length > 0;
+    const isFiltered = query.trim().length > 0 || showUnusedOnly;
 
+    if (rows.length === 0) {
       if (!isFiltered && quoteFilter !== "all") {
         return (
           <div className="border-b border-paper-hairline py-14 text-center">
@@ -323,20 +344,27 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
     }
 
     return (
-      <div className="border-b border-paper-hairline" aria-live="polite">
-        {rows.map((row) => {
+      <BulkSelectList
+        items={rows}
+        noun={bulk.noun}
+        isFiltered={isFiltered}
+        onDelete={bulk.onDelete}
+        getDeleteWarning={bulk.getDeleteWarning}
+        projects={projects}
+        onAddToProject={bulk.onAddToProject}
+        onCreateProject={bulk.onCreateProject}
+        renderRow={(row) => {
           const previewSource = row.kind === "part" ? cadPreviewSourcesByJobId.get(row.id) : null;
           const previewAsset = row.kind === "part" ? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
 
           return (
             <Link
-              key={`${row.kind}:${row.id}`}
               to={withLocalFixtureContext(row.href)}
               onMouseEnter={() => rowPrefetch.schedule(row.kind, row.id)}
               onMouseLeave={rowPrefetch.cancel}
               onFocus={() => rowPrefetch.schedule(row.kind, row.id)}
               onBlur={rowPrefetch.cancel}
-              className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 border-t border-paper-hairline py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
+              className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
             >
               <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-[2px] border border-paper-hairline bg-paper-surface text-paper-muted sm:h-[72px] sm:w-[72px]">
                 <PartPreview asset={previewAsset} kind={row.kind} source={previewSource} />
@@ -345,6 +373,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
                 <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span className="truncate font-display text-[16px] font-bold">{row.title}</span>
                   <span className="font-mono text-[10px] uppercase text-paper-red">{row.statusLabel}</span>
+                  {bulk.unusedIds.has(row.id) ? <UnusedBadge /> : null}
                 </span>
                 <span className="mt-1 line-clamp-2 block text-[12px] text-paper-muted">{row.description}</span>
                 <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] uppercase text-paper-muted">
@@ -371,8 +400,8 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
               </span>
             </Link>
           );
-        })}
-      </div>
+        }}
+      />
     );
   }
 
@@ -392,6 +421,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
             />
           </span>
         </label>
+        <TrashMatchesLink count={trashMatchCount} query={query} />
         <div className="mt-3 inline-flex w-fit rounded-[2px] border border-paper-hairline" role="group" aria-label="Quote state">
           {QUOTE_FILTERS.map((option) => {
             const unavailable = option.value !== "all" && !quoteStateReady;
@@ -412,6 +442,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
             );
           })}
         </div>
+        {scope === "parts" ? <UnusedFilter checked={showUnusedOnly} onChange={setShowUnusedOnly} /> : null}
       </div>
 
       {parsedQuery.chips.length > 0 ? (

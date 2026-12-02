@@ -99,6 +99,10 @@ vi.mock("./pages/ClientSearch", () => ({
   default: () => <div>Client Search Page</div>,
 }));
 
+vi.mock("./pages/ClientTrash", () => ({
+  default: () => <div>Client Trash Page</div>,
+}));
+
 vi.mock("./pages/ClientProjectReview", () => ({
   default: () => <div>Client Project Review Page</div>,
 }));
@@ -202,6 +206,7 @@ describe("App routes", () => {
     ["assembly detail route", "/assemblies/job-42", "Client Part Page"],
     ["quote detail route", "/quotes/Q7K9MF", "Client Quote Detail Page"],
     ["global search route", "/search", "Client Search Page"],
+    ["trash route", "/trash", "Client Trash Page"],
     ["part review route", "/parts/job-42/review", "Client Part Review Page"],
     ["project review route", "/projects/project-42/review", "Client Project Review Page"],
     ["shared invite route", "/shared/invite-token", "Shared Invite Page"],

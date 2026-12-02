@@ -1,3 +1,4 @@
+import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useMatch, useSearchParams } from "react-router-dom";
@@ -177,6 +178,7 @@ function writeStoredSubscribed(storageScopeKey: string, jobId: string, subscribe
 }
 
 const ClientPart = () => {
+  const [confirmTrash, setConfirmTrash] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const appAwareHref = (href: string) => buildAppAwareHref(href, appMode);
@@ -318,6 +320,10 @@ const ClientPart = () => {
   // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
   // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
   const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);
+  const archivedJobIds = useMemo(
+    () => new Set((archivedJobsQuery.data ?? []).map((entry) => entry.job.id)),
+    [archivedJobsQuery.data],
+  );
   // "Used in" names assemblies only from jobs the viewer can already read.
   const accessibleJobNames = useMemo(
     () => new Map(accessibleJobs.map((job) => [job.id, getClientItemPresentation(job, summariesByJobId.get(job.id)).title])),
@@ -965,14 +971,13 @@ const ClientPart = () => {
                           onSelect={(event) => {
                             event.preventDefault();
                             setIsPartOptionsOpen(false);
-                            setIsPartArchiveBusy(true);
-                            void handleArchivePart(jobId).finally(() => setIsPartArchiveBusy(false));
+                            setConfirmTrash(true);
                           }}
                           disabled={isPartArchiveBusy}
                           className={STATUS_TONE.action}
                         >
                           <Archive className="mr-2 h-4 w-4" />
-                          Archive part
+                          Delete part
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -999,6 +1004,7 @@ const ClientPart = () => {
                     cadFile={cadFile}
                     stepBom={assemblyBom}
                     accessScope={workspaceAccessScope}
+                    archivedJobIds={archivedJobIds}
                     enabled={Boolean(user) && isVerifiedAuth}
                   />
                   {/* Reads native_cad_conversions directly; fixture parts have no conversion rows. */}
@@ -1346,6 +1352,9 @@ const ClientPart = () => {
         </DialogContent>
       </Dialog>
 
+      {confirmTrash ? <SingleTrashDialog item={{ id: jobId, name: currentPartName, kind: "part" }} jobs={accessibleJobs}
+        isBusy={isPartArchiveBusy} onClose={() => setConfirmTrash(false)}
+        onConfirm={() => { setIsPartArchiveBusy(true); void handleArchivePart(jobId).then(() => setConfirmTrash(false)).finally(() => setIsPartArchiveBusy(false)); }} /> : null}
       <Dialog open={isVersionHistoryOpen} onOpenChange={setIsVersionHistoryOpen}>
         <DialogContent className="max-w-3xl border-border bg-ws-overlay text-foreground">
           <DialogHeader>

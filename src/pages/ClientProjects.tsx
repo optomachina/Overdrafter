@@ -4,6 +4,16 @@ import { ClientWorkspaceListFrame } from "@/components/quote-intelligence/Client
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import { buildAppAwareHref } from "@/features/quotes/quote-intelligence-view-model";
 import { useClientHomeController } from "@/features/quotes/use-client-home-controller";
+import { BulkSelectList, type BulkDeleteWarning } from "@/components/bulk/BulkSelectList";
+import { useTrashActions } from "@/features/trash/use-trash-actions";
+
+const PROJECT_NOUN = { one: "project", many: "projects" };
+// api_archive_project also trashes parts that are in no other live project; restoring brings them back.
+const PROJECT_DELETE_NOTE: BulkDeleteWarning = {
+  title: "Parts go with their project",
+  body: "Parts that are only in these projects move to Trash with them. Parts also in another project stay.",
+  lines: [],
+};
 
 function formatUpdatedAt(value: string | null | undefined): string {
   if (!value) {
@@ -21,6 +31,7 @@ export default function ClientProjects() {
   const [searchParams] = useSearchParams();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const projects = controller.sidebarProjects;
+  const { moveToTrash } = useTrashActions();
 
   function renderProjects() {
     if (controller.accessibleProjectsQuery.isLoading || controller.accessibleJobsQuery.isLoading) {
@@ -72,12 +83,21 @@ export default function ClientProjects() {
     }
 
     return (
-      <div className="border-b border-paper-hairline">
-        {projects.map((project) => (
+      <BulkSelectList
+        items={projects}
+        noun={PROJECT_NOUN}
+        isFiltered={false}
+        onDelete={(items) =>
+          moveToTrash(
+            { jobIds: [], projectIds: items.map((item) => item.id) },
+            `${items.length} ${items.length === 1 ? "project" : "projects"}`,
+          )
+        }
+        getDeleteWarning={() => PROJECT_DELETE_NOTE}
+        renderRow={(project) => (
           <Link
-            key={project.id}
             to={withLocalFixtureContext(buildAppAwareHref(`/projects/${project.id}`, appMode))}
-            className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 border-t border-paper-hairline py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
+            className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
           >
             <span className="flex h-16 w-16 items-center justify-center rounded-[2px] border border-paper-hairline bg-paper-surface text-paper-muted sm:h-[72px] sm:w-[72px]">
               <FolderOpen className="h-6 w-6" strokeWidth={1.5} aria-hidden="true" />
@@ -93,8 +113,8 @@ export default function ClientProjects() {
               {formatUpdatedAt(project.updatedAt)}
             </span>
           </Link>
-        ))}
-      </div>
+        )}
+      />
     );
   }
 

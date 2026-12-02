@@ -32,6 +32,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { TrashDeleteDialog } from "@/components/bulk/TrashDeleteDialog";
+import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { cn } from "@/lib/utils";
 
 /**
@@ -386,6 +388,7 @@ export function WorkspaceSidebar({
   const [pendingArchivePartIds, setPendingArchivePartIds] = useState<string[]>([]);
   const [projectToRename, setProjectToRename] = useState<WorkspaceSidebarProject | null>(null);
   const [partToRename, setPartToRename] = useState<{ jobId: string; currentName: string } | null>(null);
+  const [partToTrash, setPartToTrash] = useState<JobRecord | null>(null);
   const [projectToArchive, setProjectToArchive] = useState<WorkspaceSidebarProject | null>(null);
   const [projectToDissolve, setProjectToDissolve] = useState<WorkspaceSidebarProject | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -1090,9 +1093,7 @@ export function WorkspaceSidebar({
           onArchivePart={
             onArchivePart
               ? () => {
-                  void withBusyPartArchive(job.id, async () => {
-                    await onArchivePart(job.id);
-                  });
+                  setPartToTrash(job);
                 }
               : undefined
           }
@@ -1269,7 +1270,7 @@ export function WorkspaceSidebar({
                   setProjectToArchive(project);
                 }}
               >
-                Archive Project
+                Delete project
               </ContextMenuItem>
             ) : null}
             {(project.canDelete ?? project.canManage) && onDissolveProject ? (
@@ -1519,55 +1520,17 @@ export function WorkspaceSidebar({
         }}
       />
 
-      <Dialog
-        open={Boolean(projectToArchive)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setProjectToArchive(null);
-          }
-        }}
-      >
-        <DialogContent className="workspace-shell rounded-2xl border-border bg-ws-raised text-foreground">
-          <DialogHeader>
-            <DialogTitle>Archive project</DialogTitle>
-            <DialogDescription className="text-muted-foreground">
-              {projectToArchive
-                ? `Archive ${projectToArchive.name}. Parts only in this project will also be archived.`
-                : "Archive this project."}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              className="rounded-[10px] border-border bg-transparent text-foreground hover:bg-accent"
-              onClick={() => setProjectToArchive(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              disabled={!projectToArchive || !onArchiveProject || isArchivingProject}
-              onClick={async () => {
-                if (!projectToArchive || !onArchiveProject) {
-                  return;
-                }
-
-                setIsArchivingProject(true);
-
-                try {
-                  await onArchiveProject(projectToArchive.id);
-                  setProjectToArchive(null);
-                } catch {
-                  // Parent handlers report errors.
-                } finally {
-                  setIsArchivingProject(false);
-                }
-              }}
-            >
-              Archive
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {partToTrash && onArchivePart ? (
+        <SingleTrashDialog item={{ id: partToTrash.id, name: partToTrash.title, kind: "part" }} jobs={jobs}
+          isBusy={pendingArchivePartIds.includes(partToTrash.id)} onClose={() => setPartToTrash(null)}
+          onConfirm={() => void withBusyPartArchive(partToTrash.id, async () => { await onArchivePart(partToTrash.id); setPartToTrash(null); })} />
+      ) : null}
+      {projectToArchive && onArchiveProject ? (
+        <TrashDeleteDialog items={[{ id: projectToArchive.id, name: projectToArchive.name }]} noun={{ one: "project", many: "projects" }}
+          warning={{ title: "Project contents", body: "Parts only in this project move to Trash with it.", lines: [] }}
+          isBusy={isArchivingProject} onClose={() => setProjectToArchive(null)}
+          onConfirm={() => { setIsArchivingProject(true); void Promise.resolve(onArchiveProject(projectToArchive.id)).then(() => setProjectToArchive(null)).catch(() => undefined).finally(() => setIsArchivingProject(false)); }} />
+      ) : null}
 
       <Dialog
         open={Boolean(projectToDissolve)}
