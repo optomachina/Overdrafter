@@ -29,8 +29,8 @@ export function SingleTrashDialog({ item, jobs, isBusy, onClose, onConfirm }: {
     ? { title: "Parts stay", body: "Deleting an assembly keeps its parts.", lines: [] }
     : item.kind === "project"
       ? { title: "Project contents", body: "Parts only in this project move to Trash with it.", lines: [] }
-      : workspace.isError || usage.isError
-        ? { title: "Assembly usage could not be checked", body: "Uses may be missing from this warning. Restore deleted parts from Trash.", lines: [] }
+      : workspace.isError || usage.isError || usage.isIncomplete
+        ? { title: "Assembly usage could not be checked", body: "Usage could not be fully determined; uses may be missing from this warning. Restore deleted parts from Trash.", lines: [] }
         : uses.length ? { title: "1 part is used in other assemblies", body: "The part can be restored from Trash.", lines: [{ name: item.name, detail: `is used in ${joinNames(uses.map((use) => use.assemblyTitle))}.` }] } : null;
   return <TrashDeleteDialog items={[item]} noun={{ one: kind, many: `${kind}s` }} warning={warning} isBusy={isBusy || loading} onClose={onClose} onConfirm={onConfirm} />;
 }

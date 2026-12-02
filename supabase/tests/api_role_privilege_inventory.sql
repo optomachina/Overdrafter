@@ -137,6 +137,7 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   ('public.api_spend_summary()', 'authenticated', 'internal-role', 'OVD-602'),
   ('public.api_start_quote_run(uuid,boolean)', 'authenticated', 'internal-role', 'OVD-602'),
   ('public.api_restore_items(uuid[],uuid[])', 'authenticated', 'verified-auth+membership', 'workspace-trash'),
+  ('public.trash_cutover_at()', 'authenticated', 'verified-auth+membership', 'workspace-trash'),
   ('public.api_trash_items(uuid[],uuid[])', 'authenticated', 'verified-auth+membership', 'workspace-trash'),
   ('public.api_unarchive_job(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_unarchive_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArchivedJobSummary, ArchivedProjectSummary } from "@/features/quotes/types";
-import { daysLeftInTrash } from "./trash-api";
+import { daysLeftInTrash, effectiveTrashedAt } from "./trash-api";
 import { buildTrashItems, filterTrashItems, trashHref } from "./trash-items";
 
 const job = (id: string, title: string, archivedAt: string, projectNames: string[] = []) =>
@@ -49,4 +49,11 @@ describe("Trash items", () => {
     expect(daysLeftInTrash("2026-10-01T00:00:00Z", now)).toBe(0);
     expect(daysLeftInTrash(null, now)).toBeNull();
   });
+});
+
+it("starts legacy retention at the cutover and hides unknown deadlines", () => {
+  const cutover = "2026-12-01T00:00:00Z";
+  expect(daysLeftInTrash(effectiveTrashedAt("2026-09-01T00:00:00Z", cutover), new Date(cutover))).toBe(30);
+  expect(effectiveTrashedAt("2026-12-02T00:00:00Z", cutover)).toBe("2026-12-02T00:00:00.000Z");
+  expect(effectiveTrashedAt("2026-09-01T00:00:00Z", null)).toBeNull();
 });

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { getActiveClientWorkspaceGateway } from "@/features/quotes/client-workspace-fixtures";
-import { buildAssemblyUsesByPartId, type AssemblySource, type PartUse } from "./part-usage";
+import { buildAssemblyUsesByPartId, hasIncompleteAssemblyUsage, type AssemblySource, type PartUse } from "./part-usage";
 
 /** One batched read of the listed assemblies' reference resolutions. */
 async function loadResolutions(sourceJobFileIds: readonly string[]): Promise<Map<string, unknown>> {
@@ -34,5 +34,6 @@ export function usePartUsage(assemblies: readonly AssemblySource[], enabled = tr
     () => buildAssemblyUsesByPartId(assemblies, query.data ?? new Map()),
     [assemblies, query.data],
   );
-  return { assemblyUsesByPartId, isLoading: query.isLoading && sourceIds.length > 0, isError: query.isError };
+  const incomplete = hasIncompleteAssemblyUsage(assemblies, query.data ?? new Map());
+  return { assemblyUsesByPartId, isIncomplete: enabled && incomplete, isLoading: query.isLoading && sourceIds.length > 0, isError: query.isError };
 }

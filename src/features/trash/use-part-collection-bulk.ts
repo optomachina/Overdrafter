@@ -49,18 +49,18 @@ export function usePartCollectionBulk({
         sourceJobFileId: filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null,
       }));
   }, [collection, workspaceItems]);
-  const { assemblyUsesByPartId, isLoading: isUsageLoading, isError: isUsageError } = usePartUsage(assemblies);
+  const { assemblyUsesByPartId, isLoading: isUsageLoading, isError: isUsageError, isIncomplete: isUsageIncomplete } = usePartUsage(assemblies);
 
   /** Parts no live assembly or project uses. Empty while usage loads, so no row flashes Unused. */
   const unusedIds = useMemo(() => {
-    if (isUsageLoading || isUsageError) return new Set<string>();
+    if (isUsageLoading || isUsageError || isUsageIncomplete) return new Set<string>();
     return new Set(
       collection
         .filter((item) => item.kind === "part" && !item.isAssembly)
         .filter((item) => isPartUnused(item.id, assemblyUsesByPartId, projectIdsByJobId))
         .map((item) => item.id),
     );
-  }, [assemblyUsesByPartId, collection, isUsageLoading, isUsageError, projectIdsByJobId]);
+  }, [assemblyUsesByPartId, collection, isUsageLoading, isUsageError, isUsageIncomplete, projectIdsByJobId]);
 
   const toBulkRow = useCallback(
     (item: PartCollectionItem): BulkPartRow => ({ ...item, name: item.title, meta: item.projectNames[0] ?? null }),
@@ -69,9 +69,9 @@ export function usePartCollectionBulk({
 
   const getDeleteWarning = useCallback(
     (items: BulkPartRow[]): BulkDeleteWarning | null => {
-      if (isUsageLoading || isUsageError) return {
+      if (isUsageLoading || isUsageError || isUsageIncomplete) return {
         title: "Assembly usage could not be checked",
-        body: "Uses may be missing from this warning. Restore deleted parts from Trash.",
+        body: "Usage could not be fully determined; uses may be missing from this warning. Restore deleted parts from Trash.",
         lines: [],
       };
       const selected = new Set(items.map((item) => item.id));
@@ -107,7 +107,7 @@ export function usePartCollectionBulk({
         lines,
       };
     },
-    [assemblyUsesByPartId, isUsageError, isUsageLoading, scope, titlesById],
+    [assemblyUsesByPartId, isUsageError, isUsageIncomplete, isUsageLoading, scope, titlesById],
   );
 
   const onDelete = useCallback(

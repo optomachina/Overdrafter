@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAssemblyUsesByPartId, isPartUnused, joinNames } from "./part-usage";
+import { buildAssemblyUsesByPartId, hasIncompleteAssemblyUsage, isPartUnused, joinNames } from "./part-usage";
 
 const resolution = (name: string, jobId: string | null, status = "resolved", extra: Record<string, unknown> = {}) => ({
   name,
@@ -62,4 +62,10 @@ describe("part usage", () => {
     expect(joinNames(["A", "B"])).toBe("A and B");
     expect(joinNames(["A", "B", "C"])).toBe("A, B and C");
   });
+});
+
+it("treats missing source files and conversion resolutions as incomplete", () => {
+  expect(hasIncompleteAssemblyUsage([{ id: "a", title: "A", sourceJobFileId: null }], new Map())).toBe(true);
+  expect(hasIncompleteAssemblyUsage([{ id: "a", title: "A", sourceJobFileId: "file" }], new Map())).toBe(true);
+  expect(hasIncompleteAssemblyUsage([{ id: "a", title: "A", sourceJobFileId: "file" }], new Map([["file", []]]))).toBe(true);
 });

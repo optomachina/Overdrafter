@@ -1,4 +1,7 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { getActiveClientWorkspaceGateway } from "@/features/quotes/client-workspace-fixtures";
 import { useSearchParams } from "react-router-dom";
 import { Search } from "lucide-react";
 import { toast } from "sonner";
@@ -14,7 +17,7 @@ import { HeaderCheckbox, RowCheckbox } from "@/components/bulk/BulkSelectList";
 import { BUTTON, DANGER } from "@/components/bulk/trash-dialog-styles";
 import { ClientWorkspaceListFrame } from "@/components/quote-intelligence/ClientWorkspaceListFrame";
 import { useClientHomeController } from "@/features/quotes/use-client-home-controller";
-import { TRASH_RETENTION_DAYS, daysLeftInTrash, type TrashTarget } from "@/features/trash/trash-api";
+import { TRASH_RETENTION_DAYS, daysLeftInTrash, effectiveTrashedAt, type TrashTarget } from "@/features/trash/trash-api";
 import { buildTrashItems, filterTrashItems, type TrashItem } from "@/features/trash/trash-items";
 import { useTrashActions } from "@/features/trash/use-trash-actions";
 import { useListSelection } from "@/hooks/use-list-selection";
@@ -27,8 +30,9 @@ const toTarget = (items: readonly TrashItem[]): TrashTarget => ({
 
 const itemsLabel = (count: number) => (count === 1 ? "1 item" : `${count} items`);
 
-function formatTrashed(item: TrashItem): string {
-  const left = daysLeftInTrash(item.trashedAt);
+function formatTrashed(item: TrashItem, cutover: string | null): string {
+  const effective = effectiveTrashedAt(item.trashedAt, cutover);
+  const left = daysLeftInTrash(effective);
   const date = item.trashedAt ? new Date(item.trashedAt) : null;
   const deleted =
     date && !Number.isNaN(date.getTime())
@@ -41,6 +45,16 @@ type PermanentDelete = { items: TrashItem[]; title: string };
 
 /** Trash: items deleted from Projects, Assemblies and Parts, kept 30 days before the purge. */
 export default function ClientTrash() {
+  const cutover = useQuery({
+    queryKey: ["trash-cutover"],
+    queryFn: async () => {
+      if (getActiveClientWorkspaceGateway()) return null;
+      const { data, error } = await supabase.rpc("trash_cutover_at");
+      if (error) throw error;
+      return data;
+    },
+    staleTime: Infinity,
+  });
   const controller = useClientHomeController({ warmWorkspaceNavigation: false });
   const { restore, deletePermanently } = useTrashActions();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -172,7 +186,7 @@ export default function ClientTrash() {
                   <span className="block truncate font-display text-[16px] font-bold">{item.name}</span>
                   <span className="mt-1 flex flex-wrap gap-x-3 font-mono text-[10px] uppercase text-paper-muted">
                     <span>{item.meta}</span>
-                    <span>{formatTrashed(item)}</span>
+                    <span>{formatTrashed(item, cutover.data ?? null)}</span>
                   </span>
                 </span>
                 <span className="flex flex-wrap justify-end gap-2">

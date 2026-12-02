@@ -4,7 +4,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(22);
+select plan(26);
 
 select ok(
   not has_function_privilege('anon', 'public.api_trash_items(uuid[],uuid[])', 'EXECUTE'),
@@ -57,9 +57,32 @@ select ok(not has_table_privilege('authenticated', 'private.storage_cleanup_queu
 select ok(not has_function_privilege('anon', 'public.claim_storage_cleanup(integer)', 'EXECUTE'), 'anon cannot claim cleanup');
 select ok(not has_function_privilege('authenticated', 'public.claim_storage_cleanup(integer)', 'EXECUTE'), 'authenticated cannot claim cleanup');
 select ok(has_function_privilege('service_role', 'public.claim_storage_cleanup(integer)', 'EXECUTE'), 'service role can claim cleanup');
-select ok(not has_function_privilege('anon', 'public.complete_storage_cleanup(bigint[],jsonb)', 'EXECUTE'), 'anon cannot complete cleanup');
-select ok(not has_function_privilege('authenticated', 'public.complete_storage_cleanup(bigint[],jsonb)', 'EXECUTE'), 'authenticated cannot complete cleanup');
-select ok(has_function_privilege('service_role', 'public.complete_storage_cleanup(bigint[],jsonb)', 'EXECUTE'), 'service role can complete cleanup');
+select ok(not has_function_privilege('anon', 'public.complete_storage_cleanup(bigint[],jsonb,bigint[])', 'EXECUTE'), 'anon cannot complete cleanup');
+select ok(not has_function_privilege('authenticated', 'public.complete_storage_cleanup(bigint[],jsonb,bigint[])', 'EXECUTE'), 'authenticated cannot complete cleanup');
+select ok(has_function_privilege('service_role', 'public.complete_storage_cleanup(bigint[],jsonb,bigint[])', 'EXECUTE'), 'service role can complete cleanup');
+
+-- Legacy rows receive a full retention period from cutover.
+insert into auth.users (id, aud, role, email, email_confirmed_at) values
+ ('c0000000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'trash-owner@example.test', now()),
+ ('c0000000-0000-4000-8000-000000000002', 'authenticated', 'authenticated', 'trash-other@example.test', now());
+insert into public.organizations (id, name, slug) values ('c0000000-0000-4000-8000-000000000003', 'Trash test', 'trash-test');
+insert into public.organization_memberships (organization_id, user_id, role) values ('c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'client');
+insert into public.projects (id, organization_id, owner_user_id, name, archived_at) values
+ ('c0000000-0000-4000-8000-000000000004', 'c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'Project', now() - interval '1 day');
+insert into public.project_memberships (project_id, user_id, role) values ('c0000000-0000-4000-8000-000000000004', 'c0000000-0000-4000-8000-000000000001', 'owner');
+insert into public.jobs (id, organization_id, created_by, title, archived_at) values
+ ('c0000000-0000-4000-8000-000000000005', 'c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'Legacy', now() - interval '90 days'),
+ ('c0000000-0000-4000-8000-000000000006', 'c0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000001', 'Together', now() - interval '1 day');
+insert into public.project_jobs (project_id, job_id, created_by) values
+ ('c0000000-0000-4000-8000-000000000004', 'c0000000-0000-4000-8000-000000000005', 'c0000000-0000-4000-8000-000000000001'),
+ ('c0000000-0000-4000-8000-000000000004', 'c0000000-0000-4000-8000-000000000006', 'c0000000-0000-4000-8000-000000000001');
+select is(jsonb_array_length(private.trash_hard_delete_jobs(array['c0000000-0000-4000-8000-000000000005'::uuid])->'deletedJobIds'), 0, 'legacy job is not a purge candidate');
+select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal1"}', true);
+select is(jsonb_array_length(public.api_trash_items(array[]::uuid[], array['c0000000-0000-4000-8000-000000000004'::uuid])->'failures'), 1, 'foreign archived project is rejected');
+select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}', true);
+select public.api_restore_items(array[]::uuid[], array['c0000000-0000-4000-8000-000000000004'::uuid]);
+select ok((select archived_at is not null from public.jobs where id = 'c0000000-0000-4000-8000-000000000005'), 'independently trashed job stays in Trash');
+select ok((select archived_at is null from public.jobs where id = 'c0000000-0000-4000-8000-000000000006'), 'job trashed with project is restored');
 
 -- Unauthenticated callers are refused before any item is touched.
 set local role authenticated;

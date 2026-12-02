@@ -5603,7 +5603,9 @@ export type Database = {
         Returns: Json
       }
       claim_storage_cleanup: { Args: { p_limit?: number }; Returns: { id: number; bucket: string; path: string }[] }
-      complete_storage_cleanup: { Args: { p_done: number[]; p_failed: Json }; Returns: undefined }
+      complete_storage_cleanup: { Args: { p_done: number[]; p_failed: Json; p_referenced?: number[] }; Returns: undefined }
+      storage_path_is_referenced: { Args: { p_bucket: string; p_path: string }; Returns: boolean }
+      trash_cutover_at: { Args: Record<PropertyKey, never>; Returns: string }
       api_unarchive_job: { Args: { p_job_id: string }; Returns: string }
       api_unarchive_project: { Args: { p_project_id: string }; Returns: string }
       api_clear_client_part_requested_by_date: { Args: { p_job_id: string }; Returns: string }

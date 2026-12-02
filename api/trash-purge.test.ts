@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTrashPurgeHandler } from "./trash-purge";
 
-function setup(options: { storageError?: boolean; rpcError?: boolean; secret?: string } = {}) {
+function setup(options: { storageError?: boolean; rpcError?: boolean; secret?: string; referenced?: boolean; purgeFailure?: boolean; checkError?: boolean } = {}) {
   const rpc = vi.fn(async (name: string) => {
     if (options.rpcError) return { data: null, error: true };
-    if (name === "purge_expired_trash") return { data: { deletedJobIds: [], deletedProjectIds: [], failures: [] }, error: null };
+    if (name === "purge_expired_trash") return { data: { deletedJobIds: [], deletedProjectIds: [], failures: options.purgeFailure ? ["failed"] : [] }, error: null };
+    if (name === "storage_path_is_referenced") return { data: options.referenced ?? false, error: options.checkError ?? null };
     if (name === "claim_storage_cleanup") return { data: [{ id: 1, bucket: "bucket", path: "path" }], error: null };
     return { data: null, error: null };
   });
@@ -28,19 +29,36 @@ describe("trash purge cron", () => {
   it("purges, claims, removes and completes in order", async () => {
     const { handler, rpc, remove } = setup({ secret: "secret" });
     expect((await handler(request("Bearer secret"))).status).toBe(200);
-    expect(rpc.mock.calls.map(([name]) => name)).toEqual(["purge_expired_trash", "claim_storage_cleanup", "complete_storage_cleanup"]);
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(["purge_expired_trash", "claim_storage_cleanup", "storage_path_is_referenced", "complete_storage_cleanup"]);
     expect(remove).toHaveBeenCalledWith(["path"]);
-    expect(rpc).toHaveBeenLastCalledWith("complete_storage_cleanup", { p_done: [1], p_failed: [] });
-    expect(remove.mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[2]);
+    expect(rpc).toHaveBeenLastCalledWith("complete_storage_cleanup", { p_done: [1], p_failed: [], p_referenced: [] });
+    expect(remove.mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[3]);
   });
   it("records storage failures for retry", async () => {
     const { handler, rpc } = setup({ secret: "secret", storageError: true });
     expect((await handler(request("Bearer secret"))).status).toBe(500);
-    expect(rpc).toHaveBeenLastCalledWith("complete_storage_cleanup", { p_done: [], p_failed: [{ id: 1, error: "Storage removal failed" }] });
+    expect(rpc).toHaveBeenLastCalledWith("complete_storage_cleanup", { p_done: [], p_failed: [{ id: 1, error: "Storage removal failed" }], p_referenced: [] });
+  });
+  it("skips a newly referenced path and marks it done", async () => {
+    const { handler, rpc, remove } = setup({ secret: "secret", referenced: true });
+    expect((await handler(request("Bearer secret"))).status).toBe(200);
+    expect(remove).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenLastCalledWith("complete_storage_cleanup", { p_done: [], p_failed: [], p_referenced: [1] });
+  });
+  it("continues cleanup after item failures", async () => {
+    const { handler, remove } = setup({ secret: "secret", purgeFailure: true });
+    expect((await handler(request("Bearer secret"))).status).toBe(500);
+    expect(remove).toHaveBeenCalled();
+  });
+  it("does not remove when the reference check fails", async () => {
+    const { handler, rpc, remove } = setup({ secret: "secret", checkError: true });
+    expect((await handler(request("Bearer secret"))).status).toBe(500);
+    expect(remove).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenLastCalledWith("complete_storage_cleanup", { p_done: [], p_failed: [{ id: 1, error: "Reference check failed" }], p_referenced: [] });
   });
   it("returns 500 on an RPC error", async () => {
     const { handler, rpc } = setup({ secret: "secret", rpcError: true });
     expect((await handler(request("Bearer secret"))).status).toBe(500);
-    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledTimes(2);
   });
 });

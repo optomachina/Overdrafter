@@ -23,4 +23,9 @@ describe("single part delete confirmation", () => {
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Bracket");
     expect(screen.queryByText(/used in other assemblies/i)).not.toBeInTheDocument();
   });
+  it("warns when usage is incomplete", () => {
+    usePartUsageMock.mockReturnValue({ assemblyUsesByPartId: new Map(), isLoading: false, isError: false, isIncomplete: true });
+    render(<SingleTrashDialog item={{ id: "p", name: "Part", kind: "part" }} jobs={[]} isBusy={false} onClose={() => {}} onConfirm={() => {}} />);
+    expect(screen.getByText(/Usage could not be fully determined/)).toBeTruthy();
+  });
 });

@@ -1,18 +1,45 @@
 -- Workspace Trash: bulk delete/restore and the 30-day purge.
 -- Accepted residual risk: a new upload may deduplicate onto a path between
--- cleanup claim and Storage deletion, as with manual permanent deletion today.
+-- the final reference check and Storage deletion. Follow-up: fence uploads and cleanup
+-- with a shared ownership protocol (filed separately).
 --
 -- Product contract: the UI word "Delete" moves a project, assembly or part to
 -- Trash. Trash reuses the existing archive model: archived_at on public.jobs and
 -- public.projects is the trashed-at timestamp (archived == trashed). Nothing in
--- this migration changes that column or the existing single-item RPCs
--- (api_archive_job, api_unarchive_job, api_archive_project,
--- api_unarchive_project, api_delete_archived_job(s), api_delete_project).
+-- this migration changes that column; the existing project restore RPC is updated
+-- to restore only jobs trashed together with that project.
 --
 -- Purge locks eligible rows and atomically queues unreferenced storage paths.
 -- A service-role cron claims, rechecks and deletes those paths through Storage.
 -- Rollback (forward-fix preferred): drop the cleanup and purge functions, the
--- queue and the two Trash indexes; restore prior RPC definitions as needed.
+-- queue, settings, failure records and the two Trash indexes; restore prior RPC
+-- definitions as needed. Rollback stops retention enforcement and loses its cutover baseline.
+
+create table private.trash_settings (
+  singleton boolean primary key default true check (singleton),
+  cutover_at timestamptz not null default now()
+);
+alter table private.trash_settings enable row level security;
+revoke all on private.trash_settings from public, anon, authenticated;
+insert into private.trash_settings default values;
+
+create table private.trash_purge_failures (
+  kind text not null, item_id uuid not null, last_failed_at timestamptz not null default now(),
+  primary key (kind, item_id)
+);
+alter table private.trash_purge_failures enable row level security;
+revoke all on private.trash_purge_failures from public, anon, authenticated;
+
+create or replace function public.trash_cutover_at()
+returns timestamptz language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform public.require_verified_auth();
+  return (select cutover_at from private.trash_settings where singleton);
+end;
+$$;
+revoke all on function public.trash_cutover_at() from public, anon;
+grant execute on function public.trash_cutover_at() to authenticated, service_role;
 
 create table private.storage_cleanup_queue (
   id bigserial primary key,
@@ -62,6 +89,9 @@ begin
     where requested.id is not null
   loop
     begin
+      if not coalesce(public.user_can_edit_project(v_id), false) then
+        raise exception 'Project not found or not permitted.';
+      end if;
       perform public.api_archive_project(v_id);
       v_trashed_project_ids := v_trashed_project_ids || v_id;
     exception when others then
@@ -77,6 +107,9 @@ begin
     where requested.id is not null
   loop
     begin
+      if not coalesce(public.user_can_destructively_edit_job(v_id), false) then
+        raise exception 'Job not found or not permitted.';
+      end if;
       perform public.api_archive_job(v_id);
       v_trashed_job_ids := v_trashed_job_ids || v_id;
     exception when others then
@@ -96,6 +129,32 @@ $$;
 
 revoke all on function public.api_trash_items(uuid[], uuid[]) from public, anon;
 grant execute on function public.api_trash_items(uuid[], uuid[]) to authenticated, service_role;
+
+-- Keep legacy single-project restores consistent with bulk restores.
+create or replace function public.api_unarchive_project(p_project_id uuid)
+returns uuid language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_project public.projects%rowtype;
+begin
+  perform public.require_verified_auth();
+  select * into v_project from public.projects where id = p_project_id for update;
+  if not found or not coalesce(public.user_can_edit_project(p_project_id), false) then
+    raise exception 'Project not found or not permitted.';
+  end if;
+  if v_project.archived_at is not null then
+    update public.projects set archived_at = null, updated_at = now() where id = p_project_id;
+    update public.jobs job set archived_at = null, project_id = coalesce(job.project_id, p_project_id), updated_at = now()
+    where job.archived_at = v_project.archived_at
+      and exists (select 1 from public.project_jobs pj where pj.project_id = p_project_id and pj.job_id = job.id);
+    perform public.log_audit_event(v_project.organization_id, 'project.unarchived',
+      jsonb_build_object('projectId', p_project_id, 'name', v_project.name), null, null);
+  end if;
+  return p_project_id;
+end;
+$$;
+revoke all on function public.api_unarchive_project(uuid) from public, anon;
+grant execute on function public.api_unarchive_project(uuid) to authenticated, service_role;
 
 create or replace function public.api_restore_items(
   p_job_ids uuid[] default array[]::uuid[],
@@ -202,7 +261,7 @@ begin
   into v_job_ids
   from public.jobs job
   where job.id = any(coalesce(p_job_ids, array[]::uuid[]))
-    and job.archived_at < now() - interval '30 days';
+    and greatest(job.archived_at, (select cutover_at from private.trash_settings where singleton)) < now() - interval '30 days';
 
   if coalesce(array_length(v_job_ids, 1), 0) = 0 then
     return jsonb_build_object('deletedJobIds', '[]'::jsonb, 'storageObjects', '[]'::jsonb);
@@ -367,7 +426,8 @@ begin
     select project.id, project.organization_id, project.name, project.archived_at
     from public.projects project
     where project.archived_at is not null
-      and project.archived_at < v_cutoff
+      and greatest(project.archived_at, (select cutover_at from private.trash_settings where singleton)) < v_cutoff
+      and not exists (select 1 from private.trash_purge_failures f where f.kind = 'project' and f.item_id = project.id and f.last_failed_at > now() - interval '1 hour')
     order by project.archived_at
     limit v_limit
     for update skip locked
@@ -388,6 +448,7 @@ begin
       );
       v_deleted_project_ids := v_deleted_project_ids || v_project.id;
     exception when others then
+      insert into private.trash_purge_failures values ('project', v_project.id, now()) on conflict (kind, item_id) do update set last_failed_at = excluded.last_failed_at;
       v_failures := v_failures || jsonb_build_array(
         jsonb_build_object('kind', 'project', 'id', v_project.id, 'message', sqlerrm)
       );
@@ -399,7 +460,8 @@ begin
     select job.id
     from public.jobs job
     where job.archived_at is not null
-      and job.archived_at < v_cutoff
+      and greatest(job.archived_at, (select cutover_at from private.trash_settings where singleton)) < v_cutoff
+      and not exists (select 1 from private.trash_purge_failures f where f.kind = 'job' and f.item_id = job.id and f.last_failed_at > now() - interval '1 hour')
     order by job.archived_at
     limit v_limit
     for update skip locked
@@ -416,6 +478,7 @@ begin
       );
       v_storage_objects := v_storage_objects || coalesce(v_result -> 'storageObjects', '[]'::jsonb);
     exception when others then
+      insert into private.trash_purge_failures values ('job', v_job_id, now()) on conflict (kind, item_id) do update set last_failed_at = excluded.last_failed_at;
       v_failures := v_failures || jsonb_build_array(
         jsonb_build_object('kind', 'job', 'id', v_job_id, 'message', sqlerrm)
       );
@@ -437,6 +500,17 @@ $$;
 revoke all on function public.purge_expired_trash(interval, integer) from public, anon, authenticated;
 grant execute on function public.purge_expired_trash(interval, integer) to service_role;
 
+
+create or replace function public.storage_path_is_referenced(p_bucket text, p_path text)
+returns boolean language sql security definer set search_path = ''
+as $$
+  select exists (select 1 from public.organization_file_blobs b where b.storage_bucket = p_bucket and b.storage_path = p_path)
+    or exists (select 1 from public.drawing_preview_assets a where a.storage_bucket = p_bucket and a.storage_path = p_path)
+    or exists (select 1 from public.vendor_quote_artifacts a where a.storage_bucket = p_bucket and a.storage_path = p_path)
+    or exists (select 1 from public.job_files f where f.storage_bucket = p_bucket and f.storage_path = p_path)
+$$;
+revoke all on function public.storage_path_is_referenced(text, text) from public, anon, authenticated;
+grant execute on function public.storage_path_is_referenced(text, text) to service_role;
 
 create or replace function public.claim_storage_cleanup(p_limit integer default 100)
 returns table(id bigint, bucket text, path text)
@@ -469,16 +543,18 @@ $$;
 revoke all on function public.claim_storage_cleanup(integer) from public, anon, authenticated;
 grant execute on function public.claim_storage_cleanup(integer) to service_role;
 
-create or replace function public.complete_storage_cleanup(p_done bigint[], p_failed jsonb)
+create or replace function public.complete_storage_cleanup(p_done bigint[], p_failed jsonb, p_referenced bigint[] default array[]::bigint[])
 returns void language plpgsql security definer set search_path = ''
 as $$
 begin
   update private.storage_cleanup_queue q set done_at = now(), claimed_at = null, last_error = null
   where q.id = any(coalesce(p_done, array[]::bigint[])) and q.done_at is null and q.claimed_at is not null;
+  update private.storage_cleanup_queue q set done_at = now(), claimed_at = null, last_error = 're-referenced'
+  where q.id = any(coalesce(p_referenced, array[]::bigint[])) and q.done_at is null and q.claimed_at is not null;
   update private.storage_cleanup_queue q set last_error = left(f.value ->> 'error', 1000), claimed_at = null
   from jsonb_array_elements(coalesce(p_failed, '[]'::jsonb)) f(value)
   where q.id = (f.value ->> 'id')::bigint and q.done_at is null and q.claimed_at is not null;
 end;
 $$;
-revoke all on function public.complete_storage_cleanup(bigint[], jsonb) from public, anon, authenticated;
-grant execute on function public.complete_storage_cleanup(bigint[], jsonb) to service_role;
+revoke all on function public.complete_storage_cleanup(bigint[], jsonb, bigint[]) from public, anon, authenticated;
+grant execute on function public.complete_storage_cleanup(bigint[], jsonb, bigint[]) to service_role;

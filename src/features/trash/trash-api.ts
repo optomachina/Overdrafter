@@ -128,3 +128,12 @@ export function daysLeftInTrash(trashedAt: string | null | undefined, now: Date 
   const left = TRASH_RETENTION_DAYS - Math.floor((now.getTime() - trashed) / 86_400_000);
   return Math.max(0, left);
 }
+
+/** Do not claim a retention deadline until the server cutover is known. */
+export function effectiveTrashedAt(archivedAt: string | null, cutoverAt: string | null): string | null {
+  if (!archivedAt || !cutoverAt) return null;
+  const archived = Date.parse(archivedAt);
+  const cutover = Date.parse(cutoverAt);
+  if (!Number.isFinite(archived) || !Number.isFinite(cutover)) return null;
+  return new Date(Math.max(archived, cutover)).toISOString();
+}
