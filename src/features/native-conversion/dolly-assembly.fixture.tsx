@@ -106,9 +106,9 @@ export const assemblyDetailStepBom = [
 ];
 
 export const assemblyDetailQuotes = new Map([
-  ["job-tray", { unitPriceUsd: 12.5, source: "selected" as const, optionCount: 2, quotedQuantity: 2 }],
-  ["job-deck", { unitPriceUsd: 40, source: "lowest" as const, optionCount: 3, quotedQuantity: 1 }],
-  ["job-pad", { unitPriceUsd: 4.2, source: "lowest" as const, optionCount: 2, quotedQuantity: 100 }],
+  ["job-tray", { unitPriceUsd: 12.5, totalPriceUsd: 25, source: "selected" as const, optionCount: 2, quotedQuantity: 2 }],
+  ["job-deck", { unitPriceUsd: 40, totalPriceUsd: 40, source: "lowest" as const, optionCount: 3, quotedQuantity: 1 }],
+  ["job-pad", { unitPriceUsd: 4.2, totalPriceUsd: 420, source: "lowest" as const, optionCount: 2, quotedQuantity: 100 }],
 ]);
 
 export function renderWithProviders(ui: ReactElement) {

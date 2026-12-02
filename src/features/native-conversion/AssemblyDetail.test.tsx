@@ -2,10 +2,11 @@ import "@testing-library/jest-dom/vitest";
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { AssemblyDetail, type AssemblyQuoteState } from "./AssemblyDetail";
-import { buildAssemblyBom, buildAssemblyPartTree, stepBomForConversion, type AssemblyTreeNode } from "./assembly-bom";
+import { buildAssemblyBom, buildAssemblyPartTree, exportReportState, stepBomForConversion, type AssemblyTreeNode } from "./assembly-bom";
 import {
   assemblyDetailConversion,
   assemblyDetailQuotes,
+  assemblyDetailResolutions,
   assemblyDetailStepBom,
   renderWithProviders,
   SHEET_METAL_RIVET,
@@ -15,8 +16,14 @@ import { parseNativeConversion, type NativeConversion } from "./use-native-conve
 
 const conversion = (overrides: Record<string, unknown> = {}) =>
   parseNativeConversion(assemblyDetailConversion(overrides)) as NativeConversion;
-const ready = (byJobId: AssemblyQuoteState["byJobId"] = assemblyDetailQuotes): AssemblyQuoteState => ({ status: "ready", byJobId });
+const ready = (byJobId: AssemblyQuoteState["byJobId"] = assemblyDetailQuotes, unavailableJobIds: ReadonlySet<string> = new Set()): AssemblyQuoteState =>
+  ({ status: "ready", byJobId, unavailableJobIds });
 const noQuotes = ready(new Map());
+// The fixture's resolutions with the runner's dropped entries turned back into plain resolutions, as an older runner
+// that never recorded its export check would leave them.
+const sheetMetalRivetResolutionsWithoutDrops = () =>
+  assemblyDetailResolutions.map(({ status, reason: _reason, instances: _instances, ...entry }: Record<string, unknown>) =>
+    ({ ...entry, status: status === "dropped" ? "resolved" : status }));
 
 const ROOT = "Cart.SLDASM";
 const linked = (name: string, extra: Record<string, unknown> = {}) =>
@@ -129,7 +136,7 @@ describe("AssemblyDetail", () => {
   });
 
   it("leaves Ext. empty when the quoted quantity is unknown", () => {
-    renderDetail({ quotes: ready(new Map([["job-tray", { unitPriceUsd: 12.5, source: "selected", optionCount: 1, quotedQuantity: null }]])) });
+    renderDetail({ quotes: ready(new Map([["job-tray", { unitPriceUsd: 12.5, totalPriceUsd: 25, source: "selected", optionCount: 1, quotedQuantity: null }]])) });
     expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
       "Dolly Enclosure SM One-Piece Tray r3", "2", "$12.50", "—Quoted quantity unknown", "Selected", "In view",
     ]);
@@ -148,7 +155,7 @@ describe("AssemblyDetail", () => {
   it("notes when the subtotal mixes Selected and Lowest-of-N prices", () => {
     renderDetail({ quotes: ready(new Map([
       ...assemblyDetailQuotes,
-      ["job-pad", { unitPriceUsd: 4.2, source: "lowest", optionCount: 2, quotedQuantity: 4 }],
+      ["job-pad", { unitPriceUsd: 4.2, totalPriceUsd: 16.8, source: "lowest", optionCount: 2, quotedQuantity: 4 }],
     ])) });
     const footer = within(screen.getByRole("status"));
     expect(footer.getByText("Quoted subtotal $41.80 — 2 of 3 lines")).toBeInTheDocument();
@@ -175,15 +182,120 @@ describe("AssemblyDetail", () => {
   });
 
   it("does not claim a part needs a quote while quotes load or after they fail", () => {
-    const { unmount } = renderDetail({ quotes: { status: "loading", byJobId: new Map() } });
+    const { unmount } = renderDetail({ quotes: { status: "loading", byJobId: new Map(), unavailableJobIds: new Set() } });
     expect(bomRow("Dolly Deck HDPE")[4]).toBe("Checking");
     expect(bomRow("Caster 4in")[4]).toBe("Needs quote");
     expect(screen.getByText("Checking quotes…")).toBeInTheDocument();
     unmount();
 
-    renderDetail({ quotes: { status: "error", byJobId: new Map() } });
+    renderDetail({ quotes: { status: "error", byJobId: new Map(), unavailableJobIds: new Set() } });
     expect(bomRow("Dolly Deck HDPE")[4]).toBe("Unavailable");
     expect(screen.getByText("Couldn't load quotes.")).toBeInTheDocument();
+  });
+});
+
+describe("AssemblyDetail quoted totals", () => {
+  it("shows the quote's own total as Ext., never unit × quantity", () => {
+    // Quoted at 4 pcs with a setup charge: the real total is $19.30, not 4 × $4.20.
+    renderDetail({ quotes: ready(new Map([
+      ...assemblyDetailQuotes,
+      ["job-pad", { unitPriceUsd: 4.2, totalPriceUsd: 19.3, source: "selected", optionCount: 2, quotedQuantity: 4 }],
+    ])) });
+    expect(bomRow("Pad Hanger Rod 1-4-20 Nylon")).toEqual(["Pad Hanger Rod 1-4-20 Nylon", "4", "$4.20 @ 4", "$19.30", "Selected", "In view"]);
+    expect(document.body.textContent).not.toContain("$16.80");
+    expect(screen.getByText("Quoted subtotal $44.30 — 2 of 3 lines")).toBeInTheDocument();
+  });
+
+  it("leaves Ext. empty and out of the subtotal when the quote has no total", () => {
+    renderDetail({ quotes: ready(new Map([
+      ["job-tray", { unitPriceUsd: 12.5, totalPriceUsd: null, source: "selected", optionCount: 1, quotedQuantity: 2 }],
+    ])) });
+    expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
+      "Dolly Enclosure SM One-Piece Tray r3", "2", "$12.50 @ 2", "—Quote has no total", "Selected", "In view",
+    ]);
+    expect(screen.getByText("No quoted subtotal — 0 of 3 lines are quoted at their BOM quantity")).toBeInTheDocument();
+  });
+});
+
+describe("AssemblyDetail export membership", () => {
+  const flag = (name: string) =>
+    ((within(screen.getByRole("region", { name: "Nested parts" })).getByText(name).closest("li") as HTMLElement).firstElementChild as HTMLElement).textContent;
+  // An older runner: resolved entries but no exported configuration and no dropped entries.
+  const unreported = { exported_configuration: null, reference_resolutions: sheetMetalRivetResolutionsWithoutDrops() };
+
+  it("confirms resolved parts in view when the runner reported its export check", () => {
+    renderDetail();
+    expect(flag("Caster 4in")).toBe("Caster 4in · In view");
+    expect(bomRow("Caster 4in")[5]).toBe("In view");
+    expect(screen.queryByText(/Incomplete report|did not report which parts/)).not.toBeInTheDocument();
+  });
+
+  it("leaves membership unknown when a succeeded run reported no export check, and does not count those lines", () => {
+    renderDetail({ conversion: conversion(unreported), stepBom: null });
+    expect(flag("Dolly Enclosure SM One-Piece Tray r3")).toBe("Dolly Enclosure SM One-Piece Tray r3 · In view not confirmed");
+    expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
+      "Dolly Enclosure SM One-Piece Tray r3", "—", "$12.50 @ 2", "—BOM quantity unknown", "Selected", "In view not confirmed",
+    ]);
+    expect(screen.getByText(/did not report which parts it exported/)).toBeInTheDocument();
+    expect(screen.getByText("No quoted subtotal — no lines are confirmed in the exported configuration")).toBeInTheDocument();
+    expect(screen.getByText("Excludes 6 parts not confirmed in the exported configuration.")).toBeInTheDocument();
+  });
+
+  it("confirms a part the parsed STEP contains even when the runner reported no export check", () => {
+    renderDetail({ conversion: conversion(unreported) });
+    expect(flag("Dolly Enclosure SM One-Piece Tray r3")).toBe("Dolly Enclosure SM One-Piece Tray r3 · In view×2");
+    expect(bomRow("Dolly Enclosure SM One-Piece Tray r3")).toEqual([
+      "Dolly Enclosure SM One-Piece Tray r3", "2", "$12.50 @ 2", "$25.00", "Selected", "In view",
+    ]);
+    expect(flag("Caster 4in")).toBe("Caster 4in · In view not confirmed");
+    expect(screen.getByText("Quoted subtotal $25.00 — 1 of 2 lines")).toBeInTheDocument();
+    expect(screen.getByText("Excludes 4 parts not confirmed in the exported configuration.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["queued", "Incomplete report: the conversion is queued, so no part is confirmed in view yet."],
+    ["claimed", "Incomplete report: the conversion is running, so no part is confirmed in view yet."],
+    ["failed", "Incomplete report: the last conversion failed, so no part is confirmed in view."],
+  ] as const)("marks a %s conversion's report incomplete and confirms no part in view", (status, note) => {
+    renderDetail({ conversion: conversion({ status }), stepBom: null });
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(flag("Caster 4in")).toBe("Caster 4in · In view not confirmed");
+    expect(flag("Dolly Deck HDPE")).toBe("Dolly Deck HDPE · Not in 3D view · suppressed×1");
+    expect(within(screen.getByRole("table")).queryByText("In view")).not.toBeInTheDocument();
+  });
+});
+
+describe("AssemblyDetail quote health", () => {
+  it("shows Unavailable, not Needs quote, for a job whose quote data could not be read", () => {
+    renderDetail({ quotes: ready(assemblyDetailQuotes, new Set(["job-handle"])) });
+    expect(bomRow("Dolly Handle")[4]).toBe("Unavailable");
+    expect(bomRow("Caster 4in")[4]).toBe("Needs quote");
+    expect(screen.getByText("Quote data is unavailable for 1 part, so prices are incomplete.")).toBeInTheDocument();
+  });
+
+  it("does not say No quotes yet when the only missing quotes are unreadable", () => {
+    renderDetail({ quotes: ready(new Map(), new Set(["job-tray", "job-deck"])) });
+    expect(bomRow("Dolly Deck HDPE")[4]).toBe("Unavailable");
+    expect(screen.queryByText("No quotes yet.")).not.toBeInTheDocument();
+    expect(screen.getByText("Quote data is unavailable for 2 parts, so prices are incomplete.")).toBeInTheDocument();
+  });
+
+  it("reports quotes as unavailable in a view that cannot read them", () => {
+    renderDetail({ quotes: { status: "unavailable", byJobId: new Map(), unavailableJobIds: new Set() } });
+    expect(bomRow("Dolly Deck HDPE")[4]).toBe("Unavailable");
+    expect(screen.getByText("Quotes are not available in this view.")).toBeInTheDocument();
+  });
+});
+
+describe("exportReportState", () => {
+  const report = (overrides: Record<string, unknown> = {}) => buildAssemblyReferenceReport(assemblyDetailConversion(overrides));
+  it("is reported only for a succeeded run that recorded its export check", () => {
+    expect(exportReportState({ status: "succeeded", exportedConfiguration: "Default" }, report({ reference_resolutions: sheetMetalRivetResolutionsWithoutDrops() }))).toBe("reported");
+    expect(exportReportState({ status: "succeeded", exportedConfiguration: null }, report())).toBe("reported");
+    expect(exportReportState({ status: "succeeded", exportedConfiguration: null }, report({ reference_resolutions: sheetMetalRivetResolutionsWithoutDrops() }))).toBe("not_reported");
+    for (const status of ["queued", "claimed", "failed"] as const) {
+      expect(exportReportState({ status, exportedConfiguration: "Default" }, report())).toBe("incomplete");
+    }
   });
 });
 
@@ -192,7 +304,7 @@ describe("buildAssemblyPartTree", () => {
     nodes.map((node) => (node.children.length ? [node.name, node.state, shape(node.children)] : [node.name, node.state]));
 
   it("nests by referencedBy, falls back to top level for unknown parents, and cuts cycles", () => {
-    const tree = buildAssemblyPartTree(buildAssemblyReferenceReport(assemblyDetailConversion(multiLevel)));
+    const tree = buildAssemblyPartTree(buildAssemblyReferenceReport(assemblyDetailConversion(multiLevel)), null, "reported");
     expect(shape(tree)).toEqual([
       ["Base Sub", "in_view", [
         ["Bolt", "in_view"],
@@ -233,10 +345,29 @@ describe("stepBomForConversion", () => {
 });
 
 describe("buildAssemblyBom", () => {
+  it("keeps a resolved part's membership unknown, with no quantity, unless evidence confirms it", () => {
+    const report = buildAssemblyReferenceReport(assemblyDetailConversion());
+    const states = (exportReport: Parameters<typeof buildAssemblyBom>[2], stepBom = assemblyDetailStepBom) =>
+      buildAssemblyBom(report, stepBom, exportReport).filter((row) => row.state === "in_view" || row.state === "unknown")
+        .map((row) => [row.name, row.state, row.quantity]);
+    expect(states("not_reported", [])).toEqual([
+      ["Dolly Enclosure SM One-Piece Tray r3", "unknown", null],
+      ["Pad Hanger Rod 1-4-20 Nylon", "unknown", null],
+      ["Caster 4in", "unknown", null],
+    ]);
+    // The parsed STEP is evidence for the parts it contains.
+    expect(states("not_reported")).toEqual([
+      ["Dolly Enclosure SM One-Piece Tray r3", "in_view", 2],
+      ["Pad Hanger Rod 1-4-20 Nylon", "in_view", 4],
+      ["Caster 4in", "unknown", null],
+    ]);
+    expect(states("reported").map(([, state]) => state)).toEqual(["in_view", "in_view", "in_view"]);
+  });
+
   it("dedupes by reference key and never guesses a quantity", () => {
     const report = buildAssemblyReferenceReport(assemblyDetailConversion());
     report.found.push({ ...report.found[0], name: report.found[0].name.toUpperCase() });
-    const rows = buildAssemblyBom(report, assemblyDetailStepBom);
+    const rows = buildAssemblyBom(report, assemblyDetailStepBom, "reported");
     expect(rows).toHaveLength(10);
     expect(new Set(rows.map((row) => row.key)).size).toBe(10);
     expect(rows.filter((row) => row.inView).map((row) => [row.name, row.quantity])).toEqual([

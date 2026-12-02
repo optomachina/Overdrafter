@@ -804,7 +804,7 @@ function createPartAggregate(input: {
   };
 }
 
-function createVendorQuoteAggregate(input: {
+export function createVendorQuoteAggregate(input: {
   id: string;
   partId: string;
   vendor: VendorName;
