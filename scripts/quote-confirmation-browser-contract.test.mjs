@@ -70,6 +70,16 @@ describe("Free quote browser fixture contracts (not browser acceptance)", () => 
     expect(source.continue).toHaveBeenCalledOnce();
   });
 
+  it("allows a read of native_cad_conversions and fulfills it with no usage", async () => {
+    const { request } = await network();
+    const route = await request(`${ORIGIN}/rest/v1/native_cad_conversions?job_id=eq.${ID.job}`);
+    expect(route.fulfill).toHaveBeenCalledOnce();
+    expect(route.fulfill.mock.calls[0][0]).toMatchObject({ status: 200, json: [] });
+    expect(route.abort).not.toHaveBeenCalled();
+    const other = await request(`${ORIGIN}/rest/v1/jobs`);
+    expect(other.abort).toHaveBeenCalledOnce();
+  });
+
   it("aborts unknown RPCs and all WebSockets without a server connection", async () => {
     const { request, socketHandler, backend } = await network();
     const route = await request(`${ORIGIN}/rest/v1/rpc/api_request_quote_scoped`, { method: "POST" });
