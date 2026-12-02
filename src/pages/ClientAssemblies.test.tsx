@@ -213,14 +213,14 @@ describe("Needs quote / Quoted filter", () => {
     mockQuotes(["job-part-quoted", "job-assembly"]);
   });
 
-  it("defaults to All, with project groups listed", () => {
+  it("defaults to All, with project groups left to the Projects list", () => {
     renderAt("/parts", <ClientParts />);
 
     expect(quoteFilter("All")).toHaveAttribute("aria-pressed", "true");
-    expect(rowTitles().sort()).toEqual(["Cardinal Caster", "Dolly Deck HDPE", "WPT2 Dolly"]);
+    expect(rowTitles().sort()).toEqual(["Cardinal Caster", "Dolly Deck HDPE"]);
   });
 
-  it("splits parts by real quote state, leaves project groups out of both, and syncs ?quote= keeping other params", () => {
+  it("splits parts by real quote state, lists only parts, and syncs ?quote= keeping other params", () => {
     renderAt("/parts?fixture=dolly", <ClientParts />);
 
     fireEvent.click(quoteFilter("Needs quote"));
@@ -234,7 +234,7 @@ describe("Needs quote / Quoted filter", () => {
 
     fireEvent.click(quoteFilter("All"));
     expect(screen.getByTestId("location")).toHaveTextContent(/^\/parts\?fixture=dolly$/);
-    expect(rowTitles()).toHaveLength(3);
+    expect(rowTitles()).toHaveLength(2);
   });
 
   it("reads the filter from the URL and treats unknown values as All", () => {
@@ -264,16 +264,15 @@ describe("Needs quote / Quoted filter", () => {
     expect(screen.getByText(copy)).toBeInTheDocument();
   });
 
-  it("disables the quote filters while quote data is unavailable, keeping All", () => {
-    mockQuotes([], { isLoading: false, isError: true });
+  it("shows the retryable error and keeps the quote filters disabled when quote data fails to load", () => {
+    mockQuotes([], { isLoading: false, isError: true, refetch: refetchWorkspace });
 
     renderAt("/parts?quote=quoted", <ClientParts />);
 
+    expect(screen.getByRole("alert")).toHaveTextContent("Parts could not be loaded.");
     expect(quoteFilter("All")).toHaveAttribute("aria-pressed", "true");
-    expect(quoteFilter("All")).toBeEnabled();
     expect(quoteFilter("Needs quote")).toBeDisabled();
-    expect(quoteFilter("Quoted")).toHaveAttribute("title", "Quote data could not be loaded, so quote filters are unavailable.");
-    expect(rowTitles().sort()).toEqual(["Cardinal Caster", "Dolly Deck HDPE", "WPT2 Dolly"]);
+    expect(quoteFilter("Quoted")).toBeDisabled();
   });
 
   it("disables the quote filters while quotes are loading", () => {
