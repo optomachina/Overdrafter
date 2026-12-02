@@ -81,7 +81,9 @@ const ClientQuoteDetail = () => {
   const navigate = useNavigate();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const quoteCode = routeQuoteCode.trim().toUpperCase();
-  const partsHref = buildAppAwareHref("/parts", appMode);
+  // The native iOS Quotes tab still lists quotes at /quotes?app=ios, so back returns there; the web returns to Parts.
+  const partsHref = buildAppAwareHref(appMode ? "/quotes" : "/parts", appMode);
+  const backLabel = appMode ? "Quotes" : "Parts";
   const [showCancelConfirmation, setShowCancelConfirmation] = useState(false);
   const {
     accessibleJobs,
@@ -223,7 +225,7 @@ const ClientQuoteDetail = () => {
           <Button asChild variant="outline" className="mt-5 rounded-[4px]">
             <Link to={partsHref}>
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to parts
+              Back to {backLabel.toLowerCase()}
             </Link>
           </Button>
         </div>
@@ -256,7 +258,7 @@ const ClientQuoteDetail = () => {
             <Button asChild variant="outline" className="mt-5 rounded-[4px]">
               <Link to={partsHref}>
                 <ArrowLeft className="mr-2 h-4 w-4" />
-                Back to parts
+                Back to {backLabel.toLowerCase()}
               </Link>
             </Button>
           </div>
@@ -347,7 +349,7 @@ const ClientQuoteDetail = () => {
         <Button asChild variant="ghost" className="rounded-[4px] px-2">
           <Link to={partsHref}>
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Parts
+            {backLabel}
           </Link>
         </Button>
         <div className="flex flex-wrap items-center gap-2">
