@@ -54,7 +54,7 @@ describe("readSolidWorksFile on the repository's own SOLIDWORKS samples", () => 
     expect(configuration.components[0]!.transform).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     expect(configuration.components[1]!.transform?.slice(12, 15)).toEqual([0.04, 0, 0]);
     expect(configuration.components[0]!.boundingBoxM).toEqual([-0.01, -0.01, 0, 0.01, 0.01, 0.008]);
-    expect(configuration.bom.map(({ originalPath, ...line }) => [line, originalPath.endsWith(line.fileName)])).toEqual([
+    expect(configuration.bom.map(({ originalPath, fileKey: _fileKey, ...line }) => [line, originalPath.endsWith(line.fileName)])).toEqual([
       [{ fileName: "baseline-5mm.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 }, true],
       [{ fileName: "candidate-8mm.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 }, true],
     ]);
@@ -155,14 +155,14 @@ describe("readSolidWorksFile on byte-built containers", () => {
 
     // Two Sub instances, each with 2x M5 and 1x M6 bolts; the top level's own bolts are omitted.
     expect(a!.bom).toEqual([
-      { fileName: "Sub.SLDASM", originalPath: "C:\\Users\\someone\\Sub.SLDASM", documentType: "assembly", configurationName: "Default", quantity: 2 },
-      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 4 },
-      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M6", quantity: 2 },
-      { fileName: "Plate.SLDPRT", originalPath: "/home/someone/Plate.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 },
+      { fileName: "Sub.SLDASM", originalPath: "C:\\Users\\someone\\Sub.SLDASM", fileKey: expect.stringMatching(/^path:/), documentType: "assembly", configurationName: "Default", quantity: 2 },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", fileKey: expect.stringMatching(/^path:/), documentType: "part", configurationName: "M5", quantity: 4 },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", fileKey: expect.stringMatching(/^path:/), documentType: "part", configurationName: "M6", quantity: 2 },
+      { fileName: "Plate.SLDPRT", originalPath: "/home/someone/Plate.SLDPRT", fileKey: expect.stringMatching(/^path:/), documentType: "part", configurationName: "Default", quantity: 1 },
     ]);
     expect(a!.omitted).toEqual([
-      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 1, reason: "suppressed" },
-      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 1, reason: "excluded_from_bom" },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", fileKey: expect.stringMatching(/^path:/), documentType: "part", configurationName: "M5", quantity: 1, reason: "suppressed" },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", fileKey: expect.stringMatching(/^path:/), documentType: "part", configurationName: "M5", quantity: 1, reason: "excluded_from_bom" },
     ]);
     expect(b!.components[0]).toMatchObject({ fileName: "Plate.SLDPRT", virtual: true });
   });
@@ -175,7 +175,7 @@ describe("readSolidWorksFile on byte-built containers", () => {
     );
     const config = file.configurations[0]!;
     expect(config.omitted.filter((line) => line.fileName === "Sub.SLDASM")).toEqual([
-      { fileName: "Sub.SLDASM", originalPath: "C:\\Users\\someone\\Sub.SLDASM", documentType: "assembly", configurationName: "Default", quantity: 1, reason: "suppressed" },
+      { fileName: "Sub.SLDASM", originalPath: "C:\\Users\\someone\\Sub.SLDASM", fileKey: expect.stringMatching(/^path:/), documentType: "assembly", configurationName: "Default", quantity: 1, reason: "suppressed" },
     ]);
     expect(config.bom.find((line) => line.fileName === "Sub.SLDASM")?.quantity).toBe(1);
   });
@@ -382,13 +382,52 @@ describe("readSolidWorksFile identity and trust", () => {
     expect(ok(readSolidWorksFile(identical, { fileName: "p.SLDPRT" })).solidWorksYear).toBe(2022);
   });
 
-  it("caps the records tried per name and says so", () => {
+  it("fails rather than drop a record the reader needs when too many share its name", () => {
     const decoys = Array.from({ length: 40 }, () => "docProps/custom.xml");
     const bytes = buildSwContainer([...BASE, { name: "docProps/custom.xml", data: propertiesXml([{ name: "PartNo", value: "Q" }]) }], { decoys });
-    const file = ok(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" }));
-    expect(file.warnings).toEqual(["Ignored 25 duplicate or surplus records."]);
-    // The real record is the 41st with that name, past the cap, so its properties are not read.
-    expect(file.properties).toEqual([]);
+    expect(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" })).toMatchObject({ status: "unsupported", reason: "limits_exceeded" });
+    // Surplus records of a stream the reader does not use are only counted.
+    const noise = buildSwContainer([...BASE], { decoys: Array.from({ length: 40 }, () => "Contents/DisplayLists") });
+    expect(ok(readSolidWorksFile(noise, { fileName: "p.SLDPRT" })).warnings).toEqual(["Ignored 24 duplicate or surplus records."]);
+  });
+
+  it("keeps pathless files and long shared-prefix paths apart, and never scans far past a payload", () => {
+    const prefix = "C:\\".concat("d\\".repeat(1500));
+    const models: TreeModel[] = [
+      { id: 2, name: "Top", fileRef: 3, references: [
+        { id: 21, name: "A", modelRef: 8 }, { id: 22, name: "B", modelRef: 9 },
+        { id: 23, name: "C", modelRef: 10 }, { id: 24, name: "D", modelRef: 11 },
+      ] },
+      { id: 8, name: "A", fileRef: 20 }, { id: 9, name: "B", fileRef: 21 },
+      { id: 10, name: "C", fileRef: 22 }, { id: 11, name: "D", fileRef: 23 },
+    ];
+    const bytes = buildSwContainer([
+      ...BASE,
+      { name: "swXmlContents/COMPINSTANCETREE", data: componentTreeXml({
+        files: [
+          { id: 3, type: "ASSEMBLY", path: "C:\\a\\Top.SLDASM" },
+          { id: 20, type: "PART", path: `${prefix}X1.SLDPRT` },
+          { id: 21, type: "PART", path: `${prefix}X2.SLDPRT` },
+          { id: 22, type: "PART", path: "" },
+          { id: 23, type: "PART", path: "" },
+        ],
+        models,
+        configurations: [{ id: 0, name: "A", modelRef: 2, mostRecent: true }],
+      }) },
+    ]);
+    expect(ok(readSolidWorksFile(bytes, { fileName: "Top.SLDASM" })).configurations[0]!.bom).toHaveLength(4);
+
+    // Many headers whose payloads point into a long marker-free tail must not cost a scan each.
+    const header = buildSwRecord({ name: "x", data: "y" });
+    const tail = Buffer.alloc(20_000_000);
+    const headers = Buffer.concat(Array.from({ length: 5000 }, () => {
+      const copy = Buffer.from(header);
+      copy.writeUInt32LE(19_000_000, 14);
+      return copy;
+    }));
+    const started = Date.now();
+    readSolidWorksFile(Buffer.concat([headers, tail]));
+    expect(Date.now() - started).toBeLessThan(3000);
   });
 
   it("stops when the inflate budget is exceeded and skips previews past the retained budget", () => {

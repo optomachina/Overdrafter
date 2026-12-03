@@ -53,6 +53,8 @@ export type SolidWorksReferencedFile = {
   documentType: SolidWorksDocumentType;
   /** The absolute path stored in the file. Untrusted; never open or display it. */
   originalPath: string;
+  /** An opaque identity for the file inside this assembly (its full stored path, or its file id when it has none). */
+  fileKey: string;
 };
 
 export type SolidWorksComponent = {
@@ -64,6 +66,8 @@ export type SolidWorksComponent = {
   fileName: string;
   /** The stored path of the referenced file: its identity inside this assembly. Untrusted; never open or display it. */
   originalPath: string;
+  /** An opaque identity for the file inside this assembly (its full stored path, or its file id when it has none). */
+  fileKey: string;
   documentType: SolidWorksDocumentType;
   /** The configuration of the referenced file this instance uses. */
   configurationName: string | null;
@@ -88,6 +92,8 @@ export type SolidWorksBomLine = {
   /** A display label. Two different files can share it; `originalPath` tells them apart. */
   fileName: string;
   originalPath: string;
+  /** An opaque identity for the file inside this assembly (its full stored path, or its file id when it has none). */
+  fileKey: string;
   documentType: SolidWorksDocumentType;
   configurationName: string | null;
   /** Total instances in the whole assembly, including inside subassemblies. */
@@ -233,6 +239,10 @@ function decodeName(raw: Buffer): string | null {
  */
 const MAX_GAP_AFTER_PAYLOAD = 64;
 
+function isRelevantStreamName(name: string): boolean {
+  return /^(docProps\/|swXmlContents\/|PreviewPNG$|Config-\d+-PreviewPNG$)/.test(name);
+}
+
 function indexContainer(
   bytes: Buffer,
   limits: SolidWorksReadLimits,
@@ -277,15 +287,19 @@ function indexContainer(
     seenPayloads.add(payloadStart);
     const list = index.get(name) ?? [];
     if (list.length >= limits.maxRecordsPerName) {
+      if (isRelevantStreamName(name)) {
+        // Dropping a record the reader depends on would be a silent wrong answer.
+        throw new Unsupported("limits_exceeded", `The file holds too many records named ${name}.`);
+      }
       ignoredRecords += 1;
     } else {
       list.push({ start: payloadStart, compressedSize, size });
       index.set(name, list);
     }
-    const nextMarker = bytes.indexOf(RECORD_MARKER, payloadEnd);
-    if (nextMarker >= 0 && nextMarker - payloadEnd <= MAX_GAP_AFTER_PAYLOAD) {
-      from = payloadEnd;
-    } else if (nextMarker < 0 && bytes.length - payloadEnd <= MAX_GAP_AFTER_PAYLOAD) {
+    // Only a short window after the payload is searched, so a header that points far ahead costs
+    // nothing and the whole scan stays linear in the file size.
+    const window = bytes.subarray(payloadEnd, Math.min(bytes.length, payloadEnd + MAX_GAP_AFTER_PAYLOAD + RECORD_MARKER.length));
+    if (window.length < RECORD_MARKER.length || window.indexOf(RECORD_MARKER) >= 0) {
       from = payloadEnd;
     }
   }
@@ -463,7 +477,7 @@ function parseNumbers(value: string | undefined, count: number): number[] | null
   return parts.length === count && parts.every(Number.isFinite) ? parts : null;
 }
 
-type TreeFile = { fileName: string; documentType: SolidWorksDocumentType; originalPath: string };
+type TreeFile = { fileName: string; documentType: SolidWorksDocumentType; originalPath: string; identity: string };
 
 type TreeContext = {
   files: Map<string, TreeFile>;
@@ -514,6 +528,7 @@ function buildComponents(modelElement: XmlElement, ctx: TreeContext, ancestry: s
       instanceNumber: Number.isFinite(instanceNumber) ? instanceNumber : null,
       fileName: file.fileName,
       originalPath: file.originalPath,
+      fileKey: file.identity,
       documentType: file.documentType,
       configurationName: clean(reference.attributes.swConfigurationName ?? "", MAX_NAME_CHARS) || null,
       suppressed: flag(reference.attributes.swSuppressed, ctx.warnings, "swSuppressed"),
@@ -534,10 +549,11 @@ function summarizeBom(components: SolidWorksComponent[]): { bom: SolidWorksBomLi
   const omitted = new Map<string, SolidWorksOmittedLine>();
   // A file's identity is its stored path; the base name alone would merge two different files.
   const keyOf = (component: SolidWorksComponent) =>
-    JSON.stringify([(component.originalPath || component.fileName).toLowerCase(), component.configurationName]);
+    JSON.stringify([component.fileKey, component.configurationName]);
   const lineOf = (component: SolidWorksComponent): SolidWorksBomLine => ({
     fileName: component.fileName,
     originalPath: component.originalPath,
+    fileKey: component.fileKey,
     documentType: component.documentType,
     configurationName: component.configurationName,
     quantity: 1,
@@ -591,6 +607,8 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
         fileName: baseName(originalPath),
         documentType: documentTypeOf(element.attributes.swDocType),
         originalPath,
+        // The full stored path (not the display copy, which is shortened), or the file id when there is none.
+        identity: (element.attributes.swPath ?? "") !== "" ? `path:${element.attributes.swPath!.toLowerCase()}` : `id:${element.attributes.id}`,
       });
     } else if (element.name === "swModel" && element.attributes.id) {
       models.set(element.attributes.id, element);
@@ -606,8 +624,7 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
   const idToName = new Map<string, string>();
   const configurations: SolidWorksConfiguration[] = [];
   for (const element of configurationElements) {
-    const name = clean(element.attributes.swName ?? "", MAX_NAME_CHARS);
-    if (name === "") continue;
+    const name = clean(element.attributes.swName ?? "", MAX_NAME_CHARS) || `Configuration ${element.attributes.swID ?? configurations.length + 1}`;
     if (configurations.length >= limits.maxConfigurations) {
       throw new Unsupported("limits_exceeded", "The file holds more configurations than the reader allows.");
     }
@@ -624,13 +641,16 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
     const { bom, omitted } = summarizeBom(components);
     configurations.push({ name, isLastSaved, treeAvailable: Boolean(model), components, bom, omitted });
   }
+  if (configurations.length === 0) {
+    throw unreadableTree("it lists no configurations");
+  }
   const referencedFileKeys = new Map<string, SolidWorksReferencedFile>();
   for (const references of referencesByModel.values()) {
     for (const reference of references) {
       const fileId = models.get(reference.attributes.swModelRef ?? "")?.attributes.swFileRef;
       const file = fileId ? files.get(fileId) : undefined;
-      if (file && file.originalPath !== "") {
-        referencedFileKeys.set(file.originalPath.toLowerCase(), file);
+      if (file && !file.identity.startsWith("id:")) {
+        referencedFileKeys.set(file.identity, file);
       }
     }
   }
