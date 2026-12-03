@@ -10,10 +10,10 @@ update public.work_queue
 set status = 'cancelled', last_error = 'cad_imports rolled back'
 where task_type::text = 'cad_package_import' and status in ('queued', 'running');
 
-drop function if exists public.cad_import_finish(uuid, text, uuid, text, jsonb, text);
-drop function if exists public.cad_import_write_bom(uuid, uuid, jsonb);
-drop function if exists public.cad_import_resolve_item(uuid, text, text, text, text, uuid, text, boolean, text, text, jsonb, text);
-drop function if exists public.cad_import_progress(uuid, integer, integer);
+drop function if exists public.cad_import_finish(uuid, integer, text, uuid, text, jsonb, text);
+drop function if exists public.cad_import_write_bom(uuid, integer, uuid, jsonb);
+drop function if exists public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text);
+drop function if exists public.cad_import_progress(uuid, integer, integer, integer);
 drop function if exists public.cad_import_request(uuid, text);
 drop table if exists public.cad_imports;
 drop index if exists public.item_versions_geometry_signature_idx;

@@ -15,6 +15,19 @@
 --      excluded components go in the import report.
 --   4. A multi-body STEP part stays one item; the split is a later user action.
 --
+-- Attempts: every request or retry of an import is a numbered attempt. The
+-- queue task carries {cad_import_id, attempt}; every worker function takes the
+-- attempt and refuses a stale one (cad_import_stale_attempt), and a retry
+-- cancels the queued task of the previous attempt, so an old worker can never
+-- write into, or close, a newer attempt.
+--
+-- Locks: resolving an item takes one advisory lock per identity key (part
+-- number and file name, in sorted order) for the organization, then the item
+-- row FOR NO KEY UPDATE, then the pdm-item-version advisory lock. That is the
+-- order of pdm_record_upload (item rows, then the version lock in the
+-- pdm_assign_version_number trigger), and NO KEY UPDATE does not conflict
+-- with the KEY SHARE that inserting a version takes on its item.
+--
 -- Rollback: supabase/rollbacks/20261203062130_cad_package_imports.rollback.sql
 -- drops the functions, cad_imports and the added columns. The enum value
 -- cad_package_import stays (Postgres cannot drop enum values); nothing queues
@@ -63,6 +76,7 @@ create table public.cad_imports (
   source_job_file_id uuid not null unique references public.job_files(id) on delete cascade,
   source_kind text not null,
   status text not null default 'queued',
+  attempt integer not null default 1,
   root_item_version_id uuid references public.item_versions(id) on delete set null,
   configuration_name text,
   parts_total integer not null default 0,
@@ -75,6 +89,7 @@ create table public.cad_imports (
   completed_at timestamptz,
   constraint cad_imports_source_kind_check check (source_kind in ('packgo_zip', 'step_assembly')),
   constraint cad_imports_status_check check (status in ('queued', 'running', 'succeeded', 'partial', 'failed')),
+  constraint cad_imports_attempt_check check (attempt >= 1),
   constraint cad_imports_counts_check check (parts_total >= 0 and parts_done between 0 and parts_total),
   constraint cad_imports_report_check check (
     jsonb_typeof(report) = 'object' and pg_column_size(report) <= 1048576
@@ -117,20 +132,22 @@ declare
   v_file public.job_files%rowtype;
   v_project_id uuid;
   v_import_id uuid;
+  v_attempt integer := 1;
 begin
   if p_source_kind is null or p_source_kind not in ('packgo_zip', 'step_assembly') then
     raise exception 'cad_import_source_kind' using errcode = 'P0001';
   end if;
   select file.* into v_file from public.job_files file where file.id = p_job_file_id;
-  if v_file.id is null then
-    raise exception 'cad_import_file_not_found' using errcode = 'P0001';
-  end if;
   if auth.uid() is not null then
-    if not public.user_can_edit_job(v_file.job_id) then
+    -- A missing file and a file the caller cannot edit answer the same, so
+    -- the function is not an existence oracle for job_file ids.
+    if v_file.id is null or not public.user_can_edit_job(v_file.job_id) then
       raise exception 'cad_import_write_denied' using errcode = 'P0001';
     end if;
   elsif auth.role() is distinct from 'service_role' then
     raise exception 'cad_import_write_denied' using errcode = 'P0001';
+  elsif v_file.id is null then
+    raise exception 'cad_import_file_not_found' using errcode = 'P0001';
   end if;
   if v_file.file_kind is distinct from 'cad' or v_file.derived_from_job_file_id is not null then
     raise exception 'cad_import_file_kind' using errcode = 'P0001';
@@ -149,14 +166,19 @@ begin
   returning id into v_import_id;
 
   if v_import_id is null then
-    -- Already requested: a failed or partial import is queued again; a
-    -- queued, running or succeeded one is returned as is.
+    -- Already requested: a failed or partial import, or one left running by a
+    -- worker that stopped reporting progress for an hour, is queued again as a
+    -- new attempt; a queued, running or succeeded one is returned as is.
     update public.cad_imports import
-    set status = 'queued', error = null, completed_at = null, parts_done = 0, report = '{}'::jsonb
+    set status = 'queued', attempt = import.attempt + 1, error = null, completed_at = null,
+      parts_total = 0, parts_done = 0, report = '{}'::jsonb, root_item_version_id = null, configuration_name = null
     where import.source_job_file_id = v_file.id
       and import.source_kind = p_source_kind
-      and import.status in ('failed', 'partial')
-    returning import.id into v_import_id;
+      and (
+        import.status in ('failed', 'partial')
+        or (import.status = 'running' and import.updated_at < timezone('utc', now()) - interval '1 hour')
+      )
+    returning import.id, import.attempt into v_import_id, v_attempt;
     if v_import_id is null then
       select import.id into v_import_id
       from public.cad_imports import
@@ -166,32 +188,51 @@ begin
       end if;
       return v_import_id;
     end if;
+    -- Retire the previous attempt's task if no worker took it yet; a worker
+    -- that did is fenced by the attempt number.
+    update public.work_queue task
+    set status = 'cancelled', last_error = 'superseded by attempt ' || v_attempt
+    where task.task_type::text = 'cad_package_import'
+      and task.payload ->> 'cad_import_id' = v_import_id::text
+      and task.status = 'queued';
   end if;
 
   insert into public.work_queue (organization_id, job_id, task_type, payload)
   values (
     v_file.organization_id, v_file.job_id, 'cad_package_import'::text::public.queue_task_type,
-    jsonb_build_object('cad_import_id', v_import_id)
+    jsonb_build_object('cad_import_id', v_import_id, 'attempt', v_attempt)
   );
   return v_import_id;
 end;
 $$;
 
 -- Worker: mark the import running and record progress.
-create function public.cad_import_progress(p_import_id uuid, p_parts_total integer, p_parts_done integer)
+create function public.cad_import_progress(p_import_id uuid, p_attempt integer, p_parts_total integer, p_parts_done integer)
 returns void
 language plpgsql
 volatile
 security invoker
 set search_path = ''
 as $$
+declare
+  v_import public.cad_imports%rowtype;
 begin
-  update public.cad_imports
-  set status = 'running', parts_total = p_parts_total, parts_done = p_parts_done
-  where id = p_import_id and status in ('queued', 'running');
-  if not found then
+  select import.* into v_import from public.cad_imports import where import.id = p_import_id for update;
+  if v_import.id is null then
     raise exception 'cad_import_not_open' using errcode = 'P0001';
   end if;
+  if v_import.attempt is distinct from p_attempt then
+    raise exception 'cad_import_stale_attempt' using errcode = 'P0001';
+  end if;
+  if v_import.status not in ('queued', 'running') then
+    raise exception 'cad_import_not_open' using errcode = 'P0001';
+  end if;
+  -- Progress never goes backwards within an attempt.
+  update public.cad_imports
+  set status = 'running',
+    parts_total = greatest(p_parts_total, parts_done, p_parts_done),
+    parts_done = greatest(parts_done, p_parts_done)
+  where id = p_import_id;
 end;
 $$;
 
@@ -210,6 +251,7 @@ $$;
 -- project raise pdm_identity_conflict.
 create function public.cad_import_resolve_item(
   p_import_id uuid,
+  p_attempt integer,
   p_kind text,
   p_part_number text,
   p_filename text,
@@ -238,9 +280,16 @@ declare
   v_elsewhere_count integer;
   v_version_id uuid;
   v_list_only boolean;
+  v_lock_key text;
 begin
   select import.* into v_import from public.cad_imports import where import.id = p_import_id for update;
-  if v_import.id is null or v_import.status <> 'running' then
+  if v_import.id is null then
+    raise exception 'cad_import_not_open' using errcode = 'P0001';
+  end if;
+  if v_import.attempt is distinct from p_attempt then
+    raise exception 'cad_import_stale_attempt' using errcode = 'P0001';
+  end if;
+  if v_import.status <> 'running' then
     raise exception 'cad_import_not_open' using errcode = 'P0001';
   end if;
   if p_kind is null or p_kind not in ('part', 'assembly') then
@@ -270,9 +319,14 @@ begin
   end if;
 
   -- Serialize resolution per organization and identity so two imports cannot
-  -- create the same item twice.
-  perform pg_advisory_xact_lock(hashtextextended(
-    'cad-import-identity:' || v_import.organization_id::text || ':' || coalesce(v_part_key, '#file:' || v_file_key), 0));
+  -- create the same item twice: one lock per key the lookup can match on (the
+  -- part number and the file name), always taken in sorted order.
+  for v_lock_key in
+    select key from unnest(array['pn:' || v_part_key, 'file:' || v_file_key]) key where key is not null order by key
+  loop
+    perform pg_advisory_xact_lock(hashtextextended(
+      'cad-import-identity:' || v_import.organization_id::text || ':' || v_lock_key, 0));
+  end loop;
 
   -- 1. Part number in this import's scope (project, or job when unscoped).
   if v_part_key is not null then
@@ -286,7 +340,7 @@ begin
       and lower(btrim(item.part_number)) = v_part_key
     order by item.created_at, item.id
     limit 1
-    for update;
+    for no key update;
     -- A file-name-only item already holds this key in the scope; the unique
     -- identity index allows one of them, so refuse rather than merge.
     if v_item.id is null and exists (
@@ -313,8 +367,9 @@ begin
       v_elsewhere := null;
     else
       -- Same lock as pdm_assign_version_number, so no version can be added
-      -- between this comparison and the decision.
-      perform 1 from public.items item where item.id = v_elsewhere for update;
+      -- between this comparison and the decision (item row first, as in
+      -- pdm_record_upload).
+      perform 1 from public.items item where item.id = v_elsewhere for no key update;
       perform pg_advisory_xact_lock(hashtextextended('pdm-item-version:' || v_elsewhere::text, 0));
       select version.* into v_latest
       from public.item_versions version
@@ -322,7 +377,7 @@ begin
       order by version.version_number desc
       limit 1;
       if v_list_only or (v_latest.id is not null and v_latest.content_sha256 = p_content_sha256) then
-        select item.* into v_item from public.items item where item.id = v_elsewhere for update;
+        select item.* into v_item from public.items item where item.id = v_elsewhere for no key update;
       end if;
       v_latest := null;
     end if;
@@ -359,7 +414,7 @@ begin
         (item.part_number is null and item.identity_key = v_file_key)
         or public.normalize_file_basename(item.filename) = v_file_key
       )
-    for update;
+    for no key update;
   end if;
 
   if v_item.id is not null and v_item.kind is distinct from p_kind then
@@ -421,7 +476,7 @@ $$;
 --   {child_item_version_id, quantity, instance_path, transform?, is_bought_part?}
 -- Re-running with the same lines is a no-op. A version that already has lines
 -- is left alone when they match, and refused when they differ.
-create function public.cad_import_write_bom(p_import_id uuid, p_assembly_item_version_id uuid, p_lines jsonb)
+create function public.cad_import_write_bom(p_import_id uuid, p_attempt integer, p_assembly_item_version_id uuid, p_lines jsonb)
 returns integer
 language plpgsql
 volatile
@@ -436,7 +491,13 @@ declare
   v_count integer;
 begin
   select import.* into v_import from public.cad_imports import where import.id = p_import_id for update;
-  if v_import.id is null or v_import.status <> 'running' then
+  if v_import.id is null then
+    raise exception 'cad_import_not_open' using errcode = 'P0001';
+  end if;
+  if v_import.attempt is distinct from p_attempt then
+    raise exception 'cad_import_stale_attempt' using errcode = 'P0001';
+  end if;
+  if v_import.status <> 'running' then
     raise exception 'cad_import_not_open' using errcode = 'P0001';
   end if;
   if p_lines is null or jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) = 0
@@ -489,6 +550,7 @@ $$;
 -- Worker: close the import.
 create function public.cad_import_finish(
   p_import_id uuid,
+  p_attempt integer,
   p_status text,
   p_root_item_version_id uuid,
   p_configuration_name text,
@@ -508,7 +570,13 @@ begin
     raise exception 'cad_import_status' using errcode = 'P0001';
   end if;
   select import.* into v_import from public.cad_imports import where import.id = p_import_id for update;
-  if v_import.id is null or v_import.status not in ('queued', 'running') then
+  if v_import.id is null then
+    raise exception 'cad_import_not_open' using errcode = 'P0001';
+  end if;
+  if v_import.attempt is distinct from p_attempt then
+    raise exception 'cad_import_stale_attempt' using errcode = 'P0001';
+  end if;
+  if v_import.status not in ('queued', 'running') then
     raise exception 'cad_import_not_open' using errcode = 'P0001';
   end if;
   if p_root_item_version_id is not null and not exists (
@@ -521,7 +589,13 @@ begin
   set status = p_status,
     root_item_version_id = p_root_item_version_id,
     configuration_name = p_configuration_name,
-    report = coalesce(p_report, '{}'::jsonb),
+    -- A report too large to keep is replaced by a marker instead of failing
+    -- the check constraint and leaving the import running.
+    report = case
+      when p_report is null or jsonb_typeof(p_report) <> 'object' then '{}'::jsonb
+      when pg_column_size(p_report) > 1048576 then jsonb_build_object('truncated', true, 'bytes', pg_column_size(p_report))
+      else p_report
+    end,
     error = left(p_error, 2000),
     parts_done = case when p_status = 'succeeded' then parts_total else parts_done end,
     completed_at = timezone('utc', now())
@@ -530,14 +604,14 @@ end;
 $$;
 
 revoke all on function public.cad_import_request(uuid, text) from public, anon;
-revoke all on function public.cad_import_progress(uuid, integer, integer) from public, anon, authenticated;
-revoke all on function public.cad_import_resolve_item(uuid, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
+revoke all on function public.cad_import_progress(uuid, integer, integer, integer) from public, anon, authenticated;
+revoke all on function public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
   from public, anon, authenticated;
-revoke all on function public.cad_import_write_bom(uuid, uuid, jsonb) from public, anon, authenticated;
-revoke all on function public.cad_import_finish(uuid, text, uuid, text, jsonb, text) from public, anon, authenticated;
+revoke all on function public.cad_import_write_bom(uuid, integer, uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.cad_import_finish(uuid, integer, text, uuid, text, jsonb, text) from public, anon, authenticated;
 grant execute on function public.cad_import_request(uuid, text) to authenticated, service_role;
-grant execute on function public.cad_import_progress(uuid, integer, integer) to service_role;
-grant execute on function public.cad_import_resolve_item(uuid, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
+grant execute on function public.cad_import_progress(uuid, integer, integer, integer) to service_role;
+grant execute on function public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
   to service_role;
-grant execute on function public.cad_import_write_bom(uuid, uuid, jsonb) to service_role;
-grant execute on function public.cad_import_finish(uuid, text, uuid, text, jsonb, text) to service_role;
+grant execute on function public.cad_import_write_bom(uuid, integer, uuid, jsonb) to service_role;
+grant execute on function public.cad_import_finish(uuid, integer, text, uuid, text, jsonb, text) to service_role;
