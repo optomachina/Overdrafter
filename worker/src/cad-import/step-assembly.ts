@@ -181,17 +181,35 @@ function toText(input: Uint8Array | string, limits: StepReadLimits): string {
   return typeof input === "string" ? input : Buffer.from(input.buffer, input.byteOffset, input.byteLength).toString("latin1");
 }
 
+/** The longest string V8 can hold is about 536,870,888 characters. */
+const MAX_TEXT_CHARS = 500_000_000;
+
 export function resolveStepReadLimits(overrides: Partial<StepReadLimits> | undefined): StepReadLimits {
   const limits = { ...DEFAULT_STEP_READ_LIMITS };
   for (const key of Object.keys(DEFAULT_STEP_READ_LIMITS) as Array<keyof StepReadLimits>) {
     const value = overrides?.[key];
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) limits[key] = value;
   }
+  limits.maxChars = Math.min(limits.maxChars, MAX_TEXT_CHARS);
   return limits;
 }
 
 const SOLID_TYPES = new Set(["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS", "FACETED_BREP", "FACETED_BREP_WITH_VOIDS"]);
 const SURFACE_TYPES = new Set(["SHELL_BASED_SURFACE_MODEL"]);
+/** Geometry this reader does not carry; a product holding any would come out incomplete, so the file is refused. */
+const UNREAD_GEOMETRY_TYPES = new Set([
+  "GEOMETRIC_SET",
+  "GEOMETRIC_CURVE_SET",
+  "SHELL_BASED_WIREFRAME_MODEL",
+  "EDGE_BASED_WIREFRAME_MODEL",
+  "FACE_BASED_SURFACE_MODEL",
+  "MANIFOLD_SURFACE",
+  "TESSELLATED_SOLID",
+  "TESSELLATED_SHELL",
+  "TESSELLATED_SURFACE_SET",
+  "TRIANGULATED_FACE",
+  "COMPLEX_TRIANGULATED_FACE",
+]);
 
 const normalizeName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 const shortHash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
@@ -258,6 +276,15 @@ class Warn {
   }
 }
 
+/** The arguments of the first of `types` that the entity is, or has as a part when it is a complex entity. */
+function argsFor(entity: StepEntity, ...types: string[]): StepArg[] {
+  for (const type of types) {
+    const args = stepPart(entity, type);
+    if (args) return args;
+  }
+  return [];
+}
+
 function listItems(arg: StepArg | undefined): StepArg[] {
   return arg && arg.k === "list" ? arg.items : [];
 }
@@ -304,6 +331,11 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
     }
   }
   const idsOf = (...types: string[]) => [...new Set(types.flatMap((type) => byType.get(type) ?? []))];
+  const plainUsages = new Set(byType.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE") ?? []);
+  const otherUsage = idsOf("ASSEMBLY_COMPONENT_USAGE", "PROMISSORY_USAGE_OCCURRENCE", "SPECIFIED_HIGHER_USAGE_OCCURRENCE").some((id) => !plainUsages.has(id));
+  if (otherUsage) {
+    throw new Unsupported("unsupported_encoding", "The file links assemblies with a usage type this reader does not read.");
+  }
   if (byType.has("QUANTIFIED_ASSEMBLY_COMPONENT_USAGE")) {
     throw new Unsupported("unsupported_encoding", "The file gives assembly quantities explicitly, which this reader does not read.");
   }
@@ -311,13 +343,13 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   // PRODUCT -> formation -> definition
   const productOf = new Map<number, { name: string; partNumber: string | null }>();
   for (const id of idsOf("PRODUCT")) {
-    const args = entityOf(cursor, id)!.args;
+    const args = argsFor(entityOf(cursor, id)!, "PRODUCT");
     const partNumber = strValue(args[0]);
     productOf.set(id, { name: strValue(args[1]) || partNumber, partNumber: partNumber || null });
   }
   const formationProduct = new Map<number, number>();
   for (const id of idsOf("PRODUCT_DEFINITION_FORMATION", "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE")) {
-    const product = refId(entityOf(cursor, id)!.args[2]);
+    const product = refId(argsFor(entityOf(cursor, id)!, "PRODUCT_DEFINITION_FORMATION", "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE")[2]);
     if (product !== null) formationProduct.set(id, product);
   }
   const definitions = new Map<number, ProductDef>();
@@ -327,7 +359,7 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   }
   for (const id of definitionIds) {
     const entity = entityOf(cursor, id)!;
-    const args = stepPart(entity, entity.type) ?? entity.args;
+    const args = argsFor(entity, "PRODUCT_DEFINITION", "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS");
     const formation = refId(args[2]);
     const product = formation !== null ? productOf.get(formationProduct.get(formation) ?? -1) : undefined;
     definitions.set(id, {
@@ -364,13 +396,13 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   // Shape representations behind each definition
   const definitionOfShape = new Map<number, number>();
   for (const id of idsOf("PRODUCT_DEFINITION_SHAPE")) {
-    const definition = refId(entityOf(cursor, id)!.args[2]);
+    const definition = refId(argsFor(entityOf(cursor, id)!, "PRODUCT_DEFINITION_SHAPE")[2]);
     if (definition !== null && definitions.has(definition)) definitionOfShape.set(id, definition);
   }
   const ownReps = new Map<number, number[]>();
   const repOwner = new Map<number, number>();
   for (const id of idsOf("SHAPE_DEFINITION_REPRESENTATION")) {
-    const args = entityOf(cursor, id)!.args;
+    const args = argsFor(entityOf(cursor, id)!, "SHAPE_DEFINITION_REPRESENTATION");
     const definition = definitionOfShape.get(refId(args[0]) ?? -1);
     const rep = refId(args[1]);
     if (definition === undefined || rep === null) continue;
@@ -402,6 +434,7 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   }
 
   let bodyCount = 0;
+  const complexNames = new Map<number, string[]>();
   let linkSteps = limits.maxLinkSteps;
   const spend = (amount: number) => {
     linkSteps -= amount;
@@ -437,7 +470,12 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
         const itemRef = index.entities.get(itemId);
         if (!itemRef) continue;
         if (itemRef.type === "COMPLEX") {
-          const names = complexPartNames(index, itemRef);
+          let names = complexNames.get(itemId);
+          if (!names) {
+            spend(itemRef.end - itemRef.start);
+            names = complexPartNames(index, itemRef);
+            complexNames.set(itemId, names);
+          }
           if (names.some((name) => name === "MAPPED_ITEM" || SOLID_TYPES.has(name) || SURFACE_TYPES.has(name))) {
             throw new Unsupported(
               "unsupported_encoding",
@@ -451,6 +489,12 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
           throw new Unsupported(
             "unsupported_encoding",
             `Product "${definition.name}" places geometry with mapped items, which this reader does not follow.`,
+          );
+        }
+        if (UNREAD_GEOMETRY_TYPES.has(itemRef.type)) {
+          throw new Unsupported(
+            "unsupported_encoding",
+            `Product "${definition.name}" has ${itemRef.type} geometry, which this reader does not read.`,
           );
         }
         const isSolid = SOLID_TYPES.has(itemRef.type);

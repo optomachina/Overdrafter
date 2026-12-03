@@ -41,7 +41,7 @@ PRODUCT, PRODUCT_DEFINITION_FORMATION and PRODUCT_DEFINITION give the products; 
 
 - Assembly placements (transforms) are not read or written; extracted files hold each part in its own frame.
 - Colors, layers, PMI, names of faces and any other entity not reachable from a body are not copied into extracted files.
-- Files that place geometry with MAPPED_ITEM, or give explicit quantities with QUANTIFIED_ASSEMBLY_COMPONENT_USAGE, return `unsupported_encoding` rather than a result that silently leaves parts out.
+- Files that place geometry with MAPPED_ITEM, hold geometry kinds the reader does not carry (GEOMETRIC_SET, wireframe, tessellated or other surface models, geometry written as complex entities), give explicit quantities with QUANTIFIED_ASSEMBLY_COMPONENT_USAGE, or link assemblies with another usage type (PROMISSORY_USAGE_OCCURRENCE, a bare ASSEMBLY_COMPONENT_USAGE) return `unsupported_encoding` rather than a result that silently leaves parts out.
 - Only the NEXT_ASSEMBLY_USAGE_OCCURRENCE form of assembly is read (plain, or as a complex entity with PRODUCT_DEFINITION_RELATIONSHIP).
 - A part whose bodies sit in representations with different contexts cannot be extracted as one file.
 
@@ -51,7 +51,7 @@ PRODUCT, PRODUCT_DEFINITION_FORMATION and PRODUCT_DEFINITION give the products; 
 - Argument parsing is bounded in depth, an unclosed string or comment is `corrupt`, and a duplicate entity number is `corrupt`.
 - Cycles are `assembly_cycle`. Quantities are propagated once per link in topological order (work follows the number of links, not the number of paths through shared subassemblies) and checked for overflow.
 - Geometry hashing and extraction also have a budget of characters scanned, so one huge shared entity cannot be rescanned by many bodies. Complex entities are classified by their part names only; their arguments are parsed only for the few that matter.
-- Names from the file are untrusted: callers must sanitize them before using them as file names or storage keys.
+- Bytes are decoded as latin1, so a non-compliant exporter that writes raw UTF-8 in names gets mojibake; compliant files escape non-ASCII with `\X2\`, which is decoded. Names from the file are untrusted: callers must sanitize them before using them as file names or storage keys.
 - The reader is synchronous. A caller should run it in a worker with a heap cap and a timeout.
 - No path or file name inside the STEP file is opened.
 

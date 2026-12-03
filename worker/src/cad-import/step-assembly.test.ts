@@ -321,6 +321,27 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
     expect(reason(mapped)).toBe("unsupported_encoding");
   });
 
+  it("refuses geometry kinds it does not carry and assembly links it does not read", () => {
+    const source = build([unit("Plate")]);
+    const withSet = source.replace("ENDSEC;\nEND-ISO", "#99998=GEOMETRIC_SET('',(#1));\nENDSEC;\nEND-ISO").replace(/(ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#\d+,)/, "$1#99998,");
+    expect(withSet).not.toBe(source);
+    expect(reason(withSet)).toBe("unsupported_encoding");
+    const promissory = build([{ name: "Top", children: ["Bolt"] }, unit("Bolt")]).replace(
+      "ENDSEC;\nEND-ISO",
+      "#99997=PROMISSORY_USAGE_OCCURRENCE('1','x','',#1,#2,$);\nENDSEC;\nEND-ISO",
+    );
+    expect(reason(promissory)).toBe("unsupported_encoding");
+  });
+
+  it("reads products, formations and shapes written as complex entities", () => {
+    const text = build([unit("Plate", [1, 2, 3], { partNumber: "PN-7" })]).replace(
+      /#(\d+)=(PRODUCT|PRODUCT_DEFINITION_FORMATION|PRODUCT_DEFINITION|PRODUCT_DEFINITION_SHAPE|SHAPE_DEFINITION_REPRESENTATION)\(([^;]*)\);/g,
+      "#$1=($2($3) REPRESENTATION_ITEM(''));",
+    );
+    expect(analyze(text).parts[0]).toMatchObject({ name: "Plate", partNumber: "PN-7" });
+    expect(analyze(text).parts[0]!.bodies).toHaveLength(1);
+  });
+
   it("reads occurrences written as complex entities", () => {
     const text = build([{ name: "Top", children: ["Bolt", "Bolt"] }, unit("Bolt")]).replace(
       /#(\d+)=NEXT_ASSEMBLY_USAGE_OCCURRENCE\(([^;]*)\);/g,
