@@ -54,6 +54,22 @@ vi.mock("@/features/quotes/organization-entitlements", () => ({
   useOrganizationQuoteCollectionMode: () => billingMocks.quoteMode,
 }));
 
+const preferenceMocks = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  save: vi.fn(),
+}));
+
+vi.mock("@/features/quotes/export-control-preference", async () => {
+  const actual = await vi.importActual<typeof import("@/features/quotes/export-control-preference")>(
+    "@/features/quotes/export-control-preference",
+  );
+  return {
+    ...actual,
+    fetchExportControlPreference: preferenceMocks.fetch,
+    saveExportControlPreference: preferenceMocks.save,
+  };
+});
+
 vi.mock("@/features/quotes/billing-sessions", () => ({
   openBillingPortal: billingMocks.openBillingPortal,
 }));
@@ -303,6 +319,8 @@ async function openHelpSubmenu() {
 
 describe("WorkspaceAccountMenu", () => {
   beforeEach(() => {
+    preferenceMocks.fetch.mockResolvedValue("ask");
+    preferenceMocks.save.mockResolvedValue(undefined);
     vi.stubGlobal("PointerEvent", MouseEvent);
     vi.stubGlobal(
       "ResizeObserver",
@@ -713,9 +731,75 @@ describe("WorkspaceAccountMenu", () => {
     expect(await screen.findByText("Quote shipping destination: Confirmed")).toBeInTheDocument();
   });
 
+  it("shows the ITAR setting in Settings with the saved value selected", async () => {
+    preferenceMocks.fetch.mockResolvedValue("not_itar");
+    await renderAccountSettings();
+
+    const radio = await screen.findByRole("radio", { name: /I don't work with ITAR parts/ });
+    await waitFor(() => expect((radio as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("saves a changed ITAR setting for the signed-in user", async () => {
+    await renderAccountSettings();
+
+    const itar = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(itar);
+
+    await waitFor(() => expect(preferenceMocks.save).toHaveBeenCalledWith("itar"));
+    expect(preferenceMocks.save).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect((itar as HTMLInputElement).checked).toBe(true));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  });
+
+  it("keeps the old ITAR setting selected and says so when saving fails", async () => {
+    preferenceMocks.save.mockRejectedValue(new Error("offline"));
+    await renderAccountSettings();
+
+    const itar = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(itar);
+
+    expect(await screen.findByText("Your ITAR setting could not be saved. Try again.")).toBeInTheDocument();
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("disables the ITAR choices and says so when the saved setting cannot be loaded", async () => {
+    preferenceMocks.fetch.mockRejectedValue(new Error("offline"));
+    await renderAccountSettings();
+
+    expect(await screen.findByText(/Your ITAR setting could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /I work with ITAR parts/ })).toBeNull();
+  });
+
+  it("opens Settings at the ITAR setting, highlighted, when a link asks for that section", async () => {
+    render(<WorkspaceAccountMenu user={makeUser()} activeMembership={membership} onSignOut={vi.fn()} />);
+    let handled = false;
+    act(() => {
+      handled = requestAccountSettingsPanel({ section: "export-control" });
+    });
+
+    expect(handled).toBe(true);
+    const card = (await screen.findByRole("radio", { name: /I work with ITAR parts/ })).closest("#account-settings-export-control");
+    expect(card).not.toBeNull();
+    expect(card).toHaveAttribute("data-highlighted", "true");
+  });
+
+  it("does not highlight the ITAR setting when Settings is opened from the menu", async () => {
+    await renderAccountSettings();
+
+    const radio = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    expect(radio.closest("#account-settings-export-control")).not.toHaveAttribute("data-highlighted");
+  });
+
+  it("reports that nothing handled a Settings request when no account menu is mounted", () => {
+    expect(requestAccountSettingsPanel({ section: "export-control" })).toBe(false);
+  });
+
   it("opens Settings when another surface requests it", async () => {
     render(<WorkspaceAccountMenu user={makeUser()} activeMembership={membership} onSignOut={vi.fn()} />);
-    act(() => requestAccountSettingsPanel());
+    act(() => { requestAccountSettingsPanel(); });
     expect(await screen.findByText("Organization")).toBeInTheDocument();
   });
 

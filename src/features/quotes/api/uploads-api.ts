@@ -48,6 +48,12 @@ import {
   type ExportControlAnswer,
   type ExportControlPromptScope,
 } from "@/features/quotes/export-control";
+import {
+  announceExportControlPreference,
+  exportControlPreferenceToAnswer,
+  ITAR_PREFERENCE_BLOCK_MESSAGE,
+  readExportControlPreferenceOrAsk,
+} from "@/features/quotes/export-control-preference";
 
 const CAD_EXTENSIONS = new Set([
   "step",
@@ -215,13 +221,29 @@ export async function resolveCleanExportControlAnswer(
   options: ExportControlUploadOptions,
   scope: ExportControlPromptScope = {},
 ): Promise<"not_controlled"> {
-  const answer = options.exportControlAnswer === undefined
-    ? await requestExportControlAnswer("upload", scope)
-    : options.exportControlAnswer;
+  let fromSavedItarSetting = false;
+  let answer: ExportControlAnswer | null;
+  if (options.exportControlAnswer === undefined) {
+    const preference = await readExportControlPreferenceOrAsk();
+    const remembered = exportControlPreferenceToAnswer(preference);
+    if (remembered === null) {
+      answer = await requestExportControlAnswer("upload", scope);
+    } else {
+      // A saved setting answers exactly like the popup would, and says so.
+      answer = remembered;
+      fromSavedItarSetting = preference === "itar";
+      announceExportControlPreference(preference);
+    }
+  } else {
+    answer = options.exportControlAnswer;
+  }
   const evaluation = evaluateExportControlAnswer(answer);
 
   if ("reasonCode" in evaluation) {
-    throw new ExportControlUploadBlockedError(evaluation.reasonCode);
+    throw new ExportControlUploadBlockedError(
+      evaluation.reasonCode,
+      fromSavedItarSetting ? ITAR_PREFERENCE_BLOCK_MESSAGE : undefined,
+    );
   }
 
   return evaluation.answer;

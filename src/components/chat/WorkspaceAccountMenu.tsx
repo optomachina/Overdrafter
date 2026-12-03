@@ -62,7 +62,12 @@ import type {
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { AppMembership, ArchivedJobSummary, ArchivedProjectSummary, OrganizationDetails } from "@/features/quotes/types";
 import { confirmSourcingDestination, fetchOrganizationDetails, fetchSourcingDestination, isSourcingAddressComplete, missingSourcingAddressFields, updateOrganizationAddresses, updateOrganizationDetails, type SourcingDestination } from "@/features/quotes/api/organizations-api";
-import { ACCOUNT_SETTINGS_REQUEST_EVENT } from "@/components/chat/account-settings-request";
+import {
+  ACCOUNT_SETTINGS_REQUEST_EVENT,
+  type AccountSettingsRequestDetail,
+  type AccountSettingsSection,
+} from "@/components/chat/account-settings-request";
+import { ExportControlPreferenceCard } from "@/components/chat/ExportControlPreferenceCard";
 import { Input } from "@/components/ui/input";
 import { getAccountDisplayProfile } from "@/lib/account-profile";
 import { setDiagnosticsEnabled, setDiagnosticsPanelOpen, useDiagnosticsSnapshot } from "@/lib/diagnostics";
@@ -521,6 +526,7 @@ export function WorkspaceAccountMenu({
   const [activePanel, setActivePanel] = useState<AccountPanelId | null>(() =>
     billingReturnState ? "settings" : null
   );
+  const [highlightedSection, setHighlightedSection] = useState<AccountSettingsSection | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutDialogOpen, setSignOutDialogOpen] = useState(false);
   const [pendingUnarchiveJobIds, setPendingUnarchiveJobIds] = useState<string[]>([]);
@@ -806,17 +812,32 @@ export function WorkspaceAccountMenu({
   const openPanel = (panelId: AccountPanelId) => {
     setMenuOpen(false);
     setActivePanel(panelId);
+    setHighlightedSection(null);
 
     if (panelId === "notifications") {
       notifications?.markAllSeen();
     }
   };
 
+  // The outline on a section opened from a link fades after a few seconds, and never outlives the panel.
+  useEffect(() => {
+    if (!highlightedSection) return;
+    if (activePanel !== "settings") {
+      setHighlightedSection(null);
+      return;
+    }
+    const timer = setTimeout(() => setHighlightedSection(null), 4_000);
+    return () => clearTimeout(timer);
+  }, [activePanel, highlightedSection]);
+
   // Other surfaces (e.g. the Xometry dispatch dialog) can ask for Settings.
   useEffect(() => {
-    const handleSettingsRequest = () => {
+    const handleSettingsRequest = (event: Event) => {
+      const detail = (event as CustomEvent<AccountSettingsRequestDetail | undefined>).detail;
       setMenuOpen(false);
       setActivePanel("settings");
+      setHighlightedSection(detail?.section ?? null);
+      detail?.markHandled?.();
     };
     window.addEventListener(ACCOUNT_SETTINGS_REQUEST_EVENT, handleSettingsRequest);
     return () => window.removeEventListener(ACCOUNT_SETTINGS_REQUEST_EVENT, handleSettingsRequest);
@@ -1086,6 +1107,8 @@ export function WorkspaceAccountMenu({
                 />
               </dl>
             </div>
+
+            <ExportControlPreferenceCard highlight={highlightedSection === "export-control"} />
 
             <div className={PANEL_CARD_CLASS}>
               <div className="flex items-center gap-2">

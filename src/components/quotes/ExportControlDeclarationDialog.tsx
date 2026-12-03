@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,6 +20,11 @@ import {
   type ExportControlPromptMode,
   type ExportControlPromptScope,
 } from "@/features/quotes/export-control";
+import {
+  exportControlAnswerToPreference,
+  openExportControlSettings,
+  saveExportControlPreference,
+} from "@/features/quotes/export-control-preference";
 
 type PendingPrompt = {
   resolve: (answer: ExportControlAnswer | null) => void;
@@ -40,14 +46,37 @@ export function ExportControlDeclarationDialogHost() {
   const [answer, setAnswer] = useState<ExportControlAnswer | null>(null);
   const [mode, setMode] = useState<ExportControlPromptMode>("upload");
   const [scope, setScope] = useState<ExportControlPromptScope>({});
+  const [remember, setRemember] = useState(false);
 
   const settle = useCallback((value: ExportControlAnswer | null) => {
     const pending = pendingRef.current;
     pendingRef.current = null;
     setOpen(false);
     setAnswer(null);
+    setRemember(false);
     pending?.resolve(value);
   }, []);
+
+  /** Confirms the chosen answer and, if asked, saves it as the ITAR setting. The answer is used either way. */
+  const confirm = useCallback(
+    (value: ExportControlAnswer) => {
+      const preference = mode === "upload" && remember ? exportControlAnswerToPreference(value) : null;
+      if (preference) {
+        void saveExportControlPreference(preference).catch(() => {
+          toast.error("Your answer was used for this upload, but it could not be saved to Settings.");
+        });
+      }
+      settle(value);
+    },
+    [mode, remember, settle],
+  );
+
+  /** Cancels this upload (nothing is created) and opens the ITAR setting. */
+  const chooseInSettings = useCallback(() => {
+    settle(null);
+    // Let the dialog finish closing before the slide-over takes focus.
+    setTimeout(openExportControlSettings, 0);
+  }, [settle]);
 
   useEffect(() => {
     const unregister = registerExportControlDeclarationPrompter(
@@ -57,6 +86,7 @@ export function ExportControlDeclarationDialogHost() {
           pendingRef.current?.resolve(null);
           pendingRef.current = { resolve };
           setAnswer(null);
+          setRemember(false);
           setMode(nextMode === "declare" ? "declare" : "upload");
           setScope(nextScope ?? {});
           setOpen(true);
@@ -74,6 +104,16 @@ export function ExportControlDeclarationDialogHost() {
   const declaring = mode === "declare";
   let confirmLabel = blocked ? "Stop upload" : "Continue upload";
   if (declaring) confirmLabel = "Save answer";
+  const rememberable = answer === "not_controlled" || answer === "controlled";
+  let rememberHint = "Choose an answer to turn this on. You can change it any time in Settings.";
+  if (answer === "unsure") {
+    rememberHint = "\"I'm not sure\" can't be remembered, so you will be asked again next time.";
+  } else if (answer === "not_controlled") {
+    rememberHint = "Future uploads skip this question and are treated as not ITAR. Change it any time in Settings.";
+  } else if (answer === "controlled") {
+    rememberHint =
+      "Future uploads skip this question and are treated as ITAR, which the beta can't accept. Change it any time in Settings.";
+  }
   const scopeSentence = describeExportControlPromptScope(scope);
   const multipleParts = (scope.fileSetCount ?? 1) > 1;
 
@@ -134,6 +174,29 @@ export function ExportControlDeclarationDialogHost() {
           </p>
         ) : null}
 
+        {!declaring ? (
+          <div className="space-y-1 text-sm">
+            <label className={cn("flex items-start gap-2", rememberable ? "cursor-pointer" : "opacity-60")}>
+              <input
+                type="checkbox"
+                checked={remember && rememberable}
+                disabled={!rememberable}
+                onChange={(event) => setRemember(event.target.checked)}
+                className="mt-1"
+              />
+              <span>
+                <span className="block font-medium">Remember my answer</span>
+                <span className="block text-xs text-paper-muted">
+                  {rememberHint}
+                </span>
+              </span>
+            </label>
+            <button type="button" className="text-xs underline" onClick={chooseInSettings}>
+              Set this once in Settings instead (cancels this upload)
+            </button>
+          </div>
+        ) : null}
+
         <p className="text-xs text-paper-muted">
           Files that carry export-control markings are held for review after upload.{" "}
           <a className="underline" href={EXPORT_CONTROL_HELP_PATH}>
@@ -148,7 +211,7 @@ export function ExportControlDeclarationDialogHost() {
           <Button
             type="button"
             disabled={answer === null}
-            onClick={() => settle(answer)}
+            onClick={() => (answer ? confirm(answer) : settle(null))}
           >
             {confirmLabel}
           </Button>
