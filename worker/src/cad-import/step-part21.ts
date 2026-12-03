@@ -166,26 +166,31 @@ export function indexStep(text: string, limits: StepScanLimits): StepIndex {
   return { text, schema: schemaMatch ? schemaMatch[1]!.replace(/''/g, "'") : null, entities, order };
 }
 
-/** Decodes the `\X2\...\X0\`, `\X4\...\X0\`, `\X\hh` and `\S\c` escapes and removes control characters. */
+/** Decodes the `\X2\...\X0\`, `\X4\...\X0\`, `\X\hh`, `\S\c` and `\\\\` escapes and removes control characters. */
 export function decodeStepString(raw: string): string {
   let out = raw.replace(/''/g, "'");
   if (out.includes("\\")) {
-    out = out
-      .replace(/\\X2\\((?:[0-9A-Fa-f]{4})+)\\X0\\/g, (_m, hex: string) => {
-        let s = "";
-        for (let i = 0; i < hex.length; i += 4) s += String.fromCharCode(Number.parseInt(hex.slice(i, i + 4), 16));
-        return s;
-      })
-      .replace(/\\X4\\((?:[0-9A-Fa-f]{8})+)\\X0\\/g, (_m, hex: string) => {
-        let s = "";
-        for (let i = 0; i < hex.length; i += 8) {
-          const point = Number.parseInt(hex.slice(i, i + 8), 16);
-          s += point <= 0x10ffff ? String.fromCodePoint(point) : "";
+    out = out.replace(
+      /\\X2\\((?:[0-9A-Fa-f]{4})+)\\X0\\|\\X4\\((?:[0-9A-Fa-f]{8})+)\\X0\\|\\X\\([0-9A-Fa-f]{2})|\\S\\(.)|\\\\/g,
+      (_match, x2: string | undefined, x4: string | undefined, x: string | undefined, s: string | undefined) => {
+        if (x2) {
+          let text = "";
+          for (let i = 0; i < x2.length; i += 4) text += String.fromCharCode(Number.parseInt(x2.slice(i, i + 4), 16));
+          return text;
         }
-        return s;
-      })
-      .replace(/\\X\\([0-9A-Fa-f]{2})/g, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
-      .replace(/\\S\\(.)/g, (_m, c: string) => String.fromCharCode(c.charCodeAt(0) + 128));
+        if (x4) {
+          let text = "";
+          for (let i = 0; i < x4.length; i += 8) {
+            const point = Number.parseInt(x4.slice(i, i + 8), 16);
+            text += point <= 0x10ffff ? String.fromCodePoint(point) : "";
+          }
+          return text;
+        }
+        if (x) return String.fromCharCode(Number.parseInt(x, 16));
+        if (s) return String.fromCharCode(s.charCodeAt(0) + 128);
+        return "\\";
+      },
+    );
   }
   let cleaned = "";
   for (let i = 0; i < out.length && cleaned.length < MAX_STRING_CHARS; i += 1) {
@@ -193,6 +198,21 @@ export function decodeStepString(raw: string): string {
     if (code >= 0x20 && code !== 0x7f) cleaned += out[i];
   }
   return cleaned.trim();
+}
+
+/** Writes a string as a Part 21 string literal: quotes doubled, backslashes doubled, other characters as \X2\ or \X4\ escapes. */
+export function encodeStepString(value: string): string {
+  let out = "'";
+  for (const char of value) {
+    const code = char.codePointAt(0)!;
+    if (code === 0x27) out += "''";
+    else if (code === 0x5c) out += "\\\\";
+    else if (code >= 0x20 && code <= 0x7e) out += char;
+    else if (code < 0x20 || code === 0x7f) out += "?";
+    else if (code <= 0xffff) out += `\\X2\\${code.toString(16).toUpperCase().padStart(4, "0")}\\X0\\`;
+    else out += `\\X4\\${code.toString(16).toUpperCase().padStart(8, "0")}\\X0\\`;
+  }
+  return `${out}'`;
 }
 
 class ArgParser {
@@ -334,6 +354,57 @@ export function strValue(arg: StepArg | undefined): string {
   return arg && arg.k === "str" ? arg.v : "";
 }
 
+
+/** Index just past a `/* ... *\/` comment starting at `i`, or `i` when there is none. */
+function skipComment(text: string, i: number, end: number): number {
+  if (text.charCodeAt(i) === 0x2f && text.charCodeAt(i + 1) === 0x2a) {
+    const close = text.indexOf("*/", i + 2);
+    return close < 0 || close >= end ? end : close + 2;
+  }
+  return i;
+}
+
+/** The type names of a complex entity's parts, without parsing their arguments. */
+export function complexPartNames(index: StepIndex, ref: StepEntityRef): string[] {
+  const { text } = index;
+  const names: string[] = [];
+  let depth = 0;
+  let i = ref.start;
+  while (i < ref.end) {
+    const code = text.charCodeAt(i);
+    if (code === 0x27) {
+      const close = text.indexOf("'", i + 1);
+      if (close < 0 || close >= ref.end) break;
+      i = close + 1;
+      continue;
+    }
+    const afterComment = skipComment(text, i, ref.end);
+    if (afterComment !== i) {
+      i = afterComment;
+      continue;
+    }
+    if (code === 0x28) {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (code === 0x29) {
+      depth -= 1;
+      i += 1;
+      continue;
+    }
+    if (depth === 1 && isIdentChar(code) && !isDigit(code)) {
+      let j = i;
+      while (isIdentChar(text.charCodeAt(j))) j += 1;
+      names.push(text.slice(i, j).toUpperCase());
+      i = j;
+      continue;
+    }
+    i += 1;
+  }
+  return names;
+}
+
 /** Every `#n` reference in an entity's text, in order, skipping strings and comments. */
 export function entityRefs(index: StepIndex, ref: StepEntityRef): number[] {
   const { text } = index;
@@ -354,6 +425,11 @@ export function entityRefs(index: StepIndex, ref: StepEntityRef): number[] {
         i = close + 1;
         break;
       }
+      continue;
+    }
+    const afterComment = skipComment(text, i, end);
+    if (afterComment !== i) {
+      i = afterComment;
       continue;
     }
     if (code === 0x23) {
@@ -392,6 +468,11 @@ export function canonicalEntityText(
     const code = text.charCodeAt(i);
     if (isSpace(code)) {
       i += 1;
+      continue;
+    }
+    const afterComment = skipComment(text, i, end);
+    if (afterComment !== i) {
+      i = afterComment;
       continue;
     }
     if (code === 0x27) {
@@ -471,6 +552,11 @@ export function remapEntityText(index: StepIndex, ref: StepEntityRef, renumber: 
         i = close + 1;
         break;
       }
+      continue;
+    }
+    const afterComment = skipComment(text, i, end);
+    if (afterComment !== i) {
+      i = afterComment;
       continue;
     }
     if (code === 0x23) {

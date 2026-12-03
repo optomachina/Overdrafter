@@ -15,6 +15,12 @@ export type StepProductSpec = {
   children?: string[];
   /** Put the geometry in its own representation linked from the product's (as some exporters do). */
   linkedGeometry?: boolean;
+  /** Like linkedGeometry, with an intermediate representation between the two. */
+  chainedGeometry?: boolean;
+  /** SI prefix of the length unit in the product's context, for example ".CENTI.". Defaults to ".MILLI.". */
+  lengthPrefix?: string;
+  /** Adds a MAPPED_ITEM to the product's representation. */
+  mappedItem?: boolean;
 };
 
 export type BuildStepOptions = {
@@ -124,19 +130,26 @@ export function buildStepText(options: BuildStepOptions): string {
   w.add(`APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#${appContext})`);
   const productContext = w.add(`PRODUCT_CONTEXT('',#${appContext},'mechanical')`);
   const definitionContext = w.add(`PRODUCT_DEFINITION_CONTEXT('part definition',#${appContext},'design')`);
-  const lengthUnit = w.reserve();
-  const angleUnit = w.reserve();
-  const solidAngleUnit = w.reserve();
-  const uncertainty = w.reserve();
-  const context = w.reserve();
-  w.set(lengthUnit, "(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))");
-  w.set(angleUnit, "(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))");
-  w.set(solidAngleUnit, "(NAMED_UNIT(*) SOLID_ANGLE_UNIT() SI_UNIT($,.STERADIAN.))");
-  w.set(uncertainty, `UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#${lengthUnit},'distance_accuracy_value','confusion accuracy')`);
-  w.set(
-    context,
-    `(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#${uncertainty})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#${lengthUnit},#${angleUnit},#${solidAngleUnit})) REPRESENTATION_CONTEXT('ctx','3D'))`,
-  );
+  const contexts = new Map<string, number>();
+  const contextFor = (prefix: string): number => {
+    const known = contexts.get(prefix);
+    if (known !== undefined) return known;
+    const lengthUnit = w.reserve();
+    const angleUnit = w.reserve();
+    const solidAngleUnit = w.reserve();
+    const uncertainty = w.reserve();
+    const context = w.reserve();
+    w.set(lengthUnit, `(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(${prefix},.METRE.))`);
+    w.set(angleUnit, "(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.))");
+    w.set(solidAngleUnit, "(NAMED_UNIT(*) SOLID_ANGLE_UNIT() SI_UNIT($,.STERADIAN.))");
+    w.set(uncertainty, `UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#${lengthUnit},'distance_accuracy_value','confusion accuracy')`);
+    w.set(
+      context,
+      `(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#${uncertainty})) GLOBAL_UNIT_ASSIGNED_CONTEXT((#${lengthUnit},#${angleUnit},#${solidAngleUnit})) REPRESENTATION_CONTEXT('ctx','3D'))`,
+    );
+    contexts.set(prefix, context);
+    return context;
+  };
 
   const definitions = new Map<string, { definition: number; representation: number; spec: StepProductSpec }>();
   const axisFor = () => {
@@ -152,15 +165,23 @@ export function buildStepText(options: BuildStepOptions): string {
     const shape = w.add(`PRODUCT_DEFINITION_SHAPE('','',#${definition})`);
     const axis = axisFor();
     const solids = (spec.boxes ?? []).map((box, i) => writeBox(w, box, `Body${i + 1}`));
+    const context = contextFor(spec.lengthPrefix ?? ".MILLI.");
+    const mapped = spec.mappedItem ? `,#${w.add(`MAPPED_ITEM('',#${axis},#${axis})`)}` : "";
     let representation: number;
-    if (spec.linkedGeometry && solids.length > 0) {
+    if (spec.chainedGeometry && solids.length > 0) {
+      representation = w.add(`SHAPE_REPRESENTATION('',(#${axis}),#${context})`);
+      const middle = w.add(`SHAPE_REPRESENTATION('',(#${axisFor()}),#${context})`);
+      const geometry = w.add(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${axisFor()},${solids.map((id) => `#${id}`).join(",")}),#${context})`);
+      w.add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',#${representation},#${middle})`);
+      w.add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',#${middle},#${geometry})`);
+    } else if (spec.linkedGeometry && solids.length > 0) {
       representation = w.add(`SHAPE_REPRESENTATION('',(#${axis}),#${context})`);
       const geometry = w.add(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${axisFor()},${solids.map((id) => `#${id}`).join(",")}),#${context})`);
       w.add(`SHAPE_REPRESENTATION_RELATIONSHIP('','',#${representation},#${geometry})`);
     } else if (solids.length > 0) {
-      representation = w.add(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${axis},${solids.map((id) => `#${id}`).join(",")}),#${context})`);
+      representation = w.add(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${axis},${solids.map((id) => `#${id}`).join(",")}${mapped}),#${context})`);
     } else {
-      representation = w.add(`SHAPE_REPRESENTATION('',(#${axis}),#${context})`);
+      representation = w.add(`SHAPE_REPRESENTATION('',(#${axis}${mapped}),#${context})`);
     }
     w.add(`SHAPE_DEFINITION_REPRESENTATION(#${shape},#${representation})`);
     definitions.set(spec.id ?? spec.name, { definition, representation, spec });

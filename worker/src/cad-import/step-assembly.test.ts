@@ -231,6 +231,114 @@ describe("analyzeStepAssembly unsupported results", () => {
   });
 });
 
+describe("analyzeStepAssembly identity, quantities and encodings", () => {
+  const reason = (input: string) => {
+    const result = analyzeStepAssembly(input);
+    return result.status === "ok" ? "ok" : result.reason;
+  };
+
+  it("does not merge the same name and numbers in different units", () => {
+    const structure = analyze(
+      build([
+        { name: "Top", children: ["a", "b"] },
+        unit("Bracket", [5, 5, 20], { id: "a" }),
+        unit("Bracket", [5, 5, 20], { id: "b", lengthPrefix: ".CENTI." }),
+      ]),
+    );
+    expect(structure.parts).toHaveLength(2);
+    expect(structure.stats.mergedDuplicates).toBe(0);
+  });
+
+  it("keeps list-only products apart unless the part number matches", () => {
+    const structure = analyze(
+      build([
+        { name: "Top", children: ["a", "b", "c"] },
+        { id: "a", name: "Screw", partNumber: "PN-1" },
+        { id: "b", name: "Screw", partNumber: "PN-2" },
+        { id: "c", name: "Screw", partNumber: "PN-1" },
+      ]),
+    );
+    expect(structure.parts.map((p) => [p.partNumber, p.quantity])).toEqual([
+      ["PN-1", 2],
+      ["PN-2", 1],
+    ]);
+  });
+
+  it("counts every equal top-level product, and a subassembly that is both top level and nested", () => {
+    const set = analyze(build([unit("Plate", [5, 5, 5], { id: "a" }), unit("Plate", [5, 5, 5], { id: "b" })]));
+    expect(set.kind).toBe("part_set");
+    expect(set.bom).toMatchObject([{ name: "Plate", quantity: 2 }]);
+    const mixed = analyze(
+      build([
+        { id: "s1", name: "Sub", children: ["bolt"] },
+        { name: "Top", children: ["s2", "s2"] },
+        { id: "s2", name: "Sub", children: ["bolt"] },
+        unit("Bolt", [5, 5, 20], { id: "bolt" }),
+      ]),
+    );
+    expect(mixed.assemblies.find((a) => a.name === "Sub")!.quantity).toBe(3);
+    expect(bomOf(mixed)).toEqual({ Bolt: 3 });
+  });
+
+  it("propagates quantities once per link: a deeply shared DAG is fast and overflow is refused", () => {
+    const layers = (count: number) => {
+      const products: StepProductSpec[] = [];
+      for (let level = 0; level < count; level += 1) {
+        const next = level + 1 < count ? `L${level + 1}` : "Leaf";
+        products.push({ name: `L${level}`, children: [next, next] });
+      }
+      products.push(unit("Leaf"));
+      return build(products);
+    };
+    const started = Date.now();
+    expect(bomOf(analyze(layers(40)))).toEqual({ Leaf: 2 ** 40 });
+    expect(reason(layers(60))).toBe("limits_exceeded");
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("follows a chain of linked representations", () => {
+    const structure = analyze(build([{ name: "Top", children: ["Bolt"] }, unit("Bolt", [5, 5, 5], { chainedGeometry: true })]));
+    expect(structure.parts[0]!.bodies).toHaveLength(1);
+  });
+
+  it("refuses encodings it would silently under-read", () => {
+    expect(reason(build([{ name: "Part", boxes: [{ size: [1, 2, 3] }], mappedItem: true }]))).toBe("unsupported_encoding");
+    const quantified = build([{ name: "Top", children: ["Bolt"] }, unit("Bolt")]).replace(
+      "ENDSEC;\nEND-ISO",
+      "#99999=QUANTIFIED_ASSEMBLY_COMPONENT_USAGE('1','x','',#1,#2,$,#3);\nENDSEC;\nEND-ISO",
+    );
+    expect(reason(quantified)).toBe("unsupported_encoding");
+  });
+
+  it("reads occurrences written as complex entities", () => {
+    const text = build([{ name: "Top", children: ["Bolt", "Bolt"] }, unit("Bolt")]).replace(
+      /#(\d+)=NEXT_ASSEMBLY_USAGE_OCCURRENCE\(([^;]*)\);/g,
+      "#$1=(ASSEMBLY_COMPONENT_USAGE() NEXT_ASSEMBLY_USAGE_OCCURRENCE() PRODUCT_DEFINITION_RELATIONSHIP($2));",
+    );
+    expect(bomOf(analyze(text))).toEqual({ Bolt: 2 });
+  });
+
+  it("ignores comments inside entities when hashing and extracting", () => {
+    const source = build([unit("Plate")]);
+    const withComment = source.replace("CARTESIAN_POINT('',(", "CARTESIAN_POINT('',/* #99999 it's */(");
+    expect(withComment).not.toBe(source);
+    const plain = analyze(source).parts[0]!;
+    const commented = analyze(withComment).parts[0]!;
+    expect(commented.geometrySignature).toBe(plain.geometrySignature);
+    expect(analyze(createStepExtractor(withComment, { timestamp: "2026-01-01T00:00:00" }).partToStep(commented).step).parts[0]!.geometrySignature).toBe(plain.geometrySignature);
+  });
+
+  it("bounds the characters scanned while hashing geometry", () => {
+    const text = build([{ name: "Top", children: ["Bolt"] }, unit("Bolt")]);
+    expect(reason2(text, { maxGeometryChars: 200 })).toBe("limits_exceeded");
+  });
+});
+
+const reason2 = (input: string, limits: Parameters<typeof analyzeStepAssembly>[1] extends infer O ? (O extends { limits?: infer L } ? L : never) : never) => {
+  const result = analyzeStepAssembly(input, { limits });
+  return result.status === "ok" ? "ok" : result.reason;
+};
+
 describe("createStepExtractor", () => {
   const timestamp = "2026-01-01T00:00:00";
 
@@ -266,13 +374,13 @@ describe("createStepExtractor", () => {
   });
 
   it("is deterministic and keeps names with quotes and non-ASCII characters valid", () => {
-    const source = build([{ name: "O'Brien \u00e9 bracket", partNumber: "PN;1", boxes: [{ size: [1, 2, 3] }] }]);
+    const source = build([{ name: "O'Brien \u00e9 bra\\cket", partNumber: "PN;1", boxes: [{ size: [1, 2, 3] }] }]);
     const part = analyze(source).parts[0]!;
     const extractor = createStepExtractor(source, { timestamp });
     const first = extractor.partToStep(part).step;
     expect(extractor.partToStep(part).step).toBe(first);
     const again = analyze(first).parts[0]!;
-    expect(again.name).toBe("O'Brien ? bracket");
+    expect(again.name).toBe("O'Brien é bra\\cket");
     expect(again.partNumber).toBe("PN;1");
   });
 

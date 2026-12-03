@@ -14,6 +14,8 @@
 import { createHash } from "node:crypto";
 import {
   canonicalEntityText,
+  complexPartNames,
+  encodeStepString,
   entityRefs,
   indexStep,
   parseStepEntity,
@@ -36,18 +38,21 @@ export type StepReadLimits = {
   maxDepth: number;
   /** Entities visited while hashing body geometry, across the whole file. */
   maxGeometryVisits: number;
+  /** Characters of entity text scanned while hashing geometry (or collecting one extracted file). */
+  maxGeometryChars: number;
   /** Entities one extracted file may contain. */
   maxExtractEntities: number;
 };
 
 export const DEFAULT_STEP_READ_LIMITS: StepReadLimits = {
-  maxChars: 600_000_000,
+  maxChars: 500_000_000,
   maxEntities: 5_000_000,
   maxProducts: 100_000,
   maxOccurrences: 500_000,
   maxBodies: 200_000,
   maxDepth: 64,
   maxGeometryVisits: 100_000_000,
+  maxGeometryChars: 1_000_000_000,
   maxExtractEntities: 5_000_000,
 };
 
@@ -56,6 +61,7 @@ export type StepUnsupportedReason =
   | "not_step"
   | "too_large"
   | "no_product_structure"
+  | "unsupported_encoding"
   | "assembly_cycle"
   | "limits_exceeded"
   | "corrupt";
@@ -159,7 +165,11 @@ function entityOf(cursor: Cursor, id: number | null): StepEntity | null {
   return parsed;
 }
 
-function toText(input: Uint8Array | string): string {
+function toText(input: Uint8Array | string, limits: StepReadLimits): string {
+  // Checked before decoding: a string longer than V8 allows would throw a RangeError.
+  if (input.length > limits.maxChars) {
+    throw new StepFormatError("limits_exceeded", "The file is larger than the reader allows.");
+  }
   return typeof input === "string" ? input : Buffer.from(input.buffer, input.byteOffset, input.byteLength).toString("latin1");
 }
 
@@ -187,11 +197,20 @@ type ProductDef = {
 
 type Occurrence = { parent: number; child: number };
 
-/** Hashes the geometry reachable from a body, independent of entity numbering. */
-function geometrySignature(cursor: Cursor, bodyId: number, budget: { visits: number }, warnings: Warn): string {
+/**
+ * Hashes the geometry reachable from a body, independent of entity numbering, together with the
+ * representation context (units and tolerance) so the same numbers in different units never match.
+ */
+function geometrySignature(
+  cursor: Cursor,
+  bodyId: number,
+  contextId: number | null,
+  budget: { visits: number; chars: number },
+  warnings: Warn,
+): string {
   const order: number[] = [];
   const position = new Map<number, number>();
-  const stack: number[] = [bodyId];
+  const stack: number[] = contextId === null ? [bodyId] : [contextId, bodyId];
   while (stack.length > 0) {
     const id = stack.pop()!;
     if (position.has(id)) continue;
@@ -201,8 +220,9 @@ function geometrySignature(cursor: Cursor, bodyId: number, budget: { visits: num
       continue;
     }
     budget.visits -= 1;
-    if (budget.visits < 0) {
-      throw new Unsupported("limits_exceeded", "Hashing the geometry visits more entities than the reader allows.");
+    budget.chars -= ref.end - ref.start;
+    if (budget.visits < 0 || budget.chars < 0) {
+      throw new Unsupported("limits_exceeded", "Hashing the geometry reads more of the file than the reader allows.");
     }
     position.set(id, order.length);
     order.push(id);
@@ -257,7 +277,7 @@ type Structure = {
   occurrences: Occurrence[];
 };
 
-function readStructure(cursor: Cursor, limits: StepReadLimits, warnings: Warn): Structure {
+function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   const { index } = cursor;
   const byType = new Map<string, number[]>();
   const add = (type: string, id: number) => {
@@ -268,14 +288,17 @@ function readStructure(cursor: Cursor, limits: StepReadLimits, warnings: Warn): 
   for (const id of index.order) {
     const ref = index.entities.get(id)!;
     if (ref.type === "COMPLEX") {
-      // Complex entities are few (units, contexts, relationships); their part names say what they are.
-      const parsed = entityOf(cursor, id)!;
-      for (const sub of parsed.subs ?? []) add(sub.type, id);
+      // Only the part names are read here; real CAD output writes every rational spline as a complex
+      // entity, so their arguments are parsed only for the few that matter.
+      for (const name of complexPartNames(index, ref)) add(name, id);
     } else {
       add(ref.type, id);
     }
   }
-  const idsOf = (...types: string[]) => types.flatMap((type) => byType.get(type) ?? []);
+  const idsOf = (...types: string[]) => [...new Set(types.flatMap((type) => byType.get(type) ?? []))];
+  if (byType.has("QUANTIFIED_ASSEMBLY_COMPONENT_USAGE")) {
+    throw new Unsupported("unsupported_encoding", "The file gives assembly quantities explicitly, which this reader does not read.");
+  }
 
   // PRODUCT -> formation -> definition
   const productOf = new Map<number, { name: string; partNumber: string | null }>();
@@ -315,7 +338,11 @@ function readStructure(cursor: Cursor, limits: StepReadLimits, warnings: Warn): 
   }
   const referenced = new Set<number>();
   for (const id of usageIds) {
-    const args = entityOf(cursor, id)!.args;
+    const usage = entityOf(cursor, id)!;
+    // A plain occurrence, or a complex one whose relationship part carries the same attributes.
+    const args = stepPart(usage, "NEXT_ASSEMBLY_USAGE_OCCURRENCE")?.length
+      ? stepPart(usage, "NEXT_ASSEMBLY_USAGE_OCCURRENCE")!
+      : (stepPart(usage, "PRODUCT_DEFINITION_RELATIONSHIP") ?? []);
     const parent = refId(args[3]);
     const child = refId(args[4]);
     if (parent === null || child === null || !definitions.has(parent) || !definitions.has(child)) {
@@ -368,11 +395,16 @@ function readStructure(cursor: Cursor, limits: StepReadLimits, warnings: Warn): 
 
   let bodyCount = 0;
   for (const definition of definitions.values()) {
+    // Follow links between representations, however many hops, but never into another product's own representation.
     const reps = new Set<number>(ownReps.get(definition.id) ?? []);
-    for (const rep of [...reps]) {
-      for (const other of linkedReps.get(rep) ?? []) {
+    const queue = [...reps];
+    for (let i = 0; i < queue.length; i += 1) {
+      for (const other of linkedReps.get(queue[i]!) ?? []) {
         const owner = repOwner.get(other);
-        if (owner === undefined || owner === definition.id) reps.add(other);
+        if ((owner === undefined || owner === definition.id) && !reps.has(other)) {
+          reps.add(other);
+          queue.push(other);
+        }
       }
     }
     const seenBodies = new Set<number>();
@@ -387,7 +419,11 @@ function readStructure(cursor: Cursor, limits: StepReadLimits, warnings: Warn): 
         const itemRef = index.entities.get(itemId);
         if (!itemRef) continue;
         if (itemRef.type === "MAPPED_ITEM") {
-          warnings.add("The file places geometry with mapped items, which this reader does not follow.");
+          // Geometry placed by mapping would be silently left out of the part.
+          throw new Unsupported(
+            "unsupported_encoding",
+            `Product "${definition.name}" places geometry with mapped items, which this reader does not follow.`,
+          );
         }
         const isSolid = SOLID_TYPES.has(itemRef.type);
         if (!isSolid && !SURFACE_TYPES.has(itemRef.type)) continue;
@@ -425,10 +461,9 @@ export function analyzeStepAssembly(
   try {
     const limits = resolveStepReadLimits(options.limits);
     if (input.length === 0) throw new Unsupported("empty", "The file is empty.");
-    const text = toText(input);
     let index: StepIndex;
     try {
-      index = indexStep(text, limits);
+      index = indexStep(toText(input, limits), limits);
     } catch (error) {
       if (error instanceof StepFormatError) {
         throw new Unsupported(error.reason === "limits_exceeded" ? "too_large" : error.reason, error.message);
@@ -437,7 +472,7 @@ export function analyzeStepAssembly(
     }
     const cursor: Cursor = { index, cache: new Map() };
     const warnings = new Warn();
-    const structure = readStructure(cursor, limits, warnings);
+    const structure = readStructure(cursor, limits);
     if (structure.products.size === 0) {
       throw new Unsupported("no_product_structure", "The file has no product definitions with geometry or assembly links.");
     }
@@ -464,13 +499,21 @@ type LogicalNode =
 
 function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLimits, warnings: Warn): StepStructure {
   const { products, occurrences } = structure;
-  const budget = { visits: limits.maxGeometryVisits };
+  const budget = { visits: limits.maxGeometryVisits, chars: limits.maxGeometryChars };
+  const contextOf = new Map<number, number | null>();
+  const contextForRepresentation = (representationId: number): number | null => {
+    if (!contextOf.has(representationId)) {
+      const entity = entityOf(cursor, representationId);
+      contextOf.set(representationId, entity ? (representationOf(entity)?.context ?? null) : null);
+    }
+    return contextOf.get(representationId)!;
+  };
 
   // Body signatures.
   let bodies = 0;
   for (const product of products.values()) {
     for (const body of product.bodies) {
-      body.signature = geometrySignature(cursor, body.entityId, budget, warnings);
+      body.signature = geometrySignature(cursor, body.entityId, contextForRepresentation(body.representationId), budget, warnings);
       bodies += 1;
     }
   }
@@ -494,7 +537,9 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
 
   const makePart = (product: ProductDef, name: string, list: StepBodyInfo[]): string => {
     const geometry = bodiesSignature(list);
-    const key = `p-${shortHash(`${normalizeName(name)}|${geometry ?? "none"}`).slice(0, 16)}`;
+    // Without geometry there is nothing to compare, so only an identical part number can establish identity.
+    const identity = geometry ?? `none:${product.partNumber ?? `definition-${product.id}`}`;
+    const key = `p-${shortHash(`${normalizeName(name)}|${identity}`).slice(0, 16)}`;
     const existing = nodes.get(key);
     if (existing && existing.kind === "part") {
       existing.part.productDefinitionIds.push(product.id);
@@ -579,20 +624,18 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
   if (rootDefinitions.length === 0) {
     throw new Unsupported("assembly_cycle", "Every product is used inside another one.");
   }
-  const rootKeys: string[] = [];
+  // Each top-level definition counts once, so two equal top-level products are quantity 2.
+  const rootCounts = new Map<string, number>();
   for (const id of rootDefinitions) {
     const key = resolve(id, 0);
-    if (!rootKeys.includes(key)) rootKeys.push(key);
+    rootCounts.set(key, (rootCounts.get(key) ?? 0) + 1);
   }
+  const rootKeys = [...rootCounts.keys()];
   // Anything still unvisited is only reachable through a cycle.
   for (const id of products.keys()) {
     if (state.get(id) !== "done") resolve(id, 0);
   }
 
-  // Quantities through the hierarchy.
-  const totals = new Map<string, Map<string, number>>();
-  const bomOrder: string[] = [];
-  const inBom = new Set<string>();
   const addQuantity = (map: Map<string, number>, key: string, amount: number) => {
     const next = (map.get(key) ?? 0) + amount;
     if (!Number.isSafeInteger(next)) {
@@ -600,53 +643,43 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
     }
     map.set(key, next);
   };
-  const totalsOf = (key: string): Map<string, number> => {
-    const cached = totals.get(key);
-    if (cached) return cached;
-    const node = nodes.get(key)!;
-    const result = new Map<string, number>();
-    if (node.kind === "part") {
-      result.set(key, 1);
-      if (!inBom.has(key)) {
-        inBom.add(key);
-        bomOrder.push(key);
-      }
-    } else {
-      for (const child of node.assembly.children) {
-        for (const [partKey, quantity] of totalsOf(child.key)) addQuantity(result, partKey, quantity * child.quantity);
-      }
-    }
-    totals.set(key, result);
-    return result;
-  };
-  const bomTotals = new Map<string, number>();
-  for (const rootKey of rootKeys) {
-    for (const [partKey, quantity] of totalsOf(rootKey)) addQuantity(bomTotals, partKey, quantity);
-  }
-  // Quantity of each node (parts and assemblies) per one copy of the top level.
-  const nodeQuantity = new Map<string, number>();
-  // Visit in topological order so each shared subassembly is expanded once with its summed multiplier.
-  const parents = new Map<string, number>();
+
+  // Quantities per node, one pass in topological order: the work follows the number of links,
+  // not the number of paths through a shared subassembly.
+  const nodeQuantity = new Map<string, number>(rootCounts);
+  const pendingParents = new Map<string, number>();
   for (const node of nodes.values()) {
-    if (node.kind === "assembly") for (const child of node.assembly.children) parents.set(child.key, (parents.get(child.key) ?? 0) + 1);
+    if (node.kind === "assembly") {
+      for (const child of node.assembly.children) pendingParents.set(child.key, (pendingParents.get(child.key) ?? 0) + 1);
+    }
   }
-  const incoming = new Map<string, number>();
-  const ready = [...rootKeys];
-  for (const rootKey of rootKeys) incoming.set(rootKey, 1);
-  const pending = new Map(parents);
-  while (ready.length > 0) {
-    const key = ready.shift()!;
-    const multiplier = incoming.get(key) ?? 0;
-    addQuantity(nodeQuantity, key, multiplier);
+  const ready = [...nodes.keys()].filter((key) => !pendingParents.has(key));
+  for (let i = 0; i < ready.length; i += 1) {
+    const key = ready[i]!;
+    const multiplier = nodeQuantity.get(key) ?? 0;
     const node = nodes.get(key)!;
     if (node.kind !== "assembly") continue;
     for (const child of node.assembly.children) {
-      addQuantity(incoming, child.key, multiplier * child.quantity);
-      const left = (pending.get(child.key) ?? 1) - 1;
-      pending.set(child.key, left);
-      if (left <= 0) ready.push(child.key);
+      addQuantity(nodeQuantity, child.key, multiplier * child.quantity);
+      const left = pendingParents.get(child.key)! - 1;
+      pendingParents.set(child.key, left);
+      if (left === 0) ready.push(child.key);
     }
   }
+
+  // Bill of materials order: first seen in a depth-first walk from the roots.
+  const bomOrder: string[] = [];
+  const visited = new Set<string>();
+  const walk = [...rootKeys].reverse();
+  while (walk.length > 0) {
+    const key = walk.pop()!;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const node = nodes.get(key)!;
+    if (node.kind === "part") bomOrder.push(key);
+    else for (let i = node.assembly.children.length - 1; i >= 0; i -= 1) walk.push(node.assembly.children[i]!.key);
+  }
+  const bomTotals = nodeQuantity;
 
   const parts: StepPartInfo[] = [];
   const assemblies: StepAssemblyInfo[] = [];
@@ -691,7 +724,7 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
   const hasAssembly = assemblies.length > 0;
   const kind: StepStructure["kind"] = hasAssembly
     ? "assembly"
-    : parts.length === 1
+    : rootDefinitions.length === 1
       ? parts[0]!.splittable
         ? "multi_body_part"
         : "single_part"
@@ -732,18 +765,19 @@ export type StepExtractor = {
   bodyToStep(part: StepPartInfo, bodyIndex: number): ExtractedStep;
 };
 
-const stepString = (value: string) => `'${value.replace(/[^\x20-\x7e]/g, "?").replace(/'/g, "''")}'`;
+const stepString = encodeStepString;
 
 export function createStepExtractor(
   input: Uint8Array | string,
   options: { limits?: Partial<StepReadLimits>; timestamp?: string } = {},
 ): StepExtractor {
   const limits = resolveStepReadLimits(options.limits);
-  const index = indexStep(toText(input), limits);
+  const index = indexStep(toText(input, limits), limits);
   const cursor: Cursor = { index, cache: new Map() };
 
   const closure = (roots: number[]): number[] => {
     const seen = new Set<number>();
+    let chars = limits.maxGeometryChars;
     const stack = [...roots];
     while (stack.length > 0) {
       const id = stack.pop()!;
@@ -751,6 +785,10 @@ export function createStepExtractor(
       const ref = index.entities.get(id);
       if (!ref) throw new StepFormatError("corrupt", `Entity #${id} is not in the file.`);
       seen.add(id);
+      chars -= ref.end - ref.start;
+      if (chars < 0) {
+        throw new StepFormatError("limits_exceeded", "The extracted file would read more of the source than the reader allows.");
+      }
       if (seen.size > limits.maxExtractEntities) {
         throw new StepFormatError("limits_exceeded", "The extracted file would hold more entities than the reader allows.");
       }
@@ -765,10 +803,16 @@ export function createStepExtractor(
     }
     const first = bodies[0]!;
     const representation = index.entities.get(first.representationId);
-    const parsedRepresentation = entityOf(cursor, first.representationId);
-    const context = parsedRepresentation ? representationOf(parsedRepresentation)?.context ?? null : null;
+    const contextOfBody = (body: StepBodyInfo): number | null => {
+      const parsedRepresentation = entityOf(cursor, body.representationId);
+      return parsedRepresentation ? (representationOf(parsedRepresentation)?.context ?? null) : null;
+    };
+    const context = contextOfBody(first);
     if (!representation || context === null) {
       throw new StepFormatError("corrupt", "The part's shape representation has no context.");
+    }
+    if (bodies.some((body) => contextOfBody(body) !== context)) {
+      throw new StepFormatError("corrupt", "The part's bodies use different units or contexts and cannot be written together.");
     }
     const ids = closure([...bodies.map((body) => body.entityId), context]);
     const firstCopied = 15; // entities 1 to 14 are the new product structure

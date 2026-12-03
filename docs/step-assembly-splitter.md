@@ -7,7 +7,7 @@
 ```ts
 const result = analyzeStepAssembly(bytesOrText, { limits? });
 // { status: "ok", structure } | { status: "unsupported", reason, message }
-// reason: empty | not_step | too_large | no_product_structure | assembly_cycle | limits_exceeded | corrupt
+// reason: empty | not_step | too_large | no_product_structure | unsupported_encoding | assembly_cycle | limits_exceeded | corrupt
 
 const extractor = createStepExtractor(bytesOrText);   // scans the file once
 extractor.partToStep(part);          // one standalone STEP file with every body of the part
@@ -29,7 +29,9 @@ extractor.bodyToStep(part, index);   // one standalone STEP file with a single b
 
 Some exporters write one product per instance. Two products merge into one part when their normalized name and their geometry signature are both equal; two subassemblies merge when their name and their children (with quantities) are equal. The same name with different geometry stays two parts, and so does the same geometry with a different name.
 
-The geometry signature is a SHA-256 over the entities reachable from a body, in a deterministic walk order, with entity numbers renumbered, labels dropped and real numbers rounded to nine significant digits. It is stable for one exporter's output and is not a shape-matching measure: the same part written by two different CAD systems usually differs and is only caught by name.
+Products without geometry merge only when name and part number both match. Two equal top-level products count as quantity 2.
+
+The geometry signature is a SHA-256 over the entities reachable from a body plus its representation context (so the same numbers in different units never match), in a deterministic walk order, with entity numbers renumbered, labels dropped and real numbers rounded to nine significant digits. It is stable for one exporter's output and is not a shape-matching measure: the same part written by two different CAD systems usually differs and is only caught by name.
 
 ## How the structure is read
 
@@ -39,14 +41,17 @@ PRODUCT, PRODUCT_DEFINITION_FORMATION and PRODUCT_DEFINITION give the products; 
 
 - Assembly placements (transforms) are not read or written; extracted files hold each part in its own frame.
 - Colors, layers, PMI, names of faces and any other entity not reachable from a body are not copied into extracted files.
-- Geometry placed with MAPPED_ITEM (some exporters) is not followed; the file gets a warning and such a product is read as having no bodies.
-- Only the NEXT_ASSEMBLY_USAGE_OCCURRENCE form of assembly is read.
+- Files that place geometry with MAPPED_ITEM, or give explicit quantities with QUANTIFIED_ASSEMBLY_COMPONENT_USAGE, return `unsupported_encoding` rather than a result that silently leaves parts out.
+- Only the NEXT_ASSEMBLY_USAGE_OCCURRENCE form of assembly is read (plain, or as a complex entity with PRODUCT_DEFINITION_RELATIONSHIP).
+- A part whose bodies sit in representations with different contexts cannot be extracted as one file.
 
 ## Safety
 
 - Text size, entity count, products, occurrences, bodies, nesting depth, geometry entities visited, and entities per extracted file all have limits (`DEFAULT_STEP_READ_LIMITS`; an undefined or invalid override keeps the default).
 - Argument parsing is bounded in depth, an unclosed string or comment is `corrupt`, and a duplicate entity number is `corrupt`.
-- Cycles are `assembly_cycle`; quantities are checked for overflow.
+- Cycles are `assembly_cycle`. Quantities are propagated once per link in topological order (work follows the number of links, not the number of paths through shared subassemblies) and checked for overflow.
+- Geometry hashing and extraction also have a budget of characters scanned, so one huge shared entity cannot be rescanned by many bodies. Complex entities are classified by their part names only; their arguments are parsed only for the few that matter.
+- Names from the file are untrusted: callers must sanitize them before using them as file names or storage keys.
 - The reader is synchronous. A caller should run it in a worker with a heap cap and a timeout.
 - No path or file name inside the STEP file is opened.
 

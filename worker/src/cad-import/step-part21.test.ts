@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalEntityText,
   decodeStepString,
+  encodeStepString,
+  complexPartNames,
   entityRefs,
   indexStep,
   parseStepEntity,
@@ -32,6 +34,15 @@ describe("indexStep", () => {
     const complex = parseStepEntity(index, index.entities.get(3)!);
     expect(stepPart(complex, "B")).toEqual([{ k: "str", v: "z" }]);
     expect(entityRefs(index, index.entities.get(1)!)).toEqual([2]);
+    expect(complexPartNames(index, index.entities.get(3)!)).toEqual(["A", "B"]);
+  });
+
+  it("skips comments inside an entity when collecting and renumbering references", () => {
+    const index = indexStep(file("#4=X(#5,/* #6 and an ' apostrophe */#7,'#8');"), LIMITS);
+    const ref = index.entities.get(4)!;
+    expect(entityRefs(index, ref)).toEqual([5, 7]);
+    expect(remapEntityText(index, ref, (id) => id + 10)).toBe("X(#15,/* #6 and an ' apostrophe */#17,'#8')");
+    expect(canonicalEntityText(index, ref, (id) => id)).toBe("X(#5,#7,'')");
   });
 
   it("rejects what is not a Part 21 file, damaged files and files over the limits", () => {
@@ -68,6 +79,14 @@ describe("decodeStepString", () => {
     expect(decodeStepString("\\X\\E9 \\S\\i")).toBe("é é");
     expect(decodeStepString("a\u0001b")).toBe("ab");
     expect(decodeStepString("x".repeat(5000))).toHaveLength(1024);
+    expect(decodeStepString("a\\\\b")).toBe("a\\b");
+  });
+
+  it("encodes strings so that decoding gives them back", () => {
+    for (const value of ["plain", "it's", "back\\slash", "caf\u00e9", "emoji \u{1F600}", "\\X2\\zz"]) {
+      expect(decodeStepString(encodeStepString(value).slice(1, -1))).toBe(value);
+    }
+    expect(encodeStepString("a\u0001")).toBe("'a?'");
   });
 });
 
