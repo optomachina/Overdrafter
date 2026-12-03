@@ -215,11 +215,15 @@ export function encodeStepString(value: string): string {
   return `${out}'`;
 }
 
+/** Values parsed so far across all entities; shared so a file cannot allocate without bound. */
+export type StepParseBudget = { values: number };
+
 class ArgParser {
   constructor(
     private readonly text: string,
     public pos: number,
     private readonly end: number,
+    private readonly budget?: StepParseBudget,
   ) {}
 
   private blank() {
@@ -249,6 +253,12 @@ class ArgParser {
   }
 
   parseValue(depth: number): StepArg {
+    if (this.budget) {
+      this.budget.values -= 1;
+      if (this.budget.values < 0) {
+        throw new StepFormatError("limits_exceeded", "The file holds more argument values than the reader allows.");
+      }
+    }
     if (this.pos >= this.end) throw new StepFormatError("corrupt", "Arguments end early.");
     this.blank();
     const text = this.text;
@@ -318,13 +328,13 @@ class ArgParser {
 }
 
 /** Parses one entity's arguments. Complex entities return their parts in `subs`. */
-export function parseStepEntity(index: StepIndex, ref: StepEntityRef): StepEntity {
+export function parseStepEntity(index: StepIndex, ref: StepEntityRef, budget?: StepParseBudget): StepEntity {
   const { text } = index;
   if (ref.type !== "COMPLEX") {
-    const parser = new ArgParser(text, ref.start + ref.type.length, ref.end);
+    const parser = new ArgParser(text, ref.start + ref.type.length, ref.end, budget);
     return { type: ref.type, args: parser.parseList(0) };
   }
-  const parser = new ArgParser(text, ref.start + 1, ref.end);
+  const parser = new ArgParser(text, ref.start + 1, ref.end, budget);
   const subs: Array<{ type: string; args: StepArg[] }> = [];
   for (;;) {
     parser.pos = skipBlank(text, parser.pos);

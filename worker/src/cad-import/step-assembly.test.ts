@@ -196,6 +196,8 @@ describe("analyzeStepAssembly unsupported results", () => {
     expect(reason(text, { limits: { maxOccurrences: 1 } })).toBe("limits_exceeded");
     expect(reason(text, { limits: { maxBodies: 0 } })).toBe("limits_exceeded");
     expect(reason(text, { limits: { maxGeometryVisits: 5 } })).toBe("limits_exceeded");
+    expect(reason(text, { limits: { maxParsedValues: 50 } })).toBe("limits_exceeded");
+    expect(reason(text, { limits: { maxLinkSteps: 2 } })).toBe("limits_exceeded");
     const deep = build(
       [1, 2, 3, 4, 5].map((n) => (n < 5 ? { name: `L${n}`, children: [`L${n + 1}`] } : unit("L5"))),
     );
@@ -308,6 +310,15 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
       "#99999=QUANTIFIED_ASSEMBLY_COMPONENT_USAGE('1','x','',#1,#2,$,#3);\nENDSEC;\nEND-ISO",
     );
     expect(reason(quantified)).toBe("unsupported_encoding");
+  });
+
+  it("refuses geometry written as a complex entity instead of leaving it out", () => {
+    const source = build([unit("Plate")]);
+    const solid = /#(\d+)=MANIFOLD_SOLID_BREP\(([^;]*)\);/.exec(source)!;
+    const complex = source.replace(solid[0], `#${solid[1]}=(BREP_WITH_VOIDS() MANIFOLD_SOLID_BREP(${solid[2]}));`);
+    expect(reason(complex)).toBe("unsupported_encoding");
+    const mapped = source.replace(solid[0], `#${solid[1]}=(MAPPED_ITEM('',#1,#1) REPRESENTATION_ITEM(''));`);
+    expect(reason(mapped)).toBe("unsupported_encoding");
   });
 
   it("reads occurrences written as complex entities", () => {

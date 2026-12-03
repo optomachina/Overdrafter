@@ -26,6 +26,7 @@ import {
   strValue,
   type StepArg,
   type StepEntity,
+  type StepParseBudget,
   type StepIndex,
 } from "./step-part21.js";
 
@@ -40,6 +41,10 @@ export type StepReadLimits = {
   maxGeometryVisits: number;
   /** Characters of entity text scanned while hashing geometry (or collecting one extracted file). */
   maxGeometryChars: number;
+  /** Argument values parsed across the whole file (each costs an object). */
+  maxParsedValues: number;
+  /** Steps spent following links between representations, across all products. */
+  maxLinkSteps: number;
   /** Entities one extracted file may contain. */
   maxExtractEntities: number;
 };
@@ -53,6 +58,8 @@ export const DEFAULT_STEP_READ_LIMITS: StepReadLimits = {
   maxDepth: 64,
   maxGeometryVisits: 100_000_000,
   maxGeometryChars: 1_000_000_000,
+  maxParsedValues: 4_000_000,
+  maxLinkSteps: 5_000_000,
   maxExtractEntities: 5_000_000,
 };
 
@@ -152,6 +159,7 @@ const MAX_WARNINGS = 50;
 type Cursor = {
   index: StepIndex;
   cache: Map<number, StepEntity>;
+  budget: StepParseBudget;
 };
 
 function entityOf(cursor: Cursor, id: number | null): StepEntity | null {
@@ -160,7 +168,7 @@ function entityOf(cursor: Cursor, id: number | null): StepEntity | null {
   if (cached) return cached;
   const ref = cursor.index.entities.get(id);
   if (!ref) return null;
-  const parsed = parseStepEntity(cursor.index, ref);
+  const parsed = parseStepEntity(cursor.index, ref, cursor.budget);
   cursor.cache.set(id, parsed);
   return parsed;
 }
@@ -394,12 +402,21 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   }
 
   let bodyCount = 0;
+  let linkSteps = limits.maxLinkSteps;
+  const spend = (amount: number) => {
+    linkSteps -= amount;
+    if (linkSteps < 0) {
+      throw new Unsupported("limits_exceeded", "Following the links between representations takes more work than the reader allows.");
+    }
+  };
   for (const definition of definitions.values()) {
     // Follow links between representations, however many hops, but never into another product's own representation.
     const reps = new Set<number>(ownReps.get(definition.id) ?? []);
     const queue = [...reps];
     for (let i = 0; i < queue.length; i += 1) {
-      for (const other of linkedReps.get(queue[i]!) ?? []) {
+      const neighbours = linkedReps.get(queue[i]!) ?? [];
+      spend(1 + neighbours.length);
+      for (const other of neighbours) {
         const owner = repOwner.get(other);
         if ((owner === undefined || owner === definition.id) && !reps.has(other)) {
           reps.add(other);
@@ -413,11 +430,22 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
       if (!repEntity || !(isRepresentationType(repEntity.type) || repEntity.type === "COMPLEX")) continue;
       const rep = representationOf(repEntity);
       if (!rep) continue;
+      spend(1 + rep.items.length);
       for (const item of rep.items) {
         const itemId = refId(item);
         if (itemId === null || seenBodies.has(itemId)) continue;
         const itemRef = index.entities.get(itemId);
         if (!itemRef) continue;
+        if (itemRef.type === "COMPLEX") {
+          const names = complexPartNames(index, itemRef);
+          if (names.some((name) => name === "MAPPED_ITEM" || SOLID_TYPES.has(name) || SURFACE_TYPES.has(name))) {
+            throw new Unsupported(
+              "unsupported_encoding",
+              `Product "${definition.name}" has geometry written as a complex entity, which this reader does not read.`,
+            );
+          }
+          continue;
+        }
         if (itemRef.type === "MAPPED_ITEM") {
           // Geometry placed by mapping would be silently left out of the part.
           throw new Unsupported(
@@ -470,7 +498,7 @@ export function analyzeStepAssembly(
       }
       throw error;
     }
-    const cursor: Cursor = { index, cache: new Map() };
+    const cursor: Cursor = { index, cache: new Map(), budget: { values: limits.maxParsedValues } };
     const warnings = new Warn();
     const structure = readStructure(cursor, limits);
     if (structure.products.size === 0) {
@@ -773,7 +801,7 @@ export function createStepExtractor(
 ): StepExtractor {
   const limits = resolveStepReadLimits(options.limits);
   const index = indexStep(toText(input, limits), limits);
-  const cursor: Cursor = { index, cache: new Map() };
+  const cursor: Cursor = { index, cache: new Map(), budget: { values: limits.maxParsedValues } };
 
   const closure = (roots: number[]): number[] => {
     const seen = new Set<number>();
