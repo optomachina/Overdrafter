@@ -15,6 +15,7 @@ where task_type::text = 'cad_package_import' and status in ('queued', 'running')
 
 drop function if exists public.cad_import_finish(uuid, integer, text, uuid, text, jsonb, text);
 drop function if exists public.cad_import_write_bom(uuid, integer, uuid, jsonb);
+drop function if exists public.cad_import_bom_signature(uuid);
 drop function if exists public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text);
 drop function if exists public.cad_import_add_member_file(uuid, integer, text, text, text, bigint);
 drop function if exists public.cad_import_progress(uuid, integer, integer, integer);

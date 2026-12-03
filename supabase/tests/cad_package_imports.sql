@@ -114,10 +114,19 @@ select results_eq($$select outcome from public.cad_import_resolve_item((select i
 
 -- Part number found in another project of the organization.
 select results_eq($$select item_id, outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'x-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000046', repeat('c', 64), false, null, null, null, null)$$,
-  $$values ('c1d00000-0000-4000-8000-000000000060'::uuid, 'reused'::text, null::uuid)$$, 'identical bytes reuse the item from another project');
-select results_eq($$select outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000047', repeat('d', 64), false, null, null, null, null)$$,
-  $$values ('created'::text, 'c1d00000-0000-4000-8000-000000000060'::uuid)$$, 'different bytes create the item in this project and report the other one');
-select is((select count(*)::int from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), 1, 'the other project''s item gets no version from this import');
+  $$values ('c1d00000-0000-4000-8000-000000000060'::uuid, 'reused'::text, 'c1d00000-0000-4000-8000-000000000060'::uuid)$$, 'identical bytes reuse the item from another project, reported as found elsewhere');
+select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000047', repeat('d', 64), false, null, null, null, null)$$,
+  'P0001', 'cad_import_part_number_other_project', 'changed bytes for a part number held in a project this job is not linked to are refused, not made a second item');
+select is((select count(*)::int from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), 1, 'the refused file adds no version');
+reset role;
+insert into public.project_jobs (project_id, job_id, created_by)
+values ('c1d00000-0000-4000-8000-000000000031', 'c1d00000-0000-4000-8000-000000000020', 'c1d00000-0000-4000-8000-000000000001');
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select results_eq($$select item_id, outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000047', repeat('d', 64), false, null, null, null, null)$$,
+  $$values ('c1d00000-0000-4000-8000-000000000060'::uuid, 'new_version'::text, 'c1d00000-0000-4000-8000-000000000060'::uuid)$$, 'changed bytes add a version to the organization''s item with that part number (part numbers are organization-wide)');
+select is((select count(*)::int from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), 2, 'the other project''s item has the new version');
+select is((select count(*)::int from public.items where organization_id = 'c1d00000-0000-4000-8000-000000000010' and lower(part_number) = 'x-100'), 1, 'no second X-100 item is created');
 
 -- Missing Toolbox file: list-only purchased row.
 insert into t select 'nut', item_version_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'hex nut_am.sldprt', 'Hex nut', null, null, true, 'toolbox', null, null, null);
@@ -143,33 +152,67 @@ select is((select configuration_name from public.item_versions where id = (selec
 select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'assembly', null, 'Dolly2.SLDASM', 'Dolly', 'c1d00000-0000-4000-8000-000000000043', repeat('8', 64), false, null, null, '{"name":"x"}'::jsonb, null)$$,
   '23514', null, 'configurations must be an array');
 
-select is(public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(
+select results_eq($$select item_version_id, outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(
   jsonb_build_object('child_item_version_id', (select id from t where key = 'caster'), 'quantity', 4, 'instance_path', '2426T65-1', 'is_bought_part', true),
   jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 8, 'instance_path', 'hex nut-1', 'is_bought_part', true),
-  jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1'))), 3, 'three BOM lines are written');
-select is(public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1')))$$,
+  $$select (select id from t where key = 'dolly'), 'written'::text$$, 'three BOM lines are written to the version');
+select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly')), 3, 'three lines');
+select results_eq($$select item_version_id, outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(
   jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1'),
   jsonb_build_object('child_item_version_id', (select id from t where key = 'caster'), 'quantity', 4, 'instance_path', '2426T65-1', 'is_bought_part', true),
-  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 8, 'instance_path', 'hex nut-1', 'is_bought_part', true))), 0, 'writing the same lines again is a no-op');
-select throws_ok($$select public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 2, 'instance_path', 'tray-1')))$$,
-  'P0001', 'cad_import_bom_differs', 'different lines for a version that has lines are refused');
-select throws_ok($$select public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), '[]'::jsonb)$$,
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 8, 'instance_path', 'hex nut-1', 'is_bought_part', true)))$$,
+  $$select (select id from t where key = 'dolly'), 'unchanged'::text$$, 'writing the same lines again is a no-op');
+select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), '[]'::jsonb)$$,
   'P0001', 'cad_import_bom_lines', 'an empty line list is refused');
-select throws_ok($$select public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'tray'), jsonb_build_array(jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 1, 'instance_path', 'n-1')))$$,
+select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'tray'), jsonb_build_array(jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 1, 'instance_path', 'n-1')))$$,
   'P0001', 'pdm_bom_parent_not_assembly', 'a part cannot hold BOM lines');
 select is((select sum(quantity)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and configuration_name = 'Weldment'), 13, 'the lines carry quantities and the BOM configuration');
 select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and is_bought_part), 2, 'hardware lines are marked bought');
 
+-- A different BOM for a version that has one never rewrites it: a new version
+-- of the assembly (same file, same configuration) holds the new lines. This is
+-- how a retry completes a BOM that an earlier attempt left without lines it
+-- could not resolve, and how changed parts reach an unchanged assembly.
+insert into t select 'dolly2', item_version_id from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'caster'), 'quantity', 4, 'instance_path', '2426T65-1', 'is_bought_part', true),
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 8, 'instance_path', 'hex nut-1', 'is_bought_part', true),
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 2, 'instance_path', 'tray-1')));
+select results_eq($$select v.item_id, v.content_sha256, v.configuration_name, v.version_number from public.item_versions v where v.id = (select id from t where key = 'dolly2')$$,
+  $$select v.item_id, v.content_sha256, v.configuration_name, v.version_number + 1 from public.item_versions v where v.id = (select id from t where key = 'dolly')$$,
+  'a changed BOM becomes the next version of the same assembly, same file and configuration');
+select is((select sum(quantity)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly')), 13, 'the earlier version keeps its BOM');
+select is((select sum(quantity)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly2')), 14, 'the new version holds the new BOM');
+select results_eq($$select item_version_id, outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'caster'), 'quantity', 4, 'instance_path', '2426T65-1', 'is_bought_part', true),
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 8, 'instance_path', 'hex nut-1', 'is_bought_part', true),
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 2, 'instance_path', 'tray-1')))$$,
+  $$select (select id from t where key = 'dolly2'), 'unchanged'::text$$, 'a retry with the same new BOM finds that version instead of adding another');
+select results_eq($$select item_version_id, outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'assembly', null, 'Dolly.SLDASM', 'Dolly', 'c1d00000-0000-4000-8000-000000000043', repeat('7', 64), false, null, 'Weldment', null, null)$$,
+  $$select (select id from t where key = 'dolly2'), 'reused'::text$$, 'the next import of the same file and configuration resolves to the newest BOM version');
+
+-- One assembly version per configuration: the same file in another configuration gets its own version and BOM.
+insert into t select 'dolly8020', item_version_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'assembly', null, 'Dolly.SLDASM', 'Dolly', 'c1d00000-0000-4000-8000-000000000043', repeat('7', 64), false, null, '8020', null, null);
+select results_eq($$select v.item_id, v.configuration_name from public.item_versions v where v.id = (select id from t where key = 'dolly8020')$$,
+  $$select v.item_id, '8020'::text from public.item_versions v where v.id = (select id from t where key = 'dolly')$$, 'another configuration is a new version of the same item');
+select results_eq($$select outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly8020'), jsonb_build_array(
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1')))$$,
+  $$values ('written'::text)$$, 'its BOM is written to its own version');
+select is((select configuration_name from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly8020') limit 1), '8020', 'its lines carry its configuration');
+select results_eq($$select item_version_id, outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'assembly', null, 'Dolly.SLDASM', 'Dolly', 'c1d00000-0000-4000-8000-000000000043', repeat('7', 64), false, null, '8020', null, null)$$,
+  $$select (select id from t where key = 'dolly8020'), 'reused'::text$$, 'each configuration is reused from its own version');
+
 -- Transforms are part of the BOM identity.
 insert into t select 'sub', item_version_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'assembly', null, 'Frame.SLDASM', 'Frame', 'c1d00000-0000-4000-8000-000000000043', repeat('6', 64), false, null, null, null, null);
-select is(public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'sub'), jsonb_build_array(
+select results_eq($$select outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'sub'), jsonb_build_array(
   jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1', 'transform', '[1,0,0,0]'::jsonb),
-  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 2, 'instance_path', 'nut-1', 'transform', null))), 2, 'lines with and without a transform are written');
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 2, 'instance_path', 'nut-1', 'transform', null)))$$,
+  $$values ('written'::text)$$, 'lines with and without a transform are written');
 select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'sub') and transform is null), 1, 'a JSON null transform is stored as no transform');
-select throws_ok($$select public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'sub'), jsonb_build_array(
+select results_eq($$select outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'sub'), jsonb_build_array(
   jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1', 'transform', '[0,1,0,0]'::jsonb),
   jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 2, 'instance_path', 'nut-1')))$$,
-  'P0001', 'cad_import_bom_differs', 'a transform-only change is not treated as the same BOM');
+  $$values ('new_version'::text)$$, 'a transform-only change is not treated as the same BOM');
 
 -- Identity edge cases.
 insert into public.items (id, organization_id, project_id, kind, part_number, filename, display_name)
@@ -187,8 +230,9 @@ select results_eq($$select item_id from public.cad_import_resolve_item((select i
   $$values ('c1d00000-0000-4000-8000-000000000062'::uuid)$$, 'a file without a part number matches the project item with that file name');
 select results_eq($$select item_id, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'y-9', 'y9.SLDPRT', 'Y-9', null, null, false, null, null, null, null)$$,
   $$values ('c1d00000-0000-4000-8000-000000000063'::uuid, null::uuid)$$, 'a part number in the same project wins over other projects');
-select results_eq($$select outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'Z-2', 'z2c.SLDPRT', 'Z-2', null, null, false, null, null, null, null)$$,
-  $$values ('created'::text, null::uuid)$$, 'several matches elsewhere in the organization merge nothing');
+select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'Z-2', 'z2c.SLDPRT', 'Z-2', null, null, false, null, null, null, null)$$,
+  'P0001', 'pdm_identity_conflict', 'several matches in other projects are ambiguous: refused, never merged or duplicated');
+select is((select count(*)::int from public.items where organization_id = 'c1d00000-0000-4000-8000-000000000010' and lower(btrim(part_number)) = 'z-2'), 2, 'the ambiguous part number gets no third item');
 
 -- A file-name-only item reused by a file with a part number learns it.
 insert into t select 'bolt', item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'bolt.SLDPRT', 'Bolt', null, null, false, null, null, null, null);
@@ -202,6 +246,27 @@ select results_eq($$select outcome from public.cad_import_resolve_item((select i
   $$values ('created'::text)$$, 'a different part number with the same file name is a different part');
 select is((select public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', 'B-1', 'other.SLDPRT', 'Bolt', 'c1d00000-0000-4000-8000-000000000050', 'upload', null) is not null), true, 'an upload with the recorded part number succeeds');
 select is((select count(*)::int from public.item_versions where job_file_id = 'c1d00000-0000-4000-8000-000000000050' and item_id = (select id from t where key = 'bolt')), 1, 'pdm_record_upload finds the item by its recorded part number');
+-- An upload with another part number never lands on an item that learned a
+-- different one, however its file is named (same check as the import).
+select is((select count(*)::int from public.item_versions where item_id = (select id from t where key = 'bolt')), 2, 'bolt has two versions before the upload');
+insert into t values ('b9v', public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', 'B-9', 'bolt.SLDPRT', 'Bolt', 'c1d00000-0000-4000-8000-000000000050', 'upload', null));
+insert into t select 'b9', item_id from public.item_versions where id = (select id from t where key = 'b9v');
+select isnt((select id from t where key = 'b9'), (select id from t where key = 'bolt'), 'an upload with part number B-9 does not become a version of the item that recorded B-1');
+select results_eq($$select part_number, filename from public.items where id = (select id from t where key = 'b9')$$, $$values ('B-9'::text, 'bolt.SLDPRT'::text)$$, 'it gets an item of its own');
+select is((select count(*)::int from public.item_versions where item_id = (select id from t where key = 'bolt')), 2, 'bolt''s version history is untouched');
+-- A part-number-less upload matches any project item with its file name (as the import does) ...
+insert into t values ('y9v', public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', null, 'y9.SLDPRT', 'Y9', 'c1d00000-0000-4000-8000-000000000050', 'upload', null));
+select is((select item_id from public.item_versions where id = (select id from t where key = 'y9v')),
+  'c1d00000-0000-4000-8000-000000000063'::uuid, 'an upload without a part number matches the part-numbered item with that file name');
+-- ... and several such items are a conflict, never a guess.
+select throws_ok($$select public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', null, 'bolt.SLDPRT', 'Bolt', 'c1d00000-0000-4000-8000-000000000050', 'upload', null)$$,
+  'P0001', 'pdm_identity_conflict', 'an upload without a part number whose file name several items share is a conflict');
+-- A file-name-only item matched by an upload that carries a part number learns it.
+insert into t select 'washer', item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'washer.SLDPRT', 'Washer', null, null, false, null, null, null, null);
+insert into t values ('w1v', public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', 'W-1', 'washer.SLDPRT', 'Washer', 'c1d00000-0000-4000-8000-000000000050', 'upload', null));
+select is((select item_id from public.item_versions where id = (select id from t where key = 'w1v')),
+  (select id from t where key = 'washer'), 'an upload with a part number reuses the file-name-only item');
+select is((select recorded_part_number from public.items where id = (select id from t where key = 'washer')), 'W-1', 'and the item records that part number');
 
 -- A file named like another item's part number is a conflict, not a raw unique-key error.
 select lives_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-200', 'plate.SLDPRT', 'Plate', null, null, false, null, null, null, null)$$, 'an item with part number X-200');
@@ -270,7 +335,7 @@ select is((select attempt from public.cad_imports where id = (select id from t w
 select throws_ok($$select public.cad_import_progress((select id from t where key = 'cart'), 1, 3, 0)$$, 'P0001', 'cad_import_stale_attempt', 'a worker of the old attempt cannot report progress');
 select lives_ok($$select public.cad_import_progress((select id from t where key = 'cart'), 2, 3, 2)$$, 'the current attempt runs');
 select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'cart'), 1, 'part', 'Z-1', 'z1.sldprt', 'Z', null, null, false, null, null, null, null)$$, 'P0001', 'cad_import_stale_attempt', 'a worker of the old attempt cannot resolve items');
-select throws_ok($$select public.cad_import_write_bom((select id from t where key = 'cart'), 1, (select id from t where key = 'dolly'), '[]'::jsonb)$$, 'P0001', 'cad_import_stale_attempt', 'a worker of the old attempt cannot write BOM lines');
+select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'cart'), 1, (select id from t where key = 'dolly'), '[]'::jsonb)$$, 'P0001', 'cad_import_stale_attempt', 'a worker of the old attempt cannot write BOM lines');
 select throws_ok($$select public.cad_import_finish((select id from t where key = 'cart'), 1, 'failed', null, null, null, 'old')$$, 'P0001', 'cad_import_stale_attempt', 'a worker of the old attempt cannot close the import');
 select throws_ok($$select public.cad_import_progress((select id from t where key = 'cart'), 3, 3, 0)$$, 'P0001', 'cad_import_stale_attempt', 'a future attempt number is refused too');
 select lives_ok($$select public.cad_import_progress((select id from t where key = 'cart'), 2, 3, 1)$$, 'progress lower than before is accepted');
@@ -296,9 +361,20 @@ select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select is(public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly'), (select id from t where key = 'cart'), 'a stalled running import is requested again');
 select results_eq($$select status, attempt from public.cad_imports where id = (select id from t where key = 'cart')$$, $$values ('queued'::text, 4)$$, 'a stalled running import becomes a new attempt');
 select throws_ok($$select public.cad_import_progress((select id from t where key = 'cart'), 3, 4, 2)$$, 'P0001', 'cad_import_stale_attempt', 'the stalled worker is fenced out');
+-- A queued import whose task never closed it (its retries ran out) is recovered the same way.
+select is(public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly'), (select id from t where key = 'cart'), 'a recent queued import is returned as is');
+select is((select attempt from public.cad_imports where id = (select id from t where key = 'cart')), 4, 'a recently queued import is not retried');
+reset role;
+alter table public.cad_imports disable trigger touch_cad_imports_updated_at;
+update public.cad_imports set updated_at = timezone('utc', now()) - interval '2 hours' where id = (select id from t where key = 'cart');
+alter table public.cad_imports enable trigger touch_cad_imports_updated_at;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select is(public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly'), (select id from t where key = 'cart'), 'a stale queued import is requested again');
+select results_eq($$select status, attempt from public.cad_imports where id = (select id from t where key = 'cart')$$, $$values ('queued'::text, 5)$$, 'a stale queued import becomes a new attempt');
 
 -- A report too large to keep does not leave the import running.
-select lives_ok($$select public.cad_import_finish((select id from t where key = 'cart'), 4, 'failed', null, null,
+select lives_ok($$select public.cad_import_finish((select id from t where key = 'cart'), 5, 'failed', null, null,
   jsonb_build_object('blob', (select string_agg(md5(i::text), '') from generate_series(1, 40000) i)), 'too big')$$, 'an oversized report still closes the import');
 select results_eq($$select status, report ->> 'truncated' from public.cad_imports where id = (select id from t where key = 'cart')$$, $$values ('failed'::text, 'true'::text)$$, 'the oversized report is replaced by a marker');
 reset role;
@@ -329,7 +405,7 @@ select throws_ok($$insert into public.cad_imports (organization_id, job_id, sour
 select throws_ok($$update public.cad_imports set status = 'succeeded'$$, '42501', null, 'authenticated cannot update imports');
 select throws_ok($$select public.cad_import_finish((select id from public.cad_imports limit 1), 1, 'failed', null, null, null, null)$$, '42501', null, 'authenticated cannot finish imports');
 select throws_ok($$select * from public.cad_import_resolve_item((select id from public.cad_imports limit 1), 1, 'part', 'Z', 'z.sldprt', 'Z', null, null, false, null, null, null, null)$$, '42501', null, 'authenticated cannot resolve items');
-select throws_ok($$select public.cad_import_write_bom((select id from public.cad_imports limit 1), 1, (select id from public.cad_imports limit 1), '[]'::jsonb)$$, '42501', null, 'authenticated cannot write BOM lines through the worker function');
+select throws_ok($$select * from public.cad_import_write_bom((select id from public.cad_imports limit 1), 1, (select id from public.cad_imports limit 1), '[]'::jsonb)$$, '42501', null, 'authenticated cannot write BOM lines through the worker function');
 reset role;
 -- end deny
 

@@ -233,6 +233,10 @@ begin
           and (
             (
               item.part_number is null
+              -- OVD-1205: an item that learned another part number through
+              -- an import is not this file's item, as in
+              -- cad_import_resolve_item.
+              and (v_part_key is null or item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key)
               and (
                 item.identity_key = v_file_key
                 or public.normalize_file_basename(item.filename) = v_file_key
@@ -261,6 +265,7 @@ begin
       and (
         (
           v_candidate.part_number is null
+          and (v_part_key is null or v_candidate.recorded_part_number is null or lower(btrim(v_candidate.recorded_part_number)) = v_part_key)
           and (
             v_candidate.identity_key = v_file_key
             or public.normalize_file_basename(v_candidate.filename) = v_file_key
@@ -282,6 +287,14 @@ begin
     raise exception 'pdm_identity_conflict' using errcode = 'P0001';
   end if;
   v_item_id := coalesce(v_part_item_id, v_file_item_id);
+
+  -- OVD-1205: a file-name-only item matched by an upload that carries a part
+  -- number learns it, as cad_import_resolve_item does.
+  if v_item_id is not null and v_part_key is not null then
+    update public.items item
+    set recorded_part_number = left(btrim(p_part_number), 200)
+    where item.id = v_item_id and item.part_number is null and item.recorded_part_number is null;
+  end if;
 
   if v_item_id is null then
     begin
@@ -373,9 +386,11 @@ begin
   returning id into v_import_id;
 
   if v_import_id is null then
-    -- Already requested: a failed or partial import, or one left running by a
-    -- worker that stopped reporting progress for an hour, is queued again as a
-    -- new attempt; a queued, running or succeeded one is returned as is.
+    -- Already requested: a failed or partial import, or one left queued or
+    -- running with no progress for an hour (a worker that stopped, or a task
+    -- that ran out of retries before it could close the import), is queued
+    -- again as a new attempt; a recent queued or running one, or a succeeded
+    -- one, is returned as is.
     update public.cad_imports import
     set status = 'queued', attempt = import.attempt + 1, error = null, completed_at = null,
       parts_total = 0, parts_done = 0, report = '{}'::jsonb, root_item_version_id = null, configuration_name = null
@@ -383,7 +398,7 @@ begin
       and import.source_kind = p_source_kind
       and (
         import.status in ('failed', 'partial')
-        or (import.status = 'running' and import.updated_at < timezone('utc', now()) - interval '1 hour')
+        or (import.status in ('queued', 'running') and import.updated_at < timezone('utc', now()) - interval '1 hour')
       )
     returning import.id, import.attempt into v_import_id, v_attempt;
     if v_import_id is null then
@@ -527,14 +542,20 @@ $$;
 --   outcome created       new item and first version
 --   outcome new_version   existing item, bytes differ from its latest version
 --   outcome reused        existing item, same bytes (or a list-only row) -> latest version
--- Part-number matches are searched organization-wide (same project first).
--- An item in another project is reused only when its latest version has the
--- same bytes or the row is list-only; otherwise the item in this project is
--- used or created, and the other item is returned in elsewhere_item_id for the
--- report (only when that item was not used). Several organization-wide
--- matches and none in the project count as no match (elsewhere_item_id is
--- null), so nothing is merged by guesswork. Ambiguous identities in the
--- project raise pdm_identity_conflict.
+-- Part-number matches are searched organization-wide (same project first):
+-- a part number is one item across the organization (approved default 1), so
+-- an unambiguous match in another project is that item, and changed bytes add
+-- a version to it when this job's files may be that item's versions (the job
+-- is linked to its project); otherwise the file is refused with
+-- cad_import_part_number_other_project, never made a second item. Several matches in other projects and none in this scope
+-- are ambiguous and raise pdm_identity_conflict rather than merge by guesswork
+-- or add a third item. Ambiguous identities in the project raise
+-- pdm_identity_conflict too.
+-- An assembly version holds one configuration's BOM, so an assembly is
+-- reused only from a version with the same bytes and the same configuration;
+-- the same file in another configuration gets a version of its own.
+-- elsewhere_item_id is the item when it was found in another project (step
+-- 2), so the report can say so; otherwise null.
 create function public.cad_import_resolve_item(
   p_import_id uuid,
   p_attempt integer,
@@ -562,6 +583,7 @@ declare
   v_file_key text;
   v_item public.items%rowtype;
   v_latest public.item_versions%rowtype;
+  v_match public.item_versions%rowtype;
   v_elsewhere uuid;
   v_elsewhere_count integer;
   v_version_id uuid;
@@ -638,29 +660,20 @@ begin
     end if;
   end if;
 
-  -- 2. Part number elsewhere in the organization: reuse only for identical bytes or a list-only row.
+  -- 2. Part number elsewhere in the organization: one match is the same item
+  -- (reused for the same bytes, a new version for changed bytes, below);
+  -- several are ambiguous.
   if v_item.id is null and v_part_key is not null then
     select count(*), min(item.id::text)::uuid into v_elsewhere_count, v_elsewhere
     from public.items item
     where item.organization_id = v_import.organization_id
       and lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key;
-    if v_elsewhere_count <> 1 then
-      v_elsewhere := null;
-    else
-      -- Same lock as pdm_assign_version_number, so no version can be added
-      -- between this comparison and the decision (item row first, as in
-      -- pdm_record_upload).
-      perform 1 from public.items item where item.id = v_elsewhere for no key update;
-      perform pg_advisory_xact_lock(hashtextextended('pdm-item-version:' || v_elsewhere::text, 0));
-      select version.* into v_latest
-      from public.item_versions version
-      where version.item_id = v_elsewhere
-      order by version.version_number desc
-      limit 1;
-      if v_list_only or (v_latest.id is not null and v_latest.content_sha256 = p_content_sha256) then
-        select item.* into v_item from public.items item where item.id = v_elsewhere for no key update;
-      end if;
-      v_latest := null;
+    if v_elsewhere_count > 1 then
+      raise exception 'pdm_identity_conflict' using errcode = 'P0001',
+        detail = 'part number matches several items in other projects';
+    end if;
+    if v_elsewhere_count = 1 then
+      select item.* into v_item from public.items item where item.id = v_elsewhere for no key update;
     end if;
   end if;
 
@@ -760,40 +773,89 @@ begin
     where version.item_id = v_item.id
     order by version.version_number desc
     limit 1;
-    if v_latest.id is not null and (v_list_only or v_latest.content_sha256 = p_content_sha256) then
+    if p_kind = 'assembly' then
+      -- One configuration's BOM per assembly version: the latest version with
+      -- these bytes and this configuration, if any.
+      select version.* into v_match
+      from public.item_versions version
+      where version.item_id = v_item.id
+        and version.content_sha256 = p_content_sha256
+        and version.configuration_name is not distinct from p_configuration_name
+      order by version.version_number desc
+      limit 1;
+    elsif v_latest.id is not null and (v_list_only or v_latest.content_sha256 = p_content_sha256) then
+      v_match := v_latest;
+    end if;
+    if v_match.id is not null then
       item_id := v_item.id;
-      item_version_id := v_latest.id;
+      item_version_id := v_match.id;
       outcome := 'reused';
-      elsewhere_item_id := case when v_elsewhere is distinct from v_item.id then v_elsewhere end;
+      elsewhere_item_id := v_elsewhere;
       return next;
       return;
     end if;
     outcome := case when v_latest.id is null then 'created' else 'new_version' end;
   end if;
 
-  insert into public.item_versions (item_id, organization_id, comment, configuration_name, job_file_id, content_sha256,
-    cad_configurations, geometry_signature, created_by)
-  values (
-    v_item.id, v_import.organization_id, 'Imported from ' || v_import.source_kind,
-    p_configuration_name, p_job_file_id, p_content_sha256,
-    coalesce(p_cad_configurations, '[]'::jsonb), p_geometry_signature, v_import.created_by
-  )
-  returning id into v_version_id;
+  begin
+    insert into public.item_versions (item_id, organization_id, comment, configuration_name, job_file_id, content_sha256,
+      cad_configurations, geometry_signature, created_by)
+    values (
+      v_item.id, v_import.organization_id, 'Imported from ' || v_import.source_kind,
+      p_configuration_name, p_job_file_id, p_content_sha256,
+      coalesce(p_cad_configurations, '[]'::jsonb), p_geometry_signature, v_import.created_by
+    )
+    returning id into v_version_id;
+  exception
+    when sqlstate 'P0001' then
+      -- The organization's item with this part number lives in a project this
+      -- job's files are not part of, so the changed file cannot become its
+      -- version (pdm_assert_version_files). Refuse the file instead of
+      -- creating a second item with the same part number.
+      if sqlerrm = 'pdm_version_file_scope' and v_elsewhere is not null then
+        raise exception 'cad_import_part_number_other_project' using errcode = 'P0001',
+          detail = 'item ' || v_elsewhere::text || ' holds this part number in a project this job is not linked to';
+      end if;
+      raise;
+  end;
 
   item_id := v_item.id;
   item_version_id := v_version_id;
-  elsewhere_item_id := case when v_elsewhere is distinct from v_item.id then v_elsewhere end;
+  elsewhere_item_id := v_elsewhere;
   return next;
 end;
+$$;
+
+-- The BOM lines of one version in a comparable form (used by write_bom).
+create function public.cad_import_bom_signature(p_item_version_id uuid)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'child', line.child_item_version_id, 'quantity', line.quantity, 'path', line.instance_path,
+      'bought', line.is_bought_part, 'configuration', line.configuration_name,
+      'transform', coalesce(line.transform, 'null'::jsonb))
+    order by line.instance_path), '[]'::jsonb)
+  from public.assembly_bom_lines line
+  where line.assembly_item_version_id = p_item_version_id;
 $$;
 
 -- Worker: write the BOM lines of one assembly version (the active
 -- configuration). Lines are an object array:
 --   {child_item_version_id, quantity, instance_path, transform?, is_bought_part?}
--- Re-running with the same lines is a no-op. A version that already has lines
--- is left alone when they match, and refused when they differ.
+-- Returns the version that holds exactly these lines, and how:
+--   written      the version had no lines; they were written to it
+--   unchanged    the version, or the latest version of the item with the same
+--                bytes and configuration, already holds these lines
+--   new_version  the version already held other lines (a BOM is history and is
+--                never rewritten), so a new version of the item with the same
+--                file and configuration was added to hold these lines
+-- The caller points parents and the import's root at the returned version.
 create function public.cad_import_write_bom(p_import_id uuid, p_attempt integer, p_assembly_item_version_id uuid, p_lines jsonb)
-returns integer
+returns table (item_version_id uuid, outcome text)
 language plpgsql
 volatile
 security invoker
@@ -802,9 +864,10 @@ as $$
 declare
   v_import public.cad_imports%rowtype;
   v_version public.item_versions%rowtype;
+  v_sibling public.item_versions%rowtype;
   v_existing jsonb;
   v_incoming jsonb;
-  v_count integer;
+  v_target uuid;
 begin
   select import.* into v_import from public.cad_imports import where import.id = p_import_id for update;
   if v_import.id is null then
@@ -827,14 +890,7 @@ begin
     raise exception 'pdm_bom_organization_mismatch' using errcode = 'P0001';
   end if;
 
-  select coalesce(jsonb_agg(jsonb_build_object(
-      'child', line.child_item_version_id, 'quantity', line.quantity, 'path', line.instance_path,
-      'bought', line.is_bought_part, 'configuration', line.configuration_name,
-      'transform', coalesce(line.transform, 'null'::jsonb))
-    order by line.instance_path), '[]'::jsonb)
-  into v_existing
-  from public.assembly_bom_lines line
-  where line.assembly_item_version_id = v_version.id;
+  v_existing := public.cad_import_bom_signature(v_version.id);
 
   select coalesce(jsonb_agg(jsonb_build_object(
       'child', (entry ->> 'child_item_version_id')::uuid, 'quantity', (entry ->> 'quantity')::integer,
@@ -845,21 +901,52 @@ begin
   into v_incoming
   from jsonb_array_elements(p_lines) entry;
 
+  v_target := v_version.id;
+  outcome := 'written';
   if jsonb_array_length(v_existing) > 0 then
     if v_existing = v_incoming then
-      return 0;
+      item_version_id := v_version.id;
+      outcome := 'unchanged';
+      return next;
+      return;
     end if;
-    raise exception 'cad_import_bom_differs' using errcode = 'P0001';
+    -- The version's BOM is history. Serialize with pdm_assign_version_number,
+    -- then use the latest sibling (same item, bytes and configuration) when it
+    -- already holds these lines (a retry), or add a version for them.
+    perform pg_advisory_xact_lock(hashtextextended('pdm-item-version:' || v_version.item_id::text, 0));
+    select version.* into v_sibling
+    from public.item_versions version
+    where version.item_id = v_version.item_id
+      and version.id <> v_version.id
+      and version.content_sha256 is not distinct from v_version.content_sha256
+      and version.configuration_name is not distinct from v_version.configuration_name
+    order by version.version_number desc
+    limit 1;
+    if v_sibling.id is not null and public.cad_import_bom_signature(v_sibling.id) = v_incoming then
+      item_version_id := v_sibling.id;
+      outcome := 'unchanged';
+      return next;
+      return;
+    end if;
+    insert into public.item_versions (item_id, organization_id, comment, configuration_name, job_file_id, content_sha256,
+      cad_configurations, geometry_signature, created_by)
+    values (
+      v_version.item_id, v_version.organization_id, 'Imported from ' || v_import.source_kind || ': BOM changed',
+      v_version.configuration_name, v_version.job_file_id, v_version.content_sha256,
+      v_version.cad_configurations, v_version.geometry_signature, v_import.created_by
+    )
+    returning id into v_target;
+    outcome := 'new_version';
   end if;
 
   insert into public.assembly_bom_lines (assembly_item_version_id, child_item_version_id, organization_id, quantity,
     instance_path, transform, is_bought_part, configuration_name)
-  select v_version.id, (entry ->> 'child_item_version_id')::uuid, v_import.organization_id,
+  select v_target, (entry ->> 'child_item_version_id')::uuid, v_import.organization_id,
     (entry ->> 'quantity')::integer, entry ->> 'instance_path', nullif(entry -> 'transform', 'null'::jsonb),
     coalesce((entry ->> 'is_bought_part')::boolean, false), v_version.configuration_name
   from jsonb_array_elements(p_lines) entry;
-  get diagnostics v_count = row_count;
-  return v_count;
+  item_version_id := v_target;
+  return next;
 end;
 $$;
 
@@ -925,6 +1012,7 @@ revoke all on function public.cad_import_add_member_file(uuid, integer, text, te
 revoke all on function public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
   from public, anon, authenticated;
 revoke all on function public.cad_import_write_bom(uuid, integer, uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.cad_import_bom_signature(uuid) from public, anon, authenticated;
 revoke all on function public.cad_import_finish(uuid, integer, text, uuid, text, jsonb, text) from public, anon, authenticated;
 grant execute on function public.cad_import_request(uuid, text) to authenticated, service_role;
 grant execute on function public.cad_import_progress(uuid, integer, integer, integer) to service_role;
@@ -932,4 +1020,5 @@ grant execute on function public.cad_import_add_member_file(uuid, integer, text,
 grant execute on function public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
   to service_role;
 grant execute on function public.cad_import_write_bom(uuid, integer, uuid, jsonb) to service_role;
+grant execute on function public.cad_import_bom_signature(uuid) to service_role;
 grant execute on function public.cad_import_finish(uuid, integer, text, uuid, text, jsonb, text) to service_role;
