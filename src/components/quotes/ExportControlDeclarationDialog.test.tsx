@@ -200,6 +200,46 @@ describe("ExportControlDeclarationDialogHost", () => {
       await waitFor(() => expect(preferenceMocks.toastError).toHaveBeenCalled());
     });
 
+    it("waits for the save to finish before the upload goes on, so it cannot land after a later change", async () => {
+      let finishSave!: () => void;
+      preferenceMocks.save.mockReturnValue(new Promise<void>((resolve) => { finishSave = resolve; }));
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+      let settled = false;
+      void pending.then(() => { settled = true; });
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+
+      expect(((await screen.findByRole("button", { name: "Saving…" })) as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => { await Promise.resolve(); });
+      expect(settled).toBe(false);
+      finishSave();
+      await expect(pending).resolves.toBe("not_controlled");
+    });
+
+    it("stops waiting for a save that hangs and still answers", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        preferenceMocks.save.mockReturnValue(new Promise<void>(() => undefined));
+        render(<ExportControlDeclarationDialogHost />);
+        const pending = openPrompt();
+
+        fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+        fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5_100);
+        });
+
+        await expect(pending).resolves.toBe("not_controlled");
+        expect(preferenceMocks.toastError).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("resets the box for the next question", async () => {
       render(<ExportControlDeclarationDialogHost />);
       const first = openPrompt();

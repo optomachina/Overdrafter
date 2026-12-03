@@ -43,35 +43,56 @@ export function ExportControlPreferenceCard({ highlight = false }: ExportControl
   const [savedNotice, setSavedNotice] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
+  // Load on mount and again whenever the tab regains focus, so a change made in another
+  // tab or on another device shows here instead of a stale choice. Never while a save is in flight.
+  const isSavingRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    fetchExportControlPreference()
-      .then((value) => {
-        if (!cancelled) setPreference(value);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError(true);
-      });
+    const load = () => {
+      if (isSavingRef.current) return;
+      fetchExportControlPreference()
+        .then((value) => {
+          if (cancelled || isSavingRef.current) return;
+          setPreference(value);
+          setLoadError(false);
+        })
+        .catch(() => {
+          if (!cancelled && !isSavingRef.current) setLoadError(true);
+        });
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    load();
+    window.addEventListener("focus", load);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", load);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
   // The slide-over is still animating in when this mounts, so wait a beat before scrolling.
+  // Runs again once the choices are enabled, so focus can land on a radio.
+  const loaded = preference !== null;
   useEffect(() => {
     if (!highlight) return;
     const timer = setTimeout(() => {
       const card = cardRef.current;
       if (!card) return;
       card.scrollIntoView?.({ block: "center", behavior: "smooth" });
-      card.querySelector<HTMLInputElement>("input[type=radio]:checked, input[type=radio]")?.focus({ preventScroll: true });
+      if (loaded) {
+        card.querySelector<HTMLInputElement>("input[type=radio]:checked, input[type=radio]")?.focus({ preventScroll: true });
+      }
     }, 250);
     return () => clearTimeout(timer);
-  }, [highlight]);
+  }, [highlight, loaded]);
 
   const choose = useCallback(
     async (next: ExportControlPreference) => {
-      if (isSaving || next === preference) return;
+      if (isSavingRef.current || next === preference) return;
+      isSavingRef.current = true;
       setIsSaving(true);
       setSaveError(null);
       setSavedNotice(false);
@@ -82,10 +103,11 @@ export function ExportControlPreferenceCard({ highlight = false }: ExportControl
       } catch {
         setSaveError("Your ITAR setting could not be saved. Try again.");
       } finally {
+        isSavingRef.current = false;
         setIsSaving(false);
       }
     },
-    [isSaving, preference],
+    [preference],
   );
 
   const disabled = preference === null || isSaving;

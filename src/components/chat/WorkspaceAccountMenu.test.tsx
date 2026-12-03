@@ -773,6 +773,21 @@ describe("WorkspaceAccountMenu", () => {
     expect(screen.queryByRole("radio", { name: /I work with ITAR parts/ })).toBeNull();
   });
 
+  it("shows a change made elsewhere when the tab regains focus, instead of a stale choice", async () => {
+    await renderAccountSettings();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+
+    preferenceMocks.fetch.mockResolvedValue("not_itar");
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect((screen.getByRole("radio", { name: /I don't work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true),
+    );
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
   it("opens Settings at the ITAR setting, highlighted, when a link asks for that section", async () => {
     render(<WorkspaceAccountMenu user={makeUser()} activeMembership={membership} onSignOut={vi.fn()} />);
     let handled = false;

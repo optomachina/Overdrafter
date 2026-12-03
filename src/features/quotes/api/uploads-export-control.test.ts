@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createJobsFromUploadFiles, uploadFilesToJob } from "./uploads-api";
+import { createJobsFromUploadFiles, resolveCleanExportControlAnswer, uploadFilesToJob } from "./uploads-api";
 import {
   EXPORT_CONTROL_TERMS_VERSION,
   ExportControlUploadBlockedError,
@@ -424,6 +424,20 @@ describe("OVD-723 export-control upload gate", () => {
 
       expect(rpcMock).not.toHaveBeenCalled();
       expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("gives the part-creation form (which resolves the answer first) the ITAR message and no popup", async () => {
+      getUserMock.mockResolvedValue(userWithPreference("itar"));
+
+      await expect(resolveCleanExportControlAnswer({})).rejects.toMatchObject({
+        name: "ExportControlUploadBlockedError",
+        message: expect.stringContaining("Your Settings say you work with ITAR parts"),
+      });
+      expect(promptSpy).not.toHaveBeenCalled();
+
+      getUserMock.mockResolvedValue(userWithPreference("not_itar"));
+      await expect(resolveCleanExportControlAnswer({})).resolves.toBe("not_controlled");
+      expect(promptSpy).not.toHaveBeenCalled();
     });
 
     it("lets an answer the caller already collected win over the saved setting", async () => {

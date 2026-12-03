@@ -30,6 +30,8 @@ type PendingPrompt = {
   resolve: (answer: ExportControlAnswer | null) => void;
 };
 
+const REMEMBER_SAVE_TIMEOUT_MS = 5_000;
+
 const DECLARE_BLOCKED_MESSAGE =
   "Your answer will be recorded. The OverDrafter beta cannot quote these files, and they will not be sent to any supplier.";
 
@@ -47,6 +49,7 @@ export function ExportControlDeclarationDialogHost() {
   const [mode, setMode] = useState<ExportControlPromptMode>("upload");
   const [scope, setScope] = useState<ExportControlPromptScope>({});
   const [remember, setRemember] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const settle = useCallback((value: ExportControlAnswer | null) => {
     const pending = pendingRef.current;
@@ -57,14 +60,30 @@ export function ExportControlDeclarationDialogHost() {
     pending?.resolve(value);
   }, []);
 
-  /** Confirms the chosen answer and, if asked, saves it as the ITAR setting. The answer is used either way. */
+  /**
+   * Confirms the chosen answer and, if asked, saves it as the ITAR setting. The save finishes
+   * (or fails, or times out) before the upload goes on, so a slow save from this popup can never land
+   * after a change the user makes in Settings a moment later. The answer is used either way.
+   */
   const confirm = useCallback(
-    (value: ExportControlAnswer) => {
+    async (value: ExportControlAnswer) => {
       const preference = mode === "upload" && remember ? exportControlAnswerToPreference(value) : null;
       if (preference) {
-        void saveExportControlPreference(preference).catch(() => {
-          toast.error("Your answer was used for this upload, but it could not be saved to Settings.");
-        });
+        setSaving(true);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            saveExportControlPreference(preference),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("Saving the setting timed out.")), REMEMBER_SAVE_TIMEOUT_MS);
+            }),
+          ]);
+        } catch {
+          toast.error("Your answer was applied, but it could not be saved to Settings.");
+        } finally {
+          if (timer) clearTimeout(timer);
+          setSaving(false);
+        }
       }
       settle(value);
     },
@@ -121,7 +140,7 @@ export function ExportControlDeclarationDialogHost() {
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) settle(null);
+        if (!nextOpen && !saving) settle(null);
       }}
     >
       <DialogContent className="max-w-lg">
@@ -191,7 +210,12 @@ export function ExportControlDeclarationDialogHost() {
                 </span>
               </span>
             </label>
-            <button type="button" className="text-xs underline" onClick={chooseInSettings}>
+            <button
+              type="button"
+              disabled={saving}
+              className="text-xs underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={chooseInSettings}
+            >
               Set this once in Settings instead (cancels this upload)
             </button>
           </div>
@@ -205,15 +229,15 @@ export function ExportControlDeclarationDialogHost() {
         </p>
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => settle(null)}>
+          <Button type="button" variant="outline" disabled={saving} onClick={() => settle(null)}>
             Cancel
           </Button>
           <Button
             type="button"
-            disabled={answer === null}
-            onClick={() => (answer ? confirm(answer) : settle(null))}
+            disabled={answer === null || saving}
+            onClick={() => (answer ? void confirm(answer) : settle(null))}
           >
-            {confirmLabel}
+            {saving ? "Saving…" : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>
