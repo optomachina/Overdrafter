@@ -11,15 +11,37 @@
 #   3. lock order vs pdm_record_upload on the same item, both ways -> no deadlock;
 #   4. two concurrent retries of a failed import -> one new attempt, one queued task.
 #
+#   5. a part-number import and a file-name-only pdm_record_upload of one file, both
+#      orders -> one item.
+#
 # usage: CAD_IMPORT_CONCURRENCY_DISPOSABLE=1 scripts/cad-import-concurrency.sh -h HOST -p PORT -U USER -d DB
-# The connection arguments are passed to psql unchanged; the user must be a superuser
-# (it writes fixtures directly and switches to service_role).
+# The user must be a superuser (it writes fixtures directly and switches to service_role).
+#
+# Target guard, checked against the server it actually connected to (so PGHOST, PGSERVICE
+# and other libpq defaults cannot redirect it), before any write:
+#   - CAD_IMPORT_CONCURRENCY_DISPOSABLE=1 is set;
+#   - the server is reached over a Unix socket or a loopback address (no remote host);
+#   - the database name looks like a test database: it contains "test", "scratch" or
+#     "ephemeral" (for example cad_import_test), so a default "postgres" database or a
+#     hosted project is refused;
+#   - the database has no auth.users row outside the example.test domain the script uses.
 set -euo pipefail
-if [[ "${CAD_IMPORT_CONCURRENCY_DISPOSABLE:-}" != "1" ]]; then
-  echo "refusing to run: set CAD_IMPORT_CONCURRENCY_DISPOSABLE=1 and point it at a throwaway database" >&2
-  exit 2
-fi
+refuse() { echo "refusing to run: $*" >&2; exit 2; }
+[[ "${CAD_IMPORT_CONCURRENCY_DISPOSABLE:-}" == "1" ]] || refuse "set CAD_IMPORT_CONCURRENCY_DISPOSABLE=1 and point it at a throwaway database"
+for var in PGSERVICE PGSERVICEFILE PGHOSTADDR; do
+  [[ -z "${!var:-}" ]] || refuse "$var is set; pass the target explicitly with -h/-p/-d"
+done
 PSQL=(psql -X -q -t -A -v ON_ERROR_STOP=1 "$@")
+TARGET=$("${PSQL[@]}" -F '|' -c "select current_database(), coalesce(host(inet_server_addr()), 'socket'),
+  (select count(*) from auth.users where email is null or email not like '%@example.test')") \
+  || refuse "cannot read the target database"
+IFS='|' read -r DBNAME SERVER REALUSERS <<< "$TARGET"
+case "$SERVER" in
+  socket | 127.0.0.1 | ::1) ;;
+  *) refuse "server address $SERVER is not a local socket or loopback" ;;
+esac
+[[ "$DBNAME" =~ ^[a-z0-9_]*(test|scratch|ephemeral)[a-z0-9_]*$ ]] || refuse "database $DBNAME does not look like a test database"
+[[ "$REALUSERS" == "0" ]] || refuse "database $DBNAME has $REALUSERS real users"
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 uuid() { cat /proc/sys/kernel/random/uuid; }
@@ -128,4 +150,32 @@ QUEUED=$("${PSQL[@]}" -c "select count(*) from public.work_queue where task_type
 STALE=$("${PSQL[@]}" -c "select (payload ->> 'attempt') from public.work_queue where task_type::text = 'cad_package_import' and payload ->> 'cad_import_id' = '$IMP3' and status::text = 'cancelled'")
 [[ "$STALE" == "1" ]] || fail "retry: the first attempt's task was not cancelled ($STALE)"
 echo "ok 4 - two concurrent retries make one new attempt with one queued task"
+
+# 5. Import vs file-name-only upload of one file, both orders --------------------------
+F7=$(uuid); F8=$(uuid); F9=$(uuid); F10=$(uuid)
+"${PSQL[@]}" -c "insert into public.job_files (id, job_id, organization_id, uploaded_by, storage_path, original_name, normalized_name, file_kind)
+select id::uuid, '$JOB', '$ORG', '$USR', 'conc/' || id, name, lower(name), 'cad'
+from (values ('$F7', 'mix.SLDPRT'), ('$F8', 'mix.SLDPRT'), ('$F9', 'mix2.SLDPRT'), ('$F10', 'mix2.SLDPRT')) file(id, name);" > /dev/null
+mixresolve() { echo "select outcome from public.cad_import_resolve_item('$IMP1', 1, 'part', '$1', '$2', 'Mix', '$3', repeat('$4', 64), false, null, null, null, null);"; }
+mixupload() { echo "select public.pdm_record_upload('$ORG', '$PROJECT', null, 'part', null, '$1', 'Mix', '$2', 'upload', null);"; }
+{ echo "begin; $SERVICE"; mixresolve MIX-1 mix.SLDPRT "$F7" 1; echo "select pg_sleep(1.5); commit;"; } | "${PSQL[@]}" > "$OUT/5a.log" 2>&1 &
+A=$!
+sleep 0.5
+{ echo "begin;"; mixupload mix.SLDPRT "$F8"; echo "commit;"; } | "${PSQL[@]}" > "$OUT/5b.log" 2>&1 &
+B=$!
+wait $A || fail "import vs upload: import first"
+wait $B || fail "import vs upload: upload second"
+{ echo "begin;"; mixupload mix2.SLDPRT "$F9"; echo "select pg_sleep(1.5); commit;"; } | "${PSQL[@]}" > "$OUT/5c.log" 2>&1 &
+A=$!
+sleep 0.5
+{ echo "begin; $SERVICE"; mixresolve MIX-2 mix2.SLDPRT "$F10" 2; echo "commit;"; } | "${PSQL[@]}" > "$OUT/5d.log" 2>&1 &
+B=$!
+wait $A || fail "import vs upload: upload first"
+wait $B || fail "import vs upload: import second"
+grep -qi deadlock "$OUT"/5*.log && fail "import vs upload: deadlock"
+MIX=$("${PSQL[@]}" -c "select count(*) filter (where filename = 'mix.SLDPRT') || ':' || count(*) filter (where filename = 'mix2.SLDPRT') from public.items where organization_id = '$ORG'")
+[[ "$MIX" == "1:1" ]] || fail "import vs upload: expected one item per file, found $MIX"
+REC=$("${PSQL[@]}" -c "select recorded_part_number from public.items where organization_id = '$ORG' and filename = 'mix2.SLDPRT'")
+[[ "$REC" == "MIX-2" ]] || fail "import vs upload: the import did not record its part number on the uploaded item ($REC)"
+echo "ok 5 - an import with a part number and a file-name-only upload of one file make one item, in both orders"
 echo "all concurrency checks passed"

@@ -52,7 +52,8 @@ values
   ('c1d00000-0000-4000-8000-000000000046', 'c1d00000-0000-4000-8000-000000000020', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000001', 'imp/x100.sldprt', 'x100.SLDPRT', 'x100', 'cad'),
   ('c1d00000-0000-4000-8000-000000000047', 'c1d00000-0000-4000-8000-000000000020', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000001', 'imp/x100-b.sldprt', 'x100.SLDPRT', 'x100', 'cad'),
   ('c1d00000-0000-4000-8000-000000000048', 'c1d00000-0000-4000-8000-000000000021', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000001', 'imp/cart-x100.sldprt', 'x100.SLDPRT', 'x100', 'cad'),
-  ('c1d00000-0000-4000-8000-000000000049', 'c1d00000-0000-4000-8000-000000000021', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000001', 'imp/cart.step', 'Cart.step', 'cart.step', 'cad');
+  ('c1d00000-0000-4000-8000-000000000049', 'c1d00000-0000-4000-8000-000000000021', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000001', 'imp/cart.step', 'Cart.step', 'cart.step', 'cad'),
+  ('c1d00000-0000-4000-8000-000000000050', 'c1d00000-0000-4000-8000-000000000020', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000001', 'imp/other.sldprt', 'other.SLDPRT', 'other', 'cad');
 
 -- An item that already exists in the other project with part number X-100.
 insert into public.items (id, organization_id, project_id, kind, part_number, filename, display_name)
@@ -188,6 +189,61 @@ select results_eq($$select item_id, elsewhere_item_id from public.cad_import_res
   $$values ('c1d00000-0000-4000-8000-000000000063'::uuid, null::uuid)$$, 'a part number in the same project wins over other projects');
 select results_eq($$select outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'Z-2', 'z2c.SLDPRT', 'Z-2', null, null, false, null, null, null, null)$$,
   $$values ('created'::text, null::uuid)$$, 'several matches elsewhere in the organization merge nothing');
+
+-- A file-name-only item reused by a file with a part number learns it.
+insert into t select 'bolt', item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'bolt.SLDPRT', 'Bolt', null, null, false, null, null, null, null);
+select results_eq($$select item_id, outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'B-1', 'bolt.SLDPRT', 'Bolt', null, null, false, null, null, null, null)$$,
+  $$select (select id from t where key = 'bolt'), 'reused'::text$$, 'a part-numbered file reuses the file-name-only item');
+select results_eq($$select part_number, recorded_part_number from public.items where id = (select id from t where key = 'bolt')$$,
+  $$values (null::text, 'B-1'::text)$$, 'the reused item records the part number (part_number itself stays immutable)');
+select results_eq($$select item_id, outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'b-1 ', 'bolt-renamed.SLDPRT', 'Bolt', null, null, false, null, null, null, null)$$,
+  $$select (select id from t where key = 'bolt'), 'reused'::text$$, 'the next import of that part number under another file name finds the same item');
+select results_eq($$select outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'B-2', 'bolt.SLDPRT', 'Bolt', null, null, false, null, null, null, null)$$,
+  $$values ('created'::text)$$, 'a different part number with the same file name is a different part');
+select is((select public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', 'B-1', 'other.SLDPRT', 'Bolt', 'c1d00000-0000-4000-8000-000000000050', 'upload', null) is not null), true, 'an upload with the recorded part number succeeds');
+select is((select count(*)::int from public.item_versions where job_file_id = 'c1d00000-0000-4000-8000-000000000050' and item_id = (select id from t where key = 'bolt')), 1, 'pdm_record_upload finds the item by its recorded part number');
+
+-- A file named like another item's part number is a conflict, not a raw unique-key error.
+select lives_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-200', 'plate.SLDPRT', 'Plate', null, null, false, null, null, null, null)$$, 'an item with part number X-200');
+select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'x-200.SLDPRT', 'X', null, null, false, null, null, null, null)$$,
+  'P0001', 'pdm_identity_conflict', 'a file-name-only file whose name is another item''s part number is a conflict');
+
+-- Member files: content-addressed paths under the job, derived from the package, idempotent.
+insert into t values ('member', public.cad_import_add_member_file((select id from t where key = 'import'), 1,
+  'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('7', 64) || '/gusset.SLDPRT',
+  'gusset.SLDPRT', repeat('7', 64), 1234));
+select results_eq($$select derived_from_job_file_id, file_kind::text, normalized_name, content_sha256, storage_bucket from public.job_files where id = (select id from t where key = 'member')$$,
+  $$values ('c1d00000-0000-4000-8000-000000000040'::uuid, 'cad'::text, 'dolly.zip'::text, repeat('7', 64), 'job-files'::text)$$,
+  'a member file is a cad job file derived from the package, under the package''s normalized name');
+select is(public.cad_import_add_member_file((select id from t where key = 'import'), 1,
+  'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('7', 64) || '/gusset.SLDPRT',
+  'gusset.SLDPRT', repeat('7', 64), 1234), (select id from t where key = 'member'), 'registering the same member again returns the same row');
+select is((select count(*)::int from public.native_cad_conversions where source_job_file_id = (select id from t where key = 'member')), 0,
+  'a member file does not queue a native conversion');
+select throws_ok($$select public.cad_import_add_member_file((select id from t where key = 'import'), 1,
+  'c1d00000-0000-4000-8000-000000000021/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('7', 64) || '/gusset.SLDPRT',
+  'gusset.SLDPRT', repeat('7', 64), 1234)$$, 'P0001', 'cad_import_member_file', 'a path under another job is refused');
+select throws_ok($$select public.cad_import_add_member_file((select id from t where key = 'import'), 1,
+  'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('8', 64) || '/gusset.SLDPRT',
+  'gusset.SLDPRT', repeat('7', 64), 1234)$$, 'P0001', 'cad_import_member_file', 'a path whose hash segment is not the content hash is refused');
+select throws_ok($$select public.cad_import_add_member_file((select id from t where key = 'import'), 1,
+  'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('7', 64) || '/../x.SLDPRT',
+  'x.SLDPRT', repeat('7', 64), 1234)$$, 'P0001', 'cad_import_member_file', 'a path with .. is refused');
+select throws_ok($$select public.cad_import_add_member_file((select id from t where key = 'import'), 1,
+  'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('6', 64) || '/a.SLDPRT',
+  'a/b.SLDPRT', repeat('6', 64), 1234)$$, 'P0001', 'cad_import_member_file', 'an original name with a path separator is refused');
+select throws_ok($$select public.cad_import_add_member_file((select id from t where key = 'import'), 1,
+  'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('7', 64) || '/gusset.SLDPRT',
+  'gusset.SLDPRT', repeat('5', 64), 1234)$$, 'P0001', 'cad_import_member_file', 'the same path with a different hash is refused');
+select throws_ok($$select public.cad_import_add_member_file((select id from t where key = 'import'), 2,
+  'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('6', 64) || '/a.SLDPRT',
+  'a.SLDPRT', repeat('6', 64), 1234)$$, 'P0001', 'cad_import_stale_attempt', 'a stale attempt cannot add member files');
+select results_eq($$select outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'gusset.SLDPRT', 'Gusset', (select id from t where key = 'member'), repeat('7', 64), false, null, null, null, null)$$,
+  $$values ('created'::text)$$, 'a member file can back an item version');
+
+select ok(not has_function_privilege('authenticated', 'public.cad_import_add_member_file(uuid, integer, text, text, text, bigint)', 'execute')
+  and not has_function_privilege('anon', 'public.cad_import_add_member_file(uuid, integer, text, text, text, bigint)', 'execute'),
+  'only the service role can add member files');
 
 -- Finish.
 select throws_ok($$select public.cad_import_finish((select id from t where key = 'import'), 1, 'done', null, null, null, null)$$, 'P0001', 'cad_import_status', 'unknown final status is refused');

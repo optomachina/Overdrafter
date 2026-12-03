@@ -1,7 +1,7 @@
 -- CAD package import records (OVD-1205, slice S3): SOLIDWORKS Pack and Go zips
 -- and single assembly STEP files become PDM items, versions and assembly BOM
--- lines. Schema only; no caller writes these rows yet (the worker task is S4,
--- the upload path S5).
+-- lines. The worker task (cad_package_import) is S4; the upload path that
+-- requests imports is S5.
 --
 -- Blaine's approved defaults that this schema carries:
 --   1. Reuse an item on a part-number match anywhere in the organization, or a
@@ -21,12 +21,13 @@
 -- cancels the queued task of the previous attempt, so an old worker can never
 -- write into, or close, a newer attempt.
 --
--- Locks: resolving an item takes one advisory lock per identity key (part
--- number and file name, in sorted order) for the organization, then the item
--- row FOR NO KEY UPDATE, then the pdm-item-version advisory lock. That is the
--- order of pdm_record_upload (item rows, then the version lock in the
--- pdm_assign_version_number trigger), and NO KEY UPDATE does not conflict
--- with the KEY SHARE that inserting a version takes on its item.
+-- Locks: every writer that can create an item takes pdm_lock_identity (one
+-- advisory lock per identity key, part number and file basename in one
+-- namespace, sorted) first: pdm_record_upload is redefined here to do so.
+-- Then item rows (pdm_record_upload FOR UPDATE, imports FOR NO KEY UPDATE),
+-- then the pdm-item-version advisory lock (pdm_assign_version_number). NO KEY
+-- UPDATE does not conflict with the KEY SHARE that inserting a version takes
+-- on its item.
 --
 -- Rollback: supabase/rollbacks/20261203062130_cad_package_imports.rollback.sql
 -- drops the functions, cad_imports and the added columns. The enum value
@@ -44,6 +45,19 @@ alter table public.items
     purchase_source is null
     or purchase_source in ('toolbox', 'vendor_property', 'catalog_part_number', 'user')
   );
+
+alter table public.items
+  add column recorded_part_number text,
+  add constraint items_recorded_part_number_check check (
+    recorded_part_number is null or (part_number is null and char_length(btrim(recorded_part_number)) between 1 and 200)
+  );
+
+comment on column public.items.recorded_part_number is
+  'Part number learned from a CAD import for an item created without one (part_number is immutable). Lookups by part number match it too.';
+
+create index items_recorded_part_number_idx
+  on public.items (organization_id, lower(btrim(recorded_part_number)))
+  where recorded_part_number is not null;
 
 comment on column public.items.is_purchased is
   'Purchased (bought) part: counted in assembly BOMs, never sent for machining quotes.';
@@ -118,6 +132,199 @@ using (public.user_can_access_job(job_id));
 revoke all on public.cad_imports from public, anon, authenticated;
 grant select on public.cad_imports to authenticated;
 grant all on public.cad_imports to service_role;
+
+-- One advisory lock per identity key an item lookup can match on (the part
+-- number and the file basename share one namespace, because either becomes
+-- items.identity_key), per organization, in sorted order. Every writer that
+-- can create an item (pdm_record_upload, cad_import_resolve_item) takes these
+-- before any item row lock.
+create function public.pdm_lock_identity(p_organization_id uuid, p_part_key text, p_file_key text)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path = ''
+as $$
+declare
+  v_key text;
+begin
+  for v_key in
+    select distinct key from unnest(array[p_part_key, p_file_key]) key where key is not null order by key
+  loop
+    perform pg_advisory_xact_lock(hashtextextended('pdm-identity:' || p_organization_id::text || ':' || v_key, 0));
+  end loop;
+end;
+$$;
+
+revoke all on function public.pdm_lock_identity(uuid, text, text) from public, anon;
+grant execute on function public.pdm_lock_identity(uuid, text, text) to authenticated, service_role;
+
+create or replace function public.pdm_record_upload(
+  p_organization_id uuid,
+  p_project_id uuid,
+  p_job_id uuid,
+  p_kind text,
+  p_part_number text,
+  p_filename text,
+  p_display_name text,
+  p_job_file_id uuid,
+  p_comment text,
+  p_created_by uuid
+)
+returns uuid
+language plpgsql
+volatile
+security invoker
+set search_path = ''
+as $$
+declare
+  v_key text;
+  v_part_key text;
+  v_file_key text;
+  v_item_id uuid;
+  v_part_item_id uuid;
+  v_file_item_id uuid;
+  v_version_id uuid;
+  v_created_by uuid;
+  v_candidate record;
+begin
+  if p_kind not in ('part', 'assembly') then
+    raise exception 'pdm_item_kind' using errcode = 'P0001';
+  end if;
+  if p_project_id is null and p_job_id is null then
+    raise exception 'pdm_item_scope_required' using errcode = 'P0001';
+  end if;
+  v_key := public.pdm_identity_key(p_part_number, p_filename);
+  if v_key is null then
+    raise exception 'pdm_identity_required' using errcode = 'P0001';
+  end if;
+  if auth.uid() is not null and not public.pdm_item_editable(p_organization_id, p_project_id, p_job_id) then
+    raise exception 'pdm_item_write_denied' using errcode = 'P0001';
+  end if;
+
+  v_created_by := case when auth.uid() is not null then auth.uid() else p_created_by end;
+  v_part_key := nullif(lower(btrim(p_part_number)), '');
+  v_file_key := nullif(public.normalize_file_basename(p_filename), '');
+
+  -- OVD-1205: the same per-identity locks as cad_import_resolve_item, taken
+  -- before any item row lock, so an upload and an import of one file cannot
+  -- both create an item.
+  perform public.pdm_lock_identity(p_organization_id, v_part_key, v_file_key);
+
+  for v_candidate in
+    select item.id, item.part_number, item.identity_key, item.filename, item.recorded_part_number
+    from public.items item
+    where item.organization_id = p_organization_id
+      and (
+        (p_project_id is not null and item.project_id = p_project_id)
+        or (p_project_id is null and item.project_id is null and item.job_id = p_job_id)
+      )
+      and (
+        (
+          v_part_key is not null
+          and (
+            item.identity_key = v_part_key
+            or lower(btrim(item.part_number)) = v_part_key
+            or lower(btrim(item.recorded_part_number)) = v_part_key
+          )
+        )
+        or (
+          v_file_key is not null
+          and (
+            (
+              item.part_number is null
+              and (
+                item.identity_key = v_file_key
+                or public.normalize_file_basename(item.filename) = v_file_key
+              )
+            )
+            -- OVD-1205: a file without a part number matches any item with
+            -- that file name, as cad_import_resolve_item does.
+            or (v_part_key is null and public.normalize_file_basename(item.filename) = v_file_key)
+          )
+        )
+      )
+    order by item.id
+    for update
+  loop
+    if v_part_key is not null and (
+      v_candidate.identity_key = v_part_key
+      or lower(btrim(v_candidate.part_number)) = v_part_key
+      or lower(btrim(v_candidate.recorded_part_number)) = v_part_key
+    ) then
+      if v_part_item_id is not null and v_part_item_id is distinct from v_candidate.id then
+        raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+      end if;
+      v_part_item_id := v_candidate.id;
+    end if;
+    if v_file_key is not null
+      and (
+        (
+          v_candidate.part_number is null
+          and (
+            v_candidate.identity_key = v_file_key
+            or public.normalize_file_basename(v_candidate.filename) = v_file_key
+          )
+        )
+        or (v_part_key is null and public.normalize_file_basename(v_candidate.filename) = v_file_key)
+      )
+    then
+      if v_file_item_id is not null and v_file_item_id is distinct from v_candidate.id then
+        raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+      end if;
+      v_file_item_id := v_candidate.id;
+    end if;
+  end loop;
+
+  if v_part_item_id is not null and v_file_item_id is not null
+    and v_part_item_id is distinct from v_file_item_id
+  then
+    raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+  end if;
+  v_item_id := coalesce(v_part_item_id, v_file_item_id);
+
+  if v_item_id is null then
+    begin
+      insert into public.items (
+        organization_id, project_id, job_id, kind, part_number, filename, display_name, created_by
+      ) values (
+        p_organization_id, p_project_id,
+        case when p_project_id is null then p_job_id else null end,
+        p_kind, nullif(btrim(p_part_number), ''),
+        nullif(btrim(p_filename), ''), p_display_name, v_created_by
+      )
+      returning id into v_item_id;
+    exception
+      when unique_violation then
+        if p_project_id is not null then
+          select item.id into v_item_id
+          from public.items item
+          where item.organization_id = p_organization_id
+            and item.project_id = p_project_id
+            and item.identity_key = v_key;
+        else
+          select item.id into v_item_id
+          from public.items item
+          where item.organization_id = p_organization_id
+            and item.project_id is null
+            and item.job_id = p_job_id
+            and item.identity_key = v_key;
+        end if;
+        if v_item_id is null then
+          raise;
+        end if;
+    end;
+  end if;
+
+  insert into public.item_versions (
+    item_id, organization_id, comment, job_file_id, created_by
+  ) values (
+    v_item_id, p_organization_id, p_comment, p_job_file_id, v_created_by
+  )
+  returning id into v_version_id;
+  return v_version_id;
+end;
+$$;
 
 -- Request an import of an uploaded file. Editors of the file's job, or the
 -- service role, may call it. Idempotent per source file.
@@ -236,6 +443,85 @@ begin
 end;
 $$;
 
+-- Worker: register one file taken out of the package (a Pack and Go member,
+-- or a part extracted from an assembly STEP) as a job file derived from the
+-- package, after the worker uploaded it to the package's bucket. The path is
+-- content addressed (<job>/cad-imports/<import>/<sha256>/<name>), so a retry
+-- returns the same row. Derived files are skipped by the native conversion
+-- trigger and by job_part_file_set, and keep the package's normalized name,
+-- so they never become job parts of their own.
+create function public.cad_import_add_member_file(
+  p_import_id uuid,
+  p_attempt integer,
+  p_storage_path text,
+  p_original_name text,
+  p_content_sha256 text,
+  p_size_bytes bigint
+)
+returns uuid
+language plpgsql
+volatile
+security invoker
+set search_path = ''
+as $$
+declare
+  v_import public.cad_imports%rowtype;
+  v_source public.job_files%rowtype;
+  v_file public.job_files%rowtype;
+  v_file_id uuid;
+begin
+  select import.* into v_import from public.cad_imports import where import.id = p_import_id for update;
+  if v_import.id is null then
+    raise exception 'cad_import_not_open' using errcode = 'P0001';
+  end if;
+  if v_import.attempt is distinct from p_attempt then
+    raise exception 'cad_import_stale_attempt' using errcode = 'P0001';
+  end if;
+  if v_import.status <> 'running' then
+    raise exception 'cad_import_not_open' using errcode = 'P0001';
+  end if;
+  if p_content_sha256 is null or p_content_sha256 !~ '^[0-9a-f]{64}$' then
+    raise exception 'cad_import_hash' using errcode = 'P0001';
+  end if;
+  if p_size_bytes is null or p_size_bytes <= 0 then
+    raise exception 'cad_import_member_file' using errcode = 'P0001';
+  end if;
+  if p_original_name is null or char_length(p_original_name) not between 1 and 255
+    or p_original_name ~ '[/\\[:cntrl:]]' or p_original_name in ('.', '..')
+  then
+    raise exception 'cad_import_member_file' using errcode = 'P0001';
+  end if;
+  if p_storage_path is null
+    or left(p_storage_path, char_length(v_import.job_id::text || '/cad-imports/' || v_import.id::text || '/' || p_content_sha256 || '/'))
+      <> v_import.job_id::text || '/cad-imports/' || v_import.id::text || '/' || p_content_sha256 || '/'
+    or p_storage_path !~ '^[0-9a-f-]{36}/cad-imports/[0-9a-f-]{36}/[0-9a-f]{64}/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$'
+  then
+    raise exception 'cad_import_member_file' using errcode = 'P0001';
+  end if;
+
+  select file.* into strict v_source from public.job_files file where file.id = v_import.source_job_file_id;
+
+  select file.* into v_file
+  from public.job_files file
+  where file.derived_from_job_file_id = v_source.id
+    and file.storage_bucket = v_source.storage_bucket
+    and file.storage_path = p_storage_path;
+  if v_file.id is not null then
+    if v_file.content_sha256 is distinct from p_content_sha256 then
+      raise exception 'cad_import_member_file' using errcode = 'P0001';
+    end if;
+    return v_file.id;
+  end if;
+
+  insert into public.job_files (job_id, organization_id, uploaded_by, file_kind, original_name, normalized_name,
+    storage_bucket, storage_path, content_sha256, size_bytes, derived_from_job_file_id)
+  values (v_source.job_id, v_source.organization_id, v_source.uploaded_by, 'cad', p_original_name,
+    v_source.normalized_name, v_source.storage_bucket, p_storage_path, p_content_sha256, p_size_bytes, v_source.id)
+  returning id into v_file_id;
+  return v_file_id;
+end;
+$$;
+
 -- Worker: find or create the item for one file of the import and return the
 -- version the BOM should point at.
 --   outcome created       new item and first version
@@ -318,15 +604,9 @@ begin
     raise exception 'pdm_identity_required' using errcode = 'P0001';
   end if;
 
-  -- Serialize resolution per organization and identity so two imports cannot
-  -- create the same item twice: one lock per key the lookup can match on (the
-  -- part number and the file name), always taken in sorted order.
-  for v_lock_key in
-    select key from unnest(array['pn:' || v_part_key, 'file:' || v_file_key]) key where key is not null order by key
-  loop
-    perform pg_advisory_xact_lock(hashtextextended(
-      'cad-import-identity:' || v_import.organization_id::text || ':' || v_lock_key, 0));
-  end loop;
+  -- Serialize resolution per organization and identity so no two writers
+  -- (imports or pdm_record_upload) can create the same item twice.
+  perform public.pdm_lock_identity(v_import.organization_id, v_part_key, v_file_key);
 
   -- 1. Part number in this import's scope (project, or job when unscoped).
   if v_part_key is not null then
@@ -337,7 +617,7 @@ begin
         (v_import.project_id is not null and item.project_id = v_import.project_id)
         or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
       )
-      and lower(btrim(item.part_number)) = v_part_key
+      and lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key
     order by item.created_at, item.id
     limit 1
     for no key update;
@@ -351,6 +631,7 @@ begin
           or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
         )
         and item.part_number is null
+        and item.recorded_part_number is null
         and item.identity_key = v_part_key
     ) then
       raise exception 'pdm_identity_conflict' using errcode = 'P0001';
@@ -362,7 +643,7 @@ begin
     select count(*), min(item.id::text)::uuid into v_elsewhere_count, v_elsewhere
     from public.items item
     where item.organization_id = v_import.organization_id
-      and lower(btrim(item.part_number)) = v_part_key;
+      and lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key;
     if v_elsewhere_count <> 1 then
       v_elsewhere := null;
     else
@@ -394,7 +675,10 @@ begin
           (v_import.project_id is not null and item.project_id = v_import.project_id)
           or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
         )
-        and (item.part_number is null or v_part_key is null)
+        and (
+          v_part_key is null
+          or (item.part_number is null and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key))
+        )
         and (
           (item.part_number is null and item.identity_key = v_file_key)
           or public.normalize_file_basename(item.filename) = v_file_key
@@ -409,7 +693,10 @@ begin
         (v_import.project_id is not null and item.project_id = v_import.project_id)
         or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
       )
-      and (item.part_number is null or v_part_key is null)
+      and (
+          v_part_key is null
+          or (item.part_number is null and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key))
+        )
       and (
         (item.part_number is null and item.identity_key = v_file_key)
         or public.normalize_file_basename(item.filename) = v_file_key
@@ -421,18 +708,47 @@ begin
     raise exception 'cad_import_kind_conflict' using errcode = 'P0001';
   end if;
 
-  if v_item.id is null then
-    insert into public.items (organization_id, project_id, job_id, kind, part_number, filename, display_name, created_by,
-      is_purchased, purchase_source)
-    values (
-      v_import.organization_id, v_import.project_id,
-      case when v_import.project_id is null then v_import.job_id else null end,
-      p_kind, nullif(btrim(p_part_number), ''), nullif(btrim(p_filename), ''),
-      left(coalesce(nullif(btrim(p_display_name), ''), nullif(btrim(p_part_number), ''), btrim(p_filename)), 300),
-      v_import.created_by,
-      coalesce(p_is_purchased, false), case when coalesce(p_is_purchased, false) then p_purchase_source end
-    )
+  -- A file-name-only item reused by a file that carries a part number learns
+  -- that part number (part_number itself is immutable), so the next import of
+  -- the part under another file name finds it by part number.
+  if v_item.id is not null and v_part_key is not null and v_item.part_number is null
+    and v_item.recorded_part_number is null
+  then
+    update public.items set recorded_part_number = left(btrim(p_part_number), 200) where id = v_item.id
     returning * into v_item;
+  end if;
+
+  if v_item.id is null then
+    -- Another item in the scope already holds the identity this one would
+    -- take (for example a file named like another item's part number): a
+    -- conflict, never a raw unique-key error.
+    if exists (
+      select 1 from public.items item
+      where item.organization_id = v_import.organization_id
+        and (
+          (v_import.project_id is not null and item.project_id = v_import.project_id)
+          or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+        )
+        and item.identity_key = coalesce(v_part_key, v_file_key)
+    ) then
+      raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+    end if;
+    begin
+      insert into public.items (organization_id, project_id, job_id, kind, part_number, filename, display_name, created_by,
+        is_purchased, purchase_source)
+      values (
+        v_import.organization_id, v_import.project_id,
+        case when v_import.project_id is null then v_import.job_id else null end,
+        p_kind, nullif(btrim(p_part_number), ''), nullif(btrim(p_filename), ''),
+        left(coalesce(nullif(btrim(p_display_name), ''), nullif(btrim(p_part_number), ''), btrim(p_filename)), 300),
+        v_import.created_by,
+        coalesce(p_is_purchased, false), case when coalesce(p_is_purchased, false) then p_purchase_source end
+      )
+      returning * into v_item;
+    exception
+      when unique_violation then
+        raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+    end;
     outcome := 'created';
   else
     if coalesce(p_is_purchased, false) and not v_item.is_purchased then
@@ -605,12 +921,14 @@ $$;
 
 revoke all on function public.cad_import_request(uuid, text) from public, anon;
 revoke all on function public.cad_import_progress(uuid, integer, integer, integer) from public, anon, authenticated;
+revoke all on function public.cad_import_add_member_file(uuid, integer, text, text, text, bigint) from public, anon, authenticated;
 revoke all on function public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
   from public, anon, authenticated;
 revoke all on function public.cad_import_write_bom(uuid, integer, uuid, jsonb) from public, anon, authenticated;
 revoke all on function public.cad_import_finish(uuid, integer, text, uuid, text, jsonb, text) from public, anon, authenticated;
 grant execute on function public.cad_import_request(uuid, text) to authenticated, service_role;
 grant execute on function public.cad_import_progress(uuid, integer, integer, integer) to service_role;
+grant execute on function public.cad_import_add_member_file(uuid, integer, text, text, text, bigint) to service_role;
 grant execute on function public.cad_import_resolve_item(uuid, integer, text, text, text, text, uuid, text, boolean, text, text, jsonb, text)
   to service_role;
 grant execute on function public.cad_import_write_bom(uuid, integer, uuid, jsonb) to service_role;
