@@ -210,6 +210,19 @@ const UNREAD_GEOMETRY_TYPES = new Set([
   "TRIANGULATED_FACE",
   "COMPLEX_TRIANGULATED_FACE",
 ]);
+/**
+ * Representation items that carry no part geometry (placements and the points and directions they use).
+ * Any other item type, CSG_SOLID or a swept solid for example, is refused rather than silently left out.
+ */
+const NON_GEOMETRY_ITEM_TYPES = new Set([
+  "AXIS2_PLACEMENT_3D",
+  "AXIS2_PLACEMENT_2D",
+  "AXIS1_PLACEMENT",
+  "CARTESIAN_POINT",
+  "DIRECTION",
+]);
+/** Abstract supertypes that appear among the parts of a complex item without saying what it is. */
+const ITEM_SUPERTYPES = new Set(["REPRESENTATION_ITEM", "GEOMETRIC_REPRESENTATION_ITEM", "PLACEMENT", "POINT"]);
 
 const normalizeName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 const shortHash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
@@ -459,7 +472,10 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
     const seenBodies = new Set<number>();
     for (const repId of reps) {
       const repEntity = entityOf(cursor, repId);
-      if (!repEntity || !(isRepresentationType(repEntity.type) || repEntity.type === "COMPLEX")) continue;
+      if (!repEntity) {
+        throw new Unsupported("corrupt", `The shape of "${definition.name}" points at entity #${repId}, which is not in the file.`);
+      }
+      if (!(isRepresentationType(repEntity.type) || repEntity.type === "COMPLEX")) continue;
       const rep = representationOf(repEntity);
       if (!rep) continue;
       spend(1 + rep.items.length);
@@ -477,7 +493,7 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
             names = complexPartNames(index, itemRef);
             complexNames.set(itemId, names);
           }
-          if (names.some((name) => name === "MAPPED_ITEM" || SOLID_TYPES.has(name) || SURFACE_TYPES.has(name) || UNREAD_GEOMETRY_TYPES.has(name))) {
+          if (names.some((name) => !NON_GEOMETRY_ITEM_TYPES.has(name) && !ITEM_SUPERTYPES.has(name))) {
             throw new Unsupported(
               "unsupported_encoding",
               `Product "${definition.name}" has geometry written as a complex entity, which this reader does not read.`,
@@ -499,7 +515,13 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
           );
         }
         const isSolid = SOLID_TYPES.has(itemRef.type);
-        if (!isSolid && !SURFACE_TYPES.has(itemRef.type)) continue;
+        if (!isSolid && !SURFACE_TYPES.has(itemRef.type)) {
+          if (NON_GEOMETRY_ITEM_TYPES.has(itemRef.type)) continue;
+          throw new Unsupported(
+            "unsupported_encoding",
+            `Product "${definition.name}" has ${itemRef.type} items, which this reader does not read.`,
+          );
+        }
         seenBodies.add(itemId);
         bodyCount += 1;
         if (bodyCount > limits.maxBodies) {

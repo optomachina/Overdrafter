@@ -41,7 +41,7 @@ PRODUCT, PRODUCT_DEFINITION_FORMATION and PRODUCT_DEFINITION give the products; 
 
 - Assembly placements (transforms) are not read or written; extracted files hold each part in its own frame.
 - Colors, layers, PMI, names of faces and any other entity not reachable from a body are not copied into extracted files.
-- Files that place geometry with MAPPED_ITEM, hold geometry kinds the reader does not carry (GEOMETRIC_SET, wireframe, tessellated or other surface models, geometry written as complex entities), give explicit quantities with QUANTIFIED_ASSEMBLY_COMPONENT_USAGE, or link assemblies with another usage type (PROMISSORY_USAGE_OCCURRENCE, a bare ASSEMBLY_COMPONENT_USAGE) return `unsupported_encoding` rather than a result that silently leaves parts out.
+- Files that place geometry with MAPPED_ITEM, hold any representation item other than the B-rep solids and shell-based surface models it reads and plain placements (so CSG_SOLID, swept or extruded solids, GEOMETRIC_SET, wireframe, tessellated or other surface models, and geometry written as complex entities are all refused), give explicit quantities with QUANTIFIED_ASSEMBLY_COMPONENT_USAGE, or link assemblies with another usage type (PROMISSORY_USAGE_OCCURRENCE, a bare ASSEMBLY_COMPONENT_USAGE) return `unsupported_encoding` rather than a result that silently leaves parts out. A shape representation or item that is referenced but missing from the file returns `corrupt`.
 - Only the NEXT_ASSEMBLY_USAGE_OCCURRENCE form of assembly is read (plain, or as a complex entity with PRODUCT_DEFINITION_RELATIONSHIP).
 - A part whose bodies sit in representations with different contexts cannot be extracted as one file.
 

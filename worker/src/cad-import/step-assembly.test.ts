@@ -347,6 +347,29 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
     expect(reason(missingItem)).toBe("corrupt");
   });
 
+  it("refuses solid and other item types it does not recognise instead of leaving them out", () => {
+    const source = build([unit("Plate")]);
+    const inject = (entity: string) =>
+      source
+        .replace("ENDSEC;\nEND-ISO", `#99995=${entity};\nENDSEC;\nEND-ISO`)
+        .replace(/(ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#\d+,)/, "$1#99995,");
+    expect(inject("CSG_SOLID('',#1)")).not.toBe(source);
+    expect(reason(inject("CSG_SOLID('',#1)"))).toBe("unsupported_encoding");
+    expect(reason(inject("EXTRUDED_AREA_SOLID('',#1,#1,#1,10.)"))).toBe("unsupported_encoding");
+    expect(reason(inject("SOLID_REPLICA('',#1,#1)"))).toBe("unsupported_encoding");
+    expect(reason(inject("(CSG_SOLID('',#1) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM(''))"))).toBe("unsupported_encoding");
+    // Placements beside the bodies are not geometry and stay accepted.
+    expect(reason(inject("CARTESIAN_POINT('',(0.,0.,0.))"))).toBe("ok");
+    expect(reason(inject("(CARTESIAN_POINT((0.,0.,0.)) GEOMETRIC_REPRESENTATION_ITEM() POINT() REPRESENTATION_ITEM(''))"))).toBe("ok");
+  });
+
+  it("treats a shape representation that is not in the file as corrupt", () => {
+    const source = build([unit("Plate")]);
+    const missingRep = source.replace(/(SHAPE_DEFINITION_REPRESENTATION\(#\d+,)#\d+\)/, "$1#66666)");
+    expect(missingRep).not.toBe(source);
+    expect(reason(missingRep)).toBe("corrupt");
+  });
+
   it("reads products, formations and shapes written as complex entities", () => {
     const text = build([unit("Plate", [1, 2, 3], { partNumber: "PN-7" })]).replace(
       /#(\d+)=(PRODUCT|PRODUCT_DEFINITION_FORMATION|PRODUCT_DEFINITION|PRODUCT_DEFINITION_SHAPE|SHAPE_DEFINITION_REPRESENTATION)\(([^;]*)\);/g,
