@@ -16,6 +16,8 @@ export type ContainerStream = {
   sizeOverride?: number;
   /** zlib level; 0 stores the bytes verbatim so they stay visible inside the file. */
   level?: number;
+  /** Written instead of the real checksum. */
+  crcOverride?: number;
 };
 
 export function buildSwRecord(stream: ContainerStream): Buffer {
@@ -24,7 +26,7 @@ export function buildSwRecord(stream: ContainerStream): Buffer {
   const name = swapNibbles(stream.name);
   const header = Buffer.alloc(20);
   header.writeUInt32LE(0xaeb5bcd0, 0);
-  header.writeUInt32LE(crc32(raw) >>> 0, 4);
+  header.writeUInt32LE((stream.crcOverride ?? crc32(raw)) >>> 0, 4);
   header.writeUInt32LE(payload.length, 8);
   header.writeUInt32LE(stream.sizeOverride ?? raw.length, 12);
   header.writeUInt32LE(name.length, 16);

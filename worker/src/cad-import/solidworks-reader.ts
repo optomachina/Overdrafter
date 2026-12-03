@@ -208,7 +208,23 @@ const KNOWN_STREAMS = new Set([
   "[Content_Types].xml",
 ]);
 
-type RecordRef = { start: number; compressedSize: number; size: number };
+type RecordRef = { start: number; compressedSize: number; size: number; crc: number };
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Of(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i += 1) crc = CRC_TABLE[(crc ^ data[i]!) & 0xff]! ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 class Unsupported extends Error {
   constructor(
@@ -251,6 +267,7 @@ function indexContainer(
   const index = new Map<string, RecordRef[]>();
   const seenPayloads = new Set<number>();
   let records = 0;
+  let markersSeen = 0;
   let ignoredRecords = 0;
   let from = 0;
   for (;;) {
@@ -262,6 +279,11 @@ function indexContainer(
     if (at + RECORD_HEADER_BYTES > bytes.length) {
       continue;
     }
+    markersSeen += 1;
+    if (markersSeen > limits.maxRecords * 4) {
+      throw new Unsupported("limits_exceeded", "The file holds more record markers than the reader allows.");
+    }
+    const crc = bytes.readUInt32LE(at + 10);
     const compressedSize = bytes.readUInt32LE(at + 14);
     const size = bytes.readUInt32LE(at + 18);
     const nameLength = bytes.readUInt32LE(at + 22);
@@ -294,7 +316,7 @@ function indexContainer(
       }
       ignoredRecords += 1;
     } else {
-      list.push({ start: payloadStart, compressedSize, size });
+      list.push({ start: payloadStart, compressedSize, size, crc });
       index.set(name, list);
     }
     // Only a short window after the payload is searched, so a header that points far ahead costs
@@ -333,7 +355,8 @@ function makeStreamReader(bytes: Buffer, index: Map<string, RecordRef[]>, limits
           maxOutputLength: Math.max(candidate.size, 1),
           finishFlush: zlibConstants.Z_SYNC_FLUSH, // Tolerate a payload slice that is not byte-exact.
         });
-        out = result.length === candidate.size ? result : null;
+        // The stored checksum catches a changed byte that still inflates to the same length.
+        out = result.length === candidate.size && crc32Of(result) === candidate.crc ? result : null;
       } catch {
         // Not an inflatable payload (or a lying size); try the next record with this name.
       }
@@ -385,7 +408,7 @@ class Warnings {
 
   add(message: string): void {
     const text = clean(message, 300);
-    if (this.seen.has(text)) return;
+    if (this.list.length > this.max || this.seen.has(text)) return;
     this.seen.add(text);
     if (this.list.length < this.max) {
       this.list.push(text);
@@ -615,7 +638,7 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
     if (element.name === "swFile" && element.attributes.id) {
       const originalPath = clean(element.attributes.swPath ?? "", MAX_PATH_CHARS);
       files.set(element.attributes.id, {
-        fileName: baseName(originalPath),
+        fileName: clean(baseName(element.attributes.swPath ?? ""), MAX_NAME_CHARS),
         documentType: documentTypeOf(element.attributes.swDocType),
         originalPath,
         // The full stored path (not the display copy, which is shortened), or the file id when there is none.
@@ -738,6 +761,9 @@ function readSolidWorksFileUnsafe(input: Uint8Array, options: ReadSolidWorksOpti
       warnings.add(`Skipped ${name}: larger than the reader allows.`);
       return null;
     }
+    if (stream === null && index.has(name)) {
+      warnings.add(`Could not read ${name}: the record is damaged.`);
+    }
     return stream;
   };
   const parseOptional = <T>(name: string, maxBytes: number, parse: (xml: string) => T): T | null => {
@@ -764,6 +790,9 @@ function readSolidWorksFileUnsafe(input: Uint8Array, options: ReadSolidWorksOpti
 
   const keywordConfigurations =
     parseOptional("swXmlContents/KeyWords", limits.maxPropertyBytes, parseKeywordConfigurations) ?? [];
+  if (keywordConfigurations.length > limits.maxConfigurations) {
+    throw new Unsupported("limits_exceeded", "The file holds more configurations than the reader allows.");
+  }
 
   let tree: ParsedTree | null = null;
   const treeStream = get("swXmlContents/COMPINSTANCETREE", limits.maxTreeBytes);

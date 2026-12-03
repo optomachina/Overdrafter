@@ -489,16 +489,45 @@ describe("readSolidWorksFile identity and trust", () => {
     const xml = componentTreeXml({
       files: [{ id: 3, type: "ASSEMBLY", path: "C:\\a\\Top.SLDASM" }, { id: 20, type: "PART", path: "C:\\a\\Bolt.SLDPRT" }],
       models: [
-        { id: 2, name: "Top", fileRef: 3, references: [{ id: 21, name: "Bolt", modelRef: 8, suppressedRaw: "" }] },
+        { id: 2, name: "Top", fileRef: 3, references: [
+          { id: 21, name: "Bolt", modelRef: 8, suppressedRaw: "" },
+          { id: 22, name: "Bolt", number: 2, modelRef: 8 },
+          { id: 23, name: "Nut", modelRef: 9 },
+        ] },
         { id: 8, name: "Bolt", fileRef: 20, boundingBox: huge },
+        { id: 9, name: "Nut", fileRef: 20, boundingBox: "-1 -2 -3 1 2 3" },
       ],
       configurations: [{ id: 0, name: "A", modelRef: 2, mostRecent: true }],
     });
     const file = ok(readSolidWorksFile(buildSwContainer([...BASE, { name: "swXmlContents/COMPINSTANCETREE", data: xml }]), { fileName: "Top.SLDASM" }));
     const component = file.configurations[0]!.components[0]!;
     expect(component.boundingBoxM).toBeNull();
+    expect(file.configurations[0]!.components[2]!.boundingBoxM).toEqual([-1, -2, -3, 1, 2, 3]);
     expect(component.suppressed).toBe(false);
     expect(file.warnings).toEqual([]);
+  });
+
+  it("rejects a record whose checksum does not match its inflated bytes", () => {
+    const good = propertiesXml([{ name: "PartNo", value: "A1" }]);
+    const bytes = buildSwContainer([...BASE, { name: "docProps/custom.xml", data: good, crcOverride: 123 }]);
+    const file = ok(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" }));
+    expect(file.properties).toEqual([]);
+    expect(file.warnings).toEqual(["Could not read docProps/custom.xml: the record is damaged."]);
+    // A changed byte that keeps the length is caught too.
+    const intact = Buffer.from(buildSwContainer([...BASE, { name: "docProps/custom.xml", data: good, level: 0 }]));
+    const at = intact.indexOf("PartNo");
+    intact[intact.indexOf("A1", at)] = "B".charCodeAt(0);
+    expect(ok(readSolidWorksFile(intact, { fileName: "p.SLDPRT" })).properties).toEqual([]);
+    expect(ok(readSolidWorksFile(buildSwContainer([...BASE, { name: "docProps/custom.xml", data: good }]), { fileName: "p.SLDPRT" })).properties).toHaveLength(1);
+  });
+
+  it("limits configurations listed in KeyWords and bounds dense record markers", () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({ id: i, name: `C${i}` }));
+    const bytes = buildSwContainer([...BASE, { name: "swXmlContents/KeyWords", data: keywordsXml(many) }]);
+    expect(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" })).toMatchObject({ status: "unsupported", reason: "limits_exceeded" });
+    const marker = Buffer.from([0x14, 0x00, 0x06, 0x00, 0x08, 0x00]);
+    const dense = Buffer.concat(Array.from({ length: 200_000 }, () => marker));
+    expect(readSolidWorksFile(dense, { limits: { maxRecords: 1000 } })).toMatchObject({ status: "unsupported", reason: "limits_exceeded" });
   });
 
   it("uses defaults for undefined or invalid limit overrides", () => {
