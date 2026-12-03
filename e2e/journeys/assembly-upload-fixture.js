@@ -14,14 +14,28 @@ const FIXTURE_AUTH_USER = {
   user_metadata: {},
   app_metadata: { provider: "email", providers: ["email"] },
 };
+
+function fixtureAccessToken() {
+  const encode = (value) => {
+    const chars = btoa(JSON.stringify(value));
+    return chars.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  };
+  return [encode({ alg: "HS256", typ: "JWT" }), encode({
+    sub: "fixture-user-client",
+    role: "authenticated",
+    aud: "authenticated",
+    exp: 4_102_444_800,
+  }), "sig"].join(".");
+}
+
 const FIXTURE_AUTH_SESSION = {
-  access_token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlLXVzZXItY2xpZW50Iiwicm9sZSI6ImF1dGhlbnRpY2F0ZWQiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjo0MTAyNDQ0ODAwfQ.sig",
   refresh_token: "fixture-refresh",
   token_type: "bearer",
   expires_in: 3600,
   expires_at: 4_102_444_800,
   user: FIXTURE_AUTH_USER,
 };
+FIXTURE_AUTH_SESSION.access_token = fixtureAccessToken();
 try {
   window.localStorage.setItem("sb-127-auth-token", JSON.stringify(FIXTURE_AUTH_SESSION));
 } catch {

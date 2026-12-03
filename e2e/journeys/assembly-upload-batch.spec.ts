@@ -96,14 +96,24 @@ const FIXTURE_AUTH_USER = {
   app_metadata: { provider: "email", providers: ["email"] },
 };
 
+function fixtureAccessToken() {
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  return [encode({ alg: "HS256", typ: "JWT" }), encode({
+    sub: "fixture-user-client",
+    role: "authenticated",
+    aud: "authenticated",
+    exp: 4_102_444_800,
+  }), "sig"].join(".");
+}
+
 const FIXTURE_AUTH_SESSION = {
-  access_token:
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlLXVzZXItY2xpZW50Iiwicm9sZSI6ImF1dGhlbnRpY2F0ZWQiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjo0MTAyNDQ0ODAwfQ.sig",
   refresh_token: "fixture-refresh",
   token_type: "bearer",
   expires_in: 3600,
   expires_at: 4_102_444_800,
   user: FIXTURE_AUTH_USER,
+  access_token: fixtureAccessToken(),
 };
 
 async function answerFixtureOrigin(page: Page) {
