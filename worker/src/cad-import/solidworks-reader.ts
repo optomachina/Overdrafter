@@ -420,8 +420,13 @@ class Warnings {
   }
 }
 
+/** Every property-style stream is parsed with the same small node cap. */
+function parseSmallXml(xml: string): XmlElement {
+  return parseXml(xml, { maxNodes: MAX_PROPERTY_XML_NODES });
+}
+
 function parseProperties(xml: string): SolidWorksProperty[] {
-  const root = parseXml(xml, { maxNodes: MAX_PROPERTY_XML_NODES });
+  const root = parseSmallXml(xml);
   const result: SolidWorksProperty[] = [];
   for (const element of walkXml(root)) {
     if (element.name !== "property") continue;
@@ -450,7 +455,7 @@ function childText(root: XmlElement, name: string): string | null {
 type KeywordConfiguration = { id: string; name: string };
 
 function parseKeywordConfigurations(xml: string): KeywordConfiguration[] {
-  const root = parseXml(xml, { maxNodes: MAX_PROPERTY_XML_NODES });
+  const root = parseSmallXml(xml);
   const configurations: KeywordConfiguration[] = [];
   for (const element of walkXml(root)) {
     if (element.name === "Configuration" && element.attributes.Name) {
@@ -787,8 +792,8 @@ function readSolidWorksFileUnsafe(input: Uint8Array, options: ReadSolidWorksOpti
   };
 
   // The container is only trusted once one known stream really inflates.
-  const app = parseOptional("docProps/app.xml", limits.maxPropertyBytes, parseXml);
-  const core = parseOptional("docProps/core.xml", limits.maxPropertyBytes, parseXml);
+  const app = parseOptional("docProps/app.xml", limits.maxPropertyBytes, parseSmallXml);
+  const core = parseOptional("docProps/core.xml", limits.maxPropertyBytes, parseSmallXml);
   if (!app && !core && !index.has("swXmlContents/COMPINSTANCETREE")) {
     throw new Unsupported("unrecognized_container", "No readable SOLIDWORKS stream was found in the file.");
   }

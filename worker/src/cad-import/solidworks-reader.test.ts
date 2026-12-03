@@ -552,6 +552,15 @@ describe("readSolidWorksFile identity and trust", () => {
     expect(file.warnings).toEqual(["Unrecognized swSuppressed value; treated as set."]);
   });
 
+  it("caps the element count of every property-style stream, app.xml and core.xml included", () => {
+    const dense = `<Properties>${"<a/>".repeat(250_000)}</Properties>`;
+    for (const name of ["docProps/app.xml", "docProps/core.xml", "docProps/custom.xml"]) {
+      const streams = BASE.filter((stream) => stream.name !== name);
+      const file = ok(readSolidWorksFile(buildSwContainer([...streams, { name, data: dense }, { name: "swXmlContents/KeyWords", data: keywordsXml([{ id: 0, name: "Default" }]) }]), { fileName: "p.SLDPRT" }));
+      expect(file.warnings.some((warning) => warning.startsWith(`Could not read ${name}`))).toBe(true);
+    }
+  });
+
   it("does not trust a container on a preview record alone", () => {
     const bytes = buildSwContainer([
       { name: "[Content_Types].xml", data: "<Types/>" },
