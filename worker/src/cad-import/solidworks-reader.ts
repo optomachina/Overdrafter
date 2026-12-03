@@ -389,7 +389,9 @@ const MAX_PATH_CHARS = 2048;
 /** Bounds an untrusted string and removes control characters (newlines and tabs stay only in values). */
 function clean(value: string, max: number, keepWhitespace = false): string {
   let out = "";
-  for (let index = 0; index < value.length && out.length < max; index += 1) {
+  // At most 4x the kept length is examined, so a long run of dropped characters costs a bounded scan.
+  const examined = Math.min(value.length, max * 4);
+  for (let index = 0; index < examined && out.length < max; index += 1) {
     const code = value.charCodeAt(index);
     const isControl = code < 0x20 || code === 0x7f;
     const isKeptWhitespace = keepWhitespace && (code === 0x09 || code === 0x0a || code === 0x0d);

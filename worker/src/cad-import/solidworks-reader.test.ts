@@ -415,7 +415,10 @@ describe("readSolidWorksFile identity and trust", () => {
         configurations: [{ id: 0, name: "A", modelRef: 2, mostRecent: true }],
       }) },
     ]);
-    expect(ok(readSolidWorksFile(bytes, { fileName: "Top.SLDASM" })).configurations[0]!.bom).toHaveLength(4);
+    const bom = ok(readSolidWorksFile(bytes, { fileName: "Top.SLDASM" })).configurations[0]!.bom;
+    expect(bom).toHaveLength(4);
+    expect(bom.slice(0, 2).map((line) => line.fileName)).toEqual(["X1.SLDPRT", "X2.SLDPRT"]);
+    expect(new Set(bom.map((line) => line.fileKey)).size).toBe(4);
 
     // Many headers whose payloads point into a long marker-free tail must not cost a scan each.
     const header = buildSwRecord({ name: "x", data: "y" });
@@ -528,6 +531,20 @@ describe("readSolidWorksFile identity and trust", () => {
     const marker = Buffer.from([0x14, 0x00, 0x06, 0x00, 0x08, 0x00]);
     const dense = Buffer.concat(Array.from({ length: 200_000 }, () => marker));
     expect(readSolidWorksFile(dense, { limits: { maxRecords: 1000 } })).toMatchObject({ status: "unsupported", reason: "limits_exceeded" });
+  });
+
+  it("does not rescan a long run of dropped characters for every reference", () => {
+    const models: TreeModel[] = [
+      { id: 2, name: "Top", fileRef: 9, references: Array.from({ length: 3000 }, (_, i) => ({ id: 100 + i, name: "", number: i + 1, modelRef: 8 })) },
+      { id: 8, name: "\t".repeat(200_000), fileRef: 9 },
+    ];
+    const bytes = buildSwContainer(
+      assemblyStreams(models, [{ id: 0, name: "A", modelRef: 2 }]).map((stream) => stream),
+    );
+    const started = Date.now();
+    const file = ok(readSolidWorksFile(bytes, { fileName: "Top.SLDASM" }));
+    expect(file.configurations[0]!.components).toHaveLength(3000);
+    expect(Date.now() - started).toBeLessThan(3000);
   });
 
   it("uses defaults for undefined or invalid limit overrides", () => {

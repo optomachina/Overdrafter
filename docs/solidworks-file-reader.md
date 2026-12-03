@@ -27,6 +27,8 @@ It never throws. Anything it cannot trust is an `unsupported` result with a reas
 
 It reads no geometry, no features and no drawings.
 
+Known limitation: a subassembly's children come from that subassembly's own model entry, whichever configuration the instance uses. The Dolly fixture (four configurations) matches SOLIDWORKS, but a subassembly used in two configurations with different suppression states has not been checked against a real file.
+
 ## The container
 
 SOLIDWORKS 2015 and later files are a sequence of records found by scanning for the marker `14 00 06 00 08 00`:
