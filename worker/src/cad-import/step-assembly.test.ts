@@ -1,0 +1,287 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildStepText, type BuildStepOptions, type StepProductSpec } from "../../test-support/stepBuilder.js";
+import {
+  analyzeStepAssembly,
+  createStepExtractor,
+  resolveStepReadLimits,
+  DEFAULT_STEP_READ_LIMITS,
+  type StepStructure,
+} from "./step-assembly.js";
+
+const fixture = (name: string) => fs.readFileSync(path.resolve(__dirname, "fixtures", name));
+
+function analyze(input: Uint8Array | string, limits?: Parameters<typeof analyzeStepAssembly>[1]): StepStructure {
+  const result = analyzeStepAssembly(input, limits);
+  if (result.status !== "ok") throw new Error(`expected ok, got ${result.reason}: ${result.message}`);
+  return result.structure;
+}
+
+const build = (products: StepProductSpec[], extra: Partial<BuildStepOptions> = {}) => buildStepText({ products, ...extra });
+const unit = (name: string, size: [number, number, number] = [10, 20, 30], extra: Partial<StepProductSpec> = {}): StepProductSpec => ({
+  name,
+  boxes: [{ size }],
+  ...extra,
+});
+const bomOf = (structure: StepStructure) => Object.fromEntries(structure.bom.map((line) => [line.name, line.quantity]));
+
+describe("analyzeStepAssembly on a CAD-written assembly", () => {
+  it("groups per part, merges duplicate products and multiplies quantities through subassemblies", () => {
+    const structure = analyze(fixture("frame-assembly.step"));
+    expect(structure.kind).toBe("assembly");
+    expect(structure.rootKeys).toHaveLength(1);
+    expect(structure.parts).toHaveLength(6);
+    expect(bomOf(structure)).toEqual({
+      "PLATE, BASE": 1,
+      "WHEEL, 80MM": 2,
+      "AXLE, 10MM": 2,
+      "WASHER, M10": 4,
+      "SCREW, M5X12": 3,
+      "BHCS M5x12": 1,
+    });
+    // Two wheel assemblies were written as separate products and are one subassembly here.
+    expect(structure.assemblies.map((a) => [a.name, a.quantity])).toEqual([
+      ["WHEEL ASSY", 2],
+      ["FRAME ASSY", 1],
+    ]);
+    expect(structure.stats.mergedDuplicates).toBeGreaterThan(0);
+    // The same geometry under a different name is only suggested.
+    expect(structure.similarGeometry).toHaveLength(1);
+    const names = structure.similarGeometry[0]!.partKeys.map((key) => structure.parts.find((p) => p.key === key)!.name);
+    expect(names.sort()).toEqual(["BHCS M5x12", "SCREW, M5X12"]);
+    expect(structure.warnings).toEqual([]);
+  });
+
+  it("keeps a multi-body product as one splittable part", () => {
+    const structure = analyze(fixture("flat-multibody.step"));
+    expect(structure.kind).toBe("multi_body_part");
+    expect(structure.parts).toHaveLength(1);
+    expect(structure.parts[0]!.bodies).toHaveLength(13);
+    expect(structure.parts[0]!.splittable).toBe(true);
+    expect(structure.bom).toHaveLength(1);
+  });
+});
+
+describe("analyzeStepAssembly on built files", () => {
+  it("counts a part used at several levels", () => {
+    const structure = analyze(
+      build([
+        { name: "Top", children: ["Sub", "Sub", "Bolt"] },
+        { name: "Sub", children: ["Bolt", "Bolt", "Bolt", "Plate"] },
+        unit("Bolt", [5, 5, 20]),
+        unit("Plate", [100, 50, 3]),
+      ]),
+    );
+    expect(structure.kind).toBe("assembly");
+    expect(bomOf(structure)).toEqual({ Bolt: 7, Plate: 2 });
+    const sub = structure.assemblies.find((a) => a.name === "Sub")!;
+    expect(sub.quantity).toBe(2);
+    expect(sub.children.map((c) => [c.kind, c.quantity])).toEqual([
+      ["part", 3],
+      ["part", 1],
+    ]);
+    expect(structure.assemblies.find((a) => a.name === "Top")!.children.find((c) => c.kind === "assembly")!.quantity).toBe(2);
+  });
+
+  it("merges products with the same name and geometry, keeps same names with different geometry apart, only suggests the rest", () => {
+    const structure = analyze(
+      build([
+        { name: "Top", children: ["b1", "b2", "b3", "m5"] },
+        unit("Bolt", [5, 5, 20], { id: "b1" }),
+        unit("Bolt", [5, 5, 20], { id: "b2" }),
+        unit("Bolt", [5, 5, 40], { id: "b3" }),
+        unit("M5 screw", [5, 5, 20], { id: "m5" }),
+      ]),
+    );
+    expect(structure.parts.map((p) => [p.name, p.quantity, p.productDefinitionIds.length])).toEqual([
+      ["Bolt", 2, 2],
+      ["Bolt", 1, 1],
+      ["M5 screw", 1, 1],
+    ]);
+    expect(structure.stats.mergedDuplicates).toBe(1);
+    expect(structure.similarGeometry).toHaveLength(1);
+    expect(structure.similarGeometry[0]!.partKeys).toHaveLength(2);
+    const [merged, longer, screw] = structure.parts;
+    expect(structure.similarGeometry[0]!.partKeys).toEqual([merged!.key, screw!.key]);
+    expect(longer!.geometrySignature).not.toBe(merged!.geometrySignature);
+  });
+
+  it("merges subassemblies written once per instance", () => {
+    const structure = analyze(
+      build([
+        { name: "Top", children: ["s1", "s2"] },
+        { id: "s1", name: "Sub", children: ["bolt"] },
+        { id: "s2", name: "Sub", children: ["bolt"] },
+        unit("Bolt", [5, 5, 20], { id: "bolt" }),
+      ]),
+    );
+    expect(structure.assemblies.filter((a) => a.name === "Sub")).toHaveLength(1);
+    expect(structure.assemblies.find((a) => a.name === "Sub")!.quantity).toBe(2);
+    expect(bomOf(structure)).toEqual({ Bolt: 2 });
+  });
+
+  it("does not take the geometry of a placed child for the parent, with or without placement entities", () => {
+    for (const placements of [false, true]) {
+      const structure = analyze(build([{ name: "Top", children: ["Bolt"] }, unit("Bolt")], { placements }));
+      expect(structure.warnings).toEqual([]);
+      expect(structure.parts).toHaveLength(1);
+      expect(structure.assemblies[0]!.children).toHaveLength(1);
+    }
+  });
+
+  it("follows geometry kept in a linked representation", () => {
+    const structure = analyze(build([{ name: "Top", children: ["Bolt"] }, unit("Bolt", [5, 5, 5], { linkedGeometry: true })], { placements: true }));
+    expect(structure.parts[0]!.bodies).toHaveLength(1);
+    expect(structure.parts).toHaveLength(1);
+  });
+
+  it("lists an assembly's own bodies as a separate part and a product without geometry as a list-only row", () => {
+    const structure = analyze(
+      build([
+        { name: "Top", children: ["Bolt", "Hardware"], boxes: [{ size: [1, 2, 3] }] },
+        unit("Bolt"),
+        { name: "Hardware" },
+      ]),
+    );
+    expect(bomOf(structure)).toEqual({ Bolt: 1, Hardware: 1, "Top (loose bodies)": 1 });
+    expect(structure.parts.find((p) => p.name === "Hardware")).toMatchObject({ bodies: [], geometrySignature: null });
+    expect(structure.warnings).toEqual(
+      expect.arrayContaining([expect.stringContaining("has no geometry"), expect.stringContaining("also holds its own bodies")]),
+    );
+  });
+
+  it("reads a lone part, a multi-body part and several unrelated parts", () => {
+    expect(analyze(build([unit("Plate")])).kind).toBe("single_part");
+    const multi = analyze(build([{ name: "Brackets", boxes: [{ size: [1, 1, 1] }, { size: [2, 2, 2] }, { size: [1, 1, 1] }] }]));
+    expect(multi.kind).toBe("multi_body_part");
+    expect(multi.parts[0]).toMatchObject({ splittable: true });
+    expect(multi.parts[0]!.bodies.map((b) => b.name)).toEqual(["Body1", "Body2", "Body3"]);
+    const set = analyze(build([unit("A"), unit("B", [3, 3, 3])]));
+    expect(set.kind).toBe("part_set");
+    expect(set.rootKeys).toHaveLength(2);
+  });
+
+  it("copes with comments in the data section", () => {
+    expect(analyze(build([unit("Plate")], { comment: "exported; by a tool #5=NOT('an entity')" })).parts).toHaveLength(1);
+  });
+});
+
+describe("analyzeStepAssembly unsupported results", () => {
+  const reason = (input: Uint8Array | string, limits?: Parameters<typeof analyzeStepAssembly>[1]) => {
+    const result = analyzeStepAssembly(input, limits);
+    return result.status === "ok" ? "ok" : result.reason;
+  };
+
+  it("says why for empty, foreign, structureless and damaged input", () => {
+    expect(reason(new Uint8Array())).toBe("empty");
+    expect(reason("not a step file")).toBe("not_step");
+    expect(reason(new Uint8Array([0, 1, 2, 3]))).toBe("not_step");
+    expect(reason("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;")).toBe("no_product_structure");
+    expect(reason(build([unit("Plate")]).slice(0, 4000))).toBe("corrupt");
+  });
+
+  it("refuses an assembly that contains itself and an occurrence of a missing product", () => {
+    expect(reason(build([{ name: "A", children: ["B"] }, { name: "B", children: ["A"] }]))).toBe("assembly_cycle");
+    expect(reason(build([{ name: "A", children: ["A"] }, unit("Bolt")]))).toBe("assembly_cycle");
+    const dangling = build([{ name: "Top", children: ["Bolt"] }, unit("Bolt")]).replace(/(NEXT_ASSEMBLY_USAGE_OCCURRENCE\([^;]*?,)#(\d+),\$\)/, "$1#99999,$)");
+    expect(reason(dangling)).toBe("corrupt");
+  });
+
+  it("enforces its limits", () => {
+    const text = build([{ name: "Top", children: ["Bolt", "Bolt"] }, unit("Bolt")]);
+    expect(reason(text, { limits: { maxChars: 100 } })).toBe("too_large");
+    expect(reason(text, { limits: { maxEntities: 10 } })).toBe("too_large");
+    expect(reason(text, { limits: { maxProducts: 1 } })).toBe("limits_exceeded");
+    expect(reason(text, { limits: { maxOccurrences: 1 } })).toBe("limits_exceeded");
+    expect(reason(text, { limits: { maxBodies: 0 } })).toBe("limits_exceeded");
+    expect(reason(text, { limits: { maxGeometryVisits: 5 } })).toBe("limits_exceeded");
+    const deep = build(
+      [1, 2, 3, 4, 5].map((n) => (n < 5 ? { name: `L${n}`, children: [`L${n + 1}`] } : unit("L5"))),
+    );
+    expect(reason(deep, { limits: { maxDepth: 3 } })).toBe("limits_exceeded");
+    expect(reason(deep)).toBe("ok");
+  });
+
+  it("refuses quantities that overflow", () => {
+    const products: StepProductSpec[] = [];
+    for (let level = 0; level < 12; level += 1) {
+      products.push({ name: `L${level}`, children: Array.from({ length: 60 }, () => `L${level + 1}`) });
+    }
+    products.push(unit("Leaf"));
+    products[11] = { name: "L11", children: Array.from({ length: 60 }, () => "Leaf") };
+    expect(reason(build(products))).toBe("limits_exceeded");
+  });
+
+  it("uses defaults for undefined or invalid overrides", () => {
+    expect(resolveStepReadLimits({ maxEntities: undefined, maxDepth: Number.NaN, maxBodies: 3 })).toEqual({
+      ...DEFAULT_STEP_READ_LIMITS,
+      maxBodies: 3,
+    });
+  });
+
+  it("never throws on truncated or damaged copies of real files", () => {
+    const original = fixture("frame-assembly.step");
+    for (let cut = 0; cut < original.length; cut += Math.ceil(original.length / 60)) {
+      expect(() => analyzeStepAssembly(original.subarray(0, cut))).not.toThrow();
+    }
+    const damaged = Buffer.from(original);
+    for (let i = 0; i < 400; i += 1) damaged[(i * 7919) % damaged.length] = 0x23 + (i % 5);
+    expect(() => analyzeStepAssembly(damaged)).not.toThrow();
+  });
+});
+
+describe("createStepExtractor", () => {
+  const timestamp = "2026-01-01T00:00:00";
+
+  it("writes each part as a standalone file whose geometry hashes the same as in the source", () => {
+    const source = fixture("frame-assembly.step");
+    const structure = analyze(source);
+    const extractor = createStepExtractor(source, { timestamp });
+    for (const part of structure.parts) {
+      const extracted = extractor.partToStep(part);
+      const again = analyze(extracted.step);
+      expect(again.kind).toBe("single_part");
+      expect(again.parts[0]!.geometrySignature).toBe(part.geometrySignature);
+      expect(again.parts[0]!.name).toBe(part.name);
+      expect(again.parts[0]!.partNumber).toBe(part.partNumber);
+      expect(extracted.bodyCount).toBe(part.bodies.length);
+    }
+  });
+
+  it("splits a multi-body part into one file per body", () => {
+    const source = fixture("flat-multibody.step");
+    const part = analyze(source).parts[0]!;
+    const extractor = createStepExtractor(source, { timestamp });
+    const signatures = part.bodies.map((_body, i) => {
+      const again = analyze(extractor.bodyToStep(part, i).step);
+      expect(again.parts[0]!.bodies).toHaveLength(1);
+      return again.parts[0]!.bodies[0]!.signature;
+    });
+    expect(signatures).toEqual(part.bodies.map((body) => body.signature));
+    const whole = analyze(extractor.partToStep(part).step);
+    expect(whole.kind).toBe("multi_body_part");
+    expect(whole.parts[0]!.geometrySignature).toBe(part.geometrySignature);
+    expect(() => extractor.bodyToStep(part, 99)).toThrow();
+  });
+
+  it("is deterministic and keeps names with quotes and non-ASCII characters valid", () => {
+    const source = build([{ name: "O'Brien \u00e9 bracket", partNumber: "PN;1", boxes: [{ size: [1, 2, 3] }] }]);
+    const part = analyze(source).parts[0]!;
+    const extractor = createStepExtractor(source, { timestamp });
+    const first = extractor.partToStep(part).step;
+    expect(extractor.partToStep(part).step).toBe(first);
+    const again = analyze(first).parts[0]!;
+    expect(again.name).toBe("O'Brien ? bracket");
+    expect(again.partNumber).toBe("PN;1");
+  });
+
+  it("cannot extract a part that has no geometry, and honors the entity limit", () => {
+    const source = build([{ name: "Top", children: ["Hardware"] }, { name: "Hardware" }, unit("Bolt")]);
+    const structure = analyze(source);
+    const extractor = createStepExtractor(source, { timestamp });
+    expect(() => extractor.partToStep(structure.parts.find((p) => p.name === "Hardware")!)).toThrow();
+    const small = createStepExtractor(source, { timestamp, limits: { maxExtractEntities: 5 } });
+    expect(() => small.partToStep(structure.parts.find((p) => p.name === "Bolt")!)).toThrow();
+  });
+});

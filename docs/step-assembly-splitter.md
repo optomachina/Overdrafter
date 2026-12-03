@@ -1,0 +1,55 @@
+# STEP assembly splitter (worker side)
+
+`worker/src/cad-import/step-assembly.ts` reads the product structure of a STEP (ISO 10303-21) file and splits it into parts and subassemblies. It is pure text processing: no OpenCascade, no native code, no new dependency, so it runs in the existing worker image.
+
+## API
+
+```ts
+const result = analyzeStepAssembly(bytesOrText, { limits? });
+// { status: "ok", structure } | { status: "unsupported", reason, message }
+// reason: empty | not_step | too_large | no_product_structure | assembly_cycle | limits_exceeded | corrupt
+
+const extractor = createStepExtractor(bytesOrText);   // scans the file once
+extractor.partToStep(part);          // one standalone STEP file with every body of the part
+extractor.bodyToStep(part, index);   // one standalone STEP file with a single body ("Split into N parts")
+```
+
+`analyzeStepAssembly` never throws. A caller treats `unsupported` as "use the whole file as one part", which is what happens today.
+
+## What the structure holds
+
+- `kind`: `assembly`, `single_part`, `multi_body_part` (one product with several solids) or `part_set` (several unrelated products, no assembly).
+- `parts`: grouped per part, not per solid. Each has its bodies (name, solid or surface, geometry signature), the part number from the PRODUCT id, `quantity` per copy of the top level, and `splittable` when it holds more than one solid.
+- `assemblies`: each with `children` (key, kind, quantity per parent), so the hierarchy is a graph and a shared subassembly is stored once.
+- `bom`: the parts with quantities multiplied through the hierarchy.
+- `similarGeometry`: parts with the same geometry and different names. These are suggestions only, never merged.
+- `warnings` and `stats`.
+
+## Duplicates
+
+Some exporters write one product per instance. Two products merge into one part when their normalized name and their geometry signature are both equal; two subassemblies merge when their name and their children (with quantities) are equal. The same name with different geometry stays two parts, and so does the same geometry with a different name.
+
+The geometry signature is a SHA-256 over the entities reachable from a body, in a deterministic walk order, with entity numbers renumbered, labels dropped and real numbers rounded to nine significant digits. It is stable for one exporter's output and is not a shape-matching measure: the same part written by two different CAD systems usually differs and is only caught by name.
+
+## How the structure is read
+
+PRODUCT, PRODUCT_DEFINITION_FORMATION and PRODUCT_DEFINITION give the products; NEXT_ASSEMBLY_USAGE_OCCURRENCE gives the hierarchy (one occurrence is one instance); PRODUCT_DEFINITION_SHAPE, SHAPE_DEFINITION_REPRESENTATION and the representation items give each product's bodies. A representation linked by a plain SHAPE_REPRESENTATION_RELATIONSHIP is followed (some exporters keep geometry in a second representation); relationships used by CONTEXT_DEPENDENT_SHAPE_REPRESENTATION are placements and are not geometry. A product that is both an assembly and has bodies of its own gets a separate "(loose bodies)" part, and a product with no geometry becomes a list-only row with a warning.
+
+## Not covered
+
+- Assembly placements (transforms) are not read or written; extracted files hold each part in its own frame.
+- Colors, layers, PMI, names of faces and any other entity not reachable from a body are not copied into extracted files.
+- Geometry placed with MAPPED_ITEM (some exporters) is not followed; the file gets a warning and such a product is read as having no bodies.
+- Only the NEXT_ASSEMBLY_USAGE_OCCURRENCE form of assembly is read.
+
+## Safety
+
+- Text size, entity count, products, occurrences, bodies, nesting depth, geometry entities visited, and entities per extracted file all have limits (`DEFAULT_STEP_READ_LIMITS`; an undefined or invalid override keeps the default).
+- Argument parsing is bounded in depth, an unclosed string or comment is `corrupt`, and a duplicate entity number is `corrupt`.
+- Cycles are `assembly_cycle`; quantities are checked for overflow.
+- The reader is synchronous. A caller should run it in a worker with a heap cap and a timeout.
+- No path or file name inside the STEP file is opened.
+
+## Tests
+
+`step-assembly.test.ts` and `step-part21.test.ts` use two files generated for this repository (`fixtures/frame-assembly.step`: nested wheel assemblies, 13 solids; `fixtures/flat-multibody.step`: one product with 13 solids) and STEP text built in the tests (`worker/test-support/stepBuilder.ts`). Round trips check that every extracted part and body hashes the same as in the source. Extracted files were also loaded with OpenCascade (`occt-import-js` and OCP) during development and gave the expected solid counts and volumes.
