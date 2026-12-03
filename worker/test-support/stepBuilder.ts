@@ -3,7 +3,12 @@
  * occurrences, and (optionally) the placement entities a CAD system writes.
  */
 
-export type StepBox = { name?: string; size: [number, number, number] };
+export type StepBox = {
+  name?: string;
+  size: [number, number, number];
+  /** Write the box as a FACETED_BREP of FACE_SURFACE faces bounded by POLY_LOOPs instead of an advanced B-rep. */
+  faceted?: boolean;
+};
 
 export type StepProductSpec = {
   /** How `children` refer to this product; defaults to the name. Lets two products share a name. */
@@ -77,6 +82,22 @@ const FACES: number[][] = [
   [1, 2, 6, 5],
 ];
 
+function planeFor(w: Writer, scale: (v: [number, number, number]) => [number, number, number], cycle: number[]): number {
+  const p0 = scale(VERTICES[cycle[0]!]!);
+  const p1 = scale(VERTICES[cycle[1]!]!);
+  const p2 = scale(VERTICES[cycle[2]!]!);
+  const e1: [number, number, number] = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+  const e2: [number, number, number] = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+  const n: [number, number, number] = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+  const nl = Math.hypot(...n);
+  const el = Math.hypot(...e1);
+  const origin = w.add(`CARTESIAN_POINT('',(${num(p0[0])},${num(p0[1])},${num(p0[2])}))`);
+  const axis = w.add(`DIRECTION('',(${num(n[0] / nl)},${num(n[1] / nl)},${num(n[2] / nl)}))`);
+  const ref = w.add(`DIRECTION('',(${num(e1[0] / el)},${num(e1[1] / el)},${num(e1[2] / el)}))`);
+  const placement = w.add(`AXIS2_PLACEMENT_3D('',#${origin},#${axis},#${ref})`);
+  return w.add(`PLANE('',#${placement})`);
+}
+
 function writeBox(w: Writer, box: StepBox, fallbackName: string): number {
   const [sx, sy, sz] = box.size;
   const scale = (v: [number, number, number]): [number, number, number] => [v[0] * sx, v[1] * sy, v[2] * sz];
@@ -95,6 +116,15 @@ function writeBox(w: Writer, box: StepBox, fallbackName: string): number {
     const line = w.add(`LINE('',#${points[a]},#${vector})`);
     return w.add(`EDGE_CURVE('',#${vertexPoints[a]},#${vertexPoints[b]},#${line},.T.)`);
   });
+  if (box.faceted) {
+    const facetedFaces = FACES.map((cycle) => {
+      const loop = w.add(`POLY_LOOP('',(${cycle.map((i) => `#${points[i]}`).join(",")}))`);
+      const bound = w.add(`FACE_OUTER_BOUND('',#${loop},.T.)`);
+      return w.add(`FACE_SURFACE('',(#${bound}),#${planeFor(w, scale, cycle)},.T.)`);
+    });
+    const facetedShell = w.add(`CLOSED_SHELL('',(${facetedFaces.map((id) => `#${id}`).join(",")}))`);
+    return w.add(`FACETED_BREP(${quote(box.name ?? fallbackName)},#${facetedShell})`);
+  }
   const faces = FACES.map((cycle) => {
     const oriented = cycle.map((from, i) => {
       const to = cycle[(i + 1) % cycle.length]!;
@@ -105,19 +135,7 @@ function writeBox(w: Writer, box: StepBox, fallbackName: string): number {
     });
     const loop = w.add(`EDGE_LOOP('',(${oriented.map((id) => `#${id}`).join(",")}))`);
     const bound = w.add(`FACE_OUTER_BOUND('',#${loop},.T.)`);
-    const p0 = scale(VERTICES[cycle[0]!]!);
-    const p1 = scale(VERTICES[cycle[1]!]!);
-    const p2 = scale(VERTICES[cycle[2]!]!);
-    const e1: [number, number, number] = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-    const e2: [number, number, number] = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-    const n: [number, number, number] = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
-    const nl = Math.hypot(...n);
-    const el = Math.hypot(...e1);
-    const origin = w.add(`CARTESIAN_POINT('',(${num(p0[0])},${num(p0[1])},${num(p0[2])}))`);
-    const axis = w.add(`DIRECTION('',(${num(n[0] / nl)},${num(n[1] / nl)},${num(n[2] / nl)}))`);
-    const ref = w.add(`DIRECTION('',(${num(e1[0] / el)},${num(e1[1] / el)},${num(e1[2] / el)}))`);
-    const placement = w.add(`AXIS2_PLACEMENT_3D('',#${origin},#${axis},#${ref})`);
-    const plane = w.add(`PLANE('',#${placement})`);
+    const plane = planeFor(w, scale, cycle);
     return w.add(`ADVANCED_FACE('',(#${bound}),#${plane},.T.)`);
   });
   const shell = w.add(`CLOSED_SHELL('',(${faces.map((id) => `#${id}`).join(",")}))`);

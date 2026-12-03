@@ -903,32 +903,85 @@ export type StepExtractor = {
 
 const stepString = encodeStepString;
 
-const NON_ADVANCED_FACE_TYPES = new Set(["FACE", "FACE_SURFACE", "SUBFACE"]);
+/** Topology entity kinds, most specific first: a complex entity takes the first kind among its parts. */
+const FACE_KINDS = ["ADVANCED_FACE", "FACE_SURFACE", "ORIENTED_FACE", "SUBFACE", "FACE"] as const;
+const SHELL_KINDS = ["ORIENTED_CLOSED_SHELL", "ORIENTED_OPEN_SHELL", "CLOSED_SHELL", "OPEN_SHELL", "CONNECTED_FACE_SET"] as const;
+const LOOP_KINDS = ["EDGE_LOOP", "POLY_LOOP", "VERTEX_LOOP", "ORIENTED_PATH", "LOOP"] as const;
+/** Topology that none of the B-rep representations written here may hold. */
+const FOREIGN_TOPOLOGY = new Set(["CONNECTED_FACE_SUB_SET", "SUBEDGE", "PATH", "OPEN_PATH", "CONNECTED_EDGE_SET", "WIRE_SHELL"]);
+
+type BrepRule = {
+  type: string;
+  bodies: string[];
+  faces: string[];
+  shells: string[];
+  loops: string[];
+};
+
+/**
+ * The rules each written representation type imposes on its bodies (ISO 10303-42/-514/-521/-512 global rules,
+ * restricted to what can be checked from entity types): the body type, and the face, shell and loop types
+ * every entity reachable from the bodies must have.
+ */
+const BREP_RULES: BrepRule[] = [
+  {
+    type: "ADVANCED_BREP_SHAPE_REPRESENTATION",
+    bodies: ["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS"],
+    faces: ["ADVANCED_FACE"],
+    shells: ["CLOSED_SHELL", "ORIENTED_CLOSED_SHELL"],
+    loops: ["EDGE_LOOP", "VERTEX_LOOP"],
+  },
+  {
+    type: "FACETED_BREP_SHAPE_REPRESENTATION",
+    bodies: ["FACETED_BREP", "FACETED_BREP_WITH_VOIDS"],
+    faces: ["FACE_SURFACE"],
+    shells: ["CLOSED_SHELL", "ORIENTED_CLOSED_SHELL"],
+    loops: ["POLY_LOOP"],
+  },
+  {
+    type: "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+    bodies: ["SHELL_BASED_SURFACE_MODEL"],
+    faces: ["ADVANCED_FACE", "FACE_SURFACE", "ORIENTED_FACE"],
+    shells: ["OPEN_SHELL", "CLOSED_SHELL", "ORIENTED_OPEN_SHELL", "ORIENTED_CLOSED_SHELL"],
+    loops: ["EDGE_LOOP", "POLY_LOOP", "VERTEX_LOOP"],
+  },
+];
+
+const kindOf = (names: string[], kinds: readonly string[]) => kinds.find((kind) => names.includes(kind)) ?? null;
 
 /**
  * The shape representation type the standalone file declares. It is chosen from the bodies themselves,
- * never copied from the source (which may hold them in a generic REPRESENTATION or a mixed container), and
- * is always a B-rep shape representation whose rules the bodies meet; anything else is refused.
+ * never copied from the source, and only when every face, shell and loop reachable from the bodies has a
+ * type that representation allows; anything else is refused with unsupported_encoding.
  */
 function brepRepresentationType(index: StepIndex, bodies: StepBodyInfo[], closureIds: number[]): string {
-  const types = new Set(bodies.map((body) => index.entities.get(body.entityId)?.type ?? ""));
-  const only = (allowed: string[]) => [...types].every((type) => allowed.includes(type));
-  if (only(["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS"])) {
-    const nonAdvancedFace = closureIds.some((id) => {
-      const ref = index.entities.get(id)!;
-      const names = ref.type === "COMPLEX" ? complexPartNames(index, ref) : [ref.type];
-      return !names.includes("ADVANCED_FACE") && names.some((name) => NON_ADVANCED_FACE_TYPES.has(name));
-    });
-    if (!nonAdvancedFace) return "ADVANCED_BREP_SHAPE_REPRESENTATION";
-  } else if (only(["FACETED_BREP", "FACETED_BREP_WITH_VOIDS"])) {
-    return "FACETED_BREP_SHAPE_REPRESENTATION";
-  } else if (only(["SHELL_BASED_SURFACE_MODEL"])) {
-    return "MANIFOLD_SURFACE_SHAPE_REPRESENTATION";
+  const bodyTypes = new Set(bodies.map((body) => index.entities.get(body.entityId)?.type ?? ""));
+  const rule = BREP_RULES.find((candidate) => [...bodyTypes].every((type) => candidate.bodies.includes(type)));
+  const refuse = (why: string): never => {
+    throw new StepFormatError(
+      "unsupported_encoding",
+      `These bodies do not fit a B-rep shape representation (${why}); extract them one body at a time or leave them unsplit.`,
+    );
+  };
+  if (!rule) return refuse(`body types ${[...bodyTypes].sort().join(", ")} cannot share one representation`);
+  let faces = 0;
+  for (const id of closureIds) {
+    const ref = index.entities.get(id)!;
+    const names = ref.type === "COMPLEX" ? complexPartNames(index, ref) : [ref.type];
+    const foreign = names.find((name) => FOREIGN_TOPOLOGY.has(name));
+    if (foreign) refuse(`${foreign} topology`);
+    const face = kindOf(names, FACE_KINDS);
+    if (face) {
+      faces += 1;
+      if (!rule.faces.includes(face)) refuse(`${face} in ${rule.type}`);
+    }
+    const shell = kindOf(names, SHELL_KINDS);
+    if (shell && !rule.shells.includes(shell)) refuse(`${shell} in ${rule.type}`);
+    const loop = kindOf(names, LOOP_KINDS);
+    if (loop && !rule.loops.includes(loop)) refuse(`${loop} in ${rule.type}`);
   }
-  throw new StepFormatError(
-    "unsupported_encoding",
-    "These bodies do not fit one B-rep shape representation (mixed solids and surfaces, or solids without advanced faces); extract them one body at a time.",
-  );
+  if (faces === 0) refuse("no faces");
+  return rule.type;
 }
 
 export function createStepExtractor(

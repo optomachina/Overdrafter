@@ -45,6 +45,8 @@ export type StepIndex = {
 export type StepScanLimits = { maxChars: number; maxEntities: number };
 
 const MAX_ARG_DEPTH = 64;
+/** Parts of one complex entity; real files use a handful (AP214 complex entities have fewer than 20). */
+export const MAX_COMPLEX_PARTS = 64;
 const MAX_STRING_CHARS = 1024;
 
 const isSpace = (code: number) => code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
@@ -119,6 +121,13 @@ class Lexer {
       if (close < 0) throw new StepFormatError("corrupt", "A binary value is not closed.");
       j = close + 1;
       kind = Tok.Other;
+    } else if (code === 0x3c /* < */) {
+      // Edition-3 resource identifiers (<uri>) in ANCHOR and REFERENCE sections are one token, so a "/*",
+      // quote or ";" inside them is never read as a comment, string or terminator.
+      const close = text.indexOf(">", j);
+      if (close < 0) throw new StepFormatError("corrupt", "A resource identifier is not closed.");
+      j = close + 1;
+      kind = Tok.Other;
     } else if (code === 0x23 /* # */ && isDigit(text.charCodeAt(j))) {
       while (isDigit(text.charCodeAt(j))) j += 1;
       kind = Tok.Instance;
@@ -165,7 +174,7 @@ class Lexer {
 }
 
 const isDelimiter = (code: number) =>
-  isSpace(code) || code === 0x28 || code === 0x29 || code === 0x2c || code === 0x3b || code === 0x3d || code === 0x27 || code === 0x22 || code === 0x23;
+  isSpace(code) || code === 0x3c || code === 0x28 || code === 0x29 || code === 0x2c || code === 0x3b || code === 0x3d || code === 0x27 || code === 0x22 || code === 0x23;
 
 /** Sections other than DATA that may follow the header (edition 3); they carry no geometry and are skipped. */
 const SKIPPED_SECTIONS = new Set(["ANCHOR", "REFERENCE"]);
@@ -221,6 +230,9 @@ export function indexStep(text: string, limits: StepScanLimits): StepIndex {
     const word = lex.word();
     if (word === "END-ISO-10303-21") {
       lex.expect(Tok.Semi, '";" after END-ISO-10303-21');
+      if (lex.next() !== Tok.End) {
+        throw new StepFormatError("unsupported_encoding", "The file holds more after END-ISO-10303-21; (a second exchange structure), which this reader does not read.");
+      }
       break;
     }
     if (word === "DATA") {
@@ -374,8 +386,19 @@ class ArgParser {
     return this.lex.word();
   }
 
+  /** Every list, value and complex-entity part costs one unit of the shared budget. */
+  charge(): void {
+    if (this.budget) {
+      this.budget.values -= 1;
+      if (this.budget.values < 0) {
+        throw new StepFormatError("limits_exceeded", "The file holds more argument values than the reader allows.");
+      }
+    }
+  }
+
   parseList(depth: number): StepArg[] {
     if (depth > MAX_ARG_DEPTH) throw new StepFormatError("corrupt", "Arguments are nested too deeply.");
+    this.charge();
     if (this.peek() !== Tok.Open) throw new StepFormatError("corrupt", "Expected an argument list.");
     this.advance();
     const items: StepArg[] = [];
@@ -399,12 +422,7 @@ class ArgParser {
   }
 
   parseValue(depth: number): StepArg {
-    if (this.budget) {
-      this.budget.values -= 1;
-      if (this.budget.values < 0) {
-        throw new StepFormatError("limits_exceeded", "The file holds more argument values than the reader allows.");
-      }
-    }
+    this.charge();
     const { lex, text } = this;
     switch (lex.kind) {
       case Tok.Instance: {
@@ -456,6 +474,10 @@ export function parseStepEntity(index: StepIndex, ref: StepEntityRef, budget?: S
     if (kind === Tok.Close) break;
     if (kind === Tok.End) throw new StepFormatError("corrupt", `Entity #${ref.id} is not closed.`);
     if (kind !== Tok.Keyword) throw new StepFormatError("corrupt", `Entity #${ref.id} has a malformed part.`);
+    if (subs.length >= MAX_COMPLEX_PARTS) {
+      throw new StepFormatError("limits_exceeded", `Entity #${ref.id} has more complex-entity parts than the reader allows.`);
+    }
+    parser.charge();
     const name = parser.word();
     parser.advance();
     subs.push({ type: name, args: parser.parseList(0) });
@@ -497,7 +519,12 @@ export function complexPartNames(index: StepIndex, ref: StepEntityRef): string[]
   entityTokens(index, ref, (lex, kind) => {
     if (kind === Tok.Open) depth += 1;
     else if (kind === Tok.Close) depth -= 1;
-    else if (kind === Tok.Keyword && depth === 1) names.push(lex.word());
+    else if (kind === Tok.Keyword && depth === 1) {
+      if (names.length >= MAX_COMPLEX_PARTS) {
+        throw new StepFormatError("limits_exceeded", `Entity #${ref.id} has more complex-entity parts than the reader allows.`);
+      }
+      names.push(lex.word());
+    }
   });
   return names;
 }

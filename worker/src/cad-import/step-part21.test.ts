@@ -74,6 +74,20 @@ describe("indexStep", () => {
   });
 });
 
+describe("complex entity budgets", () => {
+  it("charges every complex-entity part and empty list to the value budget and caps the parts", () => {
+    const parts = (n: number) => `#1=(${"PRODUCT() ".repeat(n)});`;
+    const index = indexStep(file(parts(40)), LIMITS);
+    expect(() => parseStepEntity(index, index.entities.get(1)!, { values: 10 })).toThrow(expect.objectContaining({ reason: "limits_exceeded" }));
+    expect(parseStepEntity(index, index.entities.get(1)!, { values: 1000 }).subs).toHaveLength(40);
+    const huge = indexStep(file(parts(100_000)), { maxChars: 5_000_000, maxEntities: 10 });
+    expect(() => parseStepEntity(huge, huge.entities.get(1)!, { values: 1_000_000 })).toThrow(expect.objectContaining({ reason: "limits_exceeded" }));
+    expect(() => complexPartNames(huge, huge.entities.get(1)!)).toThrow(expect.objectContaining({ reason: "limits_exceeded" }));
+    const lists = indexStep(file(`#1=A(${"(),".repeat(50)}());`), LIMITS);
+    expect(() => parseStepEntity(lists, lists.entities.get(1)!, { values: 20 })).toThrow(expect.objectContaining({ reason: "limits_exceeded" }));
+  });
+});
+
 describe("indexStep sections come from tokens, not text patterns", () => {
   const withHeader = (header: string, rest: string) => `ISO-10303-21;\nHEADER;\n${header}\nENDSEC;\n${rest}`;
   const data = "DATA;\n#1=PRODUCT('a','b','',(#2));\n#2=PRODUCT_CONTEXT('',#9,'x');\nENDSEC;\nEND-ISO-10303-21;\n";
@@ -114,6 +128,27 @@ describe("indexStep sections come from tokens, not text patterns", () => {
       LIMITS,
     );
     expect(index.order).toEqual([1]);
+  });
+
+  it("reads resource identifiers in ANCHOR and REFERENCE sections as single tokens", () => {
+    const index = indexStep(
+      withHeader(
+        "FILE_SCHEMA(('AP242'));",
+        "ANCHOR;\n<https://example.com/*not-a-comment> = #1;\n<a'b\"c;ENDSEC;> = #1;\nENDSEC;\nDATA;\n#1=PRODUCT('a','b','',());\nENDSEC;\nREFERENCE;\n#100 = <http://x/*y*/z#ENDSEC;>;\nENDSEC;\nEND-ISO-10303-21;\n",
+      ),
+      LIMITS,
+    );
+    expect(index.order).toEqual([1]);
+    expect(() => indexStep(withHeader("FILE_SCHEMA(('X'));", "ANCHOR;\n<never-closed = #1;\nENDSEC;\n" + data), LIMITS)).toThrow(
+      expect.objectContaining({ reason: "corrupt" }),
+    );
+  });
+
+  it("refuses a second exchange structure after END-ISO-10303-21; but allows trailing blanks and comments", () => {
+    expect(indexStep(withHeader("FILE_SCHEMA(('X'));", data + "\n/* trailer */\n\n"), LIMITS).order).toEqual([1, 2]);
+    expect(() => indexStep(withHeader("FILE_SCHEMA(('X'));", data + "ISO-10303-21;\nHEADER;\nENDSEC;\n"), LIMITS)).toThrow(
+      expect.objectContaining({ reason: "unsupported_encoding" }),
+    );
   });
 
   it("refuses a second DATA section and sections it does not know", () => {

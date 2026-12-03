@@ -569,10 +569,44 @@ describe("standalone output is a valid B-rep file", () => {
 
   it("picks the faceted and surface representations from the bodies", () => {
     const plate = build([unit("Plate")]);
-    expect(extractAll(plate.replace("MANIFOLD_SOLID_BREP(", "FACETED_BREP("))).toEqual(["FACETED_BREP_SHAPE_REPRESENTATION"]);
+    const faceted = build([{ name: "Plate", boxes: [{ size: [10, 20, 30], faceted: true }] }]);
+    expect(extractAll(faceted)).toEqual(["FACETED_BREP_SHAPE_REPRESENTATION"]);
     const surface = plate.replace(/MANIFOLD_SOLID_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
     expect(surface).not.toBe(plate);
     expect(extractAll(surface)).toEqual(["MANIFOLD_SURFACE_SHAPE_REPRESENTATION"]);
+    const facetedSurface = faceted.replace(/FACETED_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
+    expect(extractAll(facetedSurface)).toEqual(["MANIFOLD_SURFACE_SHAPE_REPRESENTATION"]);
+  });
+
+  it("validates faces, shells and loops against the chosen type and refuses a mismatch", () => {
+    const timestampOnly = { timestamp };
+    const refusal = (source: string) => {
+      const part = analyze(source).parts[0]!;
+      const extractor = createStepExtractor(source, timestampOnly);
+      expect(() => extractor.partToStep(part)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+      expect(() => extractor.bodyToStep(part, 0)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+    };
+    const plate = build([unit("Plate")]);
+    const faceted = build([{ name: "Plate", boxes: [{ size: [10, 20, 30], faceted: true }] }]);
+    // A faceted body type over advanced faces and edge loops.
+    refusal(plate.replace("MANIFOLD_SOLID_BREP(", "FACETED_BREP("));
+    // An advanced body over faceted faces and poly loops.
+    refusal(faceted.replace("FACETED_BREP(", "MANIFOLD_SOLID_BREP("));
+    // One ORIENTED_FACE in an advanced shell (it wraps an ADVANCED_FACE but is not one).
+    const shell = /#(\d+)=CLOSED_SHELL\('',\(#(\d+),/.exec(plate)!;
+    const oriented = plate
+      .replace(`#${shell[1]}=CLOSED_SHELL('',(#${shell[2]},`, `#${shell[1]}=CLOSED_SHELL('',(#99990,`)
+      .replace("ENDSEC;\nEND-ISO", `#99990=ORIENTED_FACE('',#${shell[2]},.F.);\nENDSEC;\nEND-ISO`);
+    expect(oriented).not.toBe(plate);
+    refusal(oriented);
+    // An open shell under a solid, and a subface in a surface model.
+    refusal(plate.replace("CLOSED_SHELL(", "OPEN_SHELL("));
+    const surface = plate.replace(/MANIFOLD_SOLID_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
+    refusal(surface.replace("ADVANCED_FACE(", "SUBFACE("));
+    // A complex face is classified by its most specific part: ADVANCED_FACE with its supertypes is fine.
+    const complexFace = plate.replace(/#(\d+)=ADVANCED_FACE\(([^;]*)\);/, "#$1=(ADVANCED_FACE() FACE($2) FACE_SURFACE() REPRESENTATION_ITEM(''));");
+    expect(complexFace).not.toBe(plate);
+    expect(() => createStepExtractor(complexFace, timestampOnly).partToStep(analyze(complexFace).parts[0]!)).not.toThrow();
   });
 
   it("refuses bodies no B-rep representation can hold together instead of writing an invalid file", () => {
