@@ -199,7 +199,7 @@ describe("OVD-723 export-control upload gate", () => {
       });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode });
 
       expect(rpcNames()).toEqual(["api_declare_job_export_status"]);
@@ -215,7 +215,7 @@ describe("OVD-723 export-control upload gate", () => {
       rpcMock.mockResolvedValueOnce(response);
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode: "export_declaration_missing" });
 
       expect(storageMock.upload).not.toHaveBeenCalled();
@@ -231,7 +231,7 @@ describe("OVD-723 export-control upload gate", () => {
       rpcMock.mockResolvedValueOnce({ data: null, error: missingRpc });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toBe(missingRpc);
 
       expect(rpcNames()).toEqual(["api_declare_job_export_status"]);
@@ -245,7 +245,7 @@ describe("OVD-723 export-control upload gate", () => {
       });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode: "export_review_pending" });
     });
 
@@ -258,7 +258,7 @@ describe("OVD-723 export-control upload gate", () => {
         });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ name: "ExportControlUploadBlockedError", reasonCode: "export_declaration_stale" });
 
       expect(storageMock.upload).not.toHaveBeenCalled();
@@ -281,7 +281,7 @@ describe("OVD-723 export-control upload gate", () => {
         });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode: "export_review_pending" });
     });
 
@@ -443,9 +443,10 @@ describe("OVD-723 export-control upload gate", () => {
     });
 
     it("drops a popup answer given while the session changed to another user", async () => {
-      getSessionMock
-        .mockResolvedValueOnce({ data: { session: { user: { id: "user-1" } } } })
-        .mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+      getSessionMock.mockImplementation(async () => {
+        const id = promptSpy.mock.calls.length > 0 ? "user-2" : "user-1";
+        return { data: { session: { user: { id } } } };
+      });
       promptSpy.mockResolvedValue("not_controlled");
 
       await expect(
@@ -466,7 +467,7 @@ describe("OVD-723 export-control upload gate", () => {
       expect(promptSpy).not.toHaveBeenCalled();
 
       getUserMock.mockResolvedValue(userWithPreference("not_itar"));
-      await expect(resolveCleanExportControlAnswer({})).resolves.toBe("not_controlled");
+      await expect(resolveCleanExportControlAnswer({})).resolves.toEqual({ answer: "not_controlled", userId: "user-1" });
       expect(promptSpy).not.toHaveBeenCalled();
     });
 
@@ -474,11 +475,60 @@ describe("OVD-723 export-control upload gate", () => {
       getUserMock.mockResolvedValue(userWithPreference("not_itar"));
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], {
+          exportControlAnswer: "controlled",
+          exportControlAnsweredAs: "user-1",
+        }),
       ).rejects.toMatchObject({ reasonCode: "export_declaration_not_clean" });
 
       expect(getUserMock).not.toHaveBeenCalled();
       expect(rpcMock).not.toHaveBeenCalled();
+    });
+
+    it("blocks a pre-collected not_controlled answer when the session moved to another user before declaration", async () => {
+      getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], {
+          exportControlAnswer: "not_controlled",
+          exportControlAnsweredAs: "user-1",
+        }),
+      ).rejects.toMatchObject({
+        reasonCode: "export_declaration_missing",
+        message: expect.stringContaining("signed-in user changed"),
+      });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("blocks a pre-collected not_controlled answer that does not name the user it belongs to", async () => {
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_missing" });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("re-checks the user immediately before declaring, after the answer was already resolved", async () => {
+      // First identity reads (resolve) see user-1; the pre-declare check sees user-2.
+      getSessionMock
+        .mockResolvedValueOnce({ data: { session: { user: { id: "user-1" } } } })
+        .mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], {
+          exportControlAnswer: "not_controlled",
+          exportControlAnsweredAs: "user-1",
+        }),
+      ).rejects.toMatchObject({
+        reasonCode: "export_declaration_missing",
+        message: expect.stringContaining("signed-in user changed"),
+      });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
     });
 
     it("reads the setting fresh on every upload, so a change made elsewhere applies", async () => {

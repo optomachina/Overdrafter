@@ -554,7 +554,7 @@ const cleanUploadDeclarationResponse = {
   error: null,
 };
 
-const cleanUploadOptions = { exportControlAnswer: "not_controlled" as const };
+const cleanUploadOptions = { exportControlAnswer: "not_controlled" as const, exportControlAnsweredAs: "user-1" };
 
 function createMockFile(contents: string, name: string, options: { type?: string } = {}): File {
   const bytes = new TextEncoder().encode(contents);
@@ -3270,7 +3270,7 @@ describe("quotes api helpers", () => {
       createJobsFromUploadFiles({
         files,
         prompt: "I need 10 of these by April 15",
-        exportControlAnswer: "not_controlled",
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
       }),
     ).resolves.toEqual({
       jobIds: ["job-1", "job-2"],

@@ -276,6 +276,36 @@ describe("ExportControlDeclarationDialogHost", () => {
       await expect(second).resolves.toBe("not_controlled");
     });
 
+    it("does not start a remember-save for a prompt that was replaced while its user id was still loading", async () => {
+      let resolveAskedAs!: (id: string | null) => void;
+      preferenceMocks.sessionUserId.mockReturnValueOnce(new Promise((resolve) => { resolveAskedAs = resolve; }));
+      preferenceMocks.sessionUserId.mockResolvedValue("user-1");
+      render(<ExportControlDeclarationDialogHost />);
+      const first = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      expect(await screen.findByRole("button", { name: "Saving…" })).toBeTruthy();
+
+      let second!: Promise<unknown>;
+      act(() => {
+        second = requestExportControlAnswer("upload", { fileNames: ["other.step"], fileSetCount: 1 });
+      });
+      await act(async () => {
+        resolveAskedAs("user-1");
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await expect(first).resolves.toBeNull();
+      expect(preferenceMocks.save).not.toHaveBeenCalled();
+      expect(screen.getByRole("radio", { name: /Not export-controlled/ })).toBeTruthy();
+      fireEvent.click(screen.getByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      await expect(second).resolves.toBe("not_controlled");
+    });
+
     it("does not save when the signed-in user changed since the question opened", async () => {
       preferenceMocks.save.mockImplementation(async (_pref: string, expected: string | null) => {
         if (expected !== "user-2") throw new Error("The signed-in user changed, so the setting was not saved.");

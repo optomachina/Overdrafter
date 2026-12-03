@@ -9,6 +9,7 @@ import {
   parseExportControlPreference,
   readExportControlPreferenceOrAsk,
   saveExportControlPreference,
+  EXPORT_CONTROL_PREFERENCE_SAVE_TIMEOUT_MS,
 } from "./export-control-preference";
 import { ACCOUNT_SETTINGS_REQUEST_EVENT } from "@/components/chat/account-settings-request";
 
@@ -127,6 +128,44 @@ describe("export-control preference", () => {
     mocks.updateUser.mockResolvedValueOnce({ data: null, error: new Error("nope") });
     await expect(saveExportControlPreference("itar")).rejects.toThrow("nope");
     await expect(saveExportControlPreference("ask")).resolves.toBeUndefined();
+  });
+
+  it("times out a hung save and lets a later Settings save go through", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.updateUser.mockReturnValueOnce(new Promise(() => undefined));
+      const first = saveExportControlPreference("not_itar");
+      const second = saveExportControlPreference("itar");
+      const firstRejected = expect(first).rejects.toThrow("timed out");
+      await vi.advanceTimersByTimeAsync(EXPORT_CONTROL_PREFERENCE_SAVE_TIMEOUT_MS + 1);
+      await firstRejected;
+      await expect(second).resolves.toBeUndefined();
+      expect(mocks.updateUser).toHaveBeenCalledTimes(2);
+      expect(mocks.updateUser.mock.calls[1][0].data.export_control_preference).toBe("itar");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-applies the latest setting if a timed-out save completes late", async () => {
+    vi.useFakeTimers();
+    try {
+      let finishFirst!: (value: unknown) => void;
+      mocks.updateUser
+        .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
+        .mockResolvedValue({ data: {}, error: null });
+      const first = saveExportControlPreference("not_itar");
+      const second = saveExportControlPreference("itar");
+      const firstRejected = expect(first).rejects.toThrow("timed out");
+      await vi.advanceTimersByTimeAsync(EXPORT_CONTROL_PREFERENCE_SAVE_TIMEOUT_MS + 1);
+      await firstRejected;
+      await expect(second).resolves.toBeUndefined();
+      finishFirst({ data: {}, error: null });
+      await vi.waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(3));
+      expect(mocks.updateUser.mock.calls[2][0].data.export_control_preference).toBe("itar");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("surfaces a save failure", async () => {

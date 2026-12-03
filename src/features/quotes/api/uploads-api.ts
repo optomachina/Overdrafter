@@ -183,9 +183,33 @@ function isStorageObjectExistsError(error: unknown): boolean {
 export type ExportControlUploadOptions = {
   /** Answer already collected by the caller. When absent, the registered prompt asks. */
   exportControlAnswer?: ExportControlAnswer | null;
+  /**
+   * The signed-in user the pre-collected answer belongs to. Required when passing an
+   * answer: a missing or changed user blocks the upload, so a later declaration cannot
+   * apply someone else's answer.
+   */
+  exportControlAnsweredAs?: string | null;
   /** Fired once a file is stored or reused, so a later failure can tell an empty draft from one that has files. */
   onFileStored?: (fileName: string) => void;
 };
+
+/** A clean answer together with the user it was collected or remembered for. */
+export type CleanExportControlResolution = {
+  answer: "not_controlled";
+  userId: string;
+};
+
+export const EXPORT_CONTROL_SESSION_CHANGED_MESSAGE =
+  "Upload stopped. The signed-in user changed, so this export-control answer no longer applies. Answer again, then retry the upload.";
+
+/** Fails closed unless the session still belongs to the user the answer was collected for. */
+export async function requireExportControlAnswerUser(expectedUserId: string | null | undefined): Promise<string> {
+  const current = await getSessionUserId();
+  if (typeof expectedUserId !== "string" || expectedUserId.length === 0 || current !== expectedUserId) {
+    throw new ExportControlUploadBlockedError("export_declaration_missing", EXPORT_CONTROL_SESSION_CHANGED_MESSAGE);
+  }
+  return current;
+}
 
 export type { UploadBatchResult, UploadGroupFailure };
 
@@ -221,33 +245,40 @@ async function discardUnfinishedDraft(jobId: string): Promise<void> {
 export async function resolveCleanExportControlAnswer(
   options: ExportControlUploadOptions,
   scope: ExportControlPromptScope = {},
-): Promise<"not_controlled"> {
+): Promise<CleanExportControlResolution> {
   let fromSavedItarSetting = false;
   let answer: ExportControlAnswer | null;
+  let resolvedUserId: string | null = null;
   if (options.exportControlAnswer === undefined) {
     const { preference, userId } = await readExportControlPreferenceOrAsk();
     let remembered = exportControlPreferenceToAnswer(preference);
     // The setting belongs to the user it was read for. If this tab's session moved to someone else
-    // in the meantime, it says nothing about the current user, so ask instead.
-    if (remembered !== null && userId !== null && (await getSessionUserId()) !== userId) {
+    // in the meantime, or the read did not name a user, it says nothing about the current user, so ask instead.
+    const currentAfterRead = await getSessionUserId();
+    if (remembered !== null && (userId === null || currentAfterRead !== userId)) {
       remembered = null;
     }
     if (remembered === null) {
       // The answer belongs to the user who was asked. If the session changed while the popup was open,
-      // it is not an answer for whoever is signed in now.
+      // or we never learned who was signed in, it is not an answer for whoever is signed in now.
       const askedAs = await getSessionUserId();
       answer = await requestExportControlAnswer("upload", scope);
-      if (answer !== null && (await getSessionUserId()) !== askedAs) {
+      const currentAfterPrompt = await getSessionUserId();
+      if (answer !== null && (askedAs === null || currentAfterPrompt !== askedAs)) {
         answer = null;
+      } else {
+        resolvedUserId = askedAs;
       }
     } else {
       // A saved setting answers exactly like the popup would, and says so.
       answer = remembered;
+      resolvedUserId = userId;
       fromSavedItarSetting = preference === "itar";
       announceExportControlPreference(preference);
     }
   } else {
     answer = options.exportControlAnswer;
+    resolvedUserId = options.exportControlAnsweredAs ?? null;
   }
   const evaluation = evaluateExportControlAnswer(answer);
 
@@ -258,7 +289,7 @@ export async function resolveCleanExportControlAnswer(
     );
   }
 
-  return evaluation.answer;
+  return { answer: evaluation.answer, userId: await requireExportControlAnswerUser(resolvedUserId) };
 }
 
 /**
@@ -329,7 +360,7 @@ export async function createJobsFromUploadFiles(input: {
   }
 
   const sealAtStart = readUploadBatchSeal();
-  const exportControlAnswer = await resolveCleanExportControlAnswer(input, {
+  const { answer: exportControlAnswer, userId: exportControlAnsweredAs } = await resolveCleanExportControlAnswer(input, {
     fileNames: input.files.map((file) => file.name),
     fileSetCount: groups.length,
   });
@@ -414,6 +445,7 @@ export async function createJobsFromUploadFiles(input: {
 
         await uploadFilesToJob(draftId, group.files, {
           exportControlAnswer,
+          exportControlAnsweredAs,
           onFileStored: () => {
             storedCount += 1;
           },
@@ -504,10 +536,13 @@ export async function uploadFilesToJob(
     return { uploadedCount: 0, reusedCount: 0, duplicateNames: [] };
   }
 
-  await resolveCleanExportControlAnswer(options, {
+  const { userId } = await resolveCleanExportControlAnswer(options, {
     fileNames: files.map((file) => file.name),
     fileSetCount: 1,
   });
+  // Re-check immediately before the server declaration, so a session change during
+  // project or draft creation cannot apply this answer to a different user.
+  await requireExportControlAnswerUser(userId);
   const exportDeclarationId = await declareCleanJobExportStatus(jobId);
   const hashedFiles = await hashUploadFiles(files);
   const seenHashes = new Set<string>();

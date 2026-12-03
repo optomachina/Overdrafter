@@ -56,7 +56,9 @@ vi.mock("@/features/quotes/organization-entitlements", () => ({
 
 const preferenceMocks = vi.hoisted(() => ({
   fetch: vi.fn(),
+  fetchForUser: vi.fn(),
   save: vi.fn(),
+  userId: "user-1",
 }));
 
 vi.mock("@/features/quotes/export-control-preference", async () => {
@@ -66,6 +68,7 @@ vi.mock("@/features/quotes/export-control-preference", async () => {
   return {
     ...actual,
     fetchExportControlPreference: preferenceMocks.fetch,
+    fetchExportControlPreferenceForUser: preferenceMocks.fetchForUser,
     saveExportControlPreference: preferenceMocks.save,
   };
 });
@@ -319,7 +322,12 @@ async function openHelpSubmenu() {
 
 describe("WorkspaceAccountMenu", () => {
   beforeEach(() => {
+    preferenceMocks.userId = "user-1";
     preferenceMocks.fetch.mockResolvedValue("ask");
+    preferenceMocks.fetchForUser.mockImplementation(async () => ({
+      preference: await preferenceMocks.fetch(),
+      userId: preferenceMocks.userId,
+    }));
     preferenceMocks.save.mockResolvedValue(undefined);
     vi.stubGlobal("PointerEvent", MouseEvent);
     vi.stubGlobal(
@@ -750,7 +758,7 @@ describe("WorkspaceAccountMenu", () => {
     await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
     fireEvent.click(itar);
 
-    await waitFor(() => expect(preferenceMocks.save).toHaveBeenCalledWith("itar"));
+    await waitFor(() => expect(preferenceMocks.save).toHaveBeenCalledWith("itar", "user-1"));
     expect(preferenceMocks.save).toHaveBeenCalledTimes(1);
     await waitFor(() => expect((itar as HTMLInputElement).checked).toBe(true));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -785,6 +793,23 @@ describe("WorkspaceAccountMenu", () => {
     await act(async () => { finishOlder("not_itar"); await Promise.resolve(); });
     expect((screen.getByRole("radio", { name: /I work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole("radio", { name: /I don't work with ITAR parts/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("refuses to save a choice for the previous user after the account switches, and shows the new account's setting", async () => {
+    await renderAccountSettings();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+
+    preferenceMocks.save.mockImplementation(async (_value: string, expected?: string | null) => {
+      if (expected !== "user-2") throw new Error("The signed-in user changed, so the setting was not saved.");
+    });
+    preferenceMocks.userId = "user-2";
+    preferenceMocks.fetch.mockResolvedValue("not_itar");
+
+    fireEvent.click(screen.getByRole("radio", { name: /I work with ITAR parts/ }));
+
+    await waitFor(() => expect(preferenceMocks.save).toHaveBeenCalledWith("itar", "user-1"));
+    expect(await screen.findByText(/signed-in user changed/)).toBeInTheDocument();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /I don't work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true));
   });
 
   it("keeps the old ITAR setting selected and says so when saving fails", async () => {

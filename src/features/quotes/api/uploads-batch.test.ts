@@ -31,10 +31,19 @@ const { rpcMock, storageUpload, tableRows, fromMock } = vi.hoisted(() => {
   return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, fromMock };
 });
 
+const authMock = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  getUser: vi.fn(),
+}));
+
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: rpcMock,
     from: fromMock,
+    auth: {
+      getSession: authMock.getSession,
+      getUser: authMock.getUser,
+    },
     storage: { from: () => ({ upload: storageUpload }) },
     functions: { invoke: vi.fn() },
   },
@@ -73,6 +82,9 @@ describe("createJobsFromUploadFiles batch isolation", () => {
   let draftCount = 0;
 
   beforeEach(() => {
+  authMock.getSession.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
+  authMock.getUser.mockResolvedValue({ data: { user: { id: "user-1", user_metadata: {} } }, error: null });
+
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
     for (const table of Object.keys(tableRows)) {
@@ -146,7 +158,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step"), stepFile("c.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result).toEqual({
@@ -173,7 +185,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result.jobIds).toEqual([]);
@@ -186,7 +198,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result.jobIds).toEqual(["job-1", "job-2"]);
@@ -205,7 +217,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const pending = createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     await vi.waitFor(() => {
@@ -224,7 +236,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
   it("uploads assembly files first and warns when they share a stem with another CAD file", async () => {
     const result = await createJobsFromUploadFiles({
       files: [stepFile("zeta.step"), stepFile("bracket.STEP"), stepFile("bracket.SLDASM")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(rpcCalls("api_create_client_draft").map((args) => args.p_title)).toEqual(["bracket", "zeta"]);
@@ -246,7 +258,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
       projectId: "project-existing",
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result.projectId).toBe("project-existing");
@@ -269,7 +281,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
       createJobsFromUploadFiles({
         files: [stepFile("c.step"), stepFile("d.step"), stepFile("e.step")],
         projectId: "project-existing",
-        exportControlAnswer: "not_controlled",
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
       });
 
     it("recounts an auto-generated name and keeps the description", async () => {

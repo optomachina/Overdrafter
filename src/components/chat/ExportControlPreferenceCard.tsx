@@ -3,6 +3,7 @@ import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { cn } from "@/lib/utils";
 import {
   fetchExportControlPreference,
+  fetchExportControlPreferenceForUser,
   saveExportControlPreference,
   type ExportControlPreference,
 } from "@/features/quotes/export-control-preference";
@@ -46,6 +47,9 @@ export function ExportControlPreferenceCard({ highlight = false }: ExportControl
   // Load on mount and again whenever the tab regains focus, so a change made in another
   // tab or on another device shows here instead of a stale choice. Never while a save is in flight.
   const isSavingRef = useRef(false);
+  // The user this displayed value was loaded for. Saves are bound to that user, so a switch
+  // in another tab cannot write this choice onto a different account.
+  const loadedUserIdRef = useRef<string | null>(null);
   // Every read and every save takes a number. Only the newest read may show its result, so an older
   // read that finishes late can never replace a newer value or the result of a save.
   const sequenceRef = useRef(0);
@@ -54,14 +58,23 @@ export function ExportControlPreferenceCard({ highlight = false }: ExportControl
     const load = () => {
       if (isSavingRef.current) return;
       const mine = ++sequenceRef.current;
-      fetchExportControlPreference()
-        .then((value) => {
+      fetchExportControlPreferenceForUser()
+        .then(({ preference: value, userId }) => {
           if (cancelled || mine !== sequenceRef.current) return;
+          if (typeof userId !== "string" || userId.length === 0) {
+            loadedUserIdRef.current = null;
+            setLoadError(true);
+            return;
+          }
+          loadedUserIdRef.current = userId;
           setPreference(value);
           setLoadError(false);
         })
         .catch(() => {
-          if (!cancelled && mine === sequenceRef.current) setLoadError(true);
+          if (!cancelled && mine === sequenceRef.current) {
+            loadedUserIdRef.current = null;
+            setLoadError(true);
+          }
         });
     };
     const onVisible = () => {
@@ -102,17 +115,43 @@ export function ExportControlPreferenceCard({ highlight = false }: ExportControl
       setSaveError(null);
       setSavedNotice(false);
       try {
-        await saveExportControlPreference(next);
+        const expectedUserId = loadedUserIdRef.current;
+        if (typeof expectedUserId !== "string" || expectedUserId.length === 0) {
+          throw new Error("The signed-in user changed, so the setting was not saved.");
+        }
+        await saveExportControlPreference(next, expectedUserId);
         // Show what the server holds, not what we hoped to write, in case another device saved after us.
-        const stored = await fetchExportControlPreference().catch(() => next);
-        setPreference(stored);
-        if (stored === next) {
+        const stored = await fetchExportControlPreferenceForUser().catch(
+          async () => ({ preference: await fetchExportControlPreference().catch(() => next), userId: expectedUserId }),
+        );
+        if (stored.userId && stored.userId !== expectedUserId) {
+          loadedUserIdRef.current = stored.userId;
+          setPreference(stored.preference);
+          setSaveError("The signed-in user changed. This is the setting for the account that is signed in now.");
+          return;
+        }
+        setPreference(stored.preference);
+        if (stored.preference === next) {
           setSavedNotice(true);
         } else {
           setSaveError("Your ITAR setting was changed from another session. Choose again if this isn't what you want.");
         }
-      } catch {
-        setSaveError("Your ITAR setting could not be saved. Try again.");
+      } catch (error) {
+        const changed = error instanceof Error && error.message.includes("signed-in user changed");
+        if (changed) {
+          try {
+            const stored = await fetchExportControlPreferenceForUser();
+            if (stored.userId) loadedUserIdRef.current = stored.userId;
+            setPreference(stored.preference);
+            setSaveError("The signed-in user changed. This is the setting for the account that is signed in now.");
+          } catch {
+            setSaveError("The signed-in user changed, so the setting was not saved.");
+          }
+        } else if (error instanceof Error && error.message.includes("timed out")) {
+          setSaveError("Saving the setting timed out. Try again.");
+        } else {
+          setSaveError("Your ITAR setting could not be saved. Try again.");
+        }
       } finally {
         isSavingRef.current = false;
         setIsSaving(false);

@@ -102,25 +102,68 @@ export async function getSessionUserId(): Promise<string | null> {
   }
 }
 
-// Saves run one at a time, in the order they were asked for. A save that a caller stopped waiting for
-// (a timeout) is still in the queue, so a later save from Settings can never be overtaken by it.
+export const EXPORT_CONTROL_PREFERENCE_SAVE_TIMEOUT_MS = 8_000;
+
+const SAVE_TIMEOUT_MESSAGE = "Saving the setting timed out.";
+
+function waitWithTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+// Saves run one at a time, in the order they were asked for. Each write is bounded: a hung
+// auth update cannot stall later saves. A write that finishes after its timeout is checked
+// against the latest requested value, so it cannot silently overwrite a newer choice.
 let saveQueue: Promise<unknown> = Promise.resolve();
+let saveGeneration = 0;
+let latestIntent: {
+  preference: ExportControlPreference;
+  expectedUserId?: string | null;
+  generation: number;
+} | null = null;
 
 /**
  * Saves the preference for the signed-in user only; the auth server applies it to the session's own user.
  * With `expectedUserId`, refuses to save when the session now belongs to someone else.
  */
 export function saveExportControlPreference(preference: ExportControlPreference, expectedUserId?: string | null): Promise<void> {
+  const generation = ++saveGeneration;
+  latestIntent = { preference, expectedUserId, generation };
+
   const run = saveQueue
     .catch(() => undefined)
     .then(async () => {
       if (expectedUserId !== undefined && (await getSessionUserId()) !== expectedUserId) {
         throw new Error("The signed-in user changed, so the setting was not saved.");
       }
-      const { error } = await supabase.auth.updateUser({
+      const write = supabase.auth.updateUser({
         data: { [EXPORT_CONTROL_PREFERENCE_METADATA_KEY]: preference },
       });
-      if (error) throw error;
+      try {
+        const { error } = await waitWithTimeout(write, EXPORT_CONTROL_PREFERENCE_SAVE_TIMEOUT_MS, SAVE_TIMEOUT_MESSAGE);
+        if (error) throw error;
+      } catch (error) {
+        void write
+          .then(async (result) => {
+            if (result?.error) return;
+            const intent = latestIntent;
+            if (!intent || intent.generation === generation) return;
+            await saveExportControlPreference(intent.preference, intent.expectedUserId);
+          })
+          .catch(() => undefined);
+        throw error;
+      }
     });
   saveQueue = run;
   return run;

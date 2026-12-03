@@ -79,6 +79,11 @@ export function ExportControlDeclarationDialogHost() {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           const askedAs = await askedAsRef.current;
+          // A replacement prompt cancels this one. Do not start a remember-save for a question
+          // that is no longer on screen (for example if askedAs was still pending).
+          if (pendingRef.current !== answered) {
+            return;
+          }
           await Promise.race([
             saveExportControlPreference(preference, askedAs),
             new Promise<never>((_, reject) => {
