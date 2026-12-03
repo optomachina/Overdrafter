@@ -12,9 +12,18 @@ const { rpcMock, storageUpload } = vi.hoisted(() => ({
   storageUpload: vi.fn(),
 }));
 
+const authMock = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  getUser: vi.fn(),
+}));
+
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: rpcMock,
+    auth: {
+      getSession: authMock.getSession,
+      getUser: authMock.getUser,
+    },
     storage: { from: () => ({ upload: storageUpload }) },
     functions: { invoke: vi.fn() },
   },
@@ -65,6 +74,9 @@ function stepFile(name: string): File {
 
 describe("createJobsFromUploadFiles need-by handling (OVD-992)", () => {
   beforeEach(() => {
+  authMock.getSession.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
+  authMock.getUser.mockResolvedValue({ data: { user: { id: "user-1", user_metadata: {} } }, error: null });
+
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(NOW);
     rpcMock.mockReset();
@@ -83,7 +95,7 @@ describe("createJobsFromUploadFiles need-by handling (OVD-992)", () => {
       expect(parseRequestIntake(prompt, NOW).requestedByDate).toBe(parsedDate);
 
       await expect(
-        createJobsFromUploadFiles({ files: [stepFile("alpha.step")], prompt, exportControlAnswer: "not_controlled" }),
+        createJobsFromUploadFiles({ files: [stepFile("alpha.step")], prompt, exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).resolves.toEqual({ jobIds: ["job-1"], projectId: null, failed: [], warnings: [] });
 
       expect(draftRpcArgs()).toEqual([
@@ -106,7 +118,7 @@ describe("createJobsFromUploadFiles need-by handling (OVD-992)", () => {
     await createJobsFromUploadFiles({
       files: [stepFile("alpha.step"), stepFile("beta.step")],
       prompt: "Need 50 of these, needed by 11/20",
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     const drafts = draftRpcArgs();
@@ -119,7 +131,7 @@ describe("createJobsFromUploadFiles need-by handling (OVD-992)", () => {
     await createJobsFromUploadFiles({
       files: [stepFile("alpha.step")],
       prompt: "Please quote 25 of these",
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(draftRpcArgs()).toEqual([
