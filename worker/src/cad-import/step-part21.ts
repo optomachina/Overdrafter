@@ -52,139 +52,247 @@ const isDigit = (code: number) => code >= 0x30 && code <= 0x39;
 const isIdentChar = (code: number) =>
   (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || isDigit(code) || code === 0x5f || code === 0x2d;
 
-/** Skips whitespace and `/* ... *\/` comments. */
-function skipBlank(text: string, from: number): number {
-  let i = from;
-  for (;;) {
-    while (i < text.length && isSpace(text.charCodeAt(i))) i += 1;
-    if (text.charCodeAt(i) === 0x2f && text.charCodeAt(i + 1) === 0x2a) {
-      const close = text.indexOf("*/", i + 2);
-      if (close < 0) {
-        throw new StepFormatError("corrupt", "A comment is not closed.");
+const enum Tok {
+  End,
+  Keyword,
+  Instance,
+  Str,
+  Open,
+  Close,
+  Comma,
+  Semi,
+  Equals,
+  Other,
+}
+
+/**
+ * An ISO 10303-21 lexer. Comments, strings (with doubled quotes), binary literals and instance names are
+ * whole tokens, so section and entity boundaries are only ever found between tokens. It allocates nothing
+ * per token: the current token is described by `kind`, `start` and `end`.
+ */
+class Lexer {
+  kind: Tok = Tok.End;
+  start = 0;
+  end = 0;
+  constructor(
+    private readonly text: string,
+    public pos: number,
+  ) {}
+
+  next(): Tok {
+    const text = this.text;
+    const n = text.length;
+    let i = this.pos;
+    for (;;) {
+      while (i < n && isSpace(text.charCodeAt(i))) i += 1;
+      if (text.charCodeAt(i) === 0x2f && text.charCodeAt(i + 1) === 0x2a) {
+        const close = text.indexOf("*/", i + 2);
+        if (close < 0) throw new StepFormatError("corrupt", "A comment is not closed.");
+        i = close + 2;
+        continue;
       }
-      i = close + 2;
-      continue;
+      break;
     }
-    return i;
-  }
-}
-
-/** Finds the `;` that ends the entity starting at `from`, skipping strings and comments. */
-function findEntityEnd(text: string, from: number): number {
-  let i = from;
-  const n = text.length;
-  while (i < n) {
+    this.start = i;
+    if (i >= n) {
+      this.end = i;
+      this.pos = i;
+      return (this.kind = Tok.End);
+    }
     const code = text.charCodeAt(i);
-    if (code === 0x3b) return i;
-    if (code === 0x27) {
-      // A doubled quote inside a string toggles out and straight back in, so a plain toggle is enough.
-      const close = text.indexOf("'", i + 1);
-      if (close < 0) throw new StepFormatError("corrupt", "A string is not closed.");
-      i = close + 1;
-      continue;
+    let kind: Tok;
+    let j = i + 1;
+    if (code === 0x27 /* ' */) {
+      for (;;) {
+        const close = text.indexOf("'", j);
+        if (close < 0) throw new StepFormatError("corrupt", "A string is not closed.");
+        if (text.charCodeAt(close + 1) === 0x27) {
+          j = close + 2;
+          continue;
+        }
+        j = close + 1;
+        break;
+      }
+      kind = Tok.Str;
+    } else if (code === 0x22 /* " */) {
+      const close = text.indexOf('"', j);
+      if (close < 0) throw new StepFormatError("corrupt", "A binary value is not closed.");
+      j = close + 1;
+      kind = Tok.Other;
+    } else if (code === 0x23 /* # */ && isDigit(text.charCodeAt(j))) {
+      while (isDigit(text.charCodeAt(j))) j += 1;
+      kind = Tok.Instance;
+    } else if (isIdentChar(code) && !isDigit(code) && code !== 0x2d) {
+      while (isIdentChar(text.charCodeAt(j))) j += 1;
+      kind = Tok.Keyword;
+    } else if (code === 0x28) kind = Tok.Open;
+    else if (code === 0x29) kind = Tok.Close;
+    else if (code === 0x2c) kind = Tok.Comma;
+    else if (code === 0x3b) kind = Tok.Semi;
+    else if (code === 0x3d) kind = Tok.Equals;
+    else {
+      // Numbers, enumerations, $, *, user-defined keywords: everything up to the next delimiter.
+      while (j < n && !isDelimiter(text.charCodeAt(j)) && !(text.charCodeAt(j) === 0x2f && text.charCodeAt(j + 1) === 0x2a)) j += 1;
+      kind = Tok.Other;
     }
-    if (code === 0x2f && text.charCodeAt(i + 1) === 0x2a) {
-      const close = text.indexOf("*/", i + 2);
-      if (close < 0) throw new StepFormatError("corrupt", "A comment is not closed.");
-      i = close + 2;
-      continue;
-    }
-    i += 1;
+    this.end = j;
+    this.pos = j;
+    return (this.kind = kind);
   }
-  throw new StepFormatError("corrupt", "The file ends inside an entity.");
+
+  word(): string {
+    return this.text.slice(this.start, this.end).toUpperCase();
+  }
+
+  isWord(word: string): boolean {
+    return this.kind === Tok.Keyword && this.end - this.start === word.length && this.word() === word;
+  }
+
+  expect(kind: Tok, what: string): void {
+    if (this.next() !== kind) throw new StepFormatError("corrupt", `Expected ${what} at ${this.start}.`);
+  }
+
+  /** Consumes a balanced parenthesised group whose "(" was just read. */
+  skipGroup(): void {
+    let depth = 1;
+    while (depth > 0) {
+      const kind = this.next();
+      if (kind === Tok.End) throw new StepFormatError("corrupt", "A parenthesis is not closed.");
+      if (kind === Tok.Open) depth += 1;
+      else if (kind === Tok.Close) depth -= 1;
+    }
+  }
 }
 
-/** After the DATA section, only END-ISO and non-geometry sections may follow; a second DATA section is refused, not skipped. */
-function rejectLaterDataSections(text: string, from: number): void {
-  let i = from;
-  for (let sections = 0; sections < 64; sections += 1) {
-    i = skipBlank(text, i);
-    let k = i;
-    while (isIdentChar(text.charCodeAt(k))) k += 1;
-    const word = text.slice(i, k).toUpperCase();
-    if (word === "") return;
-    if (word === "DATA") {
-      throw new StepFormatError("unsupported_encoding", "The file has more than one DATA section, which this reader does not read.");
-    }
-    if (word === "END") return;
-    const end = text.indexOf("ENDSEC;", k);
-    if (end < 0) return;
-    i = end + 7;
-  }
-  throw new StepFormatError("unsupported_encoding", "The file has too many sections after DATA.");
-}
+const isDelimiter = (code: number) =>
+  isSpace(code) || code === 0x28 || code === 0x29 || code === 0x2c || code === 0x3b || code === 0x3d || code === 0x27 || code === 0x22 || code === 0x23;
 
+/** Sections other than DATA that may follow the header (edition 3); they carry no geometry and are skipped. */
+const SKIPPED_SECTIONS = new Set(["ANCHOR", "REFERENCE"]);
+
+/**
+ * Indexes a Part 21 file. Everything is read from tokens: the HEADER, exactly one DATA section (plain
+ * `DATA;` or the edition-3 `DATA(...);`), optional ANCHOR/REFERENCE sections and the closing
+ * `END-ISO-10303-21;`. A second DATA section is refused, never skipped.
+ */
 export function indexStep(text: string, limits: StepScanLimits): StepIndex {
   if (text.length > limits.maxChars) {
     throw new StepFormatError("limits_exceeded", "The file is larger than the reader allows.");
   }
-  let head = 0;
-  if (text.charCodeAt(0) === 0xfeff) head = 1;
-  head = skipBlank(text, head);
-  if (text.slice(head, head + 13).toUpperCase() !== "ISO-10303-21;") {
+  const lex = new Lexer(text, text.charCodeAt(0) === 0xfeff ? 1 : 0);
+  if (lex.next() !== Tok.Keyword || !lex.isWord("ISO-10303-21")) {
     throw new StepFormatError("not_step", "The file does not start with ISO-10303-21;.");
   }
-  const headerEnd = text.indexOf("ENDSEC;", head);
-  if (headerEnd < 0) {
-    throw new StepFormatError("corrupt", "The HEADER section is not closed.");
-  }
-  const schemaMatch = /FILE_SCHEMA\s*\(\s*\(\s*'((?:[^']|'')*)'/i.exec(text.slice(head, headerEnd));
-  const dataMatch = /DATA\s*;/g;
-  dataMatch.lastIndex = headerEnd + 7;
-  const data = dataMatch.exec(text);
-  if (!data) {
-    throw new StepFormatError("corrupt", "There is no DATA section.");
+  lex.expect(Tok.Semi, '";" after ISO-10303-21');
+  lex.next();
+  if (!lex.isWord("HEADER")) throw new StepFormatError("corrupt", "There is no HEADER section.");
+  lex.expect(Tok.Semi, '";" after HEADER');
+
+  // HEADER: entities until ENDSEC; the schema is the first string of FILE_SCHEMA.
+  let schema: string | null = null;
+  for (;;) {
+    const kind = lex.next();
+    if (kind === Tok.End) throw new StepFormatError("corrupt", "The HEADER section is not closed.");
+    if (kind !== Tok.Keyword) throw new StepFormatError("corrupt", `Unexpected text in the HEADER section at ${lex.start}.`);
+    if (lex.isWord("ENDSEC")) {
+      lex.expect(Tok.Semi, '";" after ENDSEC');
+      break;
+    }
+    const isSchema = lex.isWord("FILE_SCHEMA");
+    lex.expect(Tok.Open, "an argument list in the HEADER");
+    let depth = 1;
+    while (depth > 0) {
+      const inner = lex.next();
+      if (inner === Tok.End) throw new StepFormatError("corrupt", "The HEADER section is not closed.");
+      if (inner === Tok.Open) depth += 1;
+      else if (inner === Tok.Close) depth -= 1;
+      else if (inner === Tok.Str && isSchema && schema === null) schema = text.slice(lex.start + 1, lex.end - 1).replace(/''/g, "'");
+    }
+    lex.expect(Tok.Semi, '";" after a HEADER entity');
   }
 
   const entities = new Map<number, StepEntityRef>();
   const order: number[] = [];
-  let i = data.index + data[0].length;
-  const n = text.length;
+  let sawData = false;
   for (;;) {
-    i = skipBlank(text, i);
-    if (i >= n) {
-      throw new StepFormatError("corrupt", "The DATA section is not closed.");
-    }
-    const code = text.charCodeAt(i);
-    if (code === 0x23 /* # */) {
-      let j = i + 1;
-      let id = 0;
-      while (isDigit(text.charCodeAt(j)) && j - i < 12) {
-        id = id * 10 + (text.charCodeAt(j) - 0x30);
-        j += 1;
-      }
-      if (j === i + 1) throw new StepFormatError("corrupt", "An entity has no number.");
-      j = skipBlank(text, j);
-      if (text.charCodeAt(j) !== 0x3d /* = */) throw new StepFormatError("corrupt", `Entity #${id} has no "=".`);
-      const start = skipBlank(text, j + 1);
-      const end = findEntityEnd(text, start);
-      let type: string;
-      if (text.charCodeAt(start) === 0x28 /* ( */) {
-        type = "COMPLEX";
-      } else {
-        let k = start;
-        while (k < end && isIdentChar(text.charCodeAt(k))) k += 1;
-        type = text.slice(start, k).toUpperCase();
-        if (type === "") throw new StepFormatError("corrupt", `Entity #${id} has no type.`);
-      }
-      if (entities.has(id)) {
-        throw new StepFormatError("corrupt", `Entity #${id} is defined twice.`);
-      }
-      if (entities.size >= limits.maxEntities) {
-        throw new StepFormatError("limits_exceeded", "The file holds more entities than the reader allows.");
-      }
-      entities.set(id, { id, type, start, end });
-      order.push(id);
-      i = end + 1;
-      continue;
-    }
-    if (text.startsWith("ENDSEC;", i)) {
-      rejectLaterDataSections(text, i + 7);
+    const kind = lex.next();
+    if (kind === Tok.End) throw new StepFormatError("corrupt", "The file does not end with END-ISO-10303-21;.");
+    if (kind !== Tok.Keyword) throw new StepFormatError("corrupt", `Unexpected text between sections at ${lex.start}.`);
+    const word = lex.word();
+    if (word === "END-ISO-10303-21") {
+      lex.expect(Tok.Semi, '";" after END-ISO-10303-21');
       break;
     }
-    throw new StepFormatError("corrupt", `Unexpected text in the DATA section at ${i}.`);
+    if (word === "DATA") {
+      if (sawData) {
+        throw new StepFormatError("unsupported_encoding", "The file has more than one DATA section, which this reader does not read.");
+      }
+      sawData = true;
+      const after = lex.next();
+      if (after === Tok.Open) {
+        lex.skipGroup();
+        lex.expect(Tok.Semi, '";" after DATA(...)');
+      } else if (after !== Tok.Semi) {
+        throw new StepFormatError("corrupt", 'Expected ";" after DATA.');
+      }
+      readDataSection(lex, text, limits, entities, order);
+      continue;
+    }
+    if (SKIPPED_SECTIONS.has(word)) {
+      lex.expect(Tok.Semi, `";" after ${word}`);
+      for (;;) {
+        const inner = lex.next();
+        if (inner === Tok.End) throw new StepFormatError("corrupt", `The ${word} section is not closed.`);
+        if (inner === Tok.Keyword && lex.isWord("ENDSEC")) break;
+      }
+      lex.expect(Tok.Semi, '";" after ENDSEC');
+      continue;
+    }
+    throw new StepFormatError("unsupported_encoding", `The file has a ${word} section, which this reader does not read.`);
   }
-  return { text, schema: schemaMatch ? schemaMatch[1]!.replace(/''/g, "'") : null, entities, order };
+  if (!sawData) throw new StepFormatError("corrupt", "There is no DATA section.");
+  return { text, schema, entities, order };
+}
+
+function readDataSection(lex: Lexer, text: string, limits: StepScanLimits, entities: Map<number, StepEntityRef>, order: number[]): void {
+  for (;;) {
+    const kind = lex.next();
+    if (kind === Tok.End) throw new StepFormatError("corrupt", "The DATA section is not closed.");
+    if (kind === Tok.Keyword && lex.isWord("ENDSEC")) {
+      lex.expect(Tok.Semi, '";" after ENDSEC');
+      return;
+    }
+    if (kind !== Tok.Instance) {
+      if (kind === Tok.Other && text.charCodeAt(lex.start) === 0x23) throw new StepFormatError("corrupt", "An entity has no number.");
+      throw new StepFormatError("corrupt", `Unexpected text in the DATA section at ${lex.start}.`);
+    }
+    if (lex.end - lex.start > 13) throw new StepFormatError("corrupt", "An entity number is too long.");
+    const id = Number(text.slice(lex.start + 1, lex.end));
+    if (lex.next() !== Tok.Equals) throw new StepFormatError("corrupt", `Entity #${id} has no "=".`);
+    const first = lex.next();
+    const start = lex.start;
+    let type: string;
+    if (first === Tok.Open) {
+      type = "COMPLEX";
+      lex.skipGroup();
+    } else if (first === Tok.Keyword) {
+      type = lex.word();
+      lex.expect(Tok.Open, `the arguments of entity #${id}`);
+      lex.skipGroup();
+    } else {
+      throw new StepFormatError("corrupt", `Entity #${id} has no type.`);
+    }
+    if (lex.next() !== Tok.Semi) throw new StepFormatError("corrupt", `Entity #${id} is not ended by ";".`);
+    const end = lex.start;
+    if (entities.has(id)) {
+      throw new StepFormatError("corrupt", `Entity #${id} is defined twice.`);
+    }
+    if (entities.size >= limits.maxEntities) {
+      throw new StepFormatError("limits_exceeded", "The file holds more entities than the reader allows.");
+    }
+    entities.set(id, { id, type, start, end });
+    order.push(id);
+  }
 }
 
 /** Decodes the `\X2\...\X0\`, `\X4\...\X0\`, `\X\hh`, `\S\c` and `\\\\` escapes and removes control characters. */
@@ -239,36 +347,53 @@ export function encodeStepString(value: string): string {
 /** Values parsed so far across all entities; shared so a file cannot allocate without bound. */
 export type StepParseBudget = { values: number };
 
+/** Recursive-descent reader of an entity's arguments, over the same tokens the index was built from. */
 class ArgParser {
+  private readonly lex: Lexer;
   constructor(
     private readonly text: string,
-    public pos: number,
+    start: number,
     private readonly end: number,
     private readonly budget?: StepParseBudget,
-  ) {}
+  ) {
+    this.lex = new Lexer(text, start);
+    this.advance();
+  }
 
-  private blank() {
-    this.pos = skipBlank(this.text, this.pos);
+  peek(): Tok {
+    return this.lex.kind;
+  }
+
+  advance(): Tok {
+    const kind = this.lex.next();
+    if (kind !== Tok.End && this.lex.start >= this.end) return (this.lex.kind = Tok.End);
+    return kind;
+  }
+
+  word(): string {
+    return this.lex.word();
   }
 
   parseList(depth: number): StepArg[] {
     if (depth > MAX_ARG_DEPTH) throw new StepFormatError("corrupt", "Arguments are nested too deeply.");
-    this.blank();
-    if (this.text.charCodeAt(this.pos) !== 0x28) throw new StepFormatError("corrupt", "Expected an argument list.");
-    this.pos += 1;
+    if (this.peek() !== Tok.Open) throw new StepFormatError("corrupt", "Expected an argument list.");
+    this.advance();
     const items: StepArg[] = [];
-    this.blank();
-    if (this.text.charCodeAt(this.pos) === 0x29) {
-      this.pos += 1;
+    if (this.peek() === Tok.Close) {
+      this.advance();
       return items;
     }
     for (;;) {
       items.push(this.parseValue(depth + 1));
-      this.blank();
-      const code = this.text.charCodeAt(this.pos);
-      this.pos += 1;
-      if (code === 0x2c) continue;
-      if (code === 0x29) return items;
+      const kind = this.peek();
+      if (kind === Tok.Comma) {
+        this.advance();
+        continue;
+      }
+      if (kind === Tok.Close) {
+        this.advance();
+        return items;
+      }
       throw new StepFormatError("corrupt", "Malformed argument list.");
     }
   }
@@ -280,92 +405,59 @@ class ArgParser {
         throw new StepFormatError("limits_exceeded", "The file holds more argument values than the reader allows.");
       }
     }
-    if (this.pos >= this.end) throw new StepFormatError("corrupt", "Arguments end early.");
-    this.blank();
-    const text = this.text;
-    const code = text.charCodeAt(this.pos);
-    if (code === 0x23) {
-      let j = this.pos + 1;
-      let id = 0;
-      while (isDigit(text.charCodeAt(j)) && j - this.pos < 12) {
-        id = id * 10 + (text.charCodeAt(j) - 0x30);
-        j += 1;
+    const { lex, text } = this;
+    switch (lex.kind) {
+      case Tok.Instance: {
+        if (lex.end - lex.start > 13) throw new StepFormatError("corrupt", "Malformed reference.");
+        const id = Number(text.slice(lex.start + 1, lex.end));
+        this.advance();
+        return { k: "ref", id };
       }
-      if (j === this.pos + 1) throw new StepFormatError("corrupt", "Malformed reference.");
-      this.pos = j;
-      return { k: "ref", id };
-    }
-    if (code === 0x27) {
-      let j = this.pos + 1;
-      for (;;) {
-        const close = text.indexOf("'", j);
-        if (close < 0 || close >= this.end) throw new StepFormatError("corrupt", "A string is not closed.");
-        if (text.charCodeAt(close + 1) === 0x27) {
-          j = close + 2;
-          continue;
-        }
-        const raw = text.slice(this.pos + 1, close);
-        this.pos = close + 1;
+      case Tok.Str: {
+        const raw = text.slice(lex.start + 1, lex.end - 1);
+        this.advance();
         return { k: "str", v: decodeStepString(raw) };
       }
-    }
-    if (code === 0x28) {
-      return { k: "list", items: this.parseList(depth) };
-    }
-    if (code === 0x24 || code === 0x2a) {
-      this.pos += 1;
-      return { k: "raw", v: code === 0x24 ? "$" : "*" };
-    }
-    if (code === 0x2e && !isDigit(text.charCodeAt(this.pos + 1))) {
-      const close = text.indexOf(".", this.pos + 1);
-      if (close < 0 || close >= this.end) throw new StepFormatError("corrupt", "Malformed enumeration.");
-      const v = text.slice(this.pos, close + 1);
-      this.pos = close + 1;
-      return { k: "raw", v };
-    }
-    if (isIdentChar(code) && !isDigit(code) && code !== 0x2d) {
-      let j = this.pos;
-      while (isIdentChar(text.charCodeAt(j))) j += 1;
-      const name = text.slice(this.pos, j).toUpperCase();
-      this.pos = j;
-      this.blank();
-      if (text.charCodeAt(this.pos) === 0x28) {
-        return { k: "typed", name, args: this.parseList(depth) };
+      case Tok.Open:
+        return { k: "list", items: this.parseList(depth) };
+      case Tok.Keyword: {
+        const name = lex.word();
+        this.advance();
+        if (this.peek() === Tok.Open) return { k: "typed", name, args: this.parseList(depth) };
+        return { k: "raw", v: name };
       }
-      return { k: "raw", v: name };
+      case Tok.Other: {
+        // Numbers, enumerations, $ and *.
+        const v = text.slice(lex.start, lex.end);
+        this.advance();
+        return { k: "raw", v };
+      }
+      case Tok.End:
+        throw new StepFormatError("corrupt", "Arguments end early.");
+      default:
+        throw new StepFormatError("corrupt", "Unexpected character in arguments.");
     }
-    // A number (or anything else up to the next delimiter).
-    let j = this.pos;
-    while (j < this.end) {
-      const c = text.charCodeAt(j);
-      if (c === 0x2c || c === 0x29 || isSpace(c)) break;
-      j += 1;
-    }
-    if (j === this.pos) throw new StepFormatError("corrupt", "Unexpected character in arguments.");
-    const v = text.slice(this.pos, j);
-    this.pos = j;
-    return { k: "raw", v };
   }
 }
 
 /** Parses one entity's arguments. Complex entities return their parts in `subs`. */
 export function parseStepEntity(index: StepIndex, ref: StepEntityRef, budget?: StepParseBudget): StepEntity {
-  const { text } = index;
+  const parser = new ArgParser(index.text, ref.start, ref.end, budget);
   if (ref.type !== "COMPLEX") {
-    const parser = new ArgParser(text, ref.start + ref.type.length, ref.end, budget);
+    if (parser.peek() !== Tok.Keyword) throw new StepFormatError("corrupt", `Entity #${ref.id} has no type.`);
+    parser.advance();
     return { type: ref.type, args: parser.parseList(0) };
   }
-  const parser = new ArgParser(text, ref.start + 1, ref.end, budget);
+  if (parser.peek() !== Tok.Open) throw new StepFormatError("corrupt", `Entity #${ref.id} is not a complex entity.`);
+  parser.advance();
   const subs: Array<{ type: string; args: StepArg[] }> = [];
   for (;;) {
-    parser.pos = skipBlank(text, parser.pos);
-    if (parser.pos >= ref.end) throw new StepFormatError("corrupt", `Entity #${ref.id} is not closed.`);
-    if (text.charCodeAt(parser.pos) === 0x29) break;
-    let j = parser.pos;
-    while (isIdentChar(text.charCodeAt(j))) j += 1;
-    if (j === parser.pos) throw new StepFormatError("corrupt", `Entity #${ref.id} has a malformed part.`);
-    const name = text.slice(parser.pos, j).toUpperCase();
-    parser.pos = j;
+    const kind = parser.peek();
+    if (kind === Tok.Close) break;
+    if (kind === Tok.End) throw new StepFormatError("corrupt", `Entity #${ref.id} is not closed.`);
+    if (kind !== Tok.Keyword) throw new StepFormatError("corrupt", `Entity #${ref.id} has a malformed part.`);
+    const name = parser.word();
+    parser.advance();
     subs.push({ type: name, args: parser.parseList(0) });
   }
   return { type: "COMPLEX", args: [], subs };
@@ -386,96 +478,36 @@ export function strValue(arg: StepArg | undefined): string {
 }
 
 
-/** Index just past a `/* ... *\/` comment starting at `i`, or `i` when there is none. */
-function skipComment(text: string, i: number, end: number): number {
-  if (text.charCodeAt(i) === 0x2f && text.charCodeAt(i + 1) === 0x2a) {
-    const close = text.indexOf("*/", i + 2);
-    return close < 0 || close >= end ? end : close + 2;
+/** Walks the tokens of one indexed entity (its text is already known to be balanced and closed). */
+function entityTokens(index: StepIndex, ref: StepEntityRef, visit: (lex: Lexer, kind: Tok) => void): void {
+  const lex = new Lexer(index.text, ref.start);
+  for (;;) {
+    const kind = lex.next();
+    if (kind === Tok.End || lex.start >= ref.end) return;
+    visit(lex, kind);
   }
-  return i;
 }
+
+const instanceId = (text: string, lex: Lexer) => Number(text.slice(lex.start + 1, lex.end));
 
 /** The type names of a complex entity's parts, without parsing their arguments. */
 export function complexPartNames(index: StepIndex, ref: StepEntityRef): string[] {
-  const { text } = index;
   const names: string[] = [];
   let depth = 0;
-  let i = ref.start;
-  while (i < ref.end) {
-    const code = text.charCodeAt(i);
-    if (code === 0x27) {
-      const close = text.indexOf("'", i + 1);
-      if (close < 0 || close >= ref.end) break;
-      i = close + 1;
-      continue;
-    }
-    const afterComment = skipComment(text, i, ref.end);
-    if (afterComment !== i) {
-      i = afterComment;
-      continue;
-    }
-    if (code === 0x28) {
-      depth += 1;
-      i += 1;
-      continue;
-    }
-    if (code === 0x29) {
-      depth -= 1;
-      i += 1;
-      continue;
-    }
-    if (depth === 1 && isIdentChar(code) && !isDigit(code)) {
-      let j = i;
-      while (isIdentChar(text.charCodeAt(j))) j += 1;
-      names.push(text.slice(i, j).toUpperCase());
-      i = j;
-      continue;
-    }
-    i += 1;
-  }
+  entityTokens(index, ref, (lex, kind) => {
+    if (kind === Tok.Open) depth += 1;
+    else if (kind === Tok.Close) depth -= 1;
+    else if (kind === Tok.Keyword && depth === 1) names.push(lex.word());
+  });
   return names;
 }
 
-/** Every `#n` reference in an entity's text, in order, skipping strings and comments. */
+/** Every `#n` reference in an entity's text, in order (strings and comments are never read as references). */
 export function entityRefs(index: StepIndex, ref: StepEntityRef): number[] {
-  const { text } = index;
   const refs: number[] = [];
-  let i = ref.start;
-  const end = ref.end;
-  while (i < end) {
-    const code = text.charCodeAt(i);
-    if (code === 0x27) {
-      let j = i + 1;
-      for (;;) {
-        const close = text.indexOf("'", j);
-        if (close < 0 || close >= end) return refs;
-        if (text.charCodeAt(close + 1) === 0x27) {
-          j = close + 2;
-          continue;
-        }
-        i = close + 1;
-        break;
-      }
-      continue;
-    }
-    const afterComment = skipComment(text, i, end);
-    if (afterComment !== i) {
-      i = afterComment;
-      continue;
-    }
-    if (code === 0x23) {
-      let j = i + 1;
-      let id = 0;
-      while (isDigit(text.charCodeAt(j)) && j - i < 12) {
-        id = id * 10 + (text.charCodeAt(j) - 0x30);
-        j += 1;
-      }
-      if (j > i + 1) refs.push(id);
-      i = j;
-      continue;
-    }
-    i += 1;
-  }
+  entityTokens(index, ref, (lex, kind) => {
+    if (kind === Tok.Instance) refs.push(instanceId(index.text, lex));
+  });
   return refs;
 }
 
@@ -493,72 +525,40 @@ export function canonicalEntityText(
 ): string {
   const { text } = index;
   let out = "";
-  let i = ref.start;
-  const end = ref.end;
-  while (i < end) {
-    const code = text.charCodeAt(i);
-    if (isSpace(code)) {
-      i += 1;
-      continue;
-    }
-    const afterComment = skipComment(text, i, end);
-    if (afterComment !== i) {
-      i = afterComment;
-      continue;
-    }
-    if (code === 0x27) {
-      let j = i + 1;
-      for (;;) {
-        const close = text.indexOf("'", j);
-        if (close < 0 || close >= end) return out;
-        if (text.charCodeAt(close + 1) === 0x27) {
-          j = close + 2;
-          continue;
+  entityTokens(index, ref, (lex, kind) => {
+    switch (kind) {
+      case Tok.Str:
+        out += "''";
+        return;
+      case Tok.Instance:
+        out += `#${renumber(instanceId(text, lex))}`;
+        return;
+      case Tok.Keyword:
+        out += lex.word();
+        return;
+      case Tok.Other: {
+        const token = text.slice(lex.start, lex.end);
+        const code = token.charCodeAt(0);
+        if (code === 0x2e && !isDigit(token.charCodeAt(1))) {
+          out += token.toUpperCase();
+          return;
         }
-        i = close + 1;
-        break;
+        if (isDigit(code) || code === 0x2d || code === 0x2b || code === 0x2e) {
+          NUMBER.lastIndex = 0;
+          const match = NUMBER.exec(token);
+          if (match && match[0].length === token.length) {
+            const value = Number(token);
+            out += Number.isFinite(value) ? (Math.abs(value) < 1e-12 ? "0" : value.toPrecision(9)) : token;
+            return;
+          }
+        }
+        out += token;
+        return;
       }
-      out += "''";
-      continue;
+      default:
+        out += text[lex.start];
     }
-    if (code === 0x23) {
-      let j = i + 1;
-      let id = 0;
-      while (isDigit(text.charCodeAt(j)) && j - i < 12) {
-        id = id * 10 + (text.charCodeAt(j) - 0x30);
-        j += 1;
-      }
-      out += `#${renumber(id)}`;
-      i = j;
-      continue;
-    }
-    if (isIdentChar(code) && !isDigit(code) && code !== 0x2d) {
-      let j = i;
-      while (isIdentChar(text.charCodeAt(j))) j += 1;
-      out += text.slice(i, j).toUpperCase();
-      i = j;
-      continue;
-    }
-    if (code === 0x2e && !isDigit(text.charCodeAt(i + 1))) {
-      const close = text.indexOf(".", i + 1);
-      const stop = close < 0 || close >= end ? end : close + 1;
-      out += text.slice(i, stop).toUpperCase();
-      i = stop;
-      continue;
-    }
-    if (isDigit(code) || code === 0x2d || code === 0x2b || code === 0x2e) {
-      NUMBER.lastIndex = i;
-      const match = NUMBER.exec(text);
-      if (match && match.index === i && i + match[0].length <= end) {
-        const value = Number(match[0]);
-        out += Number.isFinite(value) ? (Math.abs(value) < 1e-12 ? "0" : value.toPrecision(9)) : match[0];
-        i += match[0].length;
-        continue;
-      }
-    }
-    out += text[i];
-    i += 1;
-  }
+  });
   return out;
 }
 
@@ -567,44 +567,10 @@ export function remapEntityText(index: StepIndex, ref: StepEntityRef, renumber: 
   const { text } = index;
   let out = "";
   let last = ref.start;
-  let i = ref.start;
-  const end = ref.end;
-  while (i < end) {
-    const code = text.charCodeAt(i);
-    if (code === 0x27) {
-      let j = i + 1;
-      for (;;) {
-        const close = text.indexOf("'", j);
-        if (close < 0 || close >= end) return out + text.slice(last, end);
-        if (text.charCodeAt(close + 1) === 0x27) {
-          j = close + 2;
-          continue;
-        }
-        i = close + 1;
-        break;
-      }
-      continue;
-    }
-    const afterComment = skipComment(text, i, end);
-    if (afterComment !== i) {
-      i = afterComment;
-      continue;
-    }
-    if (code === 0x23) {
-      let j = i + 1;
-      let id = 0;
-      while (isDigit(text.charCodeAt(j)) && j - i < 12) {
-        id = id * 10 + (text.charCodeAt(j) - 0x30);
-        j += 1;
-      }
-      if (j > i + 1) {
-        out += text.slice(last, i) + `#${renumber(id)}`;
-        last = j;
-      }
-      i = j;
-      continue;
-    }
-    i += 1;
-  }
-  return out + text.slice(last, end);
+  entityTokens(index, ref, (lex, kind) => {
+    if (kind !== Tok.Instance) return;
+    out += text.slice(last, lex.start) + `#${renumber(instanceId(text, lex))}`;
+    last = lex.end;
+  });
+  return out + text.slice(last, ref.end);
 }

@@ -903,6 +903,34 @@ export type StepExtractor = {
 
 const stepString = encodeStepString;
 
+const NON_ADVANCED_FACE_TYPES = new Set(["FACE", "FACE_SURFACE", "SUBFACE"]);
+
+/**
+ * The shape representation type the standalone file declares. It is chosen from the bodies themselves,
+ * never copied from the source (which may hold them in a generic REPRESENTATION or a mixed container), and
+ * is always a B-rep shape representation whose rules the bodies meet; anything else is refused.
+ */
+function brepRepresentationType(index: StepIndex, bodies: StepBodyInfo[], closureIds: number[]): string {
+  const types = new Set(bodies.map((body) => index.entities.get(body.entityId)?.type ?? ""));
+  const only = (allowed: string[]) => [...types].every((type) => allowed.includes(type));
+  if (only(["MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS"])) {
+    const nonAdvancedFace = closureIds.some((id) => {
+      const ref = index.entities.get(id)!;
+      const names = ref.type === "COMPLEX" ? complexPartNames(index, ref) : [ref.type];
+      return !names.includes("ADVANCED_FACE") && names.some((name) => NON_ADVANCED_FACE_TYPES.has(name));
+    });
+    if (!nonAdvancedFace) return "ADVANCED_BREP_SHAPE_REPRESENTATION";
+  } else if (only(["FACETED_BREP", "FACETED_BREP_WITH_VOIDS"])) {
+    return "FACETED_BREP_SHAPE_REPRESENTATION";
+  } else if (only(["SHELL_BASED_SURFACE_MODEL"])) {
+    return "MANIFOLD_SURFACE_SHAPE_REPRESENTATION";
+  }
+  throw new StepFormatError(
+    "unsupported_encoding",
+    "These bodies do not fit one B-rep shape representation (mixed solids and surfaces, or solids without advanced faces); extract them one body at a time.",
+  );
+}
+
 export function createStepExtractor(
   input: Uint8Array | string,
   options: { limits?: Partial<StepReadLimits>; timestamp?: string } = {},
@@ -955,7 +983,7 @@ export function createStepExtractor(
     const mapping = new Map<number, number>();
     ids.forEach((id, i) => mapping.set(id, firstCopied + i));
     const renumber = (id: number) => mapping.get(id) ?? 0;
-    const repType = representation.type === "COMPLEX" ? "SHAPE_REPRESENTATION" : representation.type;
+    const repType = brepRepresentationType(index, bodies, ids);
     const bodyRefs = bodies.map((body) => `#${renumber(body.entityId)}`).join(",");
     const lines: string[] = [
       "ISO-10303-21;",

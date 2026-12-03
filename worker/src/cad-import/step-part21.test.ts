@@ -10,6 +10,7 @@ import {
   remapEntityText,
   StepFormatError,
   stepPart,
+  strValue,
 } from "./step-part21.js";
 
 const LIMITS = { maxChars: 1_000_000, maxEntities: 1000 };
@@ -68,8 +69,73 @@ describe("indexStep", () => {
     const deep = `#1=A(${"(".repeat(200)}${")".repeat(200)});`;
     const index = indexStep(file(deep), LIMITS);
     expect(() => parseStepEntity(index, index.entities.get(1)!)).toThrow(StepFormatError);
-    const unbalanced = indexStep(file("#1=A((1,2);"), LIMITS);
-    expect(() => parseStepEntity(unbalanced, unbalanced.entities.get(1)!)).toThrow(StepFormatError);
+    // The lexer finds the entity's end from balanced tokens, so an unbalanced entity fails at indexing.
+    expect(() => indexStep(file("#1=A((1,2);"), LIMITS)).toThrow(StepFormatError);
+  });
+});
+
+describe("indexStep sections come from tokens, not text patterns", () => {
+  const withHeader = (header: string, rest: string) => `ISO-10303-21;\nHEADER;\n${header}\nENDSEC;\n${rest}`;
+  const data = "DATA;\n#1=PRODUCT('a','b','',(#2));\n#2=PRODUCT_CONTEXT('',#9,'x');\nENDSEC;\nEND-ISO-10303-21;\n";
+
+  it("ignores ENDSEC; and DATA; written inside a header comment or a header string", () => {
+    const header =
+      "/* ENDSEC; DATA; #7=PRODUCT('fake','fake','',()); ENDSEC; */\n" +
+      "FILE_DESCRIPTION(('it''s ENDSEC; DATA; #8=PRODUCT(''x'',''x'','''',()); ENDSEC;'),'2;1');\n" +
+      "FILE_SCHEMA(('AP214 ''ENDSEC;'''));";
+    const index = indexStep(withHeader(header, data), LIMITS);
+    expect(index.order).toEqual([1, 2]);
+    expect(index.schema).toBe("AP214 'ENDSEC;'");
+  });
+
+  it("ignores ENDSEC; and END-ISO-10303-21; written inside a data comment or a string with escaped quotes", () => {
+    const index = indexStep(
+      file(
+        "#1=PRODUCT('it''s ENDSEC; END-ISO-10303-21;','b','',(#2));\n" +
+          "/* ENDSEC;\nDATA;\n#5=PRODUCT('c','c','',()); */\n" +
+          "#2=PRODUCT_CONTEXT('',#9,'x');\n" +
+          "#3=PRODUCT('''','''ENDSEC;''','',(#2));",
+      ),
+      LIMITS,
+    );
+    expect(index.order).toEqual([1, 2, 3]);
+    expect(index.entities.has(5)).toBe(false);
+    const product = parseStepEntity(index, index.entities.get(1)!);
+    expect(decodeStepString(strValue(product.args[0]))).toBe("it's ENDSEC; END-ISO-10303-21;");
+    expect(decodeStepString(strValue(parseStepEntity(index, index.entities.get(3)!).args[1]))).toBe("'ENDSEC;'");
+  });
+
+  it("reads the edition-3 DATA(...) header and skips ANCHOR and REFERENCE sections", () => {
+    const index = indexStep(
+      withHeader(
+        "FILE_SCHEMA(('AP242'));",
+        "ANCHOR;\n<a> = #1;\nENDSEC;\nDATA('main',('AP242'));\n#1=PRODUCT('a','b','',());\nENDSEC;\nREFERENCE;\n#100 = <http://x>;\nENDSEC;\nEND-ISO-10303-21;\n",
+      ),
+      LIMITS,
+    );
+    expect(index.order).toEqual([1]);
+  });
+
+  it("refuses a second DATA section and sections it does not know", () => {
+    const two = withHeader("FILE_SCHEMA(('X'));", "DATA;\n#1=A(1);\nENDSEC;\nDATA;\n#2=A(2);\nENDSEC;\nEND-ISO-10303-21;\n");
+    expect(() => indexStep(two, LIMITS)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+    const signed = withHeader("FILE_SCHEMA(('X'));", "DATA;\n#1=A(1);\nENDSEC;\nSIGNATURE;\nabc\nENDSEC;\nEND-ISO-10303-21;\n");
+    expect(() => indexStep(signed, LIMITS)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+  });
+
+  it("refuses unclosed comments, strings, sections and files", () => {
+    for (const broken of [
+      file("#1=A('x'); /* never closed"),
+      file("#1=A('never closed);"),
+      file("#1=A('it's');"),
+      "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('X'));\nENDSEC;\nDATA;\n#1=A(1);\n",
+      "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('X'));\nENDSEC;\nDATA;\n#1=A(1);\nENDSEC;\n",
+      "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('X'));\nENDSEC;\nEND-ISO-10303-21;\n",
+      file("#1=A(1) #2=A(2);"),
+      file("#1 A(1);"),
+    ]) {
+      expect(() => indexStep(broken, LIMITS), broken).toThrow(expect.objectContaining({ reason: "corrupt" }));
+    }
   });
 });
 

@@ -9,6 +9,7 @@ import {
   DEFAULT_STEP_READ_LIMITS,
   type StepStructure,
 } from "./step-assembly.js";
+import { entityRefs, indexStep, parseStepEntity, refId } from "./step-part21.js";
 
 const fixture = (name: string) => fs.readFileSync(path.resolve(__dirname, "fixtures", name));
 
@@ -516,5 +517,92 @@ describe("createStepExtractor", () => {
     expect(() => extractor.partToStep(structure.parts.find((p) => p.name === "Hardware")!)).toThrow();
     const small = createStepExtractor(source, { timestamp, limits: { maxExtractEntities: 5 } });
     expect(() => small.partToStep(structure.parts.find((p) => p.name === "Bolt")!)).toThrow();
+  });
+});
+
+describe("standalone output is a valid B-rep file", () => {
+  const timestamp = "2026-01-01T00:00:00";
+  const BREP_TYPES = ["ADVANCED_BREP_SHAPE_REPRESENTATION", "FACETED_BREP_SHAPE_REPRESENTATION", "MANIFOLD_SURFACE_SHAPE_REPRESENTATION"];
+  const BIG = { maxChars: 50_000_000, maxEntities: 1_000_000 };
+
+  /** Checks the written file: one DATA section, every reference resolves, the SDR uses #10, #10 is a B-rep type. */
+  const representationTypeOf = (step: string) => {
+    const index = indexStep(step, BIG);
+    for (const id of index.order) {
+      for (const target of entityRefs(index, index.entities.get(id)!)) expect(index.entities.has(target), `#${id} -> #${target}`).toBe(true);
+    }
+    const sdr = parseStepEntity(index, index.entities.get(9)!);
+    expect(index.entities.get(9)!.type).toBe("SHAPE_DEFINITION_REPRESENTATION");
+    expect(refId(sdr.args[1])).toBe(10);
+    const type = index.entities.get(10)!.type;
+    expect(BREP_TYPES).toContain(type);
+    return type;
+  };
+
+  const extractAll = (source: string | Buffer) => {
+    const structure = analyze(source);
+    const extractor = createStepExtractor(source, { timestamp });
+    return structure.parts.map((part) => {
+      const extracted = extractor.partToStep(part);
+      const type = representationTypeOf(extracted.step);
+      const again = analyze(extracted.step);
+      expect(again.parts[0]!.geometrySignature).toBe(part.geometrySignature);
+      part.bodies.forEach((_body, i) => representationTypeOf(extractor.bodyToStep(part, i).step));
+      return type;
+    });
+  };
+
+  it("writes an advanced B-rep representation for the fixtures and built files", () => {
+    for (const source of [fixture("frame-assembly.step"), fixture("flat-multibody.step"), build([unit("Plate")]), build([unit("Plate", [5, 5, 5], { linkedGeometry: true })])]) {
+      expect(new Set(extractAll(source))).toEqual(new Set(["ADVANCED_BREP_SHAPE_REPRESENTATION"]));
+    }
+  });
+
+  it("never copies a generic REPRESENTATION that held the bodies in the source", () => {
+    const linked = build([unit("Plate", [5, 5, 5], { linkedGeometry: true })]);
+    for (const generic of ["REPRESENTATION", "DEFINITIONAL_REPRESENTATION", "SHAPE_REPRESENTATION"]) {
+      const source = linked.replace("ADVANCED_BREP_SHAPE_REPRESENTATION(", `${generic}(`);
+      expect(source).not.toBe(linked);
+      expect(extractAll(source)).toEqual(["ADVANCED_BREP_SHAPE_REPRESENTATION"]);
+    }
+  });
+
+  it("picks the faceted and surface representations from the bodies", () => {
+    const plate = build([unit("Plate")]);
+    expect(extractAll(plate.replace("MANIFOLD_SOLID_BREP(", "FACETED_BREP("))).toEqual(["FACETED_BREP_SHAPE_REPRESENTATION"]);
+    const surface = plate.replace(/MANIFOLD_SOLID_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
+    expect(surface).not.toBe(plate);
+    expect(extractAll(surface)).toEqual(["MANIFOLD_SURFACE_SHAPE_REPRESENTATION"]);
+  });
+
+  it("refuses bodies no B-rep representation can hold together instead of writing an invalid file", () => {
+    const plate = build([unit("Plate")]);
+    const faceSurface = plate.replace(/ADVANCED_FACE\(/g, "FACE_SURFACE(");
+    const part = analyze(faceSurface).parts[0]!;
+    expect(() => createStepExtractor(faceSurface, { timestamp }).partToStep(part)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+    const two = build([{ name: "Plate", boxes: [{ size: [1, 2, 3] }, { size: [4, 5, 6] }] }]);
+    const mixed = two.replace(/MANIFOLD_SOLID_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
+    expect(mixed).not.toBe(two);
+    const mixedPart = analyze(mixed).parts[0]!;
+    expect(mixedPart.bodies).toHaveLength(2);
+    const extractor = createStepExtractor(mixed, { timestamp });
+    expect(() => extractor.partToStep(mixedPart)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+    expect(mixedPart.bodies.map((_b, i) => representationTypeOf(extractor.bodyToStep(mixedPart, i).step)).sort()).toEqual([
+      "ADVANCED_BREP_SHAPE_REPRESENTATION",
+      "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
+    ]);
+  });
+});
+
+describe("analyzeStepAssembly reads sections from tokens", () => {
+  it("is not fooled by a fake DATA section in a header comment or section keywords inside names", () => {
+    const source = build([{ name: "Top", children: ["Bolt ENDSEC; it's", "Bolt ENDSEC; it's"] }, unit("Bolt ENDSEC; it's")]);
+    const fake = "/* ENDSEC;\nDATA;\n#1=PRODUCT('Fake','Fake','',(#2));\nENDSEC;\nEND-ISO-10303-21; */\n";
+    const tricky = source.replace("ENDSEC;\nEND-ISO", `/* ENDSEC; END-ISO-10303-21; */\nENDSEC;\nEND-ISO`).replace("HEADER;\n", `HEADER;\n${fake}`);
+    expect(tricky).not.toBe(source);
+    const structure = analyze(tricky);
+    expect(bomOf(structure)).toEqual({ "Bolt ENDSEC; it's": 2 });
+    const extracted = createStepExtractor(tricky, { timestamp: "2026-01-01T00:00:00" }).partToStep(structure.parts[0]!);
+    expect(analyze(extracted.step).parts[0]!.name).toBe("Bolt ENDSEC; it's");
   });
 });
