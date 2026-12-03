@@ -220,6 +220,14 @@ const NON_GEOMETRY_ITEM_TYPES = new Set([
   "AXIS1_PLACEMENT",
   "CARTESIAN_POINT",
   "DIRECTION",
+  "DESCRIPTIVE_REPRESENTATION_ITEM",
+  "VALUE_REPRESENTATION_ITEM",
+  "MEASURE_REPRESENTATION_ITEM",
+  "INTEGER_REPRESENTATION_ITEM",
+  "REAL_REPRESENTATION_ITEM",
+  "BOOLEAN_REPRESENTATION_ITEM",
+  "LOGICAL_REPRESENTATION_ITEM",
+  "STRING_REPRESENTATION_ITEM",
 ]);
 /** Abstract supertypes that appear among the parts of a complex item without saying what it is. */
 const ITEM_SUPERTYPES = new Set(["REPRESENTATION_ITEM", "GEOMETRIC_REPRESENTATION_ITEM", "PLACEMENT", "POINT"]);
@@ -312,11 +320,28 @@ function representationOf(entity: StepEntity): { items: StepArg[]; context: numb
   return null;
 }
 
-function isRepresentationType(type: string): boolean {
-  return (
-    (type === "SHAPE_REPRESENTATION" || type.endsWith("_SHAPE_REPRESENTATION")) &&
-    type !== "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
-  );
+/** Representation types that hold drawing or presentation content, never part geometry. */
+const IGNORED_REPRESENTATION_TYPES = new Set([
+  "DRAUGHTING_MODEL",
+  "PRESENTATION_AREA",
+  "PRESENTATION_VIEW",
+  "PRESENTATION_SET",
+  "DRAUGHTING_CALLOUT",
+  "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+  "MECHANICAL_DESIGN_AND_DRAUGHTING_RELATIONSHIP",
+]);
+
+/**
+ * How a representation reached from a product is treated: "readable" ones have their items checked,
+ * "ignored" ones carry no part geometry, and anything else is refused rather than skipped.
+ */
+function representationKind(type: string): "readable" | "ignored" | "unknown" {
+  if (IGNORED_REPRESENTATION_TYPES.has(type)) return "ignored";
+  if (type === "COMPLEX" || type === "REPRESENTATION" || type === "DEFINITIONAL_REPRESENTATION") return "readable";
+  if (type === "SHAPE_REPRESENTATION" || type.endsWith("_SHAPE_REPRESENTATION")) {
+    return type === "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" ? "unknown" : "readable";
+  }
+  return "unknown";
 }
 
 type Structure = {
@@ -427,6 +452,16 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
     const relationship = refId(stepPart(entityOf(cursor, id)!, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")?.[0]);
     if (relationship !== null) placementRelationships.add(relationship);
   }
+  // A relationship that carries a transformation but does not place a definition would put the
+  // linked bodies in another frame; the reader does not apply transformations here.
+  for (const id of idsOf("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")) {
+    if (!placementRelationships.has(id)) {
+      throw new Unsupported(
+        "unsupported_encoding",
+        `Relationship #${id} links representations with a transformation, which this reader does not apply.`,
+      );
+    }
+  }
   const linkedReps = new Map<number, number[]>();
   const link = (from: number, to: number) => {
     (linkedReps.get(from) ?? linkedReps.set(from, []).get(from)!).push(to);
@@ -475,9 +510,15 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
       if (!repEntity) {
         throw new Unsupported("corrupt", `The shape of "${definition.name}" points at entity #${repId}, which is not in the file.`);
       }
-      if (!(isRepresentationType(repEntity.type) || repEntity.type === "COMPLEX")) continue;
-      const rep = representationOf(repEntity);
-      if (!rep) continue;
+      const kind = representationKind(repEntity.type);
+      if (kind === "ignored") continue;
+      const rep = kind === "readable" ? representationOf(repEntity) : null;
+      if (!rep) {
+        throw new Unsupported(
+          "unsupported_encoding",
+          `A representation of "${definition.name}" (#${repId}, ${repEntity.type}) is not one this reader can read.`,
+        );
+      }
       spend(1 + rep.items.length);
       for (const item of rep.items) {
         const itemId = refId(item);

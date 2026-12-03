@@ -7,7 +7,7 @@
 
 export class StepFormatError extends Error {
   constructor(
-    readonly reason: "not_step" | "corrupt" | "limits_exceeded",
+    readonly reason: "not_step" | "corrupt" | "limits_exceeded" | "unsupported_encoding",
     message: string,
   ) {
     super(message);
@@ -94,6 +94,26 @@ function findEntityEnd(text: string, from: number): number {
   throw new StepFormatError("corrupt", "The file ends inside an entity.");
 }
 
+/** After the DATA section, only END-ISO and non-geometry sections may follow; a second DATA section is refused, not skipped. */
+function rejectLaterDataSections(text: string, from: number): void {
+  let i = from;
+  for (let sections = 0; sections < 64; sections += 1) {
+    i = skipBlank(text, i);
+    let k = i;
+    while (isIdentChar(text.charCodeAt(k))) k += 1;
+    const word = text.slice(i, k).toUpperCase();
+    if (word === "") return;
+    if (word === "DATA") {
+      throw new StepFormatError("unsupported_encoding", "The file has more than one DATA section, which this reader does not read.");
+    }
+    if (word === "END") return;
+    const end = text.indexOf("ENDSEC;", k);
+    if (end < 0) return;
+    i = end + 7;
+  }
+  throw new StepFormatError("unsupported_encoding", "The file has too many sections after DATA.");
+}
+
 export function indexStep(text: string, limits: StepScanLimits): StepIndex {
   if (text.length > limits.maxChars) {
     throw new StepFormatError("limits_exceeded", "The file is larger than the reader allows.");
@@ -159,6 +179,7 @@ export function indexStep(text: string, limits: StepScanLimits): StepIndex {
       continue;
     }
     if (text.startsWith("ENDSEC;", i)) {
+      rejectLaterDataSections(text, i + 7);
       break;
     }
     throw new StepFormatError("corrupt", `Unexpected text in the DATA section at ${i}.`);

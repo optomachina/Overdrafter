@@ -370,6 +370,62 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
     expect(reason(missingRep)).toBe("corrupt");
   });
 
+  describe("representations reached by links, relationships with transformations and several DATA sections", () => {
+    const linked = () => build([unit("Plate", [5, 5, 5], { linkedGeometry: true })]);
+    /** Adds an entity as a representation linked from the product's own representation. */
+    const withLinked = (source: string, entity: string) => {
+      const link = /SHAPE_REPRESENTATION_RELATIONSHIP\('','',#(\d+),#\d+\)/.exec(source);
+      expect(link).not.toBeNull();
+      const out = source.replace(
+        "ENDSEC;\nEND-ISO",
+        `#99980=${entity};\n#99981=SHAPE_REPRESENTATION_RELATIONSHIP('','',#${link![1]},#99980);\nENDSEC;\nEND-ISO`,
+      );
+      expect(out).not.toBe(source);
+      return out;
+    };
+
+    it("reads the items of a linked generic REPRESENTATION and refuses geometry it does not carry", () => {
+      expect(reason(linked())).toBe("ok");
+      expect(reason(withLinked(linked(), "REPRESENTATION('',(#9),#1)"))).toBe("ok");
+      expect(reason(withLinked(linked(), "REPRESENTATION('',(#99979),#1)").replace("ENDSEC;\nEND-ISO", "#99979=CSG_SOLID('',#1);\nENDSEC;\nEND-ISO"))).toBe("unsupported_encoding");
+      expect(reason(withLinked(linked(), "REPRESENTATION('',(#99979),#1)").replace("ENDSEC;\nEND-ISO", "#99979=GEOMETRIC_SET('',(#1));\nENDSEC;\nEND-ISO"))).toBe("unsupported_encoding");
+      expect(reason(withLinked(linked(), "REPRESENTATION('',(#99979),#1)").replace("ENDSEC;\nEND-ISO", "#99979=VALUE_REPRESENTATION_ITEM('x',LENGTH_MEASURE(1.));\nENDSEC;\nEND-ISO"))).toBe("ok");
+    });
+
+    it("refuses linked entities that are malformed, of an unknown kind or missing", () => {
+      expect(reason(withLinked(linked(), "REPRESENTATION('')"))).toBe("unsupported_encoding");
+      expect(reason(withLinked(linked(), "PRODUCT('a','b','',(#1))"))).toBe("unsupported_encoding");
+      expect(reason(withLinked(linked(), "SHAPE_REPRESENTATION_WITH_PARAMETERS('',(#9),#1)"))).toBe("unsupported_encoding");
+      const missing = linked().replace(/(SHAPE_REPRESENTATION_RELATIONSHIP\('','',#\d+,)#\d+\)/, "$1#66666)");
+      expect(reason(missing)).toBe("corrupt");
+      expect(reason(withLinked(linked(), "DRAUGHTING_MODEL('',(#9),#1)"))).toBe("ok");
+    });
+
+    it("refuses a relationship that carries a transformation unless it places a definition", () => {
+      const source = linked();
+      const withTransform = (relationship: string) =>
+        source.replace("ENDSEC;\nEND-ISO", `#99970=ITEM_DEFINED_TRANSFORMATION('','',#1,#1);\n#99971=${relationship};\nENDSEC;\nEND-ISO`);
+      const link = /SHAPE_REPRESENTATION_RELATIONSHIP\('','',#(\d+),#(\d+)\)/.exec(source)!;
+      const complex = `(REPRESENTATION_RELATIONSHIP('','',#${link[1]},#${link[2]}) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#99970) SHAPE_REPRESENTATION_RELATIONSHIP())`;
+      expect(reason(withTransform(complex))).toBe("unsupported_encoding");
+      const simple = `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION('','',#${link[1]},#${link[2]},#99970)`;
+      expect(reason(withTransform(simple))).toBe("unsupported_encoding");
+      // Assemblies that place children through a context-dependent representation still read.
+      expect(reason(build([{ name: "Top", children: ["Bolt"] }, unit("Bolt")], { placements: true }))).toBe("ok");
+    });
+
+    it("refuses a file with a second DATA section instead of reading only the first", () => {
+      const source = build([unit("Plate")]);
+      const second = build([unit("Other")]);
+      const body = /DATA;([\s\S]*)ENDSEC;\s*END-ISO[^;]*;/.exec(second)![1]!.replace(/#(\d+)/g, (_m, n: string) => `#${Number(n) + 5000}`);
+      const two = source.replace(/END-ISO[^;]*;\s*$/, `DATA;${body}ENDSEC;\nEND-ISO-10303-21;\n`);
+      expect(two).not.toBe(source);
+      expect(reason(two)).toBe("unsupported_encoding");
+      expect(reason(`${source.replace(/END-ISO[^;]*;\s*$/, "")}ANCHOR;\nENDSEC;\nEND-ISO-10303-21;\n`)).toBe("ok");
+      expect(reason(source)).toBe("ok");
+    });
+  });
+
   it("reads products, formations and shapes written as complex entities", () => {
     const text = build([unit("Plate", [1, 2, 3], { partNumber: "PN-7" })]).replace(
       /#(\d+)=(PRODUCT|PRODUCT_DEFINITION_FORMATION|PRODUCT_DEFINITION|PRODUCT_DEFINITION_SHAPE|SHAPE_DEFINITION_REPRESENTATION)\(([^;]*)\);/g,
