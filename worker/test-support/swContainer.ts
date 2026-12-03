@@ -10,11 +10,17 @@ function swapNibbles(text: string): Buffer {
   return Buffer.from([...Buffer.from(text, "latin1")].map((byte) => ((byte << 4) | (byte >> 4)) & 0xff));
 }
 
-export type ContainerStream = { name: string; data: string | Uint8Array; sizeOverride?: number };
+export type ContainerStream = {
+  name: string;
+  data: string | Uint8Array;
+  sizeOverride?: number;
+  /** zlib level; 0 stores the bytes verbatim so they stay visible inside the file. */
+  level?: number;
+};
 
 export function buildSwRecord(stream: ContainerStream): Buffer {
   const raw = typeof stream.data === "string" ? Buffer.from(stream.data, "utf8") : Buffer.from(stream.data);
-  const payload = deflateRawSync(raw);
+  const payload = deflateRawSync(raw, { level: stream.level ?? 6 });
   const name = swapNibbles(stream.name);
   const header = Buffer.alloc(20);
   header.writeUInt32LE(0xaeb5bcd0, 0);
@@ -126,8 +132,8 @@ export function componentTreeXml(input: {
   return `<?xml version="1.0" encoding="UTF-8"?><swSolidWorks xmlns="http://www.solidworks.com/sw2003/schema" swVersion="15000"><swHeader>${files}</swHeader><swModelList>${models}</swModelList><swConfigurationList>${configurations}</swConfigurationList></swSolidWorks>`;
 }
 
-/** A 2x2 RGBA PNG. */
-export function tinyPng(width = 2, height = 2): Uint8Array {
+/** A small RGBA PNG; `padding` extra bytes in the IDAT chunk make it as large as a test needs. */
+export function tinyPng(width = 2, height = 2, padding = 0): Uint8Array {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -145,7 +151,7 @@ export function tinyPng(width = 2, height = 2): Uint8Array {
     Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
       chunk("IHDR", ihdr),
-      chunk("IDAT", Buffer.from([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01])),
+      chunk("IDAT", Buffer.concat([Buffer.from([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]), Buffer.alloc(padding)])),
       chunk("IEND", Buffer.alloc(0)),
     ]),
   );

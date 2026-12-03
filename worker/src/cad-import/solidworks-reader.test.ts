@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   appXml,
   buildSwContainer,
+  buildSwRecord,
   componentTreeXml,
   coreXml,
   keywordsXml,
@@ -15,8 +16,10 @@ import {
   type TreeModel,
 } from "../../test-support/swContainer.js";
 import {
+  DEFAULT_SOLIDWORKS_READ_LIMITS,
   findSolidWorksProperty,
   readSolidWorksFile,
+  resolveSolidWorksReadLimits,
   type SolidWorksFileInfo,
   type SolidWorksReadResult,
 } from "./solidworks-reader.js";
@@ -51,9 +54,9 @@ describe("readSolidWorksFile on the repository's own SOLIDWORKS samples", () => 
     expect(configuration.components[0]!.transform).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     expect(configuration.components[1]!.transform?.slice(12, 15)).toEqual([0.04, 0, 0]);
     expect(configuration.components[0]!.boundingBoxM).toEqual([-0.01, -0.01, 0, 0.01, 0.01, 0.008]);
-    expect(configuration.bom).toEqual([
-      { fileName: "baseline-5mm.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 },
-      { fileName: "candidate-8mm.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 },
+    expect(configuration.bom.map(({ originalPath, ...line }) => [line, originalPath.endsWith(line.fileName)])).toEqual([
+      [{ fileName: "baseline-5mm.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 }, true],
+      [{ fileName: "candidate-8mm.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 }, true],
     ]);
     expect(configuration.omitted).toEqual([]);
 
@@ -152,14 +155,14 @@ describe("readSolidWorksFile on byte-built containers", () => {
 
     // Two Sub instances, each with 2x M5 and 1x M6 bolts; the top level's own bolts are omitted.
     expect(a!.bom).toEqual([
-      { fileName: "Sub.SLDASM", documentType: "assembly", configurationName: "Default", quantity: 2 },
-      { fileName: "Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 4 },
-      { fileName: "Bolt.SLDPRT", documentType: "part", configurationName: "M6", quantity: 2 },
-      { fileName: "Plate.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 },
+      { fileName: "Sub.SLDASM", originalPath: "C:\\Users\\someone\\Sub.SLDASM", documentType: "assembly", configurationName: "Default", quantity: 2 },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 4 },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M6", quantity: 2 },
+      { fileName: "Plate.SLDPRT", originalPath: "/home/someone/Plate.SLDPRT", documentType: "part", configurationName: "Default", quantity: 1 },
     ]);
     expect(a!.omitted).toEqual([
-      { fileName: "Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 1, reason: "suppressed" },
-      { fileName: "Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 1, reason: "excluded_from_bom" },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 1, reason: "suppressed" },
+      { fileName: "Bolt.SLDPRT", originalPath: "C:\\Users\\someone\\Bolt.SLDPRT", documentType: "part", configurationName: "M5", quantity: 1, reason: "excluded_from_bom" },
     ]);
     expect(b!.components[0]).toMatchObject({ fileName: "Plate.SLDPRT", virtual: true });
   });
@@ -172,7 +175,7 @@ describe("readSolidWorksFile on byte-built containers", () => {
     );
     const config = file.configurations[0]!;
     expect(config.omitted.filter((line) => line.fileName === "Sub.SLDASM")).toEqual([
-      { fileName: "Sub.SLDASM", documentType: "assembly", configurationName: "Default", quantity: 1, reason: "suppressed" },
+      { fileName: "Sub.SLDASM", originalPath: "C:\\Users\\someone\\Sub.SLDASM", documentType: "assembly", configurationName: "Default", quantity: 1, reason: "suppressed" },
     ]);
     expect(config.bom.find((line) => line.fileName === "Sub.SLDASM")?.quantity).toBe(1);
   });
@@ -250,18 +253,6 @@ describe("readSolidWorksFile on byte-built containers", () => {
     expect(file.warnings).toEqual(['Unrecognized swSuppressed value "LIGHTWEIGHT"; treated as set.']);
   });
 
-  it("stops at a circular reference instead of recursing forever", () => {
-    const models: TreeModel[] = [
-      { id: 2, name: "Top", fileRef: 3, references: [{ id: 21, name: "Sub", modelRef: 5 }] },
-      { id: 5, name: "Sub", fileRef: 6, references: [{ id: 51, name: "Sub", modelRef: 5 }] },
-    ];
-    const file = ok(
-      readSolidWorksFile(buildSwContainer(assemblyStreams(models, [{ id: 0, name: "A", modelRef: 2 }])), { fileName: "Top.SLDASM" }),
-    );
-    expect(file.warnings.some((warning) => /circular/.test(warning))).toBe(true);
-    expect(file.configurations[0]!.components[0]!.children[0]!.children).toEqual([]);
-  });
-
   it("keeps a configuration whose model is missing, without components", () => {
     const file = ok(
       readSolidWorksFile(buildSwContainer(assemblyStreams(NESTED_MODELS, [{ id: 0, name: "A", modelRef: 2 }, { id: 1, name: "Gone", modelRef: 999 }])), {
@@ -269,6 +260,7 @@ describe("readSolidWorksFile on byte-built containers", () => {
       }),
     );
     expect(file.configurations[1]).toMatchObject({ name: "Gone", treeAvailable: false, components: [], bom: [], omitted: [] });
+    expect(file.warnings).toEqual([expect.stringContaining('Configuration "Gone" has no component data')]);
   });
 
   it("drops an unreadable properties stream with a warning but still reads the rest", () => {
@@ -281,6 +273,168 @@ describe("readSolidWorksFile on byte-built containers", () => {
     const file = ok(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" }));
     expect(file.properties).toEqual([]);
     expect(file.warnings).toEqual(["Could not read docProps/custom.xml: DOCTYPE and ENTITY declarations are not allowed at offset 0."]);
+  });
+});
+
+describe("readSolidWorksFile identity and trust", () => {
+  const BASE: ContainerStream[] = [
+    { name: "docProps/app.xml", data: appXml() },
+    { name: "docProps/core.xml", data: coreXml() },
+    { name: "[Content_Types].xml", data: "<Types/>" },
+  ];
+
+  it("keeps two different files that share a base name apart", () => {
+    const models: TreeModel[] = [
+      { id: 2, name: "Top", fileRef: 3, references: [
+        { id: 21, name: "Bolt", modelRef: 8 },
+        { id: 22, name: "Bolt", number: 2, modelRef: 9 },
+        { id: 23, name: "Bolt", number: 3, modelRef: 9 },
+      ] },
+      { id: 8, name: "Bolt", fileRef: 20 },
+      { id: 9, name: "Bolt", fileRef: 21 },
+    ];
+    const bytes = buildSwContainer([
+      ...BASE,
+      {
+        name: "swXmlContents/COMPINSTANCETREE",
+        data: componentTreeXml({
+          files: [
+            { id: 3, type: "ASSEMBLY", path: "C:\\a\\Top.SLDASM" },
+            { id: 20, type: "PART", path: "C:\\vendor\\Bolt.SLDPRT" },
+            { id: 21, type: "PART", path: "C:\\shop\\Bolt.SLDPRT" },
+          ],
+          models,
+          configurations: [{ id: 0, name: "A", modelRef: 2, mostRecent: true }],
+        }),
+      },
+    ]);
+    const file = ok(readSolidWorksFile(bytes, { fileName: "Top.SLDASM" }));
+    expect(file.configurations[0]!.bom.map((line) => [line.originalPath, line.quantity])).toEqual([
+      ["C:\\vendor\\Bolt.SLDPRT", 1],
+      ["C:\\shop\\Bolt.SLDPRT", 2],
+    ]);
+    expect(file.referencedFiles.map((entry) => entry.originalPath)).toEqual(["C:\\vendor\\Bolt.SLDPRT", "C:\\shop\\Bolt.SLDPRT"]);
+  });
+
+  const treeBytes = (models: TreeModel[], configurations: Array<{ id: number; name: string; modelRef: number; mostRecent?: boolean }>) =>
+    buildSwContainer(assemblyStreams(models, configurations));
+
+  it("refuses an assembly that contains itself, one nested past the depth limit, and dangling references", () => {
+    const cyclic: TreeModel[] = [
+      { id: 2, name: "Top", fileRef: 3, references: [{ id: 21, name: "Sub", modelRef: 5 }] },
+      { id: 5, name: "Sub", fileRef: 6, references: [{ id: 51, name: "Sub", modelRef: 5 }] },
+    ];
+    expect(readSolidWorksFile(treeBytes(cyclic, [{ id: 0, name: "A", modelRef: 2 }]), { fileName: "Top.SLDASM" })).toMatchObject({
+      status: "unsupported",
+      reason: "assembly_tree_unreadable",
+    });
+
+    const deep: TreeModel[] = [1, 2, 3, 4, 5].map((n) => ({
+      id: n,
+      name: `L${n}`,
+      fileRef: 6,
+      references: n < 5 ? [{ id: 100 + n, name: `L${n + 1}`, modelRef: n + 1 }] : [{ id: 105, name: "Bolt", modelRef: 8 }],
+    }));
+    deep.push({ id: 8, name: "Bolt", fileRef: 9 });
+    expect(readSolidWorksFile(treeBytes(deep, [{ id: 0, name: "A", modelRef: 1 }]), { fileName: "Top.SLDASM", limits: { maxDepth: 3 } })).toMatchObject({
+      status: "unsupported",
+      reason: "limits_exceeded",
+    });
+    expect(ok(readSolidWorksFile(treeBytes(deep, [{ id: 0, name: "A", modelRef: 1 }]), { fileName: "Top.SLDASM" })).configurations[0]!.bom.at(-1)?.fileName).toBe("Bolt.SLDPRT");
+
+    const missingModel: TreeModel[] = [{ id: 2, name: "Top", fileRef: 3, references: [{ id: 21, name: "Ghost", modelRef: 999 }] }];
+    expect(readSolidWorksFile(treeBytes(missingModel, [{ id: 0, name: "A", modelRef: 2 }]), { fileName: "Top.SLDASM" })).toMatchObject({
+      status: "unsupported",
+      reason: "assembly_tree_unreadable",
+    });
+    const missingFile: TreeModel[] = [
+      { id: 2, name: "Top", fileRef: 3, references: [{ id: 21, name: "Bolt", modelRef: 8 }] },
+      { id: 8, name: "Bolt", fileRef: 777 },
+    ];
+    expect(readSolidWorksFile(treeBytes(missingFile, [{ id: 0, name: "A", modelRef: 2 }]), { fileName: "Top.SLDASM" })).toMatchObject({
+      status: "unsupported",
+      reason: "assembly_tree_unreadable",
+    });
+  });
+
+  it("refuses an assembly whose last-saved configuration has no component data", () => {
+    const result = readSolidWorksFile(
+      treeBytes(NESTED_MODELS, [{ id: 0, name: "A", modelRef: 2 }, { id: 1, name: "Gone", modelRef: 999, mostRecent: true }]),
+      { fileName: "Top.SLDASM" },
+    );
+    expect(result).toMatchObject({ status: "unsupported", reason: "assembly_tree_unreadable" });
+  });
+
+  it("does not let a marker embedded in a stored payload shadow a real stream", () => {
+    const fake = buildSwRecord({ name: "docProps/app.xml", data: appXml("99.0000") });
+    const carrier = Buffer.concat([Buffer.from("<Properties><!--"), fake, Buffer.from("--></Properties>")]);
+    const bytes = buildSwContainer([
+      { name: "docProps/custom.xml", data: carrier, level: 0 },
+      ...BASE,
+    ]);
+    expect(ok(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" })).solidWorksYear).toBe(2022);
+  });
+
+  it("rejects two different readable records with one name but accepts identical ones", () => {
+    const different = buildSwContainer([...BASE, { name: "docProps/app.xml", data: appXml("23.0000") }]);
+    expect(readSolidWorksFile(different, { fileName: "p.SLDPRT" })).toMatchObject({ status: "unsupported", reason: "corrupt" });
+    const identical = buildSwContainer([...BASE, { name: "docProps/app.xml", data: appXml() }]);
+    expect(ok(readSolidWorksFile(identical, { fileName: "p.SLDPRT" })).solidWorksYear).toBe(2022);
+  });
+
+  it("caps the records tried per name and says so", () => {
+    const decoys = Array.from({ length: 40 }, () => "docProps/custom.xml");
+    const bytes = buildSwContainer([...BASE, { name: "docProps/custom.xml", data: propertiesXml([{ name: "PartNo", value: "Q" }]) }], { decoys });
+    const file = ok(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" }));
+    expect(file.warnings).toEqual(["Ignored 25 duplicate or surplus records."]);
+    // The real record is the 41st with that name, past the cap, so its properties are not read.
+    expect(file.properties).toEqual([]);
+  });
+
+  it("stops when the inflate budget is exceeded and skips previews past the retained budget", () => {
+    const previews: ContainerStream[] = [1, 2, 3, 4, 5].map((id) => ({ name: `Config-${id}-PreviewPNG`, data: tinyPng(10, 10, 1_000_000) }));
+    const bytes = buildSwContainer([...BASE, ...previews]);
+    expect(readSolidWorksFile(bytes, { limits: { maxTotalInflatedBytes: 3_000_000 } })).toMatchObject({
+      status: "unsupported",
+      reason: "limits_exceeded",
+    });
+    const file = ok(readSolidWorksFile(bytes, { limits: { maxRetainedPreviewBytes: 2_500_000 } }));
+    expect(file.configurationPreviews).toHaveLength(2);
+    expect(file.warnings).toEqual([
+      "Skipped the Config-3 preview: too many preview bytes.",
+      "Skipped the Config-4 preview: too many preview bytes.",
+      "Skipped the Config-5 preview: too many preview bytes.",
+    ]);
+    expect(readSolidWorksFile(bytes, { limits: { maxConfigurations: 3 } })).toMatchObject({ status: "unsupported", reason: "limits_exceeded" });
+  });
+
+  it("ignores a preview that is cut short and bounds untrusted strings and warnings", () => {
+    const cut = Buffer.from(tinyPng()).subarray(0, 40);
+    const models = structuredClone(NESTED_MODELS);
+    models[0]!.references = Array.from({ length: 80 }, (_, i) => ({
+      id: 200 + i,
+      name: "Plate",
+      number: i + 1,
+      modelRef: 11,
+      suppressedRaw: `V${i}`,
+    }));
+    const bytes = buildSwContainer([
+      ...assemblyStreams(models, [{ id: 0, name: "A", modelRef: 2 }]),
+      { name: "PreviewPNG", data: cut },
+      { name: "docProps/custom.xml", data: propertiesXml([{ name: "Note\u0001", value: `a\u0001b${"x".repeat(20_000)}` }]) },
+    ]);
+    const file = ok(readSolidWorksFile(bytes, { fileName: "Top.SLDASM" }));
+    expect(file.preview).toBeNull();
+    expect(file.warnings).toHaveLength(51);
+    expect(file.warnings.at(-1)).toBe("More warnings were dropped.");
+    expect(file.properties[0]!.name).toBe("Note");
+    expect(file.properties[0]!.value).toHaveLength(8192);
+    expect(file.properties[0]!.value.startsWith("abxxx")).toBe(true);
+  });
+
+  it("uses defaults for undefined or invalid limit overrides", () => {
+    const limits = resolveSolidWorksReadLimits({ maxRecords: undefined, maxDepth: Number.NaN, maxComponents: 7 });
+    expect(limits).toEqual({ ...DEFAULT_SOLIDWORKS_READ_LIMITS, maxComponents: 7 });
   });
 });
 

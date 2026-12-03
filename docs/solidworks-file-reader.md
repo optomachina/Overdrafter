@@ -48,10 +48,17 @@ The format is undocumented. It was worked out from SOLIDWORKS 2015 to 2026 files
 
 ## Safety
 
-- Every inflate has an output cap, and a record whose size field understates its payload is rejected, not trusted.
-- Limits (overridable in tests): file 1 GiB, 100,000 records, component tree 64 MiB, properties 8 MiB per stream, previews 16 MiB, 100,000 expanded components, nesting depth 64.
-- XML is read by `mini-xml.ts`, which rejects DOCTYPE and ENTITY declarations and decodes only the predefined entities.
-- Circular references stop expanding with a warning.
+The uploader controls every byte of the file, so the aim is to stay inside a budget and never return a plausible but wrong answer, not to authenticate the file.
+
+- Every inflate has an output cap, a record whose size field understates its payload is rejected, and all inflates together share a budget (256 MiB).
+- The scan resumes at the end of a record that inflated, so a marker that happens to sit inside compressed data is not read as a record. The same payload is never inflated twice, and at most 16 records per name are tried.
+- Two different readable records with the same name make the file `corrupt` rather than picking one by position.
+- An assembly whose component tree cannot be trusted is `unsupported`, not `ok` with a partial tree: a cycle or a depth overflow, a reference to a model or file that is not in the file, or a last-saved configuration with no component data. A non-last-saved configuration without data is kept with `treeAvailable: false` and a warning.
+- The BOM is keyed by the stored original path, so two different files with the same base name stay apart.
+- Limits (override with `resolveSolidWorksReadLimits`; an undefined or invalid override keeps the default): file 1 GiB, 100,000 records, 16 per name, component tree 64 MiB, properties 8 MiB per stream, previews 16 MiB each and 64 MiB kept in total, 256 configurations, 100,000 expanded components, nesting depth 64, 50 warnings.
+- Strings from the file lose control characters and are length-bounded. Embedded previews are only checked for the PNG signature and a closing IEND chunk: treat them as untrusted images and do not decode them in the worker process without limits.
+- XML is read by `mini-xml.ts`, which rejects DOCTYPE and ENTITY declarations and decodes only the predefined entities. It strips namespace prefixes, so two elements that differ only by prefix are read as the same name.
+- The reader is synchronous. Run it in a worker process with a heap cap and a timeout, and do not run it on the request thread.
 
 ## Tests
 
