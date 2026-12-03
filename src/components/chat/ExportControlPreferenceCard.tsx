@@ -46,18 +46,22 @@ export function ExportControlPreferenceCard({ highlight = false }: ExportControl
   // Load on mount and again whenever the tab regains focus, so a change made in another
   // tab or on another device shows here instead of a stale choice. Never while a save is in flight.
   const isSavingRef = useRef(false);
+  // Every read and every save takes a number. Only the newest read may show its result, so an older
+  // read that finishes late can never replace a newer value or the result of a save.
+  const sequenceRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
     const load = () => {
       if (isSavingRef.current) return;
+      const mine = ++sequenceRef.current;
       fetchExportControlPreference()
         .then((value) => {
-          if (cancelled || isSavingRef.current) return;
+          if (cancelled || mine !== sequenceRef.current) return;
           setPreference(value);
           setLoadError(false);
         })
         .catch(() => {
-          if (!cancelled && !isSavingRef.current) setLoadError(true);
+          if (!cancelled && mine === sequenceRef.current) setLoadError(true);
         });
     };
     const onVisible = () => {
@@ -93,13 +97,20 @@ export function ExportControlPreferenceCard({ highlight = false }: ExportControl
     async (next: ExportControlPreference) => {
       if (isSavingRef.current || next === preference) return;
       isSavingRef.current = true;
+      sequenceRef.current += 1;
       setIsSaving(true);
       setSaveError(null);
       setSavedNotice(false);
       try {
         await saveExportControlPreference(next);
-        setPreference(next);
-        setSavedNotice(true);
+        // Show what the server holds, not what we hoped to write, in case another device saved after us.
+        const stored = await fetchExportControlPreference().catch(() => next);
+        setPreference(stored);
+        if (stored === next) {
+          setSavedNotice(true);
+        } else {
+          setSaveError("Your ITAR setting was changed from another session. Choose again if this isn't what you want.");
+        }
       } catch {
         setSaveError("Your ITAR setting could not be saved. Try again.");
       } finally {

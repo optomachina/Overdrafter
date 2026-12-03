@@ -14,12 +14,13 @@ import { ACCOUNT_SETTINGS_REQUEST_EVENT } from "@/components/chat/account-settin
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
+  getSession: vi.fn(),
   updateUser: vi.fn(),
   toast: { info: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
-  supabase: { auth: { getUser: mocks.getUser, updateUser: mocks.updateUser } },
+  supabase: { auth: { getUser: mocks.getUser, getSession: mocks.getSession, updateUser: mocks.updateUser } },
 }));
 vi.mock("sonner", () => ({ toast: mocks.toast }));
 
@@ -27,6 +28,7 @@ describe("export-control preference", () => {
   beforeEach(() => {
     mocks.getUser.mockResolvedValue({ data: { user: { user_metadata: {} } }, error: null });
     mocks.updateUser.mockResolvedValue({ data: {}, error: null });
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
   });
 
   it("maps each state to exactly the popup answer it stands for", () => {
@@ -63,7 +65,7 @@ describe("export-control preference", () => {
   it("throws when the setting cannot be read, and the safe reader falls back to ask", async () => {
     mocks.getUser.mockResolvedValue({ data: { user: null }, error: new Error("offline") });
     await expect(fetchExportControlPreference()).rejects.toThrow("offline");
-    await expect(readExportControlPreferenceOrAsk()).resolves.toBe("ask");
+    await expect(readExportControlPreferenceOrAsk()).resolves.toEqual({ preference: "ask", userId: null });
   });
 
   it("falls back to ask when the read hangs", async () => {
@@ -72,7 +74,7 @@ describe("export-control preference", () => {
       mocks.getUser.mockReturnValue(new Promise(() => undefined));
       const result = readExportControlPreferenceOrAsk();
       await vi.advanceTimersByTimeAsync(5_001);
-      await expect(result).resolves.toBe("ask");
+      await expect(result).resolves.toEqual({ preference: "ask", userId: null });
     } finally {
       vi.useRealTimers();
     }
@@ -82,6 +84,49 @@ describe("export-control preference", () => {
     await saveExportControlPreference("itar");
     expect(mocks.updateUser).toHaveBeenCalledTimes(1);
     expect(mocks.updateUser).toHaveBeenCalledWith({ data: { [EXPORT_CONTROL_PREFERENCE_METADATA_KEY]: "itar" } });
+  });
+
+  it("returns the user the setting belongs to along with it", async () => {
+    mocks.getUser.mockResolvedValue({
+      data: { user: { id: "user-9", user_metadata: { [EXPORT_CONTROL_PREFERENCE_METADATA_KEY]: "itar" } } },
+      error: null,
+    });
+    await expect(readExportControlPreferenceOrAsk()).resolves.toEqual({ preference: "itar", userId: "user-9" });
+  });
+
+  it("refuses to save when the session now belongs to someone else", async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+    await expect(saveExportControlPreference("not_itar", "user-1")).rejects.toThrow("signed-in user changed");
+    expect(mocks.updateUser).not.toHaveBeenCalled();
+
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
+    await saveExportControlPreference("not_itar", "user-1");
+    expect(mocks.updateUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs saves one at a time in the order asked, so a slow earlier save cannot land after a later one", async () => {
+    const order: string[] = [];
+    let releaseFirst!: () => void;
+    mocks.updateUser
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = () => { order.push("first"); resolve({ data: {}, error: null }); }; }))
+      .mockImplementationOnce(async () => { order.push("second"); return { data: {}, error: null }; });
+
+    const first = saveExportControlPreference("not_itar");
+    const second = saveExportControlPreference("itar");
+    await vi.waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(mocks.updateUser).toHaveBeenCalledTimes(1);
+    releaseFirst();
+    await Promise.all([first, second]);
+
+    expect(order).toEqual(["first", "second"]);
+    expect(mocks.updateUser.mock.calls.map(([arg]) => arg.data.export_control_preference)).toEqual(["not_itar", "itar"]);
+  });
+
+  it("keeps the queue going after a failed save", async () => {
+    mocks.updateUser.mockResolvedValueOnce({ data: null, error: new Error("nope") });
+    await expect(saveExportControlPreference("itar")).rejects.toThrow("nope");
+    await expect(saveExportControlPreference("ask")).resolves.toBeUndefined();
   });
 
   it("surfaces a save failure", async () => {

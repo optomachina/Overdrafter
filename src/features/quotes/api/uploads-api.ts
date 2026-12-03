@@ -51,6 +51,7 @@ import {
 import {
   announceExportControlPreference,
   exportControlPreferenceToAnswer,
+  getSessionUserId,
   ITAR_PREFERENCE_BLOCK_MESSAGE,
   readExportControlPreferenceOrAsk,
 } from "@/features/quotes/export-control-preference";
@@ -224,10 +225,21 @@ export async function resolveCleanExportControlAnswer(
   let fromSavedItarSetting = false;
   let answer: ExportControlAnswer | null;
   if (options.exportControlAnswer === undefined) {
-    const preference = await readExportControlPreferenceOrAsk();
-    const remembered = exportControlPreferenceToAnswer(preference);
+    const { preference, userId } = await readExportControlPreferenceOrAsk();
+    let remembered = exportControlPreferenceToAnswer(preference);
+    // The setting belongs to the user it was read for. If this tab's session moved to someone else
+    // in the meantime, it says nothing about the current user, so ask instead.
+    if (remembered !== null && userId !== null && (await getSessionUserId()) !== userId) {
+      remembered = null;
+    }
     if (remembered === null) {
+      // The answer belongs to the user who was asked. If the session changed while the popup was open,
+      // it is not an answer for whoever is signed in now.
+      const askedAs = await getSessionUserId();
       answer = await requestExportControlAnswer("upload", scope);
+      if (answer !== null && (await getSessionUserId()) !== askedAs) {
+        answer = null;
+      }
     } else {
       // A saved setting answers exactly like the popup would, and says so.
       answer = remembered;

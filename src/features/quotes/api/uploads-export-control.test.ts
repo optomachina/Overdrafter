@@ -16,6 +16,7 @@ const storageMock = vi.hoisted(() => ({
 
 const rpcMock = vi.hoisted(() => vi.fn());
 const getUserMock = vi.hoisted(() => vi.fn());
+const getSessionMock = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }));
 
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -23,7 +24,7 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: rpcMock,
-    auth: { getUser: getUserMock },
+    auth: { getUser: getUserMock, getSession: getSessionMock },
     storage: { from: storageMock.from },
     functions: { invoke: vi.fn() },
   },
@@ -74,6 +75,7 @@ describe("OVD-723 export-control upload gate", () => {
     storageMock.from.mockReturnValue({ upload: storageMock.upload });
     storageMock.upload.mockResolvedValue({ error: null });
     getUserMock.mockResolvedValue(userWithPreference(undefined));
+    getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
   });
 
   describe("missing declaration", () => {
@@ -417,6 +419,34 @@ describe("OVD-723 export-control upload gate", () => {
       unregister?.();
       unregister = null;
       getUserMock.mockRejectedValue(new Error("boom"));
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_missing" });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("asks instead of using a saved not_itar setting when the session moved to another user after the read", async () => {
+      getUserMock.mockResolvedValue(userWithPreference("not_itar"));
+      getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+      promptSpy.mockResolvedValue("controlled");
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_not_clean" });
+
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(toastMock.info).not.toHaveBeenCalled();
+    });
+
+    it("drops a popup answer given while the session changed to another user", async () => {
+      getSessionMock
+        .mockResolvedValueOnce({ data: { session: { user: { id: "user-1" } } } })
+        .mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+      promptSpy.mockResolvedValue("not_controlled");
 
       await expect(
         uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),

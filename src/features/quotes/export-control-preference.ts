@@ -47,9 +47,13 @@ export function exportControlAnswerToPreference(answer: ExportControlAnswer | nu
 
 /**
  * Reads the preference from the auth server (not the cached session), so a
- * change made in another tab or device counts. Throws when it cannot be read.
+ * change made in another tab or device counts, together with the id of the
+ * user it belongs to. Throws when it cannot be read.
  */
-export async function fetchExportControlPreference(): Promise<ExportControlPreference> {
+export async function fetchExportControlPreferenceForUser(): Promise<{
+  preference: ExportControlPreference;
+  userId: string | null;
+}> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<never>((_, reject) => {
@@ -58,27 +62,68 @@ export async function fetchExportControlPreference(): Promise<ExportControlPrefe
     const { data, error } = await Promise.race([supabase.auth.getUser(), timeout]);
     if (error) throw error;
     if (!data.user) throw new Error("You must be signed in to read this setting.");
-    return parseExportControlPreference(data.user.user_metadata?.[EXPORT_CONTROL_PREFERENCE_METADATA_KEY]);
+    return {
+      preference: parseExportControlPreference(data.user.user_metadata?.[EXPORT_CONTROL_PREFERENCE_METADATA_KEY]),
+      userId: typeof data.user.id === "string" ? data.user.id : null,
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
+export async function fetchExportControlPreference(): Promise<ExportControlPreference> {
+  return (await fetchExportControlPreferenceForUser()).preference;
+}
+
 /** Like fetch, but any failure means `ask`, so an unreadable setting never skips the question. */
-export async function readExportControlPreferenceOrAsk(): Promise<ExportControlPreference> {
+export async function readExportControlPreferenceOrAsk(): Promise<{
+  preference: ExportControlPreference;
+  userId: string | null;
+}> {
   try {
-    return await fetchExportControlPreference();
+    return await fetchExportControlPreferenceForUser();
   } catch {
-    return "ask";
+    return { preference: "ask", userId: null };
   }
 }
 
-/** Saves the preference for the signed-in user only; the auth server applies it to the session's own user. */
-export async function saveExportControlPreference(preference: ExportControlPreference): Promise<void> {
-  const { error } = await supabase.auth.updateUser({
-    data: { [EXPORT_CONTROL_PREFERENCE_METADATA_KEY]: preference },
-  });
-  if (error) throw error;
+/**
+ * The user id of the session this tab holds right now (a local read), or null when unknown.
+ * Used to notice that the signed-in user changed (another tab switched accounts) between a read
+ * or a question and the upload or save that depends on it.
+ */
+export async function getSessionUserId(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const id = data?.session?.user?.id;
+    return typeof id === "string" && id.length > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+// Saves run one at a time, in the order they were asked for. A save that a caller stopped waiting for
+// (a timeout) is still in the queue, so a later save from Settings can never be overtaken by it.
+let saveQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Saves the preference for the signed-in user only; the auth server applies it to the session's own user.
+ * With `expectedUserId`, refuses to save when the session now belongs to someone else.
+ */
+export function saveExportControlPreference(preference: ExportControlPreference, expectedUserId?: string | null): Promise<void> {
+  const run = saveQueue
+    .catch(() => undefined)
+    .then(async () => {
+      if (expectedUserId !== undefined && (await getSessionUserId()) !== expectedUserId) {
+        throw new Error("The signed-in user changed, so the setting was not saved.");
+      }
+      const { error } = await supabase.auth.updateUser({
+        data: { [EXPORT_CONTROL_PREFERENCE_METADATA_KEY]: preference },
+      });
+      if (error) throw error;
+    });
+  saveQueue = run;
+  return run;
 }
 
 export function openExportControlSettings(): void {

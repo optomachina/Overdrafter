@@ -22,6 +22,7 @@ import {
 } from "@/features/quotes/export-control";
 import {
   exportControlAnswerToPreference,
+  getSessionUserId,
   openExportControlSettings,
   saveExportControlPreference,
 } from "@/features/quotes/export-control-preference";
@@ -44,6 +45,8 @@ const DECLARE_BLOCKED_MESSAGE =
  */
 export function ExportControlDeclarationDialogHost() {
   const pendingRef = useRef<PendingPrompt | null>(null);
+  // Who was signed in when the question opened. A remembered answer is saved for that user only.
+  const askedAsRef = useRef<Promise<string | null>>(Promise.resolve(null));
   const [open, setOpen] = useState(false);
   const [answer, setAnswer] = useState<ExportControlAnswer | null>(null);
   const [mode, setMode] = useState<ExportControlPromptMode>("upload");
@@ -62,29 +65,34 @@ export function ExportControlDeclarationDialogHost() {
 
   /**
    * Confirms the chosen answer and, if asked, saves it as the ITAR setting. The save finishes
-   * (or fails, or times out) before the upload goes on, so a slow save from this popup can never land
-   * after a change the user makes in Settings a moment later. The answer is used either way.
+   * (or fails, or times out) before the upload goes on. Saves are queued in order (see the preference
+   * module), so one that times out here still cannot overtake a later change made in Settings.
+   * The answer is used either way, but only for the question that was answered: if another question
+   * replaced this one while the save ran, this answer is dropped.
    */
   const confirm = useCallback(
     async (value: ExportControlAnswer) => {
+      const answered = pendingRef.current;
       const preference = mode === "upload" && remember ? exportControlAnswerToPreference(value) : null;
       if (preference) {
         setSaving(true);
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
+          const askedAs = await askedAsRef.current;
           await Promise.race([
-            saveExportControlPreference(preference),
+            saveExportControlPreference(preference, askedAs),
             new Promise<never>((_, reject) => {
               timer = setTimeout(() => reject(new Error("Saving the setting timed out.")), REMEMBER_SAVE_TIMEOUT_MS);
             }),
           ]);
         } catch {
-          toast.error("Your answer was applied, but it could not be saved to Settings.");
+          toast.error("Your answer was applied, but we could not confirm it was saved to Settings. Check Settings before relying on it.");
         } finally {
           if (timer) clearTimeout(timer);
           setSaving(false);
         }
       }
+      if (answered === null || pendingRef.current !== answered) return;
       settle(value);
     },
     [mode, remember, settle],
@@ -104,6 +112,7 @@ export function ExportControlDeclarationDialogHost() {
           // A second prompt while one is open cancels the first.
           pendingRef.current?.resolve(null);
           pendingRef.current = { resolve };
+          askedAsRef.current = getSessionUserId();
           setAnswer(null);
           setRemember(false);
           setMode(nextMode === "declare" ? "declare" : "upload");

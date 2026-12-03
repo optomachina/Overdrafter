@@ -742,6 +742,9 @@ describe("WorkspaceAccountMenu", () => {
 
   it("saves a changed ITAR setting for the signed-in user", async () => {
     await renderAccountSettings();
+    preferenceMocks.save.mockImplementation(async (value: string) => {
+      preferenceMocks.fetch.mockResolvedValue(value);
+    });
 
     const itar = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
     await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
@@ -751,6 +754,37 @@ describe("WorkspaceAccountMenu", () => {
     expect(preferenceMocks.save).toHaveBeenCalledTimes(1);
     await waitFor(() => expect((itar as HTMLInputElement).checked).toBe(true));
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  });
+
+  it("shows what the server holds after a save when another session changed it meanwhile", async () => {
+    await renderAccountSettings();
+    preferenceMocks.save.mockImplementation(async () => {
+      preferenceMocks.fetch.mockResolvedValue("ask");
+    });
+
+    const itar = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(itar);
+
+    expect(await screen.findByText(/was changed from another session/)).toBeInTheDocument();
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true);
+    expect((itar as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("ignores an older read that finishes after a newer one", async () => {
+    await renderAccountSettings();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+
+    let finishOlder!: (value: string) => void;
+    preferenceMocks.fetch.mockReturnValueOnce(new Promise((resolve) => { finishOlder = resolve; }));
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    preferenceMocks.fetch.mockResolvedValueOnce("itar");
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /I work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true));
+
+    await act(async () => { finishOlder("not_itar"); await Promise.resolve(); });
+    expect((screen.getByRole("radio", { name: /I work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /I don't work with ITAR parts/ }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("keeps the old ITAR setting selected and says so when saving fails", async () => {

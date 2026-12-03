@@ -5,6 +5,7 @@ import { requestExportControlAnswer } from "@/features/quotes/export-control";
 
 const preferenceMocks = vi.hoisted(() => ({
   save: vi.fn(),
+  sessionUserId: vi.fn(),
   openSettings: vi.fn(),
   toastError: vi.fn(),
 }));
@@ -17,6 +18,7 @@ vi.mock("@/features/quotes/export-control-preference", async () => {
   return {
     ...actual,
     saveExportControlPreference: preferenceMocks.save,
+    getSessionUserId: preferenceMocks.sessionUserId,
     openExportControlSettings: preferenceMocks.openSettings,
   };
 });
@@ -129,6 +131,7 @@ describe("ExportControlDeclarationDialogHost", () => {
   describe("remember my answer", () => {
     beforeEach(() => {
       preferenceMocks.save.mockResolvedValue(undefined);
+      preferenceMocks.sessionUserId.mockResolvedValue("user-1");
     });
 
     it("is off by default and does not save anything when left off", async () => {
@@ -156,7 +159,7 @@ describe("ExportControlDeclarationDialogHost", () => {
       fireEvent.click(screen.getByRole("button", { name: button }));
 
       await expect(pending).resolves.toBe(answer);
-      expect(preferenceMocks.save).toHaveBeenCalledWith(saved);
+      expect(preferenceMocks.save).toHaveBeenCalledWith(saved, "user-1");
     });
 
     it("cannot remember I'm not sure, and saves nothing for it", async () => {
@@ -238,6 +241,54 @@ describe("ExportControlDeclarationDialogHost", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("does not hand the first answer to a second question that opened while the save was running", async () => {
+      let finishSave!: () => void;
+      preferenceMocks.save.mockReturnValue(new Promise<void>((resolve) => { finishSave = resolve; }));
+      render(<ExportControlDeclarationDialogHost />);
+      const first = openPrompt();
+      let firstAnswer: unknown = "unset";
+      void first.then((value) => { firstAnswer = value; });
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      await screen.findByRole("button", { name: "Saving…" });
+
+      let second!: Promise<unknown>;
+      let secondAnswer: unknown = "unset";
+      act(() => {
+        second = requestExportControlAnswer("upload", { fileNames: ["other.step"], fileSetCount: 1 });
+      });
+      void second.then((value) => { secondAnswer = value; });
+      await act(async () => { finishSave(); await Promise.resolve(); });
+
+      await expect(first).resolves.toBeNull();
+      await act(async () => { await Promise.resolve(); });
+      expect(secondAnswer).toBe("unset");
+      expect(firstAnswer).toBeNull();
+      // The second question is still open and must be answered on its own.
+      expect(screen.getByRole("radio", { name: /Not export-controlled/ })).toBeTruthy();
+      expect((screen.getByRole("radio", { name: /Not export-controlled/ }) as HTMLInputElement).checked).toBe(false);
+      fireEvent.click(screen.getByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      await expect(second).resolves.toBe("not_controlled");
+    });
+
+    it("does not save when the signed-in user changed since the question opened", async () => {
+      preferenceMocks.save.mockImplementation(async (_pref: string, expected: string | null) => {
+        if (expected !== "user-2") throw new Error("The signed-in user changed, so the setting was not saved.");
+      });
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+
+      await expect(pending).resolves.toBe("not_controlled");
+      await waitFor(() => expect(preferenceMocks.toastError).toHaveBeenCalled());
     });
 
     it("resets the box for the next question", async () => {
