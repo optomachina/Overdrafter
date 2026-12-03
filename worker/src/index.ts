@@ -80,6 +80,8 @@ import {
   nextRetryAt,
   retryCountForAttempts,
 } from "./vendorTaskRetry.js";
+import { failCadImport, parseCadImportPayload, runCadPackageImport } from "./cad-import/package-import.js";
+import { createSupabaseCadImportPorts } from "./cad-import/supabase-ports.js";
 import {
   createProviderMutationPhase,
   currentProviderMutationPhase,
@@ -2678,6 +2680,29 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
   });
 }
 
+/**
+ * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
+ * A stale or closed attempt completes the task without writing. A failed export-control lookup
+ * retries while retries remain (the import stays queued) and then closes the import as failed;
+ * any other error closes the import as failed, so it never stays open after the task ends.
+ */
+async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueTaskRecord) {
+  const payload = parseCadImportPayload(task.payload);
+  const ports = createSupabaseCadImportPorts(supabase);
+  let outcome: Record<string, unknown>;
+  try {
+    outcome = { ...(await runCadPackageImport(ports, payload)) };
+  } catch (error) {
+    if (error instanceof ExportControlLookupError && nextRetryAt(task.attempts) !== null) throw error;
+    const message = error instanceof ExportControlLookupError
+      ? "export_control:export_control_lookup_failed"
+      : `worker_error: ${error instanceof Error ? error.message : String(error)}`;
+    if (!(await failCadImport(ports, payload, message))) throw error;
+    outcome = { status: "failed", importId: payload.importId, attempt: payload.attempt, error: message.slice(0, 500) };
+  }
+  await markTaskCompleted(supabase, task, { cadImport: outcome });
+}
+
 async function processTask(
   supabase: SupabaseClient,
   task: QueueTaskRecord,
@@ -2710,6 +2735,9 @@ async function processTask(
       return;
     case "export_marking_rescan":
       await handleExportMarkingRescanTask(supabase, task, config);
+      return;
+    case "cad_package_import":
+      await handleCadPackageImportTask(supabase, task);
       return;
     default:
       throw new Error(`Unhandled task type: ${task.task_type}`);
@@ -2781,6 +2809,7 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlLookupError) ||
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
+        (task.task_type === "cad_package_import" && error instanceof ExportControlLookupError) ||
         (task.task_type === "run_vendor_quote" &&
           isRetryableVendorTaskError(error, providerMutationPhase));
       if (shouldRetry) {
