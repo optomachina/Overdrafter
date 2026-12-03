@@ -538,13 +538,27 @@ describe("readSolidWorksFile identity and trust", () => {
       { id: 2, name: "Top", fileRef: 9, references: Array.from({ length: 3000 }, (_, i) => ({ id: 100 + i, name: "", number: i + 1, modelRef: 8 })) },
       { id: 8, name: "\t".repeat(200_000), fileRef: 9 },
     ];
-    const bytes = buildSwContainer(
-      assemblyStreams(models, [{ id: 0, name: "A", modelRef: 2 }]).map((stream) => stream),
-    );
+    const bytes = buildSwContainer(assemblyStreams(models, [{ id: 0, name: "A", modelRef: 2 }]));
     const started = Date.now();
     const file = ok(readSolidWorksFile(bytes, { fileName: "Top.SLDASM" }));
     expect(file.configurations[0]!.components).toHaveLength(3000);
     expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it("does not case-convert an oversized flag for every reuse of a subassembly", () => {
+    const models = structuredClone(NESTED_MODELS);
+    models[0]!.references![0]!.suppressedRaw = "x".repeat(5_000_000);
+    const file = ok(readSolidWorksFile(buildSwContainer(assemblyStreams(models, [{ id: 0, name: "A", modelRef: 2 }])), { fileName: "Top.SLDASM" }));
+    expect(file.warnings).toEqual(["Unrecognized swSuppressed value; treated as set."]);
+  });
+
+  it("does not trust a container on a preview record alone", () => {
+    const bytes = buildSwContainer([
+      { name: "[Content_Types].xml", data: "<Types/>" },
+      { name: "docProps/custom.xml", data: "<x/>" },
+      { name: "PreviewPNG", data: tinyPng() },
+    ], { decoys: ["docProps/app.xml", "docProps/core.xml"] });
+    expect(readSolidWorksFile(bytes, { fileName: "p.SLDPRT" })).toMatchObject({ status: "unsupported", reason: "unrecognized_container" });
   });
 
   it("uses defaults for undefined or invalid limit overrides", () => {

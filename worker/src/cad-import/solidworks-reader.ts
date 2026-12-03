@@ -421,7 +421,7 @@ class Warnings {
 }
 
 function parseProperties(xml: string): SolidWorksProperty[] {
-  const root = parseXml(xml);
+  const root = parseXml(xml, { maxNodes: MAX_PROPERTY_XML_NODES });
   const result: SolidWorksProperty[] = [];
   for (const element of walkXml(root)) {
     if (element.name !== "property") continue;
@@ -450,7 +450,7 @@ function childText(root: XmlElement, name: string): string | null {
 type KeywordConfiguration = { id: string; name: string };
 
 function parseKeywordConfigurations(xml: string): KeywordConfiguration[] {
-  const root = parseXml(xml);
+  const root = parseXml(xml, { maxNodes: MAX_PROPERTY_XML_NODES });
   const configurations: KeywordConfiguration[] = [];
   for (const element of walkXml(root)) {
     if (element.name === "Configuration" && element.attributes.Name) {
@@ -495,6 +495,11 @@ function normalizeId(id: string): string {
 }
 
 function flag(value: string | undefined, warnings: Warnings, attribute: string): boolean {
+  if (value !== undefined && value.length > MAX_FLAG_CHARS) {
+    // Never case-convert an oversized attribute; it is not a flag anyone wrote.
+    warnings.add(`Unrecognized ${attribute} value; treated as set.`);
+    return true;
+  }
   const normalized = (value === undefined || value === "" ? "NO" : value).toUpperCase();
   if (normalized === "NO" || normalized === "FALSE" || normalized === "0") return false;
   if (normalized === "YES" || normalized === "TRUE" || normalized === "1") return true;
@@ -503,6 +508,8 @@ function flag(value: string | undefined, warnings: Warnings, attribute: string):
 }
 
 const MAX_NUMBER_LIST_CHARS = 1024;
+const MAX_FLAG_CHARS = 16;
+const MAX_PROPERTY_XML_NODES = 200_000;
 
 function parseNumbers(value: string | undefined, count: number): number[] | null {
   if (!value || value.length > MAX_NUMBER_LIST_CHARS) return null;
@@ -782,7 +789,7 @@ function readSolidWorksFileUnsafe(input: Uint8Array, options: ReadSolidWorksOpti
   // The container is only trusted once one known stream really inflates.
   const app = parseOptional("docProps/app.xml", limits.maxPropertyBytes, parseXml);
   const core = parseOptional("docProps/core.xml", limits.maxPropertyBytes, parseXml);
-  if (!app && !core && !index.has("swXmlContents/COMPINSTANCETREE") && !index.has("PreviewPNG")) {
+  if (!app && !core && !index.has("swXmlContents/COMPINSTANCETREE")) {
     throw new Unsupported("unrecognized_container", "No readable SOLIDWORKS stream was found in the file.");
   }
 
