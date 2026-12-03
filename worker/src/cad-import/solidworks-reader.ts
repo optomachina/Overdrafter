@@ -650,7 +650,12 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
       const fileId = models.get(reference.attributes.swModelRef ?? "")?.attributes.swFileRef;
       const file = fileId ? files.get(fileId) : undefined;
       if (file && !file.identity.startsWith("id:")) {
-        referencedFileKeys.set(file.identity, file);
+        referencedFileKeys.set(file.identity, {
+          fileName: file.fileName,
+          documentType: file.documentType,
+          originalPath: file.originalPath,
+          fileKey: file.identity,
+        });
       }
     }
   }
