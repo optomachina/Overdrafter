@@ -23,6 +23,7 @@
  * It reads no geometry. Paths stored in a file are the author's absolute paths: treat them as
  * untrusted labels, never open them and never show them to other users.
  */
+import { createHash } from "node:crypto";
 import { constants as zlibConstants, inflateRawSync } from "node:zlib";
 
 import { parseXml, walkXml, XmlParseError, type XmlElement } from "./mini-xml.js";
@@ -53,7 +54,7 @@ export type SolidWorksReferencedFile = {
   documentType: SolidWorksDocumentType;
   /** The absolute path stored in the file. Untrusted; never open or display it. */
   originalPath: string;
-  /** An opaque identity for the file inside this assembly (its full stored path, or its file id when it has none). */
+  /** An opaque identity for the file inside this assembly (a hash of its full stored path, or its file id when it has none). */
   fileKey: string;
 };
 
@@ -66,7 +67,7 @@ export type SolidWorksComponent = {
   fileName: string;
   /** The stored path of the referenced file: its identity inside this assembly. Untrusted; never open or display it. */
   originalPath: string;
-  /** An opaque identity for the file inside this assembly (its full stored path, or its file id when it has none). */
+  /** An opaque identity for the file inside this assembly (a hash of its full stored path, or its file id when it has none). */
   fileKey: string;
   documentType: SolidWorksDocumentType;
   /** The configuration of the referenced file this instance uses. */
@@ -92,7 +93,7 @@ export type SolidWorksBomLine = {
   /** A display label. Two different files can share it; `originalPath` tells them apart. */
   fileName: string;
   originalPath: string;
-  /** An opaque identity for the file inside this assembly (its full stored path, or its file id when it has none). */
+  /** An opaque identity for the file inside this assembly (a hash of its full stored path, or its file id when it has none). */
   fileKey: string;
   documentType: SolidWorksDocumentType;
   configurationName: string | null;
@@ -463,16 +464,23 @@ function documentTypeFromFileName(fileName: string | undefined): SolidWorksDocum
   return "unknown";
 }
 
+/** "01" and "1" name the same configuration. */
+function normalizeId(id: string): string {
+  return /^\d{1,9}$/.test(id) ? String(Number(id)) : id;
+}
+
 function flag(value: string | undefined, warnings: Warnings, attribute: string): boolean {
-  const normalized = (value ?? "NO").toUpperCase();
+  const normalized = (value === undefined || value === "" ? "NO" : value).toUpperCase();
   if (normalized === "NO" || normalized === "FALSE" || normalized === "0") return false;
   if (normalized === "YES" || normalized === "TRUE" || normalized === "1") return true;
   warnings.add(`Unrecognized ${attribute} value "${clean(normalized, 24)}"; treated as set.`);
   return true;
 }
 
+const MAX_NUMBER_LIST_CHARS = 1024;
+
 function parseNumbers(value: string | undefined, count: number): number[] | null {
-  if (!value) return null;
+  if (!value || value.length > MAX_NUMBER_LIST_CHARS) return null;
   const parts = value.trim().split(/\s+/).map(Number);
   return parts.length === count && parts.every(Number.isFinite) ? parts : null;
 }
@@ -482,6 +490,8 @@ type TreeFile = { fileName: string; documentType: SolidWorksDocumentType; origin
 type TreeContext = {
   files: Map<string, TreeFile>;
   models: Map<string, XmlElement>;
+  /** Each model's bounding box, parsed once. */
+  boundingBoxes: Map<string, SolidWorksComponent["boundingBoxM"]>;
   /** Each model's swReference children, collected once so expansion cost follows the references expanded. */
   referencesByModel: Map<string, XmlElement[]>;
   limits: SolidWorksReadLimits;
@@ -537,7 +547,7 @@ function buildComponents(modelElement: XmlElement, ctx: TreeContext, ancestry: s
       virtual: flag(reference.attributes.swIsVirtualComponent, ctx.warnings, "swIsVirtualComponent"),
       flexible: flag(reference.attributes.swFlexible, ctx.warnings, "swFlexible"),
       transform: parseNumbers(reference.attributes.swTransform, 16),
-      boundingBoxM: parseNumbers(model.attributes.swBoundingBox, 6) as SolidWorksComponent["boundingBoxM"],
+      boundingBoxM: ctx.boundingBoxes.get(modelId) ?? null,
       children,
     });
   }
@@ -592,12 +602,13 @@ type ParsedTree = {
 };
 
 function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings: Warnings): ParsedTree {
-  const root = parseXml(xml);
+  const root = parseXml(xml, { maxNodes: Math.max(10_000, limits.maxComponents * 4) });
   if (root.name !== "swSolidWorks") {
     throw new XmlParseError("Unexpected root element in the component tree");
   }
   const files = new Map<string, TreeFile>();
   const models = new Map<string, XmlElement>();
+  const boundingBoxes = new Map<string, SolidWorksComponent["boundingBoxM"]>();
   const referencesByModel = new Map<string, XmlElement[]>();
   const configurationElements: XmlElement[] = [];
   for (const element of walkXml(root)) {
@@ -608,10 +619,14 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
         documentType: documentTypeOf(element.attributes.swDocType),
         originalPath,
         // The full stored path (not the display copy, which is shortened), or the file id when there is none.
-        identity: (element.attributes.swPath ?? "") !== "" ? `path:${element.attributes.swPath!.toLowerCase()}` : `id:${element.attributes.id}`,
+        identity:
+          (element.attributes.swPath ?? "") !== ""
+            ? `path:${createHash("sha1").update(element.attributes.swPath!.toLowerCase()).digest("hex")}`
+            : `id:${clean(element.attributes.id, 32)}`,
       });
     } else if (element.name === "swModel" && element.attributes.id) {
       models.set(element.attributes.id, element);
+      boundingBoxes.set(element.attributes.id, parseNumbers(element.attributes.swBoundingBox, 6) as SolidWorksComponent["boundingBoxM"]);
       referencesByModel.set(
         element.attributes.id,
         element.children.filter((child) => child.name === "swReference"),
@@ -620,7 +635,7 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
       configurationElements.push(element);
     }
   }
-  const ctx: TreeContext = { files, models, referencesByModel, limits, warnings, expanded: { count: 0 } };
+  const ctx: TreeContext = { files, models, boundingBoxes, referencesByModel, limits, warnings, expanded: { count: 0 } };
   const idToName = new Map<string, string>();
   const configurations: SolidWorksConfiguration[] = [];
   for (const element of configurationElements) {
@@ -628,7 +643,7 @@ function parseComponentTree(xml: string, limits: SolidWorksReadLimits, warnings:
     if (configurations.length >= limits.maxConfigurations) {
       throw new Unsupported("limits_exceeded", "The file holds more configurations than the reader allows.");
     }
-    if (element.attributes.swID !== undefined) idToName.set(element.attributes.swID, name);
+    if (element.attributes.swID !== undefined) idToName.set(normalizeId(element.attributes.swID), name);
     const isLastSaved = (element.attributes.swMostRecentConfiguration ?? "").toUpperCase() === "YES";
     const model = models.get(element.attributes.swModelRef ?? "");
     if (!model) {
@@ -752,6 +767,10 @@ function readSolidWorksFileUnsafe(input: Uint8Array, options: ReadSolidWorksOpti
 
   let tree: ParsedTree | null = null;
   const treeStream = get("swXmlContents/COMPINSTANCETREE", limits.maxTreeBytes);
+  if (!treeStream && index.has("swXmlContents/COMPINSTANCETREE")) {
+    // The stream is there but unreadable or too large: the file is an assembly we cannot trust, whatever its name says.
+    throw new Unsupported("assembly_tree_unreadable", "The assembly's component tree is present but could not be read.");
+  }
   if (treeStream) {
     try {
       tree = parseComponentTree(text(treeStream), limits, warnings);
@@ -771,7 +790,7 @@ function readSolidWorksFileUnsafe(input: Uint8Array, options: ReadSolidWorksOpti
   }
 
   const idToName = new Map<string, string>();
-  keywordConfigurations.forEach((configuration) => idToName.set(configuration.id, configuration.name));
+  keywordConfigurations.forEach((configuration) => idToName.set(normalizeId(configuration.id), configuration.name));
   tree?.idToName.forEach((name, id) => {
     if (!idToName.has(id)) idToName.set(id, name);
   });
@@ -806,7 +825,7 @@ function readSolidWorksFileUnsafe(input: Uint8Array, options: ReadSolidWorksOpti
     return png;
   };
   for (const id of [...configurationIds].sort((a, b) => Number(a) - Number(b))) {
-    const configurationName = idToName.get(id) ?? `Config-${id}`;
+    const configurationName = idToName.get(normalizeId(id)) ?? `Config-${id}`;
     const configProps = parseOptional(`docProps/Config-${id}-Properties.xml`, limits.maxPropertyBytes, parseProperties);
     if (configProps && configProps.length > 0) {
       configurationProperties.push({ configurationName, properties: configProps });

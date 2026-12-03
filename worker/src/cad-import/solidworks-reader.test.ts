@@ -471,6 +471,36 @@ describe("readSolidWorksFile identity and trust", () => {
     expect(file.properties[0]!.value.startsWith("abxxx")).toBe(true);
   });
 
+  it("refuses an assembly whose component tree is present but unreadable, whatever the file name says", () => {
+    const damaged = buildSwContainer([...BASE, { name: "swXmlContents/COMPINSTANCETREE", data: "x".repeat(50), sizeOverride: 9999 }]);
+    const oversized = buildSwContainer([...BASE, { name: "swXmlContents/COMPINSTANCETREE", data: "<swSolidWorks/>" }]);
+    for (const [bytes, options] of [
+      [damaged, {}],
+      [damaged, { fileName: "part.SLDPRT" }],
+      [oversized, { limits: { maxTreeBytes: 4 } }],
+      [oversized, { fileName: "part.SLDPRT", limits: { maxTreeBytes: 4 } }],
+    ] as const) {
+      expect(readSolidWorksFile(bytes, options)).toMatchObject({ status: "unsupported", reason: "assembly_tree_unreadable" });
+    }
+  });
+
+  it("reads a model's bounding box once, ignores an oversized number list and treats an empty flag as unset", () => {
+    const huge = Array.from({ length: 5000 }, () => "0.1").join(" ");
+    const xml = componentTreeXml({
+      files: [{ id: 3, type: "ASSEMBLY", path: "C:\\a\\Top.SLDASM" }, { id: 20, type: "PART", path: "C:\\a\\Bolt.SLDPRT" }],
+      models: [
+        { id: 2, name: "Top", fileRef: 3, references: [{ id: 21, name: "Bolt", modelRef: 8, suppressedRaw: "" }] },
+        { id: 8, name: "Bolt", fileRef: 20, boundingBox: huge },
+      ],
+      configurations: [{ id: 0, name: "A", modelRef: 2, mostRecent: true }],
+    });
+    const file = ok(readSolidWorksFile(buildSwContainer([...BASE, { name: "swXmlContents/COMPINSTANCETREE", data: xml }]), { fileName: "Top.SLDASM" }));
+    const component = file.configurations[0]!.components[0]!;
+    expect(component.boundingBoxM).toBeNull();
+    expect(component.suppressed).toBe(false);
+    expect(file.warnings).toEqual([]);
+  });
+
   it("uses defaults for undefined or invalid limit overrides", () => {
     const limits = resolveSolidWorksReadLimits({ maxRecords: undefined, maxDepth: Number.NaN, maxComponents: 7 });
     expect(limits).toEqual({ ...DEFAULT_SOLIDWORKS_READ_LIMITS, maxComponents: 7 });
