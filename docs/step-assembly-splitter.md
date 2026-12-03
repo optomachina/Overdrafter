@@ -1,0 +1,65 @@
+# STEP assembly splitter (worker side)
+
+`worker/src/cad-import/step-assembly.ts` reads the product structure of a STEP (ISO 10303-21) file and splits it into parts and subassemblies. It is pure text processing: no OpenCascade, no native code, no new dependency, so it runs in the existing worker image.
+
+## API
+
+```ts
+const result = analyzeStepAssembly(bytesOrText, { limits? });
+// { status: "ok", structure } | { status: "unsupported", reason, message }
+// reason: empty | not_step | too_large | no_product_structure | unsupported_encoding | assembly_cycle | limits_exceeded | corrupt
+
+const extractor = createStepExtractor(bytesOrText);   // scans the file once
+extractor.partToStep(part);          // one standalone STEP file with every body of the part
+extractor.bodyToStep(part, index);   // one standalone STEP file with a single body ("Split into N parts")
+```
+
+`analyzeStepAssembly` never throws. `createStepExtractor` and its methods throw `StepFormatError` (the file cannot be indexed, a limit is hit, a part has no geometry or its bodies use different contexts), so callers wrap them. A caller treats `unsupported` as "use the whole file as one part", which is what happens today.
+
+## What the structure holds
+
+- `kind`: `assembly`, `single_part`, `multi_body_part` (one product with several solids) or `part_set` (several unrelated products, no assembly).
+- `parts`: grouped per part, not per solid. Each has its bodies (name, solid or surface, geometry signature), the part number from the PRODUCT id, `quantity` per copy of the top level, and `splittable` when it holds more than one solid.
+- `assemblies`: each with `children` (key, kind, quantity per parent), so the hierarchy is a graph and a shared subassembly is stored once.
+- `bom`: the parts with quantities multiplied through the hierarchy.
+- `similarGeometry`: parts with the same geometry and different names. These are suggestions only, never merged.
+- `warnings` and `stats`.
+
+## Duplicates
+
+Some exporters write one product per instance. Two products merge into one part when their normalized name and their geometry signature are both equal; two subassemblies merge when their name and their children (with quantities) are equal. The same name with different geometry stays two parts, and so does the same geometry with a different name.
+
+Products without geometry merge only when name and part number both match. Two equal top-level products count as quantity 2.
+
+The geometry signature is a SHA-256 over the entities reachable from a body plus its representation context (so the same numbers in different units never match), in a deterministic walk order, with entity numbers renumbered, labels dropped and real numbers rounded to nine significant digits. It is stable for one exporter's output and is not a shape-matching measure: the same part written by two different CAD systems usually differs and is only caught by name.
+
+## How the file is read
+
+`step-part21.ts` is an ISO 10303-21 lexer: comments, strings (with doubled quotes), binary values, instance names and keywords are whole tokens, and every boundary (the HEADER, the DATA section, each entity and its arguments) is found from tokens, never by searching the text. A `DATA;` or `ENDSEC;` written in a comment or a string is therefore never read as a section. The reader takes exactly one DATA section (plain `DATA;` or the edition-3 `DATA(...);`), skips ANCHOR and REFERENCE sections, and requires `END-ISO-10303-21;`. Resource identifiers (`<uri>`) in ANCHOR and REFERENCE sections are single tokens, so a `/*` or `;` inside one is not read as a comment or terminator. A second DATA section, any other section (SIGNATURE, ...) or a second exchange structure after `END-ISO-10303-21;` returns `unsupported_encoding`; an unclosed comment, string, entity, section or file returns `corrupt`.
+
+## How the structure is read
+
+PRODUCT, PRODUCT_DEFINITION_FORMATION and PRODUCT_DEFINITION give the products; NEXT_ASSEMBLY_USAGE_OCCURRENCE gives the hierarchy (one occurrence is one instance); PRODUCT_DEFINITION_SHAPE, SHAPE_DEFINITION_REPRESENTATION and the representation items give each product's bodies. A representation linked by a plain SHAPE_REPRESENTATION_RELATIONSHIP is followed (some exporters keep geometry in a second representation); relationships used by CONTEXT_DEPENDENT_SHAPE_REPRESENTATION are placements and are not geometry. A product that is both an assembly and has bodies of its own gets a separate "(loose bodies)" part, and a product with no geometry becomes a list-only row with a warning.
+
+## Not covered
+
+- Assembly placements (transforms) are not read or written; extracted files hold each part in its own frame.
+- Colors, layers, PMI, names of faces and any other entity not reachable from a body are not copied into extracted files.
+- Files that place geometry with MAPPED_ITEM, hold any representation item other than the B-rep solids and shell-based surface models it reads and plain placements (so CSG_SOLID, swept or extruded solids, GEOMETRIC_SET, wireframe, tessellated or other surface models, and geometry written as complex entities are all refused), give explicit quantities with QUANTIFIED_ASSEMBLY_COMPONENT_USAGE, or link assemblies with another usage type (PROMISSORY_USAGE_OCCURRENCE, a bare ASSEMBLY_COMPONENT_USAGE) return `unsupported_encoding` rather than a result that silently leaves parts out. A shape representation or item that is referenced but missing from the file returns `corrupt`. Representations reached through links between representations are read with the same rules as a product's own: a linked representation that is malformed or of a kind the reader does not read returns `unsupported_encoding`. A relationship that carries a transformation without placing a product (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` outside a `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`) returns `unsupported_encoding`, because the transformation is not applied. A file with a second DATA section returns `unsupported_encoding` instead of reading only the first.
+- Only the NEXT_ASSEMBLY_USAGE_OCCURRENCE form of assembly is read (plain, or as a complex entity with PRODUCT_DEFINITION_RELATIONSHIP).
+- A part whose bodies sit in representations with different contexts cannot be extracted as one file.
+- An extracted file's shape representation is chosen from its bodies, never copied from the source, and checked against every face, shell and loop reachable from them: `ADVANCED_BREP_SHAPE_REPRESENTATION` needs MANIFOLD_SOLID_BREP/BREP_WITH_VOIDS bodies, closed shells, ADVANCED_FACE faces only (not ORIENTED_FACE) and edge or vertex loops; `FACETED_BREP_SHAPE_REPRESENTATION` needs FACETED_BREP bodies, closed shells, FACE_SURFACE faces and POLY_LOOPs; `MANIFOLD_SURFACE_SHAPE_REPRESENTATION` needs SHELL_BASED_SURFACE_MODEL bodies with open or closed shells and ADVANCED_FACE, FACE_SURFACE or ORIENTED_FACE faces. A complex entity counts as its most specific part. Any mismatch (mixed solids and surfaces, a SUBFACE, an open shell under a solid, ...) returns `unsupported_encoding` instead of a file that claims a type its bodies do not meet.
+
+## Safety
+
+- Text size, entity count, products, occurrences, bodies, nesting depth, parsed values (every value, list and complex-entity part counts against one budget), parts per complex entity (64), geometry entities visited, and entities per extracted file all have limits (`DEFAULT_STEP_READ_LIMITS`; an undefined or invalid override keeps the default).
+- Argument parsing is bounded in depth, an unclosed string or comment is `corrupt`, and a duplicate entity number is `corrupt`.
+- Cycles are `assembly_cycle`. Quantities are propagated once per link in topological order (work follows the number of links, not the number of paths through shared subassemblies) and checked for overflow.
+- Geometry hashing and extraction also have a budget of characters scanned, so one huge shared entity cannot be rescanned by many bodies. Complex entities are classified by their part names only; their arguments are parsed only for the few that matter.
+- Bytes are decoded as latin1, so a non-compliant exporter that writes raw UTF-8 in names gets mojibake; compliant files escape non-ASCII with `\X2\`, which is decoded. Names from the file are untrusted: callers must sanitize them before using them as file names or storage keys.
+- The reader is synchronous. A caller should run it in a worker with a heap cap and a timeout.
+- No path or file name inside the STEP file is opened.
+
+## Tests
+
+`step-assembly.test.ts` and `step-part21.test.ts` use two files generated for this repository (`fixtures/frame-assembly.step`: nested wheel assemblies, 13 solids; `fixtures/flat-multibody.step`: one product with 13 solids) and STEP text built in the tests (`worker/test-support/stepBuilder.ts`). Round trips check that every extracted part and body hashes the same as in the source. Extracted files were also loaded with OpenCascade (`occt-import-js` and OCP) during development and gave the expected solid counts and volumes.
