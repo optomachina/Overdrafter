@@ -80,7 +80,7 @@ import {
   nextRetryAt,
   retryCountForAttempts,
 } from "./vendorTaskRetry.js";
-import { failCadImport, parseCadImportPayload, runCadPackageImport } from "./cad-import/package-import.js";
+import { CadImportSettleError, failCadImport, parseCadImportPayload, runCadPackageImport } from "./cad-import/package-import.js";
 import { createSupabaseCadImportPorts } from "./cad-import/supabase-ports.js";
 import {
   createProviderMutationPhase,
@@ -2684,7 +2684,9 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
  * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
  * A stale or closed attempt completes the task without writing. A failed export-control lookup
  * retries while retries remain (the import stays queued) and then closes the import as failed;
- * any other error closes the import as failed, so it never stays open after the task ends.
+ * any other error closes the import as failed. When closing it fails too, the task retries while
+ * retries remain (CadImportSettleError), and after that the database lets a new request take over
+ * an import left open for an hour, so it never stays stuck.
  */
 async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueTaskRecord) {
   const payload = parseCadImportPayload(task.payload);
@@ -2697,7 +2699,9 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
     const message = error instanceof ExportControlLookupError
       ? "export_control:export_control_lookup_failed"
       : `worker_error: ${error instanceof Error ? error.message : String(error)}`;
-    if (!(await failCadImport(ports, payload, message))) throw error;
+    if (!(await failCadImport(ports, payload, message))) {
+      throw new CadImportSettleError(`The import could not be closed after: ${message}`.slice(0, 2000));
+    }
     outcome = { status: "failed", importId: payload.importId, attempt: payload.attempt, error: message.slice(0, 500) };
   }
   await markTaskCompleted(supabase, task, { cadImport: outcome });
@@ -2809,7 +2813,8 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlLookupError) ||
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
-        (task.task_type === "cad_package_import" && error instanceof ExportControlLookupError) ||
+        (task.task_type === "cad_package_import" &&
+          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError)) ||
         (task.task_type === "run_vendor_quote" &&
           isRetryableVendorTaskError(error, providerMutationPhase));
       if (shouldRetry) {

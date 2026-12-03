@@ -27,8 +27,20 @@ import {
   type SolidWorksFileInfo,
   type SolidWorksProperty,
 } from "./solidworks-reader.js";
-import { analyzeStepAssembly, createStepExtractor, type StepPartInfo, type StepStructure } from "./step-assembly.js";
+import { type StepPartInfo, type StepStructure } from "./step-assembly.js";
 import { StepFormatError } from "./step-part21.js";
+import { splitStepInSandbox, type StepSplitResult } from "./step-sandbox.js";
+
+/** Reads and splits an assembly STEP; the default runs in a memory- and time-capped child process. */
+export type StepSplitter = (bytes: Uint8Array) => Promise<StepSplitResult>;
+
+/**
+ * Extracted part files carry this fixed FILE_NAME time stamp, so their bytes depend only on the
+ * uploaded file: importing the same STEP again reuses every part instead of making new versions.
+ */
+export const EXTRACTED_STEP_TIMESTAMP = "2000-01-01T00:00:00";
+
+const sandboxSplitter: StepSplitter = (bytes) => splitStepInSandbox(bytes, { extractParts: true, timestamp: EXTRACTED_STEP_TIMESTAMP });
 
 // ---------------------------------------------------------------------------------------------
 // Ports
@@ -105,6 +117,10 @@ export type PlanNode = {
   /** 64 hex characters, or null. */
   geometrySignature: string | null;
   lines: PlanLine[];
+  /** An assembly whose component tree could not be read: its BOM is never written. */
+  bomUnknown?: boolean;
+  /** The source file a node comes from, when several nodes (an assembly's configurations) share one. */
+  fileKey?: string;
 };
 
 export type PlanLine = { childKey: string; quantity: number; instancePath: string; transform: unknown | null };
@@ -122,6 +138,8 @@ export type CadImportReport = {
   ignored_files: string[];
   split_suggestions: ReportEntry[];
   geometry_suggestions: ReportEntry[];
+  /** Parts that look purchased without strong evidence: imported as made parts, offered for review. */
+  purchase_suggestions: ReportEntry[];
   part_number_elsewhere: ReportEntry[];
   errors: ReportEntry[];
   warnings: string[];
@@ -155,6 +173,7 @@ export function emptyReport(sourceKind: string): CadImportReport {
     ignored_files: [],
     split_suggestions: [],
     geometry_suggestions: [],
+    purchase_suggestions: [],
     part_number_elsewhere: [],
     errors: [],
     warnings: [],
@@ -199,29 +218,63 @@ const extOf = (name: string) => (/\.([^.]+)$/.exec(name)?.[1] ?? "").toLowerCase
 // ---------------------------------------------------------------------------------------------
 // Purchased parts and part numbers
 
-/** McMaster-Carr catalog numbers, for example 91251A540 or 2390T5, at the start of a file name. */
+/** Something that looks like a McMaster-Carr catalog number (91251A540, 2390T5) at the start of a file name. */
 const MCMASTER_NUMBER = /^(\d{1,5}[A-Z]\d{1,5})(?=$|[\s_.-])/i;
+/** A real McMaster-Carr catalog number: 4 or 5 digits, one letter, 1 to 4 digits, and nothing else in the name. */
+const MCMASTER_NUMBER_STRICT = /^(\d{4,5}[A-Z]\d{1,4})$/i;
+const MCMASTER = /mc\s*master/i;
 const TOOLBOX_PATH = /(^|[\\/])(solidworks data|toolbox)([\\/]|$)/i;
 const PART_NUMBER_PROPERTIES = ["PartNo", "Part No", "Part Number", "PartNumber", "Part_Number", "P/N", "PN", "Number"];
 const VENDOR_PROPERTIES = ["Vendor", "Manufacturer", "Supplier", "Source", "Vendor Name"];
 
-export type PurchaseClass = { purchased: boolean; source: PlanNode["purchaseSource"]; catalogNumber: string | null };
+/**
+ * `purchased` only on strong evidence; weaker hints (a name that merely looks like a catalog number)
+ * are a `suggestion` for the user to confirm, and the part stays a made part.
+ */
+export type PurchaseClass = {
+  purchased: boolean;
+  source: PlanNode["purchaseSource"];
+  catalogNumber: string | null;
+  suggestion: "catalog_part_number" | null;
+};
 
+/**
+ * Strong evidence: a Toolbox library path; a vendor property naming McMaster-Carr; or a file named
+ * exactly like a McMaster-Carr catalog number whose own properties mention McMaster-Carr. Anything
+ * else that looks like a catalog number is only suggested.
+ */
 export function classifyPurchase(input: {
   fileName: string;
   originalPath: string | null;
   properties: readonly SolidWorksProperty[];
 }): PurchaseClass {
   if (input.originalPath && TOOLBOX_PATH.test(input.originalPath)) {
-    return { purchased: true, source: "toolbox", catalogNumber: null };
+    return { purchased: true, source: "toolbox", catalogNumber: null, suggestion: null };
   }
+  const stem = input.fileName.replace(/\.[^.]+$/, "").trim();
+  const strict = MCMASTER_NUMBER_STRICT.exec(stem);
+  const loose = MCMASTER_NUMBER.exec(stem);
   const vendor = findSolidWorksProperty(input.properties, ...VENDOR_PROPERTIES);
-  const catalog = MCMASTER_NUMBER.exec(input.fileName.replace(/\.[^.]+$/, ""));
-  if (vendor && /mc\s*master/i.test(vendor.value)) {
-    return { purchased: true, source: "vendor_property", catalogNumber: catalog ? catalog[1].toUpperCase() : null };
+  if (vendor && MCMASTER.test(vendor.value)) {
+    return { purchased: true, source: "vendor_property", catalogNumber: strict ? strict[1].toUpperCase() : null, suggestion: null };
   }
-  if (catalog) return { purchased: true, source: "catalog_part_number", catalogNumber: catalog[1].toUpperCase() };
-  return { purchased: false, source: null, catalogNumber: null };
+  const mentioned = input.properties.some((property) => MCMASTER.test(property.value));
+  if (strict && mentioned) {
+    return { purchased: true, source: "catalog_part_number", catalogNumber: strict[1].toUpperCase(), suggestion: null };
+  }
+  const hint = strict ?? loose;
+  if (hint) return { purchased: false, source: null, catalogNumber: hint[1].toUpperCase(), suggestion: "catalog_part_number" };
+  return { purchased: false, source: null, catalogNumber: null, suggestion: null };
+}
+
+function suggestPurchase(report: CadImportReport, file: string, purchase: PurchaseClass) {
+  if (purchase.purchased || !purchase.suggestion) return;
+  pushCapped(report, "purchase_suggestions", {
+    file: file.slice(0, 255),
+    catalog_number: purchase.catalogNumber,
+    reason: purchase.suggestion,
+    suggestion: "Mark as purchased?",
+  });
 }
 
 function usableValue(property: SolidWorksProperty | undefined): string | null {
@@ -361,11 +414,21 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
   const order: PlanNode[] = [];
   let incomplete = false;
 
+  const lastSavedOf = (cad: ZipCadFile) => cad.info?.configurations.find((c) => c.isLastSaved)?.name ?? null;
+  /**
+   * A part is one node per file. An assembly is one node per file and configuration: each
+   * configuration has its own component tree, so its own version and BOM.
+   */
+  const keyFor = (cad: ZipCadFile, configurationName: string | null, kind: "part" | "assembly") => {
+    if (kind === "part") return `zip:${cad.entry.name}`;
+    const configuration = configurationName ?? lastSavedOf(cad);
+    return configuration === null ? `zip:${cad.entry.name}` : `zip:${cad.entry.name}|${configuration}`;
+  };
   const nodeForFile = (cad: ZipCadFile, configurationName: string | null, purchase: PurchaseClass, kind: "part" | "assembly"): PlanNode => {
-    const key = `zip:${cad.entry.name}`;
+    const key = keyFor(cad, configurationName, kind);
     const existing = nodes.get(key);
     if (existing) {
-      if (existing.configurationName !== configurationName && configurationName !== null) {
+      if (kind === "part" && existing.configurationName !== configurationName && configurationName !== null) {
         pushCapped(
           report,
           "warnings",
@@ -374,10 +437,12 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
       }
       return existing;
     }
-    const configuration = configurationName ?? cad.info?.configurations.find((c) => c.isLastSaved)?.name ?? null;
-    const partNumber = partNumberFrom(cad.info, configuration) ?? purchase.catalogNumber;
+    const configuration = configurationName ?? lastSavedOf(cad);
+    const partNumber = partNumberFrom(cad.info, configuration) ?? (purchase.purchased ? purchase.catalogNumber : null);
+    suggestPurchase(report, cad.entry.baseName, purchase);
     const node: PlanNode = {
       key,
+      fileKey: `zip:${cad.entry.name}`,
       kind,
       displayName: cad.entry.baseName.replace(/\.[^.]+$/, ""),
       fileName: cad.entry.baseName,
@@ -458,7 +523,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
               kind: "part",
               displayName: component.fileName.replace(/\.[^.]+$/, "").slice(0, 300),
               fileName: component.fileName.slice(0, 255),
-              partNumber: purchase.catalogNumber,
+              partNumber: purchase.purchased ? purchase.catalogNumber : null,
               file: null,
               purchased: purchase.purchased,
               purchaseSource: purchase.source,
@@ -470,6 +535,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
             nodes.set(key, child);
             order.push(child);
             if (!purchase.purchased) incomplete = true;
+            suggestPurchase(report, component.fileName, purchase);
             pushCapped(report, "missing", {
               file: component.fileName.slice(0, 255),
               kind,
@@ -480,19 +546,25 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
             });
           }
         } else {
-          const seen = nodes.has(`zip:${found.entry.name}`);
+          const seen = nodes.has(keyFor(found, component.configurationName, kind));
           child = nodeForFile(found, component.configurationName, purchase, kind);
           if (!seen) {
             if (kind === "assembly") {
               if (depth >= 64) throw new ZipFormatError("limits_exceeded", "Assemblies are nested deeper than 64 levels.");
               if (component.children.length === 0 && (found.info?.referencedFiles.length ?? 0) > 0) {
-                pushCapped(
-                  report,
-                  "warnings",
-                  `${component.fileName.slice(0, 200)}: the parent assembly holds no component tree for it; it was imported without BOM lines.`,
-                );
+                // No tree for a subassembly that has components: its BOM is unknown, never written empty.
+                incomplete = true;
+                child.bomUnknown = true;
+                pushCapped(report, "errors", {
+                  file: component.fileName.slice(0, 255),
+                  code: "assembly_tree_unreadable",
+                  configuration: child.configurationName,
+                  assembly: assemblyName,
+                  detail: "the parent assembly holds no component tree for it",
+                });
+              } else {
+                walk(child, child.fileName, component.children, depth + 1);
               }
-              walk(child, child.fileName, component.children, depth + 1);
             }
             order.push(child);
           }
@@ -511,24 +583,26 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
     incomplete = true;
   }
   for (const cad of roots) {
-    const configuration =
-      cad.info?.configurations.find((c) => c.isLastSaved && c.treeAvailable) ??
-      cad.info?.configurations.find((c) => c.treeAvailable) ??
-      null;
-    const root = nodeForFile(
-      cad,
-      configuration?.name ?? null,
-      classifyPurchase({ fileName: cad.entry.baseName, originalPath: null, properties: [] }),
-      "assembly",
-    );
+    // The last-saved configuration builds the BOM (approved default 3); a file with one
+    // configuration and no last-saved mark uses that one. No other configuration stands in.
+    const configurations = cad.info?.configurations ?? [];
+    const chosen = configurations.find((c) => c.isLastSaved) ?? (configurations.length === 1 ? configurations[0] : null);
+    const configuration = chosen?.treeAvailable ? chosen : null;
+    const root = nodeForFile(cad, chosen?.name ?? null, { purchased: false, source: null, catalogNumber: null, suggestion: null }, "assembly");
     root.purchased = false;
     root.purchaseSource = null;
     if (!configuration) {
       incomplete = true;
+      root.bomUnknown = true;
       pushCapped(report, "errors", {
         file: cad.entry.baseName.slice(0, 255),
-        code: "assembly_tree_unreadable",
-        detail: cad.unreadable ?? "no configuration with a component tree",
+        code: chosen ? "last_saved_configuration_unreadable" : "assembly_tree_unreadable",
+        configuration: chosen?.name.slice(0, 200) ?? null,
+        detail:
+          cad.unreadable ??
+          (chosen
+            ? `the component tree of configuration ${chosen.name.slice(0, 200)} could not be read`
+            : "no last-saved configuration with a component tree"),
       });
     } else {
       walk(root, cad.entry.baseName, configuration.components, 0);
@@ -547,10 +621,9 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
 
   // Parts no assembly uses (or a zip with no assembly): imported on their own.
   for (const cad of allCad) {
-    const key = `zip:${cad.entry.name}`;
-    if (nodes.has(key)) continue;
     const kind = extOf(cad.entry.baseName) === "sldasm" ? "assembly" : "part";
     if (kind === "assembly") continue; // only reachable in a cycle, reported above
+    if (nodes.has(`zip:${cad.entry.name}`)) continue;
     const node = nodeForFile(
       cad,
       null,
@@ -571,7 +644,11 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
 /** The STEP reader's 32-hex signature, widened to the 64-hex column format (equal stays equal). */
 export const stepGeometrySignature = (signature: string | null) => (signature ? sha256(`step-geometry-v1:${signature}`) : null);
 
-export function planStepAssembly(bytes: Uint8Array, sourceName: string): ImportPlan {
+export async function planStepAssembly(
+  bytes: Uint8Array,
+  sourceName: string,
+  options: { split?: StepSplitter } = {},
+): Promise<ImportPlan> {
   const report = emptyReport("step_assembly");
   const base = sourceName.replace(/\.[^.]+$/, "") || "assembly";
   const wholeFile = (structure: StepStructure | null): ImportPlan => {
@@ -600,12 +677,15 @@ export function planStepAssembly(bytes: Uint8Array, sourceName: string): ImportP
     return { nodes: [node], rootKeys: [node.key], configurationName: null, report, markings: [], incomplete: false };
   };
 
-  const analysis = analyzeStepAssembly(bytes);
+  // The reader runs in the sandbox: a file that exhausts its memory or time, or crashes it, becomes
+  // an unsupported result (resource_limit), and the upload is kept as one part.
+  const analysis = await (options.split ?? sandboxSplitter)(bytes);
   if (analysis.status !== "ok") {
     report.step_fallback = { reason: analysis.reason, message: analysis.message.slice(0, 500) };
     return wholeFile(null);
   }
   const structure = analysis.structure;
+  const extracted = new Map(analysis.files.map((file) => [file.partKey, file]));
   report.warnings.push(...structure.warnings.slice(0, 50).map((warning) => warning.slice(0, 300)));
   for (const group of structure.similarGeometry.slice(0, REPORT_LIST_CAP)) {
     report.geometry_suggestions.push({
@@ -615,35 +695,27 @@ export function planStepAssembly(bytes: Uint8Array, sourceName: string): ImportP
   }
   if (structure.kind === "single_part" || structure.kind === "multi_body_part") return wholeFile(structure);
 
-  let extractor: ReturnType<typeof createStepExtractor>;
-  try {
-    extractor = createStepExtractor(bytes);
-  } catch (error) {
-    report.step_fallback = { reason: "extract_failed", message: String((error as Error).message).slice(0, 500) };
-    return wholeFile(null);
-  }
-
   const nodes: PlanNode[] = [];
   const byKey = new Map<string, PlanNode>();
   const partNode = (part: StepPartInfo): PlanNode => {
+    // A STEP file carries no vendor metadata, so a catalog-looking name is only ever a suggestion.
     const purchase = classifyPurchase({ fileName: part.name || part.partNumber || "", originalPath: null, properties: [] });
-    const ownNumber = part.partNumber?.trim().slice(0, 200) || null;
-    // A catalog part whose PRODUCT id is only its name is identified by its catalog number.
-    const partNumber = purchase.catalogNumber && (!ownNumber || ownNumber === part.name?.trim()) ? purchase.catalogNumber : ownNumber;
+    suggestPurchase(report, part.name || part.partNumber || "part", purchase);
+    const partNumber = part.partNumber?.trim().slice(0, 200) || null;
+    const file = extracted.get(part.key);
     return {
       key: `part:${part.key}`,
       kind: "part",
       displayName: (part.name || part.partNumber || "part").slice(0, 300),
       fileName: `${safeOriginalName(part.name || part.partNumber || "part").slice(0, 240)}.step`,
       partNumber,
-      file:
-        part.bodies.length === 0
-          ? null
-          : {
-              kind: "bytes",
-              name: `${safeOriginalName(part.name || "part").slice(0, 240)}.step`,
-              read: () => Buffer.from(extractor.partToStep(part).step, "latin1"),
-            },
+      file: !file
+        ? null
+        : {
+            kind: "bytes",
+            name: `${safeOriginalName(part.name || "part").slice(0, 240)}.step`,
+            read: () => Buffer.from(file.step, "latin1"),
+          },
       purchased: purchase.purchased,
       purchaseSource: purchase.source,
       configurationName: null,
@@ -657,6 +729,8 @@ export function planStepAssembly(bytes: Uint8Array, sourceName: string): ImportP
     byKey.set(part.key, node);
     if (part.bodies.length === 0) {
       pushCapped(report, "missing", { file: node.displayName, kind: "part", list_only: true, reason: "no_geometry" });
+    } else if (!node.file) {
+      pushCapped(report, "errors", { file: node.displayName, code: "extract_failed", detail: "the reader wrote no file for this part" });
     }
     if (part.splittable && !node.purchased) {
       pushCapped(report, "split_suggestions", {
@@ -738,7 +812,7 @@ export function planStepAssembly(bytes: Uint8Array, sourceName: string): ImportP
     root.fileName = sourceName;
   }
   report.warnings.push("Assembly versions from a STEP file point at the uploaded STEP; their placements are not read.");
-  const incomplete = structure.parts.some((part) => part.bodies.length === 0);
+  const incomplete = structure.parts.some((part) => part.bodies.length === 0 || !extracted.has(part.key));
   return { nodes, rootKeys, configurationName: null, report, markings: [], incomplete };
 }
 
@@ -770,7 +844,7 @@ export function parseCadImportPayload(payload: Record<string, unknown>): CadImpo
 export async function runCadPackageImport(
   ports: CadImportPorts,
   payload: CadImportPayload,
-  options: { progressEvery?: number; readFile?: typeof readSolidWorksFile } = {},
+  options: { progressEvery?: number; readFile?: typeof readSolidWorksFile; split?: StepSplitter } = {},
 ): Promise<CadImportOutcome> {
   const { importId, attempt } = payload;
   const record = await ports.loadImport(importId);
@@ -821,6 +895,8 @@ export async function runCadPackageImport(
     let plan: ImportPlan;
     try {
       if (record.sourceKind === "step_assembly") {
+        // Fence: the scan records the header on the job file, so it runs only for the current attempt.
+        await call("cad_import_progress", { p_parts_total: 0, p_parts_done: 0 });
         const markings = await ports.scanStepHeader({
           jobId: record.jobId,
           jobFileId: record.source.id,
@@ -836,7 +912,7 @@ export async function runCadPackageImport(
           await finish("failed", null, null, report, "export_control:export_marking");
           return { status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} };
         }
-        plan = planStepAssembly(sourceBytes, record.source.originalName);
+        plan = await planStepAssembly(sourceBytes, record.source.originalName, { split: options.split });
       } else {
         plan = planPackAndGo(sourceBytes, { readFile: options.readFile });
       }
@@ -886,6 +962,8 @@ export async function runCadPackageImport(
           const bytes = node.file.read();
           contentSha = sha256(bytes);
           const storagePath = `${record.jobId}/cad-imports/${record.id}/${contentSha}/${safeStorageName(node.file.name)}`;
+          // Fence: a superseded attempt or a closed import never writes to storage.
+          await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
           await ports.upload(record.source.bucket, storagePath, bytes);
           jobFileId = (await call("cad_import_add_member_file", {
             p_storage_path: storagePath,
@@ -912,7 +990,7 @@ export async function runCadPackageImport(
         if (!row?.item_version_id) throw new CadImportRpcError("cad_import_resolve_item returned no row");
         resolved.set(node.key, row);
         counts[row.outcome] = (counts[row.outcome] ?? 0) + 1;
-        pushCapped(report, "files", {
+        const fileEntry: ReportEntry = {
           name: node.fileName.slice(0, 255),
           kind: node.kind,
           outcome: row.outcome,
@@ -922,7 +1000,8 @@ export async function runCadPackageImport(
           purchased: node.purchased,
           purchase_source: node.purchased ? node.purchaseSource : null,
           list_only: node.file === null,
-        });
+        };
+        pushCapped(report, "files", fileEntry);
         if (row.elsewhere_item_id) {
           pushCapped(report, "part_number_elsewhere", {
             name: node.fileName.slice(0, 255),
@@ -931,44 +1010,51 @@ export async function runCadPackageImport(
           });
         }
 
-        if (node.kind === "assembly" && node.lines.length > 0) {
+        if (node.kind === "assembly" && (node.bomUnknown || missingChildren.length > 0)) {
+          // A BOM is written whole or not at all: an assembly with a child that failed, is missing or
+          // whose own tree is unknown keeps the BOM it had, and the import is partial.
           for (const line of missingChildren) {
             pushCapped(report, "errors", { file: node.fileName.slice(0, 255), code: "bom_line_skipped", instance: line.instancePath });
           }
-          const lines = node.lines
-            .filter((line) => resolved.has(line.childKey) && !failed.has(line.childKey))
-            .map((line) => {
-              const child = nodeByKey.get(line.childKey);
-              return {
-                child_item_version_id: resolved.get(line.childKey)!.item_version_id,
-                quantity: line.quantity,
-                instance_path: line.instancePath,
-                transform: line.transform,
-                is_bought_part: child?.purchased ?? false,
-              };
-            });
-          if (lines.length > 0) {
-            try {
-              const written = (await call("cad_import_write_bom", {
-                p_assembly_item_version_id: row.item_version_id,
-                p_lines: lines,
-              })) as number;
-              counts.bom_lines += typeof written === "number" ? written : 0;
-            } catch (error) {
-              if (error instanceof CadImportStaleError || !(error instanceof CadImportRpcError)) throw error;
-              if (row.outcome === "reused" && rpcCode(error) === "cad_import_bom_differs") {
-                // The assembly file did not change, so its existing version (and the part versions its
-                // lines pin) stays as it is; the changed parts got new versions of their own.
-                pushCapped(
-                  report,
-                  "warnings",
-                  `${node.fileName.slice(0, 200)} is unchanged; its BOM keeps the part versions it was saved with.`,
-                );
-              } else {
-                pushCapped(report, "errors", { file: node.fileName.slice(0, 255), code: rpcCode(error), stage: "bom" });
-                bomFailures += 1;
-              }
+          pushCapped(report, "errors", {
+            file: node.fileName.slice(0, 255),
+            code: "bom_incomplete",
+            configuration: node.configurationName,
+            missing_lines: missingChildren.length,
+            tree_unknown: node.bomUnknown === true,
+          });
+          bomFailures += 1;
+        } else if (node.kind === "assembly" && node.lines.length > 0) {
+          const lines = node.lines.map((line) => {
+            const child = nodeByKey.get(line.childKey);
+            return {
+              child_item_version_id: resolved.get(line.childKey)!.item_version_id,
+              quantity: line.quantity,
+              instance_path: line.instancePath,
+              transform: line.transform,
+              is_bought_part: child?.purchased ?? false,
+            };
+          });
+          try {
+            const result = (await call("cad_import_write_bom", {
+              p_assembly_item_version_id: row.item_version_id,
+              p_lines: lines,
+            })) as Array<{ item_version_id: string; outcome: string }> | { item_version_id: string; outcome: string } | null;
+            const bom = Array.isArray(result) ? result[0] : result;
+            if (!bom?.item_version_id) throw new CadImportRpcError("cad_import_write_bom returned no row");
+            if (bom.outcome !== "unchanged") counts.bom_lines += lines.length;
+            if (bom.outcome === "new_version" && bom.item_version_id !== row.item_version_id) {
+              // The assembly file is unchanged but its BOM is not: the database made a new version for
+              // it, and parents and the import's root point at that one.
+              resolved.set(node.key, { ...row, item_version_id: bom.item_version_id, outcome: "new_version" });
+              counts.bom_new_version = (counts.bom_new_version ?? 0) + 1;
+              fileEntry.item_version_id = bom.item_version_id;
+              fileEntry.bom_outcome = "new_version";
             }
+          } catch (error) {
+            if (error instanceof CadImportStaleError || !(error instanceof CadImportRpcError)) throw error;
+            pushCapped(report, "errors", { file: node.fileName.slice(0, 255), code: rpcCode(error), stage: "bom" });
+            bomFailures += 1;
           }
         }
       } catch (error) {
@@ -989,6 +1075,7 @@ export async function runCadPackageImport(
     // 4. Geometry matches elsewhere in the organization: suggestions only.
     const signatures = [...new Set(plan.nodes.map((node) => node.geometrySignature).filter((s): s is string => Boolean(s)))];
     if (signatures.length > 0) {
+      await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
       const ownItems = new Set([...resolved.values()].map((row) => row.item_id));
       // Matches among this package's own parts are already in the report (within_file).
       const matches = (await ports.findGeometryMatches(record.organizationId, signatures.slice(0, 1000))).filter(
@@ -1051,14 +1138,27 @@ export function duplicateIdentities(plan: ImportPlan): Set<string> {
   const duplicates = new Set<string>();
   for (const node of plan.nodes) {
     const identity = identityOf(node);
+    const source = node.fileKey ?? node.key;
     const holder = first.get(identity);
-    if (holder === undefined) first.set(identity, node.key);
-    else duplicates.add(node.key);
+    // Configurations of one assembly file are versions of one item, not a clash.
+    if (holder === undefined) first.set(identity, source);
+    else if (holder !== source) duplicates.add(node.key);
   }
   return duplicates;
 }
 
-/** Closes the import as failed after an unexpected error; true when it was closed. */
+/** The import could not be closed as failed: the task retries so the import does not stay open. */
+export class CadImportSettleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CadImportSettleError";
+  }
+}
+
+/**
+ * Closes the import as failed after an unexpected error; true when it was closed, or when it is
+ * already closed or superseded (nothing is left to settle).
+ */
 export async function failCadImport(ports: CadImportPorts, payload: CadImportPayload, message: string): Promise<boolean> {
   try {
     await ports.rpc("cad_import_finish", {
@@ -1071,7 +1171,7 @@ export async function failCadImport(ports: CadImportPorts, payload: CadImportPay
       p_error: message.slice(0, 2000),
     });
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return error instanceof CadImportRpcError && STALE_CODES.test(error.message);
   }
 }
