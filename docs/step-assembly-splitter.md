@@ -8,11 +8,20 @@
 const result = analyzeStepAssembly(bytesOrText, { limits? });
 // { status: "ok", structure } | { status: "unsupported", reason, message }
 // reason: empty | not_step | too_large | no_product_structure | unsupported_encoding | assembly_cycle | limits_exceeded | corrupt
+//         | resource_limit (sandbox only)
 
 const extractor = createStepExtractor(bytesOrText);   // scans the file once
 extractor.partToStep(part);          // one standalone STEP file with every body of the part
 extractor.bodyToStep(part, index);   // one standalone STEP file with a single body ("Split into N parts")
+
+// What the worker calls: the same analysis and part extraction in a child process with a heap cap and a timeout.
+const split = await splitStepInSandbox(bytes, { extractParts: true, memoryMb?, timeoutMs? });
+// { status: "ok", structure, files: [{ partKey, name, step, bodyCount }] } | { status: "unsupported", reason, message }
 ```
+
+## Sandbox
+
+`step-sandbox.ts` runs the reader in a separate Node process (`step-sandbox-child.js`, forked with `--max-old-space-size`, default 1536 MiB, and a wall-clock timeout, default 180 s). The child gets no environment variables and no stdio, only the file bytes and the limits over IPC, and answers once. Running out of heap, running past the timeout (the child is killed with SIGKILL) or crashing returns `{ status: "unsupported", reason: "resource_limit" }`, which the caller treats like any other unsupported file (keep it whole). Only a child that cannot be started at all throws `StepSandboxStartError`, since that is a deployment fault, not a property of the file. Module loader flags the parent runs with (tsx in development) are passed on; nothing else is.
 
 `analyzeStepAssembly` never throws. `createStepExtractor` and its methods throw `StepFormatError` (the file cannot be indexed, a limit is hit, a part has no geometry or its bodies use different contexts), so callers wrap them. A caller treats `unsupported` as "use the whole file as one part", which is what happens today.
 
@@ -48,18 +57,21 @@ PRODUCT, PRODUCT_DEFINITION_FORMATION and PRODUCT_DEFINITION give the products; 
 - Files that place geometry with MAPPED_ITEM, hold any representation item other than the B-rep solids and shell-based surface models it reads and plain placements (so CSG_SOLID, swept or extruded solids, GEOMETRIC_SET, wireframe, tessellated or other surface models, and geometry written as complex entities are all refused), give explicit quantities with QUANTIFIED_ASSEMBLY_COMPONENT_USAGE, or link assemblies with another usage type (PROMISSORY_USAGE_OCCURRENCE, a bare ASSEMBLY_COMPONENT_USAGE) return `unsupported_encoding` rather than a result that silently leaves parts out. A shape representation or item that is referenced but missing from the file returns `corrupt`. Representations reached through links between representations are read with the same rules as a product's own: a linked representation that is malformed or of a kind the reader does not read returns `unsupported_encoding`. A relationship that carries a transformation without placing a product (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` outside a `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`) returns `unsupported_encoding`, because the transformation is not applied. A file with a second DATA section returns `unsupported_encoding` instead of reading only the first.
 - Only the NEXT_ASSEMBLY_USAGE_OCCURRENCE form of assembly is read (plain, or as a complex entity with PRODUCT_DEFINITION_RELATIONSHIP).
 - A part whose bodies sit in representations with different contexts cannot be extracted as one file.
+- Analysis runs the same B-rep check on every body (and records `representationType`), so it only returns `ok` for parts extraction can write: a body that fits no B-rep representation, or a part whose bodies need different ones (solids mixed with surface models), returns `unsupported_encoding` from analysis.
+- `FACETED_BREP_SHAPE_REPRESENTATION` faces must lie on a PLANE: a FACE_SURFACE on any other surface, or on none, is refused.
+- Sources declaring AP203 (`CONFIG_CONTROL_DESIGN` or the AP203e2 MIM), AP214 (`AUTOMOTIVE_DESIGN`) or AP242 are read; any other schema, or none, returns `unsupported_encoding`. Extracted files always declare `AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }`, matching the AP214 product structure written around the copied bodies (the copied geometry and topology are ISO 10303-42 resources common to all three).
 - An extracted file's shape representation is chosen from its bodies, never copied from the source, and checked against every face, shell and loop reachable from them: `ADVANCED_BREP_SHAPE_REPRESENTATION` needs MANIFOLD_SOLID_BREP/BREP_WITH_VOIDS bodies, closed shells, ADVANCED_FACE faces only (not ORIENTED_FACE) and edge or vertex loops; `FACETED_BREP_SHAPE_REPRESENTATION` needs FACETED_BREP bodies, closed shells, FACE_SURFACE faces and POLY_LOOPs; `MANIFOLD_SURFACE_SHAPE_REPRESENTATION` needs SHELL_BASED_SURFACE_MODEL bodies with open or closed shells and ADVANCED_FACE, FACE_SURFACE or ORIENTED_FACE faces. A complex entity counts as its most specific part. Any mismatch (mixed solids and surfaces, a SUBFACE, an open shell under a solid, ...) returns `unsupported_encoding` instead of a file that claims a type its bodies do not meet.
 
 ## Safety
 
-- Text size, entity count, products, occurrences, bodies, nesting depth, parsed values (every value, list and complex-entity part counts against one budget), parts per complex entity (64), geometry entities visited, and entities per extracted file all have limits (`DEFAULT_STEP_READ_LIMITS`; an undefined or invalid override keeps the default).
+- Text size, entity count, products, occurrences, bodies, nesting depth, parsed values (every value, list and complex-entity part counts against one budget), parts per complex entity (64), geometry entities visited, entities one body reaches (`maxClosureEntities`), references followed (`maxReferences`), and entities per extracted file all have limits (`DEFAULT_STEP_READ_LIMITS`; an undefined or invalid override keeps the default).
 - Argument parsing is bounded in depth, an unclosed string or comment is `corrupt`, and a duplicate entity number is `corrupt`.
 - Cycles are `assembly_cycle`. Quantities are propagated once per link in topological order (work follows the number of links, not the number of paths through shared subassemblies) and checked for overflow.
-- Geometry hashing and extraction also have a budget of characters scanned, so one huge shared entity cannot be rescanned by many bodies. Complex entities are classified by their part names only; their arguments are parsed only for the few that matter.
+- Geometry hashing and extraction also have a budget of characters scanned, so one huge shared entity cannot be rescanned by many bodies. References are streamed from the entity text and charged one by one before anything is queued, and an entity's repeated references are queued once, so an entity repeating one reference millions of times costs budget, not memory. Complex entities are classified by their part names only; their arguments are parsed only for the few that matter.
 - Bytes are decoded as latin1, so a non-compliant exporter that writes raw UTF-8 in names gets mojibake; compliant files escape non-ASCII with `\X2\`, which is decoded. Names from the file are untrusted: callers must sanitize them before using them as file names or storage keys.
-- The reader is synchronous. A caller should run it in a worker with a heap cap and a timeout.
+- The reader is synchronous; the worker runs it through `splitStepInSandbox` (above), never in its own process.
 - No path or file name inside the STEP file is opened.
 
 ## Tests
 
-`step-assembly.test.ts` and `step-part21.test.ts` use two files generated for this repository (`fixtures/frame-assembly.step`: nested wheel assemblies, 13 solids; `fixtures/flat-multibody.step`: one product with 13 solids) and STEP text built in the tests (`worker/test-support/stepBuilder.ts`). Round trips check that every extracted part and body hashes the same as in the source. Extracted files were also loaded with OpenCascade (`occt-import-js` and OCP) during development and gave the expected solid counts and volumes.
+`step-sandbox.test.ts` runs the bundled child (`worker/test-support/stepSandboxEntry.ts`) and checks it matches the in-process result, and that a heap breach, a timeout, a crash and a garbled answer each fail cleanly. `step-assembly.test.ts` and `step-part21.test.ts` use two files generated for this repository (`fixtures/frame-assembly.step`: nested wheel assemblies, 13 solids; `fixtures/flat-multibody.step`: one product with 13 solids) and STEP text built in the tests (`worker/test-support/stepBuilder.ts`). Round trips check that every extracted part and body hashes the same as in the source. Extracted files were also loaded with OpenCascade (`occt-import-js` and OCP) during development and gave the expected solid counts and volumes.

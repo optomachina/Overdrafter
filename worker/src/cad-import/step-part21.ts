@@ -530,6 +530,16 @@ export function complexPartNames(index: StepIndex, ref: StepEntityRef): string[]
 }
 
 /** Every `#n` reference in an entity's text, in order (strings and comments are never read as references). */
+/**
+ * Calls `visit` for each reference in an entity, in order, without collecting them first: an entity can
+ * repeat one reference millions of times, so callers charge and deduplicate as they go.
+ */
+export function forEachEntityRef(index: StepIndex, ref: StepEntityRef, visit: (target: number) => void): void {
+  entityTokens(index, ref, (lex, kind) => {
+    if (kind === Tok.Instance) visit(instanceId(index.text, lex));
+  });
+}
+
 export function entityRefs(index: StepIndex, ref: StepEntityRef): number[] {
   const refs: number[] = [];
   entityTokens(index, ref, (lex, kind) => {

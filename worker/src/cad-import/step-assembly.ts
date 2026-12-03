@@ -16,7 +16,7 @@ import {
   canonicalEntityText,
   complexPartNames,
   encodeStepString,
-  entityRefs,
+  forEachEntityRef,
   indexStep,
   parseStepEntity,
   refId,
@@ -47,6 +47,10 @@ export type StepReadLimits = {
   maxLinkSteps: number;
   /** Entities one extracted file may contain. */
   maxExtractEntities: number;
+  /** Entities reachable from one body (its reference closure), checked while it is walked. */
+  maxClosureEntities: number;
+  /** References followed while walking geometry, across the whole file; each is charged before it is queued. */
+  maxReferences: number;
 };
 
 export const DEFAULT_STEP_READ_LIMITS: StepReadLimits = {
@@ -61,6 +65,8 @@ export const DEFAULT_STEP_READ_LIMITS: StepReadLimits = {
   maxParsedValues: 4_000_000,
   maxLinkSteps: 5_000_000,
   maxExtractEntities: 5_000_000,
+  maxClosureEntities: 2_000_000,
+  maxReferences: 20_000_000,
 };
 
 export type StepUnsupportedReason =
@@ -71,7 +77,9 @@ export type StepUnsupportedReason =
   | "unsupported_encoding"
   | "assembly_cycle"
   | "limits_exceeded"
-  | "corrupt";
+  | "corrupt"
+  /** The sandboxed reader ran out of memory or time, or crashed (see step-sandbox.ts). */
+  | "resource_limit";
 
 export type StepBodyInfo = {
   /** The solid's entity number in the source file. */
@@ -80,6 +88,8 @@ export type StepBodyInfo = {
   representationId: number;
   name: string;
   kind: "solid" | "surface";
+  /** The B-rep shape representation type an extracted file declares for this body (checked during analysis). */
+  representationType: string;
   /** Hash of the body's geometry: independent of entity numbers, names and colors. */
   signature: string;
 };
@@ -248,41 +258,86 @@ type Occurrence = { parent: number; child: number };
  * Hashes the geometry reachable from a body, independent of entity numbering, together with the
  * representation context (units and tolerance) so the same numbers in different units never match.
  */
+type WalkBudget = { visits: number; chars: number; references: number };
+
+/**
+ * The entities reachable from `roots`, in depth-first preorder. Every reference is charged to the budget as
+ * it is read, before anything is queued, and an entity's repeated references are queued once, so an entity
+ * that repeats one reference millions of times costs budget, not memory. `maxEntities` caps the closure.
+ */
+function walkClosure(
+  index: StepIndex,
+  roots: number[],
+  budget: WalkBudget,
+  maxEntities: number,
+  fail: (reason: "corrupt" | "limits_exceeded", message: string) => never,
+): number[] {
+  const order: number[] = [];
+  const seen = new Set<number>();
+  const stack: number[] = [...roots].reverse();
+  const local = new Set<number>();
+  const fresh: number[] = [];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    const ref = index.entities.get(id);
+    // An incomplete graph must not be hashed, merged or written as if it were whole.
+    if (!ref) fail("corrupt", `A body refers to entity #${id}, which is not in the file.`);
+    budget.visits -= 1;
+    budget.chars -= ref.end - ref.start;
+    if (budget.visits < 0 || budget.chars < 0) fail("limits_exceeded", "Reading the geometry takes more of the file than the reader allows.");
+    seen.add(id);
+    order.push(id);
+    if (order.length > maxEntities) fail("limits_exceeded", "A body reaches more entities than the reader allows.");
+    local.clear();
+    fresh.length = 0;
+    forEachEntityRef(index, ref, (target) => {
+      budget.references -= 1;
+      if (budget.references < 0) fail("limits_exceeded", "The geometry holds more references than the reader allows.");
+      if (!seen.has(target) && !local.has(target)) {
+        local.add(target);
+        fresh.push(target);
+      }
+    });
+    for (let i = fresh.length - 1; i >= 0; i -= 1) stack.push(fresh[i]!);
+  }
+  return order;
+}
+
+const unsupported = (reason: "corrupt" | "limits_exceeded", message: string): never => {
+  throw new Unsupported(reason, message);
+};
+
+/**
+ * Hashes the geometry reachable from a body, independent of entity numbering, together with the
+ * representation context (units and tolerance) so the same numbers in different units never match.
+ * Also checks the body fits a B-rep shape representation, so analysis accepts only what extraction can write.
+ */
 function geometrySignature(
   cursor: Cursor,
   bodyId: number,
   contextId: number | null,
-  budget: { visits: number; chars: number },
-): string {
-  const order: number[] = [];
+  budget: WalkBudget,
+  limits: StepReadLimits,
+): { signature: string; representationType: string } {
+  // The body first, then its context: the order the signature has always been computed in.
+  const roots = contextId === null ? [bodyId] : [bodyId, contextId];
+  const order = walkClosure(cursor.index, roots, budget, limits.maxClosureEntities, unsupported);
   const position = new Map<number, number>();
-  const stack: number[] = contextId === null ? [bodyId] : [contextId, bodyId];
-  while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (position.has(id)) continue;
-    const ref = cursor.index.entities.get(id);
-    if (!ref) {
-      // An incomplete graph must not be hashed and merged as if it were whole.
-      throw new Unsupported("corrupt", `A body refers to entity #${id}, which is not in the file.`);
-    }
-    budget.visits -= 1;
-    budget.chars -= ref.end - ref.start;
-    if (budget.visits < 0 || budget.chars < 0) {
-      throw new Unsupported("limits_exceeded", "Hashing the geometry reads more of the file than the reader allows.");
-    }
-    position.set(id, order.length);
-    order.push(id);
-    const refs = entityRefs(cursor.index, ref);
-    for (let i = refs.length - 1; i >= 0; i -= 1) {
-      if (!position.has(refs[i]!)) stack.push(refs[i]!);
-    }
+  order.forEach((id, i) => position.set(id, i));
+  let representationType: string;
+  try {
+    representationType = brepRepresentationType(cursor, [cursor.index.entities.get(bodyId)!.type], order);
+  } catch (error) {
+    if (error instanceof StepFormatError) throw new Unsupported("unsupported_encoding", error.message);
+    throw error;
   }
   const hash = createHash("sha256");
   for (const id of order) {
     hash.update(canonicalEntityText(cursor.index, cursor.index.entities.get(id)!, (target) => position.get(target) ?? -1));
     hash.update("\n");
   }
-  return hash.digest("hex").slice(0, 32);
+  return { signature: hash.digest("hex").slice(0, 32), representationType };
 }
 
 class Warn {
@@ -574,6 +629,7 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
           representationId: repId,
           name: strValue(itemEntity.args[0]) || `Body ${definition.bodies.length + 1}`,
           kind: isSolid ? "solid" : "surface",
+          representationType: "",
           signature: "",
         });
       }
@@ -612,6 +668,12 @@ export function analyzeStepAssembly(
     if (structure.products.size === 0) {
       throw new Unsupported("no_product_structure", "The file has no product definitions with geometry or assembly links.");
     }
+    if (!isSupportedSchema(index.schema)) {
+      throw new Unsupported(
+        "unsupported_encoding",
+        `The file declares schema ${index.schema === null ? "(none)" : `"${index.schema.slice(0, 80)}"`}; this reader reads AP203, AP214 and AP242 files only.`,
+      );
+    }
     return { status: "ok", structure: buildStructure(cursor, structure, limits, warnings) };
   } catch (error) {
     if (error instanceof Unsupported) {
@@ -635,7 +697,7 @@ type LogicalNode =
 
 function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLimits, warnings: Warn): StepStructure {
   const { products, occurrences } = structure;
-  const budget = { visits: limits.maxGeometryVisits, chars: limits.maxGeometryChars };
+  const budget: WalkBudget = { visits: limits.maxGeometryVisits, chars: limits.maxGeometryChars, references: limits.maxReferences };
   const contextOf = new Map<number, number | null>();
   const contextForRepresentation = (representationId: number): number | null => {
     if (!contextOf.has(representationId)) {
@@ -649,8 +711,18 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
   let bodies = 0;
   for (const product of products.values()) {
     for (const body of product.bodies) {
-      body.signature = geometrySignature(cursor, body.entityId, contextForRepresentation(body.representationId), budget);
+      const checked = geometrySignature(cursor, body.entityId, contextForRepresentation(body.representationId), budget, limits);
+      body.signature = checked.signature;
+      body.representationType = checked.representationType;
       bodies += 1;
+    }
+    // A part is written as one file, so its bodies must share one representation type.
+    const types = new Set(product.bodies.map((body) => body.representationType));
+    if (types.size > 1) {
+      throw new Unsupported(
+        "unsupported_encoding",
+        `"${product.name}" mixes bodies (${[...types].sort().join(", ")}) that no one B-rep shape representation can hold.`,
+      );
     }
   }
 
@@ -916,6 +988,8 @@ type BrepRule = {
   faces: string[];
   shells: string[];
   loops: string[];
+  /** When set, the surface every FACE_SURFACE lies on must be one of these (faceted B-reps are planar). */
+  faceSurfaces?: string[];
 };
 
 /**
@@ -937,6 +1011,7 @@ const BREP_RULES: BrepRule[] = [
     faces: ["FACE_SURFACE"],
     shells: ["CLOSED_SHELL", "ORIENTED_CLOSED_SHELL"],
     loops: ["POLY_LOOP"],
+    faceSurfaces: ["PLANE"],
   },
   {
     type: "MANIFOLD_SURFACE_SHAPE_REPRESENTATION",
@@ -949,21 +1024,31 @@ const BREP_RULES: BrepRule[] = [
 
 const kindOf = (names: string[], kinds: readonly string[]) => kinds.find((kind) => names.includes(kind)) ?? null;
 
+/** The surface a FACE_SURFACE lies on (its face_geometry), simple or complex. */
+function faceGeometryOf(cursor: Cursor, id: number): number | null {
+  const entity = entityOf(cursor, id);
+  if (!entity) return null;
+  if (!entity.subs) return refId(entity.args[2]);
+  return refId(stepPart(entity, "FACE_SURFACE")?.[0]);
+}
+
 /**
- * The shape representation type the standalone file declares. It is chosen from the bodies themselves,
- * never copied from the source, and only when every face, shell and loop reachable from the bodies has a
- * type that representation allows; anything else is refused with unsupported_encoding.
+ * The shape representation type the standalone file declares. It is chosen from the body types, never
+ * copied from the source, and only when every face, shell and loop reachable from the bodies has a type that
+ * representation allows (and, for faceted B-reps, every face lies on a plane); anything else is refused with
+ * unsupported_encoding. Analysis runs the same check per body, so it only accepts what extraction can write.
  */
-function brepRepresentationType(index: StepIndex, bodies: StepBodyInfo[], closureIds: number[]): string {
-  const bodyTypes = new Set(bodies.map((body) => index.entities.get(body.entityId)?.type ?? ""));
-  const rule = BREP_RULES.find((candidate) => [...bodyTypes].every((type) => candidate.bodies.includes(type)));
+function brepRepresentationType(cursor: Cursor, bodyTypes: string[], closureIds: number[]): string {
+  const { index } = cursor;
+  const distinct = [...new Set(bodyTypes)];
+  const rule = BREP_RULES.find((candidate) => distinct.every((type) => candidate.bodies.includes(type)));
   const refuse = (why: string): never => {
     throw new StepFormatError(
       "unsupported_encoding",
       `These bodies do not fit a B-rep shape representation (${why}); extract them one body at a time or leave them unsplit.`,
     );
   };
-  if (!rule) return refuse(`body types ${[...bodyTypes].sort().join(", ")} cannot share one representation`);
+  if (!rule) return refuse(`body types ${distinct.sort().join(", ")} cannot share one representation`);
   let faces = 0;
   for (const id of closureIds) {
     const ref = index.entities.get(id)!;
@@ -974,6 +1059,14 @@ function brepRepresentationType(index: StepIndex, bodies: StepBodyInfo[], closur
     if (face) {
       faces += 1;
       if (!rule.faces.includes(face)) refuse(`${face} in ${rule.type}`);
+      if (rule.faceSurfaces && face === "FACE_SURFACE") {
+        const surfaceId = faceGeometryOf(cursor, id);
+        const surface = surfaceId === null ? undefined : index.entities.get(surfaceId);
+        const surfaceNames = !surface ? [] : surface.type === "COMPLEX" ? complexPartNames(index, surface) : [surface.type];
+        if (!surfaceNames.some((name) => rule.faceSurfaces!.includes(name))) {
+          refuse(`face #${id} of ${rule.type} lies on ${surfaceNames.join("+") || "no surface"}, not a plane`);
+        }
+      }
     }
     const shell = kindOf(names, SHELL_KINDS);
     if (shell && !rule.shells.includes(shell)) refuse(`${shell} in ${rule.type}`);
@@ -984,34 +1077,36 @@ function brepRepresentationType(index: StepIndex, bodies: StepBodyInfo[], closur
   return rule.type;
 }
 
+/**
+ * Source schemas whose geometry and topology entities (ISO 10303-42 resources) an AP214 file can carry.
+ * Extracted files always declare AP214 to match the AP214 product structure written around the bodies.
+ */
+const SUPPORTED_SCHEMA = /^(AUTOMOTIVE_DESIGN(_CC2)?|CONFIG_CONTROL_DESIGN|AP203_CONFIGURATION_CONTROLLED_3D_DESIGN_OF_MECHANICAL_PARTS_AND_ASSEMBLY_MIM_LF|AP214_AUTOMOTIVE_DESIGN|AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF|AP242_MANAGED_MODEL_BASED_3D_ENGINEERING)\b/i;
+const OUTPUT_SCHEMA = "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }";
+
+function isSupportedSchema(schema: string | null): boolean {
+  return schema !== null && SUPPORTED_SCHEMA.test(schema.trim());
+}
+
 export function createStepExtractor(
   input: Uint8Array | string,
   options: { limits?: Partial<StepReadLimits>; timestamp?: string } = {},
 ): StepExtractor {
   const limits = resolveStepReadLimits(options.limits);
   const index = indexStep(toText(input, limits), limits);
+  if (!isSupportedSchema(index.schema)) {
+    throw new StepFormatError("unsupported_encoding", "The file's schema is not one this reader writes parts from.");
+  }
   const cursor: Cursor = { index, cache: new Map(), budget: { values: limits.maxParsedValues } };
 
   const closure = (roots: number[]): number[] => {
-    const seen = new Set<number>();
-    let chars = limits.maxGeometryChars;
-    const stack = [...roots];
-    while (stack.length > 0) {
-      const id = stack.pop()!;
-      if (seen.has(id)) continue;
-      const ref = index.entities.get(id);
-      if (!ref) throw new StepFormatError("corrupt", `Entity #${id} is not in the file.`);
-      seen.add(id);
-      chars -= ref.end - ref.start;
-      if (chars < 0) {
-        throw new StepFormatError("limits_exceeded", "The extracted file would read more of the source than the reader allows.");
-      }
-      if (seen.size > limits.maxExtractEntities) {
-        throw new StepFormatError("limits_exceeded", "The extracted file would hold more entities than the reader allows.");
-      }
-      for (const target of entityRefs(index, ref)) if (!seen.has(target)) stack.push(target);
-    }
-    return [...seen].sort((a, b) => a - b);
+    // A fresh budget per extracted file: one file's closure, charged per reference before it is queued.
+    const budget: WalkBudget = { visits: Number.MAX_SAFE_INTEGER, chars: limits.maxGeometryChars, references: limits.maxReferences };
+    const fail = (reason: "corrupt" | "limits_exceeded", message: string): never => {
+      throw new StepFormatError(reason, reason === "limits_exceeded" ? `The extracted file is too large: ${message}` : message);
+    };
+    const order = walkClosure(index, roots, budget, Math.min(limits.maxExtractEntities, limits.maxClosureEntities * Math.max(1, roots.length)), fail);
+    return order.sort((a, b) => a - b);
   };
 
   const write = (name: string, partNumber: string | null, bodies: StepBodyInfo[]): ExtractedStep => {
@@ -1036,14 +1131,15 @@ export function createStepExtractor(
     const mapping = new Map<number, number>();
     ids.forEach((id, i) => mapping.set(id, firstCopied + i));
     const renumber = (id: number) => mapping.get(id) ?? 0;
-    const repType = brepRepresentationType(index, bodies, ids);
+    const repType = brepRepresentationType(cursor, bodies.map((body) => index.entities.get(body.entityId)?.type ?? ""), ids);
     const bodyRefs = bodies.map((body) => `#${renumber(body.entityId)}`).join(",");
     const lines: string[] = [
       "ISO-10303-21;",
       "HEADER;",
       "FILE_DESCRIPTION(('Overdrafter split part'),'2;1');",
       `FILE_NAME(${stepString(`${name}.step`)},${stepString(options.timestamp ?? new Date().toISOString().slice(0, 19))},(''),(''),'Overdrafter','Overdrafter','');`,
-      `FILE_SCHEMA((${stepString(index.schema ?? "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }")}));`,
+      // Always AP214: the product structure below is AP214's, whatever schema the source declared.
+      `FILE_SCHEMA((${stepString(OUTPUT_SCHEMA)}));`,
       "ENDSEC;",
       "DATA;",
       "#1=APPLICATION_CONTEXT('core data for automotive mechanical design processes');",
