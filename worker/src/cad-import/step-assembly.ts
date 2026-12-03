@@ -232,7 +232,6 @@ function geometrySignature(
   bodyId: number,
   contextId: number | null,
   budget: { visits: number; chars: number },
-  warnings: Warn,
 ): string {
   const order: number[] = [];
   const position = new Map<number, number>();
@@ -242,8 +241,8 @@ function geometrySignature(
     if (position.has(id)) continue;
     const ref = cursor.index.entities.get(id);
     if (!ref) {
-      warnings.add("A body refers to an entity that is not in the file; its geometry signature is incomplete.");
-      continue;
+      // An incomplete graph must not be hashed and merged as if it were whole.
+      throw new Unsupported("corrupt", `A body refers to entity #${id}, which is not in the file.`);
     }
     budget.visits -= 1;
     budget.chars -= ref.end - ref.start;
@@ -468,7 +467,9 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
         const itemId = refId(item);
         if (itemId === null || seenBodies.has(itemId)) continue;
         const itemRef = index.entities.get(itemId);
-        if (!itemRef) continue;
+        if (!itemRef) {
+          throw new Unsupported("corrupt", `A representation of "${definition.name}" lists entity #${itemId}, which is not in the file.`);
+        }
         if (itemRef.type === "COMPLEX") {
           let names = complexNames.get(itemId);
           if (!names) {
@@ -476,7 +477,7 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
             names = complexPartNames(index, itemRef);
             complexNames.set(itemId, names);
           }
-          if (names.some((name) => name === "MAPPED_ITEM" || SOLID_TYPES.has(name) || SURFACE_TYPES.has(name))) {
+          if (names.some((name) => name === "MAPPED_ITEM" || SOLID_TYPES.has(name) || SURFACE_TYPES.has(name) || UNREAD_GEOMETRY_TYPES.has(name))) {
             throw new Unsupported(
               "unsupported_encoding",
               `Product "${definition.name}" has geometry written as a complex entity, which this reader does not read.`,
@@ -585,7 +586,7 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
   let bodies = 0;
   for (const product of products.values()) {
     for (const body of product.bodies) {
-      body.signature = geometrySignature(cursor, body.entityId, contextForRepresentation(body.representationId), budget, warnings);
+      body.signature = geometrySignature(cursor, body.entityId, contextForRepresentation(body.representationId), budget);
       bodies += 1;
     }
   }

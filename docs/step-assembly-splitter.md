@@ -14,7 +14,7 @@ extractor.partToStep(part);          // one standalone STEP file with every body
 extractor.bodyToStep(part, index);   // one standalone STEP file with a single body ("Split into N parts")
 ```
 
-`analyzeStepAssembly` never throws. A caller treats `unsupported` as "use the whole file as one part", which is what happens today.
+`analyzeStepAssembly` never throws. `createStepExtractor` and its methods throw `StepFormatError` (the file cannot be indexed, a limit is hit, a part has no geometry or its bodies use different contexts), so callers wrap them. A caller treats `unsupported` as "use the whole file as one part", which is what happens today.
 
 ## What the structure holds
 

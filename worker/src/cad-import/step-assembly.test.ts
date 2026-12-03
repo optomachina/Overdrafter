@@ -220,6 +220,7 @@ describe("analyzeStepAssembly unsupported results", () => {
       ...DEFAULT_STEP_READ_LIMITS,
       maxBodies: 3,
     });
+    expect(resolveStepReadLimits({ maxChars: 2e9 }).maxChars).toBe(500_000_000);
   });
 
   it("never throws on truncated or damaged copies of real files", () => {
@@ -331,6 +332,19 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
       "#99997=PROMISSORY_USAGE_OCCURRENCE('1','x','',#1,#2,$);\nENDSEC;\nEND-ISO",
     );
     expect(reason(promissory)).toBe("unsupported_encoding");
+  });
+
+  it("refuses complex unread geometry and bodies with a missing reference", () => {
+    const source = build([unit("Plate")]);
+    const withComplexSet = source
+      .replace("ENDSEC;\nEND-ISO", "#99996=(GEOMETRIC_SET() REPRESENTATION_ITEM(''));\nENDSEC;\nEND-ISO")
+      .replace(/(ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#\d+,)/, "$1#99996,");
+    expect(reason(withComplexSet)).toBe("unsupported_encoding");
+    const broken = source.replace(/(PLANE\('',)#(\d+)\)/, "$1#88888)");
+    expect(broken).not.toBe(source);
+    expect(reason(broken)).toBe("corrupt");
+    const missingItem = source.replace(/(ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#\d+,)/, "$1#77777,");
+    expect(reason(missingItem)).toBe("corrupt");
   });
 
   it("reads products, formations and shapes written as complex entities", () => {
