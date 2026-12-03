@@ -158,6 +158,36 @@ select throws_ok($$select public.cad_import_write_bom((select id from t where ke
 select is((select sum(quantity)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and configuration_name = 'Weldment'), 13, 'the lines carry quantities and the BOM configuration');
 select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and is_bought_part), 2, 'hardware lines are marked bought');
 
+-- Transforms are part of the BOM identity.
+insert into t select 'sub', item_version_id from public.cad_import_resolve_item((select id from t where key = 'import'), 'assembly', null, 'Frame.SLDASM', 'Frame', 'c1d00000-0000-4000-8000-000000000043', repeat('6', 64), false, null, null, null, null);
+select is(public.cad_import_write_bom((select id from t where key = 'import'), (select id from t where key = 'sub'), jsonb_build_array(
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1', 'transform', '[1,0,0,0]'::jsonb),
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 2, 'instance_path', 'nut-1', 'transform', null))), 2, 'lines with and without a transform are written');
+select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'sub') and transform is null), 1, 'a JSON null transform is stored as no transform');
+select throws_ok($$select public.cad_import_write_bom((select id from t where key = 'import'), (select id from t where key = 'sub'), jsonb_build_array(
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'tray'), 'quantity', 1, 'instance_path', 'tray-1', 'transform', '[0,1,0,0]'::jsonb),
+  jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 2, 'instance_path', 'nut-1')))$$,
+  'P0001', 'cad_import_bom_differs', 'a transform-only change is not treated as the same BOM');
+
+-- Identity edge cases.
+insert into public.items (id, organization_id, project_id, kind, part_number, filename, display_name)
+values
+  ('c1d00000-0000-4000-8000-000000000061', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', 'part', null, '777.SLDPRT', '777'),
+  ('c1d00000-0000-4000-8000-000000000062', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', 'part', 'PN-55', 'bracket.SLDPRT', 'PN-55'),
+  ('c1d00000-0000-4000-8000-000000000063', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', 'part', 'Y-9', 'y9.SLDPRT', 'Y-9'),
+  ('c1d00000-0000-4000-8000-000000000064', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000031', 'part', 'Y-9', 'y9.SLDPRT', 'Y-9'),
+  ('c1d00000-0000-4000-8000-000000000065', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000031', 'part', 'Z-2', 'z2.SLDPRT', 'Z-2');
+insert into public.items (id, organization_id, job_id, kind, part_number, filename, display_name)
+values ('c1d00000-0000-4000-8000-000000000066', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000021', 'part', 'Z-2 ', 'z2b.SLDPRT', 'Z-2');
+select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 'part', '777', 'other.SLDPRT', 'Other', null, null, false, null, null, null, null)$$,
+  'P0001', 'pdm_identity_conflict', 'a part number equal to a file-name-only item''s key is a conflict, not a match');
+select results_eq($$select item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 'part', null, 'Bracket.SLDPRT', 'Bracket', null, null, false, null, null, null, null)$$,
+  $$values ('c1d00000-0000-4000-8000-000000000062'::uuid)$$, 'a file without a part number matches the project item with that file name');
+select results_eq($$select item_id, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 'part', 'y-9', 'y9.SLDPRT', 'Y-9', null, null, false, null, null, null, null)$$,
+  $$values ('c1d00000-0000-4000-8000-000000000063'::uuid, null::uuid)$$, 'a part number in the same project wins over other projects');
+select results_eq($$select outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 'part', 'Z-2', 'z2c.SLDPRT', 'Z-2', null, null, false, null, null, null, null)$$,
+  $$values ('created'::text, null::uuid)$$, 'several matches elsewhere in the organization merge nothing');
+
 -- Finish.
 select throws_ok($$select public.cad_import_finish((select id from t where key = 'import'), 'done', null, null, null, null)$$, 'P0001', 'cad_import_status', 'unknown final status is refused');
 select lives_ok($$select public.cad_import_finish((select id from t where key = 'import'), 'succeeded', (select id from t where key = 'dolly'), 'Weldment', '{"missing":[],"suppressed":["Rivet-3"],"suggestions":[]}'::jsonb, null)$$, 'the worker closes the import');
@@ -165,7 +195,15 @@ select results_eq($$select status, parts_done, completed_at is not null, root_it
   $$select 'succeeded'::text, 6, true, (select id from t where key = 'dolly')$$, 'the import is closed with its root and progress');
 select throws_ok($$select public.cad_import_finish((select id from t where key = 'import'), 'failed', null, null, null, 'x')$$, 'P0001', 'cad_import_not_open', 'a closed import cannot be finished again');
 select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 'part', 'Z', 'z.sldprt', 'Z', null, null, false, null, null, null, null)$$, 'P0001', 'cad_import_not_open', 'a closed import takes no more items');
-select lives_ok($$select public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly')$$, 'the service role can request an import');
+insert into t values ('cart', public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly'));
+select throws_ok($$select public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'packgo_zip')$$, 'P0001', 'cad_import_file_kind', 'the file kind is checked on a repeat request');
+select lives_ok($$select public.cad_import_finish((select id from t where key = 'cart'), 'failed', null, null, null, 'worker crashed')$$, 'an import can fail before it starts');
+select is(public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly'), (select id from t where key = 'cart'), 'requesting a failed import again returns the same import');
+select results_eq($$select status, error, completed_at from public.cad_imports where id = (select id from t where key = 'cart')$$,
+  $$values ('queued'::text, null::text, null::timestamptz)$$, 'a failed import is queued again');
+select is((select count(*)::int from public.work_queue where task_type::text = 'cad_package_import' and payload ->> 'cad_import_id' = (select id::text from t where key = 'cart')), 2, 'the retry queues a new task');
+select is(public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly'), (select id from t where key = 'cart'), 'a queued import is returned as is');
+select is((select count(*)::int from public.work_queue where task_type::text = 'cad_package_import' and payload ->> 'cad_import_id' = (select id::text from t where key = 'cart')), 2, 'no extra task for a queued import');
 reset role;
 
 -- Access ----------------------------------------------------------------------

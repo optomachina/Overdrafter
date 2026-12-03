@@ -1,7 +1,7 @@
 {
   "schema": "free-quote-ci-source.v1",
   "scope": "fresh-full-head; baseline126 comparison; not production/live112 upgrade qualification",
-  "migrationCount": 187,
+  "migrationCount": 188,
   "baselineCount": 126,
   "migrations": [
     "supabase/migrations/20251106035356_483321a4-d45c-47bd-bdae-71625fcdec1a.sql",
@@ -190,7 +190,8 @@
     "supabase/migrations/20261201174500_native_conversion_dropped_references.sql",
     "supabase/migrations/20261201184904_native_conversion_requeue.sql",
     "supabase/migrations/20261201200000_project_rename_editors.sql",
-    "supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql"
+    "supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql",
+    "supabase/migrations/20261203062130_cad_package_imports.sql"
   ],
   "contractMigrationCount": 133,
   "reviewedAppendedMigrations": [
@@ -463,6 +464,11 @@
       "path": "supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql",
       "issue": "workspace-trash",
       "sha256": "059f0cf3f78725ba4e85fbf1954fba98521a3dc9ef47436dea5b0fb65e2fce76"
+    },
+    {
+      "path": "supabase/migrations/20261203062130_cad_package_imports.sql",
+      "issue": "OVD-1205",
+      "sha256": "cc9ce149184e4e9c9bde093e5758b5132069d9ea5bfaec6b1721aedaa6a5b455"
     }
   ],
   "baselineSuites": [
@@ -912,6 +918,7 @@
     "supabase/migrations/20261201174500_native_conversion_dropped_references.sql": "a2a3ec9218aafd22cff00aeff1b5da713c5863fc32167abc62203bcbba5b9c6e",
     "supabase/migrations/20261201184904_native_conversion_requeue.sql": "add10c81d5f7db90d1065dda0bb5f6773472551e6def5c2702d86a9c8618c880",
     "supabase/migrations/20261201200000_project_rename_editors.sql": "4580c176e01821117ef8c050cd0e1251624d21cee750952bf688e4bd1efb205d",
-    "supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql": "059f0cf3f78725ba4e85fbf1954fba98521a3dc9ef47436dea5b0fb65e2fce76"
+    "supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql": "059f0cf3f78725ba4e85fbf1954fba98521a3dc9ef47436dea5b0fb65e2fce76",
+    "supabase/migrations/20261203062130_cad_package_imports.sql": "cc9ce149184e4e9c9bde093e5758b5132069d9ea5bfaec6b1721aedaa6a5b455"
   }
 }

@@ -20,6 +20,8 @@
 -- cad_package_import stays (Postgres cannot drop enum values); nothing queues
 -- it until the worker supports it.
 
+set local lock_timeout = '5s';
+
 alter type public.queue_task_type add value if not exists 'cad_package_import';
 
 alter table public.items
@@ -147,8 +149,23 @@ begin
   returning id into v_import_id;
 
   if v_import_id is null then
-    select import.id into v_import_id from public.cad_imports import where import.source_job_file_id = v_file.id;
-    return v_import_id;
+    -- Already requested: a failed or partial import is queued again; a
+    -- queued, running or succeeded one is returned as is.
+    update public.cad_imports import
+    set status = 'queued', error = null, completed_at = null, parts_done = 0, report = '{}'::jsonb
+    where import.source_job_file_id = v_file.id
+      and import.source_kind = p_source_kind
+      and import.status in ('failed', 'partial')
+    returning import.id into v_import_id;
+    if v_import_id is null then
+      select import.id into v_import_id
+      from public.cad_imports import
+      where import.source_job_file_id = v_file.id and import.source_kind = p_source_kind;
+      if v_import_id is null then
+        raise exception 'cad_import_source_kind' using errcode = 'P0001';
+      end if;
+      return v_import_id;
+    end if;
   end if;
 
   insert into public.work_queue (organization_id, job_id, task_type, payload)
@@ -187,8 +204,10 @@ $$;
 -- An item in another project is reused only when its latest version has the
 -- same bytes or the row is list-only; otherwise the item in this project is
 -- used or created, and the other item is returned in elsewhere_item_id for the
--- report (elsewhere_item_id is only set when that item was not used). Several organization-wide matches and none in the project count as
--- no match (elsewhere_item_id is null) so nothing is merged by guesswork.
+-- report (only when that item was not used). Several organization-wide
+-- matches and none in the project count as no match (elsewhere_item_id is
+-- null), so nothing is merged by guesswork. Ambiguous identities in the
+-- project raise pdm_identity_conflict.
 create function public.cad_import_resolve_item(
   p_import_id uuid,
   p_kind text,
@@ -264,10 +283,24 @@ begin
         (v_import.project_id is not null and item.project_id = v_import.project_id)
         or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
       )
-      and (item.identity_key = v_part_key or lower(btrim(item.part_number)) = v_part_key)
+      and lower(btrim(item.part_number)) = v_part_key
     order by item.created_at, item.id
     limit 1
     for update;
+    -- A file-name-only item already holds this key in the scope; the unique
+    -- identity index allows one of them, so refuse rather than merge.
+    if v_item.id is null and exists (
+      select 1 from public.items item
+      where item.organization_id = v_import.organization_id
+        and (
+          (v_import.project_id is not null and item.project_id = v_import.project_id)
+          or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+        )
+        and item.part_number is null
+        and item.identity_key = v_part_key
+    ) then
+      raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+    end if;
   end if;
 
   -- 2. Part number elsewhere in the organization: reuse only for identical bytes or a list-only row.
@@ -279,6 +312,10 @@ begin
     if v_elsewhere_count <> 1 then
       v_elsewhere := null;
     else
+      -- Same lock as pdm_assign_version_number, so no version can be added
+      -- between this comparison and the decision.
+      perform 1 from public.items item where item.id = v_elsewhere for update;
+      perform pg_advisory_xact_lock(hashtextextended('pdm-item-version:' || v_elsewhere::text, 0));
       select version.* into v_latest
       from public.item_versions version
       where version.item_id = v_elsewhere
@@ -291,8 +328,25 @@ begin
     end if;
   end if;
 
-  -- 3. Filename in the same scope, for items without a part number.
+  -- 3. Filename in the same scope. A file with a part number only matches
+  -- items without one; a file without a part number matches any item with
+  -- that file name. Two candidates are a conflict, never a guess.
   if v_item.id is null and v_file_key is not null then
+    if (
+      select count(*) from public.items item
+      where item.organization_id = v_import.organization_id
+        and (
+          (v_import.project_id is not null and item.project_id = v_import.project_id)
+          or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+        )
+        and (item.part_number is null or v_part_key is null)
+        and (
+          (item.part_number is null and item.identity_key = v_file_key)
+          or public.normalize_file_basename(item.filename) = v_file_key
+        )
+    ) > 1 then
+      raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+    end if;
     select item.* into v_item
     from public.items item
     where item.organization_id = v_import.organization_id
@@ -300,10 +354,11 @@ begin
         (v_import.project_id is not null and item.project_id = v_import.project_id)
         or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
       )
-      and item.part_number is null
-      and (item.identity_key = v_file_key or public.normalize_file_basename(item.filename) = v_file_key)
-    order by item.created_at, item.id
-    limit 1
+      and (item.part_number is null or v_part_key is null)
+      and (
+        (item.part_number is null and item.identity_key = v_file_key)
+        or public.normalize_file_basename(item.filename) = v_file_key
+      )
     for update;
   end if;
 
@@ -328,6 +383,7 @@ begin
     if coalesce(p_is_purchased, false) and not v_item.is_purchased then
       update public.items set is_purchased = true, purchase_source = p_purchase_source where id = v_item.id;
     end if;
+    perform pg_advisory_xact_lock(hashtextextended('pdm-item-version:' || v_item.id::text, 0));
     select version.* into v_latest
     from public.item_versions version
     where version.item_id = v_item.id
@@ -388,14 +444,16 @@ begin
   then
     raise exception 'cad_import_bom_lines' using errcode = 'P0001';
   end if;
-  select version.* into v_version from public.item_versions version where version.id = p_assembly_item_version_id;
+  -- Lock the parent version so two imports cannot both see it without lines.
+  select version.* into v_version from public.item_versions version where version.id = p_assembly_item_version_id for update;
   if v_version.id is null or v_version.organization_id is distinct from v_import.organization_id then
     raise exception 'pdm_bom_organization_mismatch' using errcode = 'P0001';
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
       'child', line.child_item_version_id, 'quantity', line.quantity, 'path', line.instance_path,
-      'bought', line.is_bought_part, 'configuration', line.configuration_name)
+      'bought', line.is_bought_part, 'configuration', line.configuration_name,
+      'transform', coalesce(line.transform, 'null'::jsonb))
     order by line.instance_path), '[]'::jsonb)
   into v_existing
   from public.assembly_bom_lines line
@@ -404,7 +462,8 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
       'child', (entry ->> 'child_item_version_id')::uuid, 'quantity', (entry ->> 'quantity')::integer,
       'path', entry ->> 'instance_path', 'bought', coalesce((entry ->> 'is_bought_part')::boolean, false),
-      'configuration', v_version.configuration_name)
+      'configuration', v_version.configuration_name,
+      'transform', coalesce(entry -> 'transform', 'null'::jsonb))
     order by entry ->> 'instance_path'), '[]'::jsonb)
   into v_incoming
   from jsonb_array_elements(p_lines) entry;
@@ -419,7 +478,7 @@ begin
   insert into public.assembly_bom_lines (assembly_item_version_id, child_item_version_id, organization_id, quantity,
     instance_path, transform, is_bought_part, configuration_name)
   select v_version.id, (entry ->> 'child_item_version_id')::uuid, v_import.organization_id,
-    (entry ->> 'quantity')::integer, entry ->> 'instance_path', entry -> 'transform',
+    (entry ->> 'quantity')::integer, entry ->> 'instance_path', nullif(entry -> 'transform', 'null'::jsonb),
     coalesce((entry ->> 'is_bought_part')::boolean, false), v_version.configuration_name
   from jsonb_array_elements(p_lines) entry;
   get diagnostics v_count = row_count;
