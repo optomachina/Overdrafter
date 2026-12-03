@@ -580,18 +580,21 @@ describe("standalone output is a valid B-rep file", () => {
 
   it("validates faces, shells and loops against the chosen type and refuses a mismatch", () => {
     const timestampOnly = { timestamp };
-    const refusal = (source: string) => {
-      const part = analyze(source).parts[0]!;
+    const plate = build([unit("Plate")]);
+    const faceted = build([{ name: "Plate", boxes: [{ size: [10, 20, 30], faceted: true }] }]);
+    // Analysis refuses what extraction cannot write; extraction refuses it too, given the part found in the
+    // unmodified source (the edits keep entity numbers).
+    const refusal = (source: string, original: string = plate) => {
+      expect(analyzeStepAssembly(source)).toMatchObject({ status: "unsupported", reason: "unsupported_encoding" });
+      const part = analyze(original).parts[0]!;
       const extractor = createStepExtractor(source, timestampOnly);
       expect(() => extractor.partToStep(part)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
       expect(() => extractor.bodyToStep(part, 0)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
     };
-    const plate = build([unit("Plate")]);
-    const faceted = build([{ name: "Plate", boxes: [{ size: [10, 20, 30], faceted: true }] }]);
     // A faceted body type over advanced faces and edge loops.
     refusal(plate.replace("MANIFOLD_SOLID_BREP(", "FACETED_BREP("));
     // An advanced body over faceted faces and poly loops.
-    refusal(faceted.replace("FACETED_BREP(", "MANIFOLD_SOLID_BREP("));
+    refusal(faceted.replace("FACETED_BREP(", "MANIFOLD_SOLID_BREP("), faceted);
     // One ORIENTED_FACE in an advanced shell (it wraps an ADVANCED_FACE but is not one).
     const shell = /#(\d+)=CLOSED_SHELL\('',\(#(\d+),/.exec(plate)!;
     const oriented = plate
@@ -612,12 +615,16 @@ describe("standalone output is a valid B-rep file", () => {
   it("refuses bodies no B-rep representation can hold together instead of writing an invalid file", () => {
     const plate = build([unit("Plate")]);
     const faceSurface = plate.replace(/ADVANCED_FACE\(/g, "FACE_SURFACE(");
-    const part = analyze(faceSurface).parts[0]!;
+    expect(analyzeStepAssembly(faceSurface)).toMatchObject({ status: "unsupported", reason: "unsupported_encoding" });
+    const part = analyze(plate).parts[0]!;
     expect(() => createStepExtractor(faceSurface, { timestamp }).partToStep(part)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
     const two = build([{ name: "Plate", boxes: [{ size: [1, 2, 3] }, { size: [4, 5, 6] }] }]);
     const mixed = two.replace(/MANIFOLD_SOLID_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
     expect(mixed).not.toBe(two);
-    const mixedPart = analyze(mixed).parts[0]!;
+    // Analysis refuses a part whose bodies need different representation types (the caller keeps the file whole).
+    expect(analyzeStepAssembly(mixed)).toMatchObject({ status: "unsupported", reason: "unsupported_encoding" });
+    // The extractor still writes each body on its own.
+    const mixedPart = analyze(two).parts[0]!;
     expect(mixedPart.bodies).toHaveLength(2);
     const extractor = createStepExtractor(mixed, { timestamp });
     expect(() => extractor.partToStep(mixedPart)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
@@ -638,5 +645,71 @@ describe("analyzeStepAssembly reads sections from tokens", () => {
     expect(bomOf(structure)).toEqual({ "Bolt ENDSEC; it's": 2 });
     const extracted = createStepExtractor(tricky, { timestamp: "2026-01-01T00:00:00" }).partToStep(structure.parts[0]!);
     expect(analyze(extracted.step).parts[0]!.name).toBe("Bolt ENDSEC; it's");
+  });
+});
+
+describe("analysis checks what extraction writes, bounded by references", () => {
+  const timestamp = "2026-01-01T00:00:00";
+  const plate = build([unit("Plate")]);
+  const faceted = build([{ name: "Plate", boxes: [{ size: [10, 20, 30], faceted: true }] }]);
+
+  it("records the representation type of every body", () => {
+    expect(analyze(plate).parts[0]!.bodies.map((body) => body.representationType)).toEqual(["ADVANCED_BREP_SHAPE_REPRESENTATION"]);
+    expect(analyze(faceted).parts[0]!.bodies.map((body) => body.representationType)).toEqual(["FACETED_BREP_SHAPE_REPRESENTATION"]);
+  });
+
+  it("refuses a faceted B-rep whose face lies on a surface that is not a plane", () => {
+    const plane = /#(\d+)=PLANE\('',#(\d+)\);/.exec(faceted)!;
+    const curved = faceted.replace(plane[0], `#${plane[1]}=CYLINDRICAL_SURFACE('',#${plane[2]},5.);`);
+    expect(curved).not.toBe(faceted);
+    const result = analyzeStepAssembly(curved);
+    expect(result).toMatchObject({ status: "unsupported", reason: "unsupported_encoding" });
+    expect(result.status === "unsupported" && result.message).toContain("not a plane");
+    const part = analyze(faceted).parts[0]!;
+    const extractor = createStepExtractor(curved, { timestamp });
+    expect(() => extractor.partToStep(part)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+    expect(() => extractor.bodyToStep(part, 0)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
+    // A face pointing at no surface at all is refused the same way.
+    const missing = faceted.replace(/FACE_SURFACE\('',\((#\d+)\),#\d+,/, "FACE_SURFACE('',($1),$,");
+    expect(missing).not.toBe(faceted);
+    expect(analyzeStepAssembly(missing)).toMatchObject({ status: "unsupported" });
+  });
+
+  it("charges every reference before queueing it, so a repeated reference cannot exhaust memory", () => {
+    const unit = /GLOBAL_UNIT_ASSIGNED_CONTEXT\(\((#\d+),/.exec(plate)!;
+    const repeated = plate.replace(unit[0], `GLOBAL_UNIT_ASSIGNED_CONTEXT((${`${unit[1]},`.repeat(300_000)}`);
+    expect(repeated.length).toBeGreaterThan(1_000_000);
+    expect(analyzeStepAssembly(repeated, { limits: { maxReferences: 100_000 } })).toMatchObject({
+      status: "unsupported",
+      reason: "limits_exceeded",
+    });
+    const part = analyze(plate).parts[0]!;
+    expect(() => createStepExtractor(repeated, { limits: { maxReferences: 100_000 } }).partToStep(part)).toThrow(
+      expect.objectContaining({ reason: "limits_exceeded" }),
+    );
+    // Within the budget the repeats are queued once and the file still reads.
+    expect(analyzeStepAssembly(repeated).status).toBe("ok");
+  });
+
+  it("caps the entities one body reaches", () => {
+    expect(analyzeStepAssembly(plate, { limits: { maxClosureEntities: 20 } })).toMatchObject({ status: "unsupported", reason: "limits_exceeded" });
+    const part = analyze(plate).parts[0]!;
+    expect(() => createStepExtractor(plate, { limits: { maxClosureEntities: 20 } }).partToStep(part)).toThrow(
+      expect.objectContaining({ reason: "limits_exceeded" }),
+    );
+  });
+
+  it("reads AP203, AP214 and AP242 sources, writes AP214 throughout, and refuses other schemas", () => {
+    const schemaOf = (step: string) => /FILE_SCHEMA\(\('([^']*)'/.exec(step)![1];
+    for (const schema of ["CONFIG_CONTROL_DESIGN", "AUTOMOTIVE_DESIGN", "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }"]) {
+      const source = plate.replace(/FILE_SCHEMA\(\('[^']*'\)\);/, `FILE_SCHEMA(('${schema}'));`);
+      const part = analyze(source).parts[0]!;
+      const out = createStepExtractor(source, { timestamp }).partToStep(part).step;
+      expect(schemaOf(out)).toBe("AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }");
+      expect(out).toContain("APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#1)");
+    }
+    const other = plate.replace(/FILE_SCHEMA\(\('[^']*'\)\);/, "FILE_SCHEMA(('STRUCTURAL_FRAME_SCHEMA'));");
+    expect(analyzeStepAssembly(other)).toMatchObject({ status: "unsupported", reason: "unsupported_encoding" });
+    expect(() => createStepExtractor(other)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
   });
 });
