@@ -112,21 +112,19 @@ insert into t select 'tray', item_version_id from public.cad_import_resolve_item
 select results_eq($$select outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', '', 'Tray.SLDPRT', 'Tray', 'c1d00000-0000-4000-8000-000000000045', repeat('f', 64), false, null, null, null, null)$$,
   $$values ('new_version'::text)$$, 'a filename match in the project adds a version to the same item');
 
--- Part number found in another project of the organization.
-select results_eq($$select item_id, outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'x-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000046', repeat('c', 64), false, null, null, null, null)$$,
-  $$values ('c1d00000-0000-4000-8000-000000000060'::uuid, 'reused'::text, 'c1d00000-0000-4000-8000-000000000060'::uuid)$$, 'identical bytes reuse the item from another project, reported as found elsewhere');
-select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000047', repeat('d', 64), false, null, null, null, null)$$,
-  'P0001', 'cad_import_part_number_other_project', 'changed bytes for a part number held in a project this job is not linked to are refused, not made a second item');
-select is((select count(*)::int from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), 1, 'the refused file adds no version');
-reset role;
-insert into public.project_jobs (project_id, job_id, created_by)
-values ('c1d00000-0000-4000-8000-000000000031', 'c1d00000-0000-4000-8000-000000000020', 'c1d00000-0000-4000-8000-000000000001');
-set local role service_role;
-select set_config('request.jwt.claims', '{"role":"service_role"}', true);
-select results_eq($$select item_id, outcome, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000047', repeat('d', 64), false, null, null, null, null)$$,
-  $$values ('c1d00000-0000-4000-8000-000000000060'::uuid, 'new_version'::text, 'c1d00000-0000-4000-8000-000000000060'::uuid)$$, 'changed bytes add a version to the organization''s item with that part number (part numbers are organization-wide)');
-select is((select count(*)::int from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), 2, 'the other project''s item has the new version');
-select is((select count(*)::int from public.items where organization_id = 'c1d00000-0000-4000-8000-000000000010' and lower(part_number) = 'x-100'), 1, 'no second X-100 item is created');
+-- Part number found in another project of the organization: saved here as
+-- an item of its own, the other project's item recorded as a possible
+-- duplicate (Blaine, Dec 3: allow duplicates, reconcile later).
+insert into t select 'x100', item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'x-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000046', repeat('c', 64), false, null, null, null, null);
+select isnt((select id from t where key = 'x100'), 'c1d00000-0000-4000-8000-000000000060'::uuid, 'a part number held in another project gets an item of its own in this project');
+select results_eq($$select project_id, part_number from public.items where id = (select id from t where key = 'x100')$$,
+  $$values ('c1d00000-0000-4000-8000-000000000030'::uuid, 'x-100'::text)$$, 'the new item is in the import''s project');
+select results_eq($$select candidate_item_id, match_kind, source, cad_import_id from public.pdm_item_duplicates where item_id = (select id from t where key = 'x100')$$,
+  $$values ('c1d00000-0000-4000-8000-000000000060'::uuid, 'part_number'::text, 'cad_import'::text, (select id from t where key = 'import'))$$, 'the other project''s item is recorded as a possible duplicate');
+select results_eq($$select item_id, outcome, duplicate_count from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'X-100', 'x100.SLDPRT', 'X-100', 'c1d00000-0000-4000-8000-000000000047', repeat('d', 64), false, null, null, null, null)$$,
+  $$select (select id from t where key = 'x100'), 'new_version'::text, 1$$, 'changed bytes add a version to this project''s item and report one possible duplicate');
+select is((select count(*)::int from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), 1, 'the other project''s item is never written to');
+select is((select count(*)::int from public.pdm_item_duplicates where item_id = (select id from t where key = 'x100')), 1, 'the pair is recorded once');
 
 -- Missing Toolbox file: list-only purchased row.
 insert into t select 'nut', item_version_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'hex nut_am.sldprt', 'Hex nut', null, null, true, 'toolbox', null, null, null);
@@ -163,8 +161,6 @@ select results_eq($$select item_version_id, outcome from public.cad_import_write
   jsonb_build_object('child_item_version_id', (select id from t where key = 'caster'), 'quantity', 4, 'instance_path', '2426T65-1', 'is_bought_part', true),
   jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 8, 'instance_path', 'hex nut-1', 'is_bought_part', true)))$$,
   $$select (select id from t where key = 'dolly'), 'unchanged'::text$$, 'writing the same lines again is a no-op');
-select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), '[]'::jsonb)$$,
-  'P0001', 'cad_import_bom_lines', 'an empty line list is refused');
 select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'tray'), jsonb_build_array(jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 1, 'instance_path', 'n-1')))$$,
   'P0001', 'pdm_bom_parent_not_assembly', 'a part cannot hold BOM lines');
 select is((select sum(quantity)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and configuration_name = 'Weldment'), 13, 'the lines carry quantities and the BOM configuration');
@@ -214,6 +210,18 @@ select results_eq($$select outcome from public.cad_import_write_bom((select id f
   jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 2, 'instance_path', 'nut-1')))$$,
   $$values ('new_version'::text)$$, 'a transform-only change is not treated as the same BOM');
 
+-- An empty BOM (every component suppressed) is a BOM: it never keeps old lines.
+insert into t select 'subempty', item_version_id from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'sub'), '[]'::jsonb);
+select results_eq($$select v.item_id, v.configuration_name from public.item_versions v where v.id = (select id from t where key = 'subempty')$$,
+  $$select v.item_id, v.configuration_name from public.item_versions v where v.id = (select id from t where key = 'sub')$$, 'an empty BOM for an assembly that had lines is a new version of it');
+select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'subempty')), 0, 'the new version holds no lines');
+select results_eq($$select item_version_id, outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'sub'), '[]'::jsonb)$$,
+  $$select (select id from t where key = 'subempty'), 'unchanged'::text$$, 'writing the empty BOM again returns that sibling version');
+select results_eq($$select item_version_id, outcome from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'subempty'), '[]'::jsonb)$$,
+  $$select (select id from t where key = 'subempty'), 'unchanged'::text$$, 'an empty BOM on a version without lines changes nothing');
+select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'sub'), '{}'::jsonb)$$,
+  'P0001', 'cad_import_bom_lines', 'lines must be an array');
+
 -- Identity edge cases.
 insert into public.items (id, organization_id, project_id, kind, part_number, filename, display_name)
 values
@@ -224,15 +232,17 @@ values
   ('c1d00000-0000-4000-8000-000000000065', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000031', 'part', 'Z-2', 'z2.SLDPRT', 'Z-2');
 insert into public.items (id, organization_id, job_id, kind, part_number, filename, display_name)
 values ('c1d00000-0000-4000-8000-000000000066', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000021', 'part', 'Z-2 ', 'z2b.SLDPRT', 'Z-2');
-select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', '777', 'other.SLDPRT', 'Other', null, null, false, null, null, null, null)$$,
-  'P0001', 'pdm_identity_conflict', 'a part number equal to a file-name-only item''s key is a conflict, not a match');
+select results_eq($$select item_id, outcome from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', '777', 'other.SLDPRT', 'Other', null, null, false, null, null, null, null)$$,
+  $$values ('c1d00000-0000-4000-8000-000000000061'::uuid, 'created'::text)$$, 'a part number equal to a file-name-only item''s key is that item (the scope allows one item per key)');
+select is((select recorded_part_number from public.items where id = 'c1d00000-0000-4000-8000-000000000061'), '777', 'and it records the part number');
 select results_eq($$select item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'Bracket.SLDPRT', 'Bracket', null, null, false, null, null, null, null)$$,
   $$values ('c1d00000-0000-4000-8000-000000000062'::uuid)$$, 'a file without a part number matches the project item with that file name');
-select results_eq($$select item_id, elsewhere_item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'y-9', 'y9.SLDPRT', 'Y-9', null, null, false, null, null, null, null)$$,
-  $$values ('c1d00000-0000-4000-8000-000000000063'::uuid, null::uuid)$$, 'a part number in the same project wins over other projects');
-select throws_ok($$select * from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'Z-2', 'z2c.SLDPRT', 'Z-2', null, null, false, null, null, null, null)$$,
-  'P0001', 'pdm_identity_conflict', 'several matches in other projects are ambiguous: refused, never merged or duplicated');
-select is((select count(*)::int from public.items where organization_id = 'c1d00000-0000-4000-8000-000000000010' and lower(btrim(part_number)) = 'z-2'), 2, 'the ambiguous part number gets no third item');
+select results_eq($$select item_id, duplicate_count from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'y-9', 'y9.SLDPRT', 'Y-9', null, null, false, null, null, null, null)$$,
+  $$values ('c1d00000-0000-4000-8000-000000000063'::uuid, 1)$$, 'a part number in the same project wins; the other project''s item is a recorded possible duplicate');
+insert into t select 'z2', item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', 'Z-2', 'z2c.SLDPRT', 'Z-2', null, null, false, null, null, null, null);
+select is((select count(*)::int from public.items where organization_id = 'c1d00000-0000-4000-8000-000000000010' and lower(btrim(part_number)) = 'z-2'), 3, 'several matches in other projects: the file is saved as a third item, never refused or merged');
+select results_eq($$select candidate_item_id from public.pdm_item_duplicates where item_id = (select id from t where key = 'z2') order by candidate_item_id$$,
+  $$values ('c1d00000-0000-4000-8000-000000000065'::uuid), ('c1d00000-0000-4000-8000-000000000066'::uuid)$$, 'both other items are recorded for reconciliation');
 
 -- A file-name-only item reused by a file with a part number learns it.
 insert into t select 'bolt', item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'bolt.SLDPRT', 'Bolt', null, null, false, null, null, null, null);
@@ -259,8 +269,14 @@ insert into t values ('y9v', public.pdm_record_upload('c1d00000-0000-4000-8000-0
 select is((select item_id from public.item_versions where id = (select id from t where key = 'y9v')),
   'c1d00000-0000-4000-8000-000000000063'::uuid, 'an upload without a part number matches the part-numbered item with that file name');
 -- ... and several such items are a conflict, never a guess.
-select throws_ok($$select public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', null, 'bolt.SLDPRT', 'Bolt', 'c1d00000-0000-4000-8000-000000000050', 'upload', null)$$,
-  'P0001', 'pdm_identity_conflict', 'an upload without a part number whose file name several items share is a conflict');
+insert into t values ('bolt2v', public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', null, 'bolt.SLDPRT', 'Bolt', 'c1d00000-0000-4000-8000-000000000050', 'upload', null));
+-- (Rows made in one transaction share created_at, so which of them is
+-- oldest is decided by id here; the test only pins that one takes the file.)
+select is((select count(*)::int from public.items item join public.item_versions v on v.item_id = item.id
+  where v.id = (select id from t where key = 'bolt2v') and item.filename = 'bolt.SLDPRT' and item.project_id = 'c1d00000-0000-4000-8000-000000000030'), 1,
+  'an upload without a part number whose file name several items share goes to one of them');
+select is((select count(*)::int from public.pdm_item_duplicates where match_kind = 'file_name' and source = 'upload'
+  and item_version_id = (select id from t where key = 'bolt2v')), 2, 'the other items with that file name are recorded as possible duplicates');
 -- A file-name-only item matched by an upload that carries a part number learns it.
 insert into t select 'washer', item_id from public.cad_import_resolve_item((select id from t where key = 'import'), 1, 'part', null, 'washer.SLDPRT', 'Washer', null, null, false, null, null, null, null);
 insert into t values ('w1v', public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', 'W-1', 'washer.SLDPRT', 'Washer', 'c1d00000-0000-4000-8000-000000000050', 'upload', null));
@@ -379,6 +395,23 @@ select lives_ok($$select public.cad_import_finish((select id from t where key = 
 select results_eq($$select status, report ->> 'truncated' from public.cad_imports where id = (select id from t where key = 'cart')$$, $$values ('failed'::text, 'true'::text)$$, 'the oversized report is replaced by a marker');
 reset role;
 
+-- Plain uploads follow the same duplicate rule as imports, as their caller.
+insert into public.items (id, organization_id, project_id, kind, part_number, filename, display_name)
+values ('c1d00000-0000-4000-8000-000000000067', 'c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000031', 'part', 'U-7', 'u7.SLDPRT', 'U-7');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"c1d00000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+insert into t values ('u7v', public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', 'U-7', 'u7.SLDPRT', 'U-7', 'c1d00000-0000-4000-8000-000000000050', 'upload', null));
+select results_eq($$select item.project_id, item.part_number from public.items item join public.item_versions v on v.item_id = item.id where v.id = (select id from t where key = 'u7v')$$,
+  $$values ('c1d00000-0000-4000-8000-000000000030'::uuid, 'U-7'::text)$$, 'an upload whose part number another project holds is saved in its own project');
+select results_eq($$select candidate_item_id, match_kind, source, created_by from public.pdm_item_duplicates where item_version_id = (select id from t where key = 'u7v')$$,
+  $$values ('c1d00000-0000-4000-8000-000000000067'::uuid, 'part_number'::text, 'upload'::text, 'c1d00000-0000-4000-8000-000000000001'::uuid)$$, 'and the other project''s item is recorded by the uploading editor');
+select throws_ok($$insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source, cad_import_id)
+  values ('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000062', 'c1d00000-0000-4000-8000-000000000063', 'file_name', 'cad_import', (select id from public.cad_imports limit 1))$$,
+  '42501', null, 'an editor cannot record import pairs directly');
+select throws_ok($$update public.pdm_item_duplicates set resolution = 'same_item', resolved_at = now()$$, '42501', null, 'an editor cannot resolve pairs yet');
+reset role;
+select is((select count(*)::int from public.pdm_item_duplicates where item_id = 'c1d00000-0000-4000-8000-000000000067' or candidate_item_id = 'c1d00000-0000-4000-8000-000000000067'), 1, 'one pair for U-7');
+
 -- Access ----------------------------------------------------------------------
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"c1d00000-0000-4000-8000-000000000001","role":"authenticated"}', true);
@@ -406,6 +439,30 @@ select throws_ok($$update public.cad_imports set status = 'succeeded'$$, '42501'
 select throws_ok($$select public.cad_import_finish((select id from public.cad_imports limit 1), 1, 'failed', null, null, null, null)$$, '42501', null, 'authenticated cannot finish imports');
 select throws_ok($$select * from public.cad_import_resolve_item((select id from public.cad_imports limit 1), 1, 'part', 'Z', 'z.sldprt', 'Z', null, null, false, null, null, null, null)$$, '42501', null, 'authenticated cannot resolve items');
 select throws_ok($$select * from public.cad_import_write_bom((select id from public.cad_imports limit 1), 1, (select id from public.cad_imports limit 1), '[]'::jsonb)$$, '42501', null, 'authenticated cannot write BOM lines through the worker function');
+reset role;
+-- end deny
+
+-- deny: anon public.pdm_item_duplicates
+set local role anon;
+select throws_ok('select * from public.pdm_item_duplicates', '42501', null, 'anonymous cannot read possible duplicates');
+reset role;
+-- end deny
+
+-- deny: other_user public.pdm_item_duplicates
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"c1d00000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+select is((select count(*)::int from public.pdm_item_duplicates), 0, 'a user of another organization sees no possible duplicates');
+select throws_ok($$insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source)
+  values ('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000062', 'c1d00000-0000-4000-8000-000000000063', 'file_name', 'upload')$$,
+  '42501', null, 'a user of another organization cannot record pairs');
+reset role;
+-- end deny
+
+-- deny: role_boundary public.pdm_item_duplicates
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"c1d00000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($$delete from public.pdm_item_duplicates$$, '42501', null, 'authenticated cannot delete pairs');
+select throws_ok($$update public.pdm_item_duplicates set resolved_at = now(), resolution = 'different_items'$$, '42501', null, 'authenticated cannot update pairs');
 reset role;
 -- end deny
 

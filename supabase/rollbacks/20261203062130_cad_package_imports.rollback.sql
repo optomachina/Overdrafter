@@ -1,5 +1,7 @@
 -- Rollback for 20261203062130_cad_package_imports.sql.
--- Drops the import functions and table and the added columns, and restores
+-- Drops the import functions, the import and possible-duplicate tables
+-- (pdm_item_duplicates: the recorded pairs are lost; export them first if
+-- they are needed) and the added columns, and restores
 -- pdm_record_upload without the shared identity locks. Item, version and
 -- BOM rows that an import created stay; only their purchase, configuration and
 -- geometry-signature columns go. Job files an import derived from a package
@@ -167,6 +169,7 @@ begin
 end;
 $$;
 drop function if exists public.pdm_lock_identity(uuid, text, text);
+drop table if exists public.pdm_item_duplicates;
 drop table if exists public.cad_imports;
 drop index if exists public.item_versions_geometry_signature_idx;
 alter table public.item_versions

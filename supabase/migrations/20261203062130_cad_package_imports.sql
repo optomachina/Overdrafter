@@ -4,9 +4,13 @@
 -- requests imports is S5.
 --
 -- Blaine's approved defaults that this schema carries:
---   1. Reuse an item on a part-number match anywhere in the organization, or a
---      filename match in the same project; changed bytes add a new version;
---      geometry-only matches are recorded as suggestions, never merged.
+--   1. Reuse an item on a part-number or filename match in the same project
+--      (part number first); changed bytes add a new version. Per Blaine
+--      (Dec 3, replacing org-wide reuse): duplicates are allowed for now.
+--      An ambiguous match or a part number held in another project never
+--      refuses or redirects a file; the file is saved in its own project and
+--      the other items are recorded in pdm_item_duplicates for later
+--      reconciliation. Geometry-only matches are suggestions, never merged.
 --   2. Toolbox / McMaster hardware is a Purchased part: counted in the BOM,
 --      never quoted for machining. A Toolbox file missing from the zip becomes
 --      a list-only item version (no file).
@@ -30,7 +34,7 @@
 -- on its item.
 --
 -- Rollback: supabase/rollbacks/20261203062130_cad_package_imports.rollback.sql
--- drops the functions, cad_imports and the added columns. The enum value
+-- drops the functions, pdm_item_duplicates, cad_imports and the added columns. The enum value
 -- cad_package_import stays (Postgres cannot drop enum values); nothing queues
 -- it until the worker supports it.
 
@@ -133,6 +137,82 @@ revoke all on public.cad_imports from public, anon, authenticated;
 grant select on public.cad_imports to authenticated;
 grant all on public.cad_imports to service_role;
 
+-- Possible duplicates, kept for reconciliation later (Blaine, Dec 3: "Allow
+-- duplicates be messy for now. Assign unique UUID or something to each
+-- uploaded part and make reconciliation easy later."). Uploads and imports
+-- never refuse a file or merge it into another project's item because of an
+-- identity match: the file is saved in its own project (as a version of the
+-- strongest match there, or as a new item with its own id), and every other
+-- item it matched is recorded here. item_id is the item the file was saved
+-- to, candidate_item_id the other item, match_kind why they look alike.
+-- Nothing reads these rows to merge; resolution is a later, separate step.
+create table public.pdm_item_duplicates (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  item_id uuid not null references public.items(id) on delete cascade,
+  candidate_item_id uuid not null references public.items(id) on delete cascade,
+  match_kind text not null,
+  source text not null,
+  cad_import_id uuid references public.cad_imports(id) on delete set null,
+  item_version_id uuid references public.item_versions(id) on delete set null,
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default timezone('utc', now()),
+  resolved_at timestamptz,
+  resolution text,
+  resolved_by uuid references auth.users(id) on delete set null,
+  constraint pdm_item_duplicates_distinct_check check (item_id <> candidate_item_id),
+  constraint pdm_item_duplicates_match_kind_check check (match_kind in ('part_number', 'file_name', 'geometry')),
+  constraint pdm_item_duplicates_source_check check (source in ('upload', 'cad_import')),
+  constraint pdm_item_duplicates_resolution_check check (
+    (resolution is null and resolved_at is null)
+    or (resolution in ('same_item', 'different_items') and resolved_at is not null)
+  ),
+  constraint pdm_item_duplicates_pair_key unique (item_id, candidate_item_id, match_kind)
+);
+
+comment on table public.pdm_item_duplicates is
+  'Possible duplicate items recorded when an upload or import matched more than one item, or an item in another project. Kept for reconciliation; never merged automatically.';
+
+create index pdm_item_duplicates_org_open_idx on public.pdm_item_duplicates (organization_id, created_at desc)
+  where resolved_at is null;
+create index pdm_item_duplicates_candidate_idx on public.pdm_item_duplicates (candidate_item_id);
+create index pdm_item_duplicates_import_idx on public.pdm_item_duplicates (cad_import_id) where cad_import_id is not null;
+
+alter table public.pdm_item_duplicates enable row level security;
+alter table public.pdm_item_duplicates force row level security;
+-- A reader sees a pair only when both items are readable to them (the items
+-- policy applies inside these subqueries), so a pair never reveals an item
+-- in a project they cannot see.
+create policy pdm_item_duplicates_select_accessible on public.pdm_item_duplicates
+for select to authenticated
+using (
+  exists (select 1 from public.items item where item.id = pdm_item_duplicates.item_id)
+  and exists (select 1 from public.items item where item.id = pdm_item_duplicates.candidate_item_id)
+);
+-- pdm_record_upload runs as its caller: an editor of the uploaded item's
+-- scope may record its candidates, for an upload only, within the item's
+-- organization, about items they can read.
+create policy pdm_item_duplicates_insert_upload_editors on public.pdm_item_duplicates
+for insert to authenticated
+with check (
+  source = 'upload'
+  and cad_import_id is null
+  and resolved_at is null
+  and exists (
+    select 1 from public.items item
+    where item.id = pdm_item_duplicates.item_id
+      and item.organization_id = pdm_item_duplicates.organization_id
+      and public.pdm_item_editable(item.organization_id, item.project_id, item.job_id)
+  )
+  and exists (
+    select 1 from public.items item
+    where item.id = pdm_item_duplicates.candidate_item_id and item.organization_id = pdm_item_duplicates.organization_id
+  )
+);
+revoke all on public.pdm_item_duplicates from public, anon, authenticated;
+grant select, insert on public.pdm_item_duplicates to authenticated;
+grant all on public.pdm_item_duplicates to service_role;
+
 -- One advisory lock per identity key an item lookup can match on (the part
 -- number and the file basename share one namespace, because either becomes
 -- items.identity_key), per organization, in sorted order. Every writer that
@@ -187,6 +267,8 @@ declare
   v_version_id uuid;
   v_created_by uuid;
   v_candidate record;
+  v_others uuid[] := '{}';
+  v_other_kinds text[] := '{}';
 begin
   if p_kind not in ('part', 'assembly') then
     raise exception 'pdm_item_kind' using errcode = 'P0001';
@@ -248,7 +330,7 @@ begin
           )
         )
       )
-    order by item.id
+    order by item.created_at, item.id
     for update
   loop
     if v_part_key is not null and (
@@ -256,10 +338,14 @@ begin
       or lower(btrim(v_candidate.part_number)) = v_part_key
       or lower(btrim(v_candidate.recorded_part_number)) = v_part_key
     ) then
-      if v_part_item_id is not null and v_part_item_id is distinct from v_candidate.id then
-        raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+      -- Several items in the scope share the part number: the oldest takes
+      -- the file, the others are recorded as possible duplicates.
+      if v_part_item_id is null then
+        v_part_item_id := v_candidate.id;
+      else
+        v_others := v_others || v_candidate.id;
+        v_other_kinds := v_other_kinds || 'part_number'::text;
       end if;
-      v_part_item_id := v_candidate.id;
     end if;
     if v_file_key is not null
       and (
@@ -274,17 +360,23 @@ begin
         or (v_part_key is null and public.normalize_file_basename(v_candidate.filename) = v_file_key)
       )
     then
-      if v_file_item_id is not null and v_file_item_id is distinct from v_candidate.id then
-        raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+      if v_file_item_id is null then
+        v_file_item_id := v_candidate.id;
+      elsif v_file_item_id is distinct from v_candidate.id and not (v_candidate.id = any(v_others)) then
+        v_others := v_others || v_candidate.id;
+        v_other_kinds := v_other_kinds || 'file_name'::text;
       end if;
-      v_file_item_id := v_candidate.id;
     end if;
   end loop;
 
+  -- A part-number match beats a file-name match; a different item matched by
+  -- file name is a possible duplicate, not a refusal (Blaine, Dec 3).
   if v_part_item_id is not null and v_file_item_id is not null
     and v_part_item_id is distinct from v_file_item_id
+    and not (v_file_item_id = any(v_others))
   then
-    raise exception 'pdm_identity_conflict' using errcode = 'P0001';
+    v_others := v_others || v_file_item_id;
+    v_other_kinds := v_other_kinds || 'file_name'::text;
   end if;
   v_item_id := coalesce(v_part_item_id, v_file_item_id);
 
@@ -335,6 +427,29 @@ begin
     v_item_id, p_organization_id, p_comment, p_job_file_id, v_created_by
   )
   returning id into v_version_id;
+
+  -- Record every other item the file matched: the in-scope matches above,
+  -- and items with this part number in other projects (an upload stays in
+  -- its own project and never becomes another project's version). The caller
+  -- records only items it can read.
+  insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source,
+    item_version_id, created_by)
+  select p_organization_id, v_item_id, other.id, other.kind, 'upload', v_version_id, v_created_by
+  from unnest(v_others, v_other_kinds) as other(id, kind)
+  where other.id <> v_item_id
+  on conflict on constraint pdm_item_duplicates_pair_key do nothing;
+  if v_part_key is not null then
+    insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source,
+      item_version_id, created_by)
+    select p_organization_id, v_item_id, item.id, 'part_number', 'upload', v_version_id, v_created_by
+    from public.items item
+    where item.organization_id = p_organization_id
+      and item.id <> v_item_id
+      and lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key
+    order by item.created_at, item.id
+    limit 100
+    on conflict on constraint pdm_item_duplicates_pair_key do nothing;
+  end if;
   return v_version_id;
 end;
 $$;
@@ -542,20 +657,24 @@ $$;
 --   outcome created       new item and first version
 --   outcome new_version   existing item, bytes differ from its latest version
 --   outcome reused        existing item, same bytes (or a list-only row) -> latest version
--- Part-number matches are searched organization-wide (same project first):
--- a part number is one item across the organization (approved default 1), so
--- an unambiguous match in another project is that item, and changed bytes add
--- a version to it when this job's files may be that item's versions (the job
--- is linked to its project); otherwise the file is refused with
--- cad_import_part_number_other_project, never made a second item. Several matches in other projects and none in this scope
--- are ambiguous and raise pdm_identity_conflict rather than merge by guesswork
--- or add a third item. Ambiguous identities in the project raise
--- pdm_identity_conflict too.
+-- Matching stays in the import's scope (project, or job when unscoped) and
+-- never refuses a file for being ambiguous (Blaine, Dec 3: allow duplicates,
+-- make reconciliation easy later): the strongest match in the scope takes
+-- the file (part number before file name, oldest first), and every other
+-- match, plus every item with this part number in another project, is
+-- recorded in pdm_item_duplicates for this item and version. A part number
+-- in another project never makes the file that project's version: the file
+-- is saved here, as a new item with its own id, and the pair is recorded.
+-- Two cases still raise: a file whose best match is the other kind
+-- (cad_import_kind_conflict), and a new item whose identity key another item
+-- in the scope already holds without matching it (pdm_identity_conflict;
+-- the scope's unique identity index allows one), for example a file named
+-- like another item's part number.
 -- An assembly version holds one configuration's BOM, so an assembly is
 -- reused only from a version with the same bytes and the same configuration;
 -- the same file in another configuration gets a version of its own.
--- elsewhere_item_id is the item when it was found in another project (step
--- 2), so the report can say so; otherwise null.
+-- duplicate_count is how many other items this file matched (all recorded),
+-- so the report can say so without naming items the job may not see.
 create function public.cad_import_resolve_item(
   p_import_id uuid,
   p_attempt integer,
@@ -571,7 +690,7 @@ create function public.cad_import_resolve_item(
   p_cad_configurations jsonb,
   p_geometry_signature text
 )
-returns table (item_id uuid, item_version_id uuid, outcome text, elsewhere_item_id uuid)
+returns table (item_id uuid, item_version_id uuid, outcome text, duplicate_count integer)
 language plpgsql
 volatile
 security invoker
@@ -584,8 +703,12 @@ declare
   v_item public.items%rowtype;
   v_latest public.item_versions%rowtype;
   v_match public.item_versions%rowtype;
-  v_elsewhere uuid;
-  v_elsewhere_count integer;
+  v_candidate record;
+  v_matched uuid;
+  v_match_by_part boolean;
+  v_item_kind_ok boolean;
+  v_others uuid[] := '{}';
+  v_other_kinds text[] := '{}';
   v_version_id uuid;
   v_list_only boolean;
   v_lock_key text;
@@ -630,76 +753,27 @@ begin
   -- (imports or pdm_record_upload) can create the same item twice.
   perform public.pdm_lock_identity(v_import.organization_id, v_part_key, v_file_key);
 
-  -- 1. Part number in this import's scope (project, or job when unscoped).
-  if v_part_key is not null then
-    select item.* into v_item
-    from public.items item
-    where item.organization_id = v_import.organization_id
-      and (
-        (v_import.project_id is not null and item.project_id = v_import.project_id)
-        or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
-      )
-      and lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key
-    order by item.created_at, item.id
-    limit 1
-    for no key update;
-    -- A file-name-only item already holds this key in the scope; the unique
-    -- identity index allows one of them, so refuse rather than merge.
-    if v_item.id is null and exists (
-      select 1 from public.items item
-      where item.organization_id = v_import.organization_id
+  -- Candidates in this import's scope (project, or job when unscoped), the
+  -- same rules as pdm_record_upload: a part-number match (part number,
+  -- recorded part number, or a file-name-only item whose key is this part
+  -- number) beats a file-name match. A file with a part number matches by
+  -- file name only items without a different part number; a file without one
+  -- matches any item with that file name. Items of the other kind never take
+  -- the file while one of this kind matches. The first candidate in that
+  -- order takes the file; every other match is recorded in
+  -- pdm_item_duplicates, never refused (Blaine, Dec 3).
+  for v_candidate in
+    select item.*,
+      (
+        v_part_key is not null
         and (
-          (v_import.project_id is not null and item.project_id = v_import.project_id)
-          or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+          lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key
+          or (
+            item.part_number is null and item.identity_key = v_part_key
+            and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key)
+          )
         )
-        and item.part_number is null
-        and item.recorded_part_number is null
-        and item.identity_key = v_part_key
-    ) then
-      raise exception 'pdm_identity_conflict' using errcode = 'P0001';
-    end if;
-  end if;
-
-  -- 2. Part number elsewhere in the organization: one match is the same item
-  -- (reused for the same bytes, a new version for changed bytes, below);
-  -- several are ambiguous.
-  if v_item.id is null and v_part_key is not null then
-    select count(*), min(item.id::text)::uuid into v_elsewhere_count, v_elsewhere
-    from public.items item
-    where item.organization_id = v_import.organization_id
-      and lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key;
-    if v_elsewhere_count > 1 then
-      raise exception 'pdm_identity_conflict' using errcode = 'P0001',
-        detail = 'part number matches several items in other projects';
-    end if;
-    if v_elsewhere_count = 1 then
-      select item.* into v_item from public.items item where item.id = v_elsewhere for no key update;
-    end if;
-  end if;
-
-  -- 3. Filename in the same scope. A file with a part number only matches
-  -- items without one; a file without a part number matches any item with
-  -- that file name. Two candidates are a conflict, never a guess.
-  if v_item.id is null and v_file_key is not null then
-    if (
-      select count(*) from public.items item
-      where item.organization_id = v_import.organization_id
-        and (
-          (v_import.project_id is not null and item.project_id = v_import.project_id)
-          or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
-        )
-        and (
-          v_part_key is null
-          or (item.part_number is null and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key))
-        )
-        and (
-          (item.part_number is null and item.identity_key = v_file_key)
-          or public.normalize_file_basename(item.filename) = v_file_key
-        )
-    ) > 1 then
-      raise exception 'pdm_identity_conflict' using errcode = 'P0001';
-    end if;
-    select item.* into v_item
+      ) as by_part
     from public.items item
     where item.organization_id = v_import.organization_id
       and (
@@ -707,14 +781,47 @@ begin
         or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
       )
       and (
-          v_part_key is null
-          or (item.part_number is null and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key))
+        (
+          v_part_key is not null
+          and (
+            lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key
+            or (
+              item.part_number is null and item.identity_key = v_part_key
+              and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key)
+            )
+          )
         )
-      and (
-        (item.part_number is null and item.identity_key = v_file_key)
-        or public.normalize_file_basename(item.filename) = v_file_key
+        or (
+          v_file_key is not null
+          and (
+            v_part_key is null
+            or (item.part_number is null and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key))
+          )
+          and (
+            (item.part_number is null and item.identity_key = v_file_key)
+            or public.normalize_file_basename(item.filename) = v_file_key
+          )
+        )
       )
-    for no key update;
+    order by by_part desc, (item.kind = p_kind) desc, item.created_at, item.id
+  loop
+    if v_item.id is null then
+      v_item_kind_ok := v_candidate.kind = p_kind;
+      v_matched := v_candidate.id;
+      v_match_by_part := v_candidate.by_part;
+      if v_item_kind_ok then
+        select item.* into v_item from public.items item where item.id = v_candidate.id for no key update;
+      end if;
+    else
+      v_others := v_others || v_candidate.id;
+      v_other_kinds := v_other_kinds || case when v_candidate.by_part then 'part_number' else 'file_name' end;
+    end if;
+  end loop;
+
+  -- The best match is the other kind (a part number that was an assembly, or
+  -- the reverse): a file cannot change an item's kind.
+  if v_matched is not null and not v_item_kind_ok then
+    raise exception 'cad_import_kind_conflict' using errcode = 'P0001';
   end if;
 
   if v_item.id is not null and v_item.kind is distinct from p_kind then
@@ -787,17 +894,14 @@ begin
       v_match := v_latest;
     end if;
     if v_match.id is not null then
-      item_id := v_item.id;
-      item_version_id := v_match.id;
+      v_version_id := v_match.id;
       outcome := 'reused';
-      elsewhere_item_id := v_elsewhere;
-      return next;
-      return;
+    else
+      outcome := case when v_latest.id is null then 'created' else 'new_version' end;
     end if;
-    outcome := case when v_latest.id is null then 'created' else 'new_version' end;
   end if;
 
-  begin
+  if v_version_id is null then
     insert into public.item_versions (item_id, organization_id, comment, configuration_name, job_file_id, content_sha256,
       cad_configurations, geometry_signature, created_by)
     values (
@@ -806,22 +910,34 @@ begin
       coalesce(p_cad_configurations, '[]'::jsonb), p_geometry_signature, v_import.created_by
     )
     returning id into v_version_id;
-  exception
-    when sqlstate 'P0001' then
-      -- The organization's item with this part number lives in a project this
-      -- job's files are not part of, so the changed file cannot become its
-      -- version (pdm_assert_version_files). Refuse the file instead of
-      -- creating a second item with the same part number.
-      if sqlerrm = 'pdm_version_file_scope' and v_elsewhere is not null then
-        raise exception 'cad_import_part_number_other_project' using errcode = 'P0001',
-          detail = 'item ' || v_elsewhere::text || ' holds this part number in a project this job is not linked to';
-      end if;
-      raise;
-  end;
+  end if;
+
+  -- Items with this part number in other projects of the organization.
+  if v_part_key is not null then
+    select v_others || coalesce(array_agg(other.id order by other.created_at, other.id), '{}'),
+      v_other_kinds || coalesce(array_agg('part_number'::text order by other.created_at, other.id), '{}')
+    into v_others, v_other_kinds
+    from (
+      select item.id, item.created_at from public.items item
+      where item.organization_id = v_import.organization_id
+        and item.id <> v_item.id
+        and not (item.id = any(v_others))
+        and lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key
+      order by item.created_at, item.id
+      limit 100
+    ) other;
+  end if;
+
+  insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source,
+    cad_import_id, item_version_id, created_by)
+  select v_import.organization_id, v_item.id, other.id, other.kind, 'cad_import', v_import.id, v_version_id, v_import.created_by
+  from unnest(v_others, v_other_kinds) as other(id, kind)
+  where other.id <> v_item.id
+  on conflict on constraint pdm_item_duplicates_pair_key do nothing;
 
   item_id := v_item.id;
   item_version_id := v_version_id;
-  elsewhere_item_id := v_elsewhere;
+  duplicate_count := (select count(distinct other.id)::integer from unnest(v_others) as other(id) where other.id <> v_item.id);
   return next;
 end;
 $$;
@@ -849,7 +965,9 @@ $$;
 -- Returns the version that holds exactly these lines, and how:
 --   written      the version had no lines; they were written to it
 --   unchanged    the version, or the latest version of the item with the same
---                bytes and configuration, already holds these lines
+--                bytes and configuration, already holds these lines (the
+--                returned id can be that sibling: callers must use it)
+-- An empty array is an empty BOM (every component suppressed or excluded).
 --   new_version  the version already held other lines (a BOM is history and is
 --                never rewritten), so a new version of the item with the same
 --                file and configuration was added to hold these lines
@@ -879,8 +997,10 @@ begin
   if v_import.status <> 'running' then
     raise exception 'cad_import_not_open' using errcode = 'P0001';
   end if;
-  if p_lines is null or jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) = 0
-    or jsonb_array_length(p_lines) > 5000
+  -- An empty array is a real BOM: every component of the configuration is
+  -- suppressed or excluded. It is written like any other, so a version that
+  -- held lines gets a new version with none instead of keeping the old ones.
+  if p_lines is null or jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) > 5000
   then
     raise exception 'cad_import_bom_lines' using errcode = 'P0001';
   end if;
@@ -903,6 +1023,13 @@ begin
 
   v_target := v_version.id;
   outcome := 'written';
+  -- A version without lines and an empty incoming BOM: nothing to write.
+  if jsonb_array_length(v_existing) = 0 and jsonb_array_length(v_incoming) = 0 then
+    item_version_id := v_version.id;
+    outcome := 'unchanged';
+    return next;
+    return;
+  end if;
   if jsonb_array_length(v_existing) > 0 then
     if v_existing = v_incoming then
       item_version_id := v_version.id;
