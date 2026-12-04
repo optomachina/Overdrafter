@@ -186,6 +186,7 @@ const ClientPart = () => {
     activeMembership,
     automaticQuoteCollectionEnabled,
     quoteAccessState,
+    quoteAccessReasonCode,
     isQuoteCollectionModeLoading,
     isVerifiedAuth,
     activityEntries,
@@ -291,6 +292,15 @@ const ClientPart = () => {
     refetchXometryDispatchScope,
     isXometryDispatchScopeLoading,
   } = useClientPartController(undefined, { warmNavigation: false });
+  const quoteAccessMessage = !isVerifiedAuth
+    ? "Verify your email to request a quote."
+    : isQuoteCollectionModeLoading
+      ? "Checking automatic quote access."
+      : quoteAccessState === "unknown"
+        ? "Quote is unavailable: automatic quote access could not be verified. Reload the page to try again."
+        : quoteAccessReasonCode === "beta_access_required" || quoteAccessReasonCode === "free_policy_unavailable"
+          ? "Automatic quote collection is currently unavailable for this request."
+          : "Automatic quote collection is not enabled for this organization.";
   // A pending field reset counts as a request write: until it lands, the draft still holds the
   // override it removes, so any save would put it back (OVD-1155).
   const isRequestWritePending =
@@ -633,11 +643,7 @@ const ClientPart = () => {
                   !automaticQuoteCollectionEnabled &&
                   (quoteRequestViewModel.action.kind === "request" ||
                     quoteRequestViewModel.action.kind === "retry")
-                    ? isQuoteCollectionModeLoading
-                      ? "Checking automatic quote access."
-                      : quoteAccessState === "unknown"
-                      ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly."
-                      : "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created."
+                    ? quoteAccessMessage
                     : quoteRequestViewModel.detail
                 }
                 actionLabel={
@@ -734,7 +740,7 @@ const ClientPart = () => {
         scopeError={
           automaticQuoteCollectionEnabled
             ? xometryDispatchScopeError
-            : "Quote requests aren't turned on for your organization yet."
+            : "Quote request access is currently unavailable."
         }
         scopeDenialCode={automaticQuoteCollectionEnabled ? xometryDispatchScopeDenialCode : null}
         organizationId={partDetail?.job.organization_id ?? null}
@@ -814,14 +820,14 @@ const ClientPart = () => {
                       type="button"
                       onClick={() => setIsQuoteRequestFlowOpen(true)}
                       disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled}
-                      title={isQuoteCollectionModeLoading ? "Checking automatic quote access." : !automaticQuoteCollectionEnabled ? quoteAccessState === "unknown" ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly." : "Automatic quote collection is not enabled for this organization." : undefined}
+                      title={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
                       aria-describedby={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
                     >
                       Quote
                     </Button>
                     {isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
                       <span id="quote-disabled-reason" className="sr-only">
-                        {isQuoteCollectionModeLoading ? "Checking automatic quote access." : quoteAccessState === "unknown" ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly." : "Quote is unavailable: automatic quote collection is not enabled."}
+                        {quoteAccessMessage}
                       </span>
                     ) : null}
                     <Button

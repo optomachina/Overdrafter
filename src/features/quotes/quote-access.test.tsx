@@ -42,12 +42,19 @@ describe("quote access contract", () => {
   });
 });
 describe("identity-scoped policy hook", () => {
+  it("does not look up access without verified authentication", () => {
+    const { result } = renderHook(() => useQuoteAccess(identity, false), { wrapper: wrapper() });
+    expect(rpc).not.toHaveBeenCalled();
+    expect(result.current.state).toBe("unknown");
+    expect(result.current.reasonCode).toBeNull();
+  });
   it("never enables loading or failed policy", async () => {
     rpc.mockRejectedValue(new Error("offline"));
     const { result } = renderHook(() => useQuoteAccess(identity), { wrapper: wrapper() });
     expect(result.current.automaticEnabled).toBe(false);
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.state).toBe("unknown");
+    expect(result.current.reasonCode).toBeNull();
   });
   it("ignores late responses after subject, org and job change", async () => {
     let resolveOld: (value: unknown) => void;
@@ -80,6 +87,9 @@ describe("identity-scoped policy hook", () => {
     await act(async () => resolveOld({ data: snapshot(), error: null }));
     await waitFor(() => expect(result.current.state).toBe("blocked"));
     expect(result.current.automaticEnabled).toBe(false);
+    expect(result.current.reasonCode).toBe("beta_access_required");
+    rerender({ enabled: false });
+    expect(result.current.reasonCode).toBeNull();
   });
   it("fails closed during refresh and after policy revocation", async () => {
     rpc.mockResolvedValueOnce({ data: snapshot(), error: null }).mockResolvedValueOnce({ data: { ...snapshot(), state: "blocked", reasonCode: "beta_access_required", source: null, policyRevision: null }, error: null });
