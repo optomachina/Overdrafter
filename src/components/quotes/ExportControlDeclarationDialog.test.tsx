@@ -1,7 +1,27 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExportControlDeclarationDialogHost } from "./ExportControlDeclarationDialog";
 import { requestExportControlAnswer } from "@/features/quotes/export-control";
+
+const preferenceMocks = vi.hoisted(() => ({
+  save: vi.fn(),
+  sessionUserId: vi.fn(),
+  openSettings: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({ toast: { error: preferenceMocks.toastError, info: vi.fn() } }));
+vi.mock("@/features/quotes/export-control-preference", async () => {
+  const actual = await vi.importActual<typeof import("@/features/quotes/export-control-preference")>(
+    "@/features/quotes/export-control-preference",
+  );
+  return {
+    ...actual,
+    saveExportControlPreference: preferenceMocks.save,
+    getSessionUserId: preferenceMocks.sessionUserId,
+    openExportControlSettings: preferenceMocks.openSettings,
+  };
+});
 
 function openPrompt() {
   let pending!: Promise<unknown>;
@@ -106,5 +126,244 @@ describe("ExportControlDeclarationDialogHost", () => {
     unmount();
 
     await expect(requestExportControlAnswer()).resolves.toBeNull();
+  });
+
+  describe("remember my answer", () => {
+    beforeEach(() => {
+      preferenceMocks.save.mockResolvedValue(undefined);
+      preferenceMocks.sessionUserId.mockResolvedValue("user-1");
+    });
+
+    it("is off by default and does not save anything when left off", async () => {
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+
+      const checkbox = (await screen.findByRole("checkbox", { name: /Remember my answer/ })) as HTMLInputElement;
+      expect(checkbox.checked).toBe(false);
+      fireEvent.click(screen.getByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+
+      await expect(pending).resolves.toBe("not_controlled");
+      expect(preferenceMocks.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [/Not export-controlled/, "Continue upload", "not_controlled", "not_itar"],
+      [/^Export-controlled/, "Stop upload", "controlled", "itar"],
+    ] as const)("saves %s as the setting and still answers this upload", async (radio, button, answer, saved) => {
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: radio }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: button }));
+
+      await expect(pending).resolves.toBe(answer);
+      expect(preferenceMocks.save).toHaveBeenCalledWith(saved, "user-1");
+    });
+
+    it("cannot remember I'm not sure, and saves nothing for it", async () => {
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("radio", { name: /I'm not sure/ }));
+      const checkbox = screen.getByRole("checkbox", { name: /Remember my answer/ }) as HTMLInputElement;
+      expect(checkbox.disabled).toBe(true);
+      expect(checkbox.checked).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Stop upload" }));
+
+      await expect(pending).resolves.toBe("unsure");
+      expect(preferenceMocks.save).not.toHaveBeenCalled();
+    });
+
+    it("saves nothing when the dialog is cancelled with the box checked", async () => {
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await expect(pending).resolves.toBeNull();
+      expect(preferenceMocks.save).not.toHaveBeenCalled();
+    });
+
+    it("still answers the upload and tells the user when the setting could not be saved", async () => {
+      preferenceMocks.save.mockRejectedValue(new Error("offline"));
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+
+      await expect(pending).resolves.toBe("not_controlled");
+      await waitFor(() => expect(preferenceMocks.toastError).toHaveBeenCalled());
+    });
+
+    it("waits for the save to finish before the upload goes on, so it cannot land after a later change", async () => {
+      let finishSave!: () => void;
+      preferenceMocks.save.mockReturnValue(new Promise<void>((resolve) => { finishSave = resolve; }));
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+      let settled = false;
+      void pending.then(() => { settled = true; });
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+
+      expect(((await screen.findByRole("button", { name: "Saving…" })) as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => { await Promise.resolve(); });
+      expect(settled).toBe(false);
+      finishSave();
+      await expect(pending).resolves.toBe("not_controlled");
+    });
+
+    it("stops waiting for a save that hangs and still answers", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        preferenceMocks.save.mockReturnValue(new Promise<void>(() => undefined));
+        render(<ExportControlDeclarationDialogHost />);
+        const pending = openPrompt();
+
+        fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+        fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5_100);
+        });
+
+        await expect(pending).resolves.toBe("not_controlled");
+        expect(preferenceMocks.toastError).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("does not hand the first answer to a second question that opened while the save was running", async () => {
+      let finishSave!: () => void;
+      preferenceMocks.save.mockReturnValue(new Promise<void>((resolve) => { finishSave = resolve; }));
+      render(<ExportControlDeclarationDialogHost />);
+      const first = openPrompt();
+      let firstAnswer: unknown = "unset";
+      void first.then((value) => { firstAnswer = value; });
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      await screen.findByRole("button", { name: "Saving…" });
+
+      let second!: Promise<unknown>;
+      let secondAnswer: unknown = "unset";
+      act(() => {
+        second = requestExportControlAnswer("upload", { fileNames: ["other.step"], fileSetCount: 1 });
+      });
+      void second.then((value) => { secondAnswer = value; });
+      await act(async () => { finishSave(); await Promise.resolve(); });
+
+      await expect(first).resolves.toBeNull();
+      await act(async () => { await Promise.resolve(); });
+      expect(secondAnswer).toBe("unset");
+      expect(firstAnswer).toBeNull();
+      // The second question is still open and must be answered on its own.
+      expect(screen.getByRole("radio", { name: /Not export-controlled/ })).toBeTruthy();
+      expect((screen.getByRole("radio", { name: /Not export-controlled/ }) as HTMLInputElement).checked).toBe(false);
+      fireEvent.click(screen.getByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      await expect(second).resolves.toBe("not_controlled");
+    });
+
+    it("does not start a remember-save for a prompt that was replaced while its user id was still loading", async () => {
+      let resolveAskedAs!: (id: string | null) => void;
+      preferenceMocks.sessionUserId.mockReturnValueOnce(new Promise((resolve) => { resolveAskedAs = resolve; }));
+      preferenceMocks.sessionUserId.mockResolvedValue("user-1");
+      render(<ExportControlDeclarationDialogHost />);
+      const first = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      expect(await screen.findByRole("button", { name: "Saving…" })).toBeTruthy();
+
+      let second!: Promise<unknown>;
+      act(() => {
+        second = requestExportControlAnswer("upload", { fileNames: ["other.step"], fileSetCount: 1 });
+      });
+      await act(async () => {
+        resolveAskedAs("user-1");
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      await expect(first).resolves.toBeNull();
+      expect(preferenceMocks.save).not.toHaveBeenCalled();
+      expect(screen.getByRole("radio", { name: /Not export-controlled/ })).toBeTruthy();
+      fireEvent.click(screen.getByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      await expect(second).resolves.toBe("not_controlled");
+    });
+
+    it("does not save when the signed-in user changed since the question opened", async () => {
+      preferenceMocks.save.mockImplementation(async (_pref: string, expected: string | null) => {
+        if (expected !== "user-2") throw new Error("The signed-in user changed, so the setting was not saved.");
+      });
+      render(<ExportControlDeclarationDialogHost />);
+      const pending = openPrompt();
+
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+
+      await expect(pending).resolves.toBe("not_controlled");
+      await waitFor(() => expect(preferenceMocks.toastError).toHaveBeenCalled());
+    });
+
+    it("resets the box for the next question", async () => {
+      render(<ExportControlDeclarationDialogHost />);
+      const first = openPrompt();
+      fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+      fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Continue upload" }));
+      await first;
+
+      openPrompt();
+      const checkbox = (await screen.findByRole("checkbox", { name: /Remember my answer/ })) as HTMLInputElement;
+      expect(checkbox.checked).toBe(false);
+    });
+
+    it("is not offered when declaring an existing part", async () => {
+      render(<ExportControlDeclarationDialogHost />);
+      act(() => {
+        void requestExportControlAnswer("declare");
+      });
+
+      await screen.findByRole("button", { name: "Save answer" });
+      expect(screen.queryByRole("checkbox", { name: /Remember my answer/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Settings/ })).toBeNull();
+    });
+
+    it("opens Settings from the link, cancelling this upload and saving nothing", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        render(<ExportControlDeclarationDialogHost />);
+        const pending = openPrompt();
+
+        fireEvent.click(await screen.findByRole("radio", { name: /Not export-controlled/ }));
+        fireEvent.click(screen.getByRole("checkbox", { name: /Remember my answer/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Set this once in Settings/ }));
+
+        await expect(pending).resolves.toBeNull();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10);
+        });
+        expect(preferenceMocks.openSettings).toHaveBeenCalledTimes(1);
+        expect(preferenceMocks.save).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
