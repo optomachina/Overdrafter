@@ -1,3 +1,5 @@
+import { isAluminum6061, normalizeMaterial } from "./aluminum6061.js";
+
 export const XOMETRY_URLS = {
   quoteHome: "https://www.xometry.com/quoting/home/",
   quoteCreation: "https://www.xometry.com/quoting/new",
@@ -303,18 +305,11 @@ export const XOMETRY_AS_MACHINED_FINISH_TERMS = ["As Machined", "Standard"];
  * other stated temper (O, F, T4, T451, T62 ...) is a different material and is
  * refused rather than quoted as 6061-T6.
  */
-// Keep this normalized, anchored pattern aligned with the OVD-1163 dispatch check.
-const ALUMINUM_6061 = /^(aluminum|aluminium|al)?(alloy)?6061(t6|t651|t6511|t6t651)?(aluminum|aluminium|al)?(alloy)?$/;
-
-function normalizeMaterial(source: string) {
-  return source.replace(/[^a-z0-9]/g, "");
-}
-
 export function buildMaterialSearchTerms(material: string) {
   const source = material.toLowerCase();
 
   const normalized = normalizeMaterial(source);
-  if (normalized.includes("6061")) return ALUMINUM_6061.test(normalized) ? ["6061-T6", "6061"] : null;
+  if (normalized.includes("6061")) return isAluminum6061(normalized) ? ["6061-T6", "6061"] : null;
   if (source.includes("7075")) return ["7075-T6", "7075"];
   if (source.includes("2024")) return ["2024-T3", "2024"];
   if (source.includes("303")) return ["303 Stainless", "303"];
@@ -370,7 +365,7 @@ export function buildMaterialSummaryTerms(material: string) {
   const source = material.toLowerCase();
   const normalized = normalizeMaterial(source);
   if (normalized.includes("6061")) {
-    return ALUMINUM_6061.test(normalized) ? ["6061-T6x", "6061-T6"] : null;
+    return isAluminum6061(normalized) ? ["6061-T6x", "6061-T6"] : null;
   }
   const mapping = MATERIAL_SUMMARY_MAPPINGS.find(({ needles }) =>
     needles.some((needle) => source.includes(needle)),

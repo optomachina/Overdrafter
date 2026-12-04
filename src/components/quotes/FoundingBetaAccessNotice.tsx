@@ -47,9 +47,9 @@ function ConnectedFoundingBetaAccessNotice({
   const handleAccept = async () => {
     try {
       await access.acceptNotice();
-      toast.success("Founding Beta notice accepted. New-part access is ready.");
+      toast.success("Notice accepted. New-part access is ready.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to accept the current notice.");
+      toast.error(error instanceof Error ? error.message.replace(/Founding Beta/gi, "access") : "Unable to accept the current notice.");
     }
   };
 
@@ -58,7 +58,7 @@ function ConnectedFoundingBetaAccessNotice({
       aria-live="polite"
       className={`border-y border-border bg-muted px-4 py-3 text-sm text-foreground md:px-6 ${className}`.trim()}
     >
-      <p className="font-medium">Founding Beta new-part access</p>
+      <p className="font-medium">New-part access</p>
       <p className="mt-1 text-muted-foreground">{getFoundingBetaUploadMessage(access.status)}</p>
       {access.status === "notice_required" && access.access ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
