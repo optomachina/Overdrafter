@@ -763,6 +763,8 @@ export function useClientPartController(
 
   const retryResetRefreshMutation = useMutation({
     mutationFn: async (input: ResetFieldMutationInput) => {
+      await resetClientPartPropertyOverrides({ jobId: input.jobId, fields: input.fields });
+      if (resetIdentityRef.current.jobId !== input.jobId || resetIdentityRef.current.routeJobId !== input.routeJobId) return;
       const refreshedDetail = await fetchPartDetailByJobId(input.jobId);
       const refreshedDraft = refreshedDetail?.job.id === input.jobId
         ? buildRequestDraftFromPartDetail(refreshedDetail, input.jobId)

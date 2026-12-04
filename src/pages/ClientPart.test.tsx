@@ -4805,18 +4805,59 @@ describe("ClientPart", () => {
     ));
   });
 
-  it("keeps saves blocked and reports a failed retry (OVD-1155)", async () => {
+  it.each(["reset", "refresh"])("keeps saves blocked and reports a failed retry %s (OVD-1155)", async (failure) => {
     renderWithClient("/parts/job-1");
     await screen.findByLabelText("Description");
     api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
     fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
     const retry = await screen.findByRole("button", { name: "Try again" });
-    api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+    if (failure === "reset") {
+      api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Reset failed"));
+    } else {
+      api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+    }
     fireEvent.click(retry);
     await screen.findByText("Refresh failed. Please try again.");
     expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
     expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it("waits for the retried reset before reading or unlocking after a lost response (OVD-1155)", async () => {
+    const base = createPartDetail();
+    let description = "Old override";
+    const detail = () => createPartDetail({
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, description } },
+    });
+    api.fetchPartDetailByJobId.mockImplementation(async () => detail());
+    // The first request may still be executing on the server after its response is lost.
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    const retryReset = createDeferredPromise<void>();
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(() => retryReset.promise);
+    renderWithClient("/parts/job-1");
+    await waitFor(() => expect(screen.getByLabelText("Description")).toHaveValue("Old override"));
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Unsaved note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    const readsBeforeRetry = api.fetchPartDetailByJobId.mock.calls.length;
+    fireEvent.click(retry);
+    await waitFor(() => expect(api.resetClientPartPropertyOverrides).toHaveBeenCalledTimes(2));
+    expect(api.resetClientPartPropertyOverrides).toHaveBeenLastCalledWith({ jobId: "job-1", fields: ["description"] });
+    // A concurrent stale read cannot complete the retry while the reset is pending.
+    await act(async () => { await api.fetchPartDetailByJobId("job-1"); });
+    expect(api.fetchPartDetailByJobId).toHaveBeenCalledTimes(readsBeforeRetry + 1);
+    expect(screen.getByLabelText("Description")).toHaveValue("Old override");
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    description = "Extracted description";
+    await act(async () => retryReset.resolve());
+    await waitFor(() => expect(screen.getByLabelText("Description")).toHaveValue("Extracted description"));
+    expect(api.fetchPartDetailByJobId).toHaveBeenCalledTimes(readsBeforeRetry + 2);
+    expect(screen.getByLabelText("Notes")).toHaveValue("Unsaved note");
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ description: "Extracted description", notes: "Unsaved note" }),
+    ));
   });
 
   it("preserves non-reset draft fields when retrying reset all (OVD-1155)", async () => {
