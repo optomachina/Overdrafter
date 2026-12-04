@@ -108,33 +108,62 @@ describe("indexStep sections come from tokens, not text patterns", () => {
         "#1=PRODUCT('it''s ENDSEC; END-ISO-10303-21;','b','',(#2));\n" +
           "/* ENDSEC;\nDATA;\n#5=PRODUCT('c','c','',()); */\n" +
           "#2=PRODUCT_CONTEXT('',#9,'x');\n" +
-          "#3=PRODUCT('''','''ENDSEC;''','',(#2));",
+          "#3=PRODUCT('''','''ENDSEC;''','a''''b',(#2));",
       ),
       LIMITS,
     );
     expect(index.order).toEqual([1, 2, 3]);
     expect(index.entities.has(5)).toBe(false);
+    // The parser decodes once; comparing strValue directly catches a raw or a doubly decoded string.
     const product = parseStepEntity(index, index.entities.get(1)!);
-    expect(decodeStepString(strValue(product.args[0]))).toBe("it's ENDSEC; END-ISO-10303-21;");
-    expect(decodeStepString(strValue(parseStepEntity(index, index.entities.get(3)!).args[1]))).toBe("'ENDSEC;'");
+    expect(strValue(product.args[0])).toBe("it's ENDSEC; END-ISO-10303-21;");
+    const third = parseStepEntity(index, index.entities.get(3)!);
+    expect(strValue(third.args[1])).toBe("'ENDSEC;'");
+    expect(strValue(third.args[2])).toBe("a''b");
   });
 
   it("reads the edition-3 DATA(...) header and skips ANCHOR and REFERENCE sections", () => {
     const index = indexStep(
       withHeader(
         "FILE_SCHEMA(('AP242'));",
-        "ANCHOR;\n<a> = #1;\nENDSEC;\nDATA('main',('AP242'));\n#1=PRODUCT('a','b','',());\nENDSEC;\nREFERENCE;\n#100 = <http://x>;\nENDSEC;\nEND-ISO-10303-21;\n",
+        "ANCHOR;\n<a> = #1;\nENDSEC;\nREFERENCE;\n#100 = <http://x>;\nENDSEC;\nDATA('main',('AP242'));\n#1=PRODUCT('a','b','',());\nENDSEC;\nEND-ISO-10303-21;\n",
       ),
       LIMITS,
     );
     expect(index.order).toEqual([1]);
   });
 
+  it("refuses ANCHOR and REFERENCE sections after DATA, out of order or repeated", () => {
+    const body = "DATA;\n#1=PRODUCT('a','b','',());\nENDSEC;\n";
+    const anchor = "ANCHOR;\n<a> = #1;\nENDSEC;\n";
+    const reference = "REFERENCE;\n#100 = <http://x>;\nENDSEC;\n";
+    for (const sections of [body + reference, body + anchor, reference + anchor + body, anchor + anchor + body, reference + reference + body]) {
+      expect(() => indexStep(withHeader("FILE_SCHEMA(('AP242'));", sections + "END-ISO-10303-21;\n"), LIMITS)).toThrow(
+        expect.objectContaining({ reason: "corrupt" }),
+      );
+    }
+  });
+
+  it("reads a user-defined header keyword as one keyword and skips its record", () => {
+    const index = indexStep(withHeader("FILE_SCHEMA(('AP214'));\n!EXPORTNOTE('ok');", data), LIMITS);
+    expect(index.schema).toBe("AP214");
+    expect(index.order).toEqual([1, 2]);
+  });
+
+  it("marks a string cut at the reader's length so it is not taken as the whole value", () => {
+    const long = "x".repeat(1100);
+    const index = indexStep(file(`#1=PRODUCT('${long}','${"y".repeat(1024)}   ','',());`), LIMITS);
+    const product = parseStepEntity(index, index.entities.get(1)!);
+    expect(product.args[0]).toMatchObject({ k: "str", cut: true });
+    expect(strValue(product.args[0])).toHaveLength(1024);
+    expect(product.args[1]).toEqual({ k: "str", v: "y".repeat(1024) });
+  });
+
   it("reads resource identifiers in ANCHOR and REFERENCE sections as single tokens", () => {
     const index = indexStep(
       withHeader(
         "FILE_SCHEMA(('AP242'));",
-        "ANCHOR;\n<https://example.com/*not-a-comment> = #1;\n<a'b\"c;ENDSEC;> = #1;\nENDSEC;\nDATA;\n#1=PRODUCT('a','b','',());\nENDSEC;\nREFERENCE;\n#100 = <http://x/*y*/z#ENDSEC;>;\nENDSEC;\nEND-ISO-10303-21;\n",
+        "ANCHOR;\n<https://example.com/*not-a-comment> = #1;\n<a'b\"c;ENDSEC;> = #1;\nENDSEC;\nREFERENCE;\n#100 = <http://x/*y*/z#ENDSEC;>;\nENDSEC;\nDATA;\n#1=PRODUCT('a','b','',());\nENDSEC;\nEND-ISO-10303-21;\n",
       ),
       LIMITS,
     );

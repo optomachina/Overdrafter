@@ -24,6 +24,8 @@ import {
   StepFormatError,
   stepPart,
   strValue,
+  isCutString,
+  usesValueInstance,
   type StepArg,
   type StepEntity,
   type StepParseBudget,
@@ -251,6 +253,8 @@ type ProductDef = {
   id: number;
   name: string;
   partNumber: string | null;
+  /** The name or part number was longer than the reader keeps, so it cannot establish identity. */
+  identityCut: boolean;
   bodies: StepBodyInfo[];
 };
 
@@ -373,6 +377,16 @@ function argsFor(entity: StepEntity, ...types: string[]): StepArg[] {
   return [];
 }
 
+/**
+ * The arguments a subtype inherits. A complex (externally mapped) entity keeps them in its supertype's part and
+ * leaves the subtype's own part empty, so that part is read when the subtype's is empty.
+ */
+function inheritedArgs(entity: StepEntity, subtype: string, supertype: string): StepArg[] {
+  const own = stepPart(entity, subtype);
+  if (own && own.length > 0) return own;
+  return stepPart(entity, supertype) ?? own ?? [];
+}
+
 function listItems(arg: StepArg | undefined): StepArg[] {
   return arg && arg.k === "list" ? arg.items : [];
 }
@@ -405,11 +419,21 @@ const IGNORED_REPRESENTATION_TYPES = new Set([
  */
 function representationKind(type: string): "readable" | "ignored" | "unknown" {
   if (IGNORED_REPRESENTATION_TYPES.has(type)) return "ignored";
-  if (type === "COMPLEX" || type === "REPRESENTATION" || type === "DEFINITIONAL_REPRESENTATION") return "readable";
+  if (type === "REPRESENTATION" || type === "DEFINITIONAL_REPRESENTATION") return "readable";
   if (type === "SHAPE_REPRESENTATION" || type.endsWith("_SHAPE_REPRESENTATION")) {
     return type === "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" ? "unknown" : "readable";
   }
   return "unknown";
+}
+
+/**
+ * The same for a complex representation, from its parts: ignored when any part is a presentation type,
+ * readable only when every part is one this reader reads, and unknown otherwise.
+ */
+function complexRepresentationKind(parts: string[]): "readable" | "ignored" | "unknown" {
+  const kinds = parts.map(representationKind);
+  if (kinds.includes("ignored")) return "ignored";
+  return kinds.length > 0 && kinds.every((kind) => kind === "readable") ? "readable" : "unknown";
 }
 
 type Structure = {
@@ -446,11 +470,15 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   }
 
   // PRODUCT -> formation -> definition
-  const productOf = new Map<number, { name: string; partNumber: string | null }>();
+  const productOf = new Map<number, { name: string; partNumber: string | null; identityCut: boolean }>();
   for (const id of idsOf("PRODUCT")) {
     const args = argsFor(entityOf(cursor, id)!, "PRODUCT");
     const partNumber = strValue(args[0]);
-    productOf.set(id, { name: strValue(args[1]) || partNumber, partNumber: partNumber || null });
+    productOf.set(id, {
+      name: strValue(args[1]) || partNumber,
+      partNumber: partNumber || null,
+      identityCut: isCutString(args[0]) || isCutString(args[1]),
+    });
   }
   const formationProduct = new Map<number, number>();
   for (const id of idsOf("PRODUCT_DEFINITION_FORMATION", "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE")) {
@@ -471,6 +499,7 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
       id,
       name: product?.name || `Product ${id}`,
       partNumber: product?.partNumber ?? null,
+      identityCut: product?.identityCut ?? false,
       bodies: [],
     });
   }
@@ -501,16 +530,18 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
   // Shape representations behind each definition
   const definitionOfShape = new Map<number, number>();
   for (const id of idsOf("PRODUCT_DEFINITION_SHAPE")) {
-    const definition = refId(argsFor(entityOf(cursor, id)!, "PRODUCT_DEFINITION_SHAPE")[2]);
+    const definition = refId(inheritedArgs(entityOf(cursor, id)!, "PRODUCT_DEFINITION_SHAPE", "PROPERTY_DEFINITION")[2]);
     if (definition !== null && definitions.has(definition)) definitionOfShape.set(id, definition);
   }
   const ownReps = new Map<number, number[]>();
   const repOwner = new Map<number, number>();
   for (const id of idsOf("SHAPE_DEFINITION_REPRESENTATION")) {
-    const args = argsFor(entityOf(cursor, id)!, "SHAPE_DEFINITION_REPRESENTATION");
+    const args = inheritedArgs(entityOf(cursor, id)!, "SHAPE_DEFINITION_REPRESENTATION", "PROPERTY_DEFINITION_REPRESENTATION");
     const definition = definitionOfShape.get(refId(args[0]) ?? -1);
+    if (definition === undefined) continue;
     const rep = refId(args[1]);
-    if (definition === undefined || rep === null) continue;
+    // A link from a known product to no representation would leave the product listed without its body.
+    if (rep === null) throw new Unsupported("corrupt", `Shape link #${id} belongs to a product but names no representation.`);
     (ownReps.get(definition) ?? ownReps.set(definition, []).get(definition)!).push(rep);
     repOwner.set(rep, definition);
   }
@@ -578,7 +609,7 @@ function readStructure(cursor: Cursor, limits: StepReadLimits): Structure {
       if (!repEntity) {
         throw new Unsupported("corrupt", `The shape of "${definition.name}" points at entity #${repId}, which is not in the file.`);
       }
-      const kind = representationKind(repEntity.type);
+      const kind = repEntity.type === "COMPLEX" ? complexRepresentationKind((repEntity.subs ?? []).map((sub) => sub.type)) : representationKind(repEntity.type);
       if (kind === "ignored") continue;
       const rep = kind === "readable" ? representationOf(repEntity) : null;
       if (!rep) {
@@ -761,6 +792,8 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
   const nodes = new Map<string, LogicalNode>();
   const keyOfDefinition = new Map<number, string>();
   const state = new Map<number, "visiting" | "done">();
+  /** How many levels sit below each resolved definition (0 for a part), so a cached one is depth-checked too. */
+  const heightOf = new Map<number, number>();
   let mergedDuplicates = 0;
 
   const bodiesSignature = (list: StepBodyInfo[]) =>
@@ -769,7 +802,10 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
   const makePart = (product: ProductDef, name: string, list: StepBodyInfo[]): string => {
     const geometry = bodiesSignature(list);
     // Without geometry there is nothing to compare, so only an identical part number can establish identity.
-    const identity = geometry ?? `none:${product.partNumber ?? `definition-${product.id}`}`;
+    // A name or part number cut at the reader's length cannot show two products are the same, so it never merges.
+    const identity = product.identityCut
+      ? `cut:definition-${product.id}`
+      : (geometry ?? `none:${product.partNumber ?? `definition-${product.id}`}`);
     const key = `p-${shortHash(`${normalizeName(name)}|${identity}`).slice(0, 16)}`;
     const existing = nodes.get(key);
     if (existing && existing.kind === "part") {
@@ -796,7 +832,13 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
 
   const resolve = (id: number, depth: number): string => {
     const known = keyOfDefinition.get(id);
-    if (known !== undefined && state.get(id) === "done") return known;
+    if (known !== undefined && state.get(id) === "done") {
+      // Reached again deeper than before: its deepest level must still fit, whichever path came first.
+      if (depth + (heightOf.get(id) ?? 0) > limits.maxDepth) {
+        throw new Unsupported("limits_exceeded", "The assembly is nested deeper than the reader allows.");
+      }
+      return known;
+    }
     if (state.get(id) === "visiting") {
       throw new Unsupported("assembly_cycle", "An assembly contains itself.");
     }
@@ -807,12 +849,14 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
     state.set(id, "visiting");
     const childIds = childrenOf.get(id) ?? [];
     let key: string;
+    let height = 0;
     if (childIds.length === 0) {
       key = makePart(product, product.name, product.bodies);
     } else {
       const quantities = new Map<string, number>();
       for (const childId of childIds) {
         const childKey = resolve(childId, depth + 1);
+        height = Math.max(height, 1 + (heightOf.get(childId) ?? 0));
         quantities.set(childKey, (quantities.get(childKey) ?? 0) + 1);
       }
       if (product.bodies.length > 0) {
@@ -822,7 +866,8 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
         warnings.add(`Assembly "${product.name}" also holds its own bodies; they are listed as a separate part.`);
       }
       const shape = [...quantities.entries()].map(([child, quantity]) => `${child}x${quantity}`).sort(byCodeUnit).join(",");
-      key = `a-${shortHash(`${normalizeName(product.name)}|${shape}`).slice(0, 16)}`;
+      const assemblyIdentity = product.identityCut ? `cut:definition-${id}|${shape}` : shape;
+      key = `a-${shortHash(`${normalizeName(product.name)}|${assemblyIdentity}`).slice(0, 16)}`;
       const existing = nodes.get(key);
       if (existing && existing.kind === "assembly") {
         existing.assembly.productDefinitionIds.push(id);
@@ -847,6 +892,7 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
       }
     }
     keyOfDefinition.set(id, key);
+    heightOf.set(id, height);
     state.set(id, "done");
     return key;
   };
@@ -1041,7 +1087,8 @@ const BREP_RULES: BrepRule[] = [
     bodies: ["SHELL_BASED_SURFACE_MODEL"],
     faces: ["ADVANCED_FACE", "FACE_SURFACE", "ORIENTED_FACE"],
     shells: ["OPEN_SHELL", "CLOSED_SHELL", "ORIENTED_OPEN_SHELL", "ORIENTED_CLOSED_SHELL"],
-    loops: ["EDGE_LOOP", "POLY_LOOP", "VERTEX_LOOP"],
+    // AP214 bounds every face of a manifold surface model with an edge or vertex loop, never a poly loop.
+    loops: ["EDGE_LOOP", "VERTEX_LOOP"],
   },
 ];
 
@@ -1075,8 +1122,14 @@ function brepRepresentationType(cursor: Cursor, bodyTypes: string[], closureIds:
   let faces = 0;
   for (const id of closureIds) {
     const ref = index.entities.get(id)!;
+    if (usesValueInstance(index, ref)) {
+      // The value is defined in a REFERENCE section, which a standalone file would not carry.
+      throw new StepFormatError("unsupported_encoding", `Entity #${id} uses an @ value instance, which this reader does not copy.`);
+    }
     const names = ref.type === "COMPLEX" ? complexPartNames(index, ref) : [ref.type];
-    const foreign = names.find((name) => FOREIGN_TOPOLOGY.has(name));
+    const loop = kindOf(names, LOOP_KINDS);
+    // PATH is a supertype of EDGE_LOOP, so an externally mapped edge loop carries a PATH part of its own.
+    const foreign = names.find((name) => FOREIGN_TOPOLOGY.has(name) && !(name === "PATH" && loop === "EDGE_LOOP"));
     if (foreign) refuse(`${foreign} topology`);
     const face = kindOf(names, FACE_KINDS);
     if (face) {
@@ -1093,12 +1146,14 @@ function brepRepresentationType(cursor: Cursor, bodyTypes: string[], closureIds:
     }
     const shell = kindOf(names, SHELL_KINDS);
     if (shell && !rule.shells.includes(shell)) refuse(`${shell} in ${rule.type}`);
-    const loop = kindOf(names, LOOP_KINDS);
     if (loop && !rule.loops.includes(loop)) refuse(`${loop} in ${rule.type}`);
   }
   if (faces === 0) refuse("no faces");
   return rule.type;
 }
+
+/** Entities #1 to #14 of every extracted file are the new product structure written around the copied bodies. */
+const STRUCTURE_ENTITIES = 14;
 
 /**
  * Source schemas whose geometry and topology entities (ISO 10303-42 resources) an AP214 file can carry.
@@ -1128,7 +1183,9 @@ export function createStepExtractor(
     const fail = (reason: "corrupt" | "limits_exceeded", message: string): never => {
       throw new StepFormatError(reason, reason === "limits_exceeded" ? `The extracted file is too large: ${message}` : message);
     };
-    const order = walkClosure(index, roots, budget, Math.min(limits.maxExtractEntities, limits.maxClosureEntities * Math.max(1, roots.length)), fail);
+    // The cap counts the whole output: the copied entities and the product structure written before them.
+    const copyable = limits.maxExtractEntities - STRUCTURE_ENTITIES;
+    const order = walkClosure(index, roots, budget, Math.min(copyable, limits.maxClosureEntities * Math.max(1, roots.length)), fail);
     return order.sort((a, b) => a - b);
   };
 
@@ -1150,7 +1207,7 @@ export function createStepExtractor(
       throw new StepFormatError("corrupt", "The part's bodies use different units or contexts and cannot be written together.");
     }
     const ids = closure([...bodies.map((body) => body.entityId), context]);
-    const firstCopied = 15; // entities 1 to 14 are the new product structure
+    const firstCopied = STRUCTURE_ENTITIES + 1;
     const mapping = new Map<number, number>();
     ids.forEach((id, i) => mapping.set(id, firstCopied + i));
     const renumber = (id: number) => mapping.get(id) ?? 0;
