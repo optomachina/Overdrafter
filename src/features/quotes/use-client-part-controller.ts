@@ -1998,6 +1998,7 @@ export function useClientPartController(
     isPlatformAdmin,
     automaticQuoteCollectionEnabled: quoteCollectionMode.automaticEnabled,
     quoteAccessState: quoteCollectionMode.state,
+    quoteAccessReasonCode: quoteCollectionMode.reasonCode,
     availableQuoteVendors,
     quoteLaneEligibility: quoteLaneEligibilityQuery.data ?? [],
     selectedQuoteVendors,

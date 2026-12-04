@@ -78,6 +78,7 @@ const {
     automaticEnabled: true,
     // Mirrors useQuoteAccess: "unknown" while loading, refetching or errored.
     state: "eligible" as "eligible" | "blocked" | "unknown",
+    reasonCode: null as "eligible" | "automatic_quote_disabled" | "beta_access_required" | "free_policy_unavailable" | null,
     hasAutomaticEntitlement: true,
     isLoading: false,
     plan: "pro",
@@ -1065,6 +1066,7 @@ describe("ClientPart", () => {
     vi.resetAllMocks();
     mockQuoteCollectionMode.automaticEnabled = true;
     mockQuoteCollectionMode.state = "eligible";
+    mockQuoteCollectionMode.reasonCode = null;
     mockQuoteCollectionMode.isLoading = false;
     mockQuoteCollectionMode.hasAutomaticEntitlement = true;
     mockQuoteCollectionMode.plan = "pro";
@@ -1530,7 +1532,7 @@ describe("ClientPart", () => {
     expect(screen.getByText(/received/i)).toBeInTheDocument();
   });
 
-  it("shows Founding Beta guidance without exposing the manual quote path", async () => {
+  it("shows organization denial without exposing the manual quote path", async () => {
     mockQuoteCollectionMode.automaticEnabled = false;
     mockQuoteCollectionMode.hasAutomaticEntitlement = false;
     mockQuoteCollectionMode.plan = "free";
@@ -1540,13 +1542,13 @@ describe("ClientPart", () => {
     expect(await screen.findByText("Automatic quote access")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created.",
+        "Automatic quote collection is not enabled for this organization.", { selector: "div" },
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /request manual quote/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Quote" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Quote" })).toHaveAccessibleDescription(/not enabled/);
-    expect(screen.getAllByText(/Automatic quote collection is not enabled for this organization/)).toHaveLength(1);
+    expect(screen.getAllByText(/Automatic quote collection is not enabled for this organization/, { selector: "div" })).toHaveLength(1);
     expect(api.requestQuote).not.toHaveBeenCalled();
   });
 
@@ -1558,7 +1560,7 @@ describe("ClientPart", () => {
     renderWithClient("/parts/job-1");
 
     await screen.findByText("Automatic quote access");
-    const message = "Quote is unavailable: automatic quote access could not be verified. Try again shortly.";
+    const message = "Quote is unavailable: automatic quote access could not be verified. Reload the page to try again.";
     expect(screen.getByText(message, { selector: "div" })).toBeInTheDocument();
     const quoteButton = screen.getByRole("button", { name: "Quote" });
     expect(quoteButton).toBeDisabled();
@@ -1567,6 +1569,34 @@ describe("ClientPart", () => {
     expect(quoteButton).toHaveAttribute("title", message);
     expect(screen.queryByText(/automatic quote collection is not enabled/i)).not.toBeInTheDocument();
     expect(api.requestQuote).not.toHaveBeenCalled();
+  });
+
+  it("guides an unverified user to verify their email across access surfaces", async () => {
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "unknown";
+    mockUseAppSession.mockReturnValue({
+      user: { id: "user-1", email: "client@example.com" }, isVerifiedAuth: false,
+      activeMembership: { organizationId: "org-1", role: "client" }, signOut: vi.fn(),
+    });
+    renderWithClient("/parts/job-1");
+    const message = "Verify your email to request a quote.";
+    expect(await screen.findByText(message, { selector: "div" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Quote" });
+    expect(button).toHaveAttribute("title", message);
+    expect(button).toHaveAccessibleDescription(message);
+  });
+
+  it.each(["beta_access_required", "free_policy_unavailable"] as const)("uses neutral request wording for %s", async (reasonCode) => {
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "blocked";
+    mockQuoteCollectionMode.reasonCode = reasonCode;
+    renderWithClient("/parts/job-1");
+    const message = "Automatic quote collection is currently unavailable for this request.";
+    expect(await screen.findByText(message, { selector: "div" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Quote" });
+    expect(button).toHaveAttribute("title", message);
+    expect(button).toHaveAccessibleDescription(message);
+    expect(screen.queryByText(/not enabled for this organization/i)).not.toBeInTheDocument();
   });
 
   it("says access is being checked, not unverifiable, while the access lookup is loading", async () => {
@@ -2863,9 +2893,11 @@ describe("ClientPart", () => {
 
       // Automatic collection turns off, which also turns fan out off.
       mockQuoteCollectionMode.automaticEnabled = false;
+      mockQuoteCollectionMode.state = "unknown";
       await act(async () => { await queryClient.invalidateQueries({ queryKey: ["job-vendor-preferences"] }); });
       fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
       fireEvent.click(await screen.findByRole("button", { name: "Check previous quote request" }));
+      expect(screen.getByRole("dialog")).not.toHaveTextContent(/quote requests aren't turned on for your organization/i);
       mockXometryRequestServerRule(["xometry", "fictiv"]);
       await waitFor(() => expect(screen.getByRole("button", { name: "Send quote request" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Send quote request" }));
