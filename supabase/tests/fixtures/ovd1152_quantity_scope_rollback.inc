@@ -41,4 +41,3 @@ $$;
 revoke all on function public.api_get_quantity_scope(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.api_get_quantity_scope(uuid) to authenticated;
-

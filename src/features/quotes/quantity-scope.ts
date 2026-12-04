@@ -83,9 +83,8 @@ export async function fetchQuantityScope(identity: QuantityScopeIdentity): Promi
 }
 
 /**
- * Policy snapshot for the editor only. `enabled` is false when the client flag is off or the session
- * is not verified, so no request is made then and the result is `unavailable` (the controller does not
- * read it with the flag off). Only a verified server answer is `single_only` or `multiple_allowed`.
+ * Policy snapshot for the editor and quantity denial copy. Disabled or unverified sessions make no
+ * request and return `unavailable`. Only a verified server answer is `single_only` or `multiple_allowed`.
  */
 export function useQuantityScope(
   identity: QuantityScopeIdentity | null,

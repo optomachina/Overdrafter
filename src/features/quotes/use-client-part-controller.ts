@@ -449,16 +449,8 @@ export function useClientPartController(
       : null;
   const quoteCollectionMode = useQuoteAccess(quoteAccessIdentity, isVerifiedAuth === true);
   // OVD-997: with the client flag on, one Quantity field replaces Qty and Quote quantities, and the
-  // server decides whether it may exceed 1. Off (default): the editor is unchanged and nothing is read.
+  // server decides whether it may exceed 1. Off (default): the editor is unchanged.
   const [singleQuantityFlagOn] = useState(isControlledBetaSingleQuantityEnabled);
-  const quantityScope = useQuantityScope(quoteAccessIdentity, isVerifiedAuth === true && singleQuantityFlagOn);
-  const singleQuantity = singleQuantityFlagOn
-    ? {
-        allowAboveOne: quantityScope.status === "multiple_allowed",
-        loading: quantityScope.status === "loading",
-        unavailable: quantityScope.status === "unavailable",
-      }
-    : undefined;
   const quoteConfirmationIdentity = `${user?.id ?? ""}:${partDetail?.job.organization_id ?? ""}:${canonicalJobId}`;
   useEffect(() => {
     attemptedQuoteRef.current = null;
@@ -526,6 +518,20 @@ export function useClientPartController(
       (!isXometryFanoutScope || Boolean(vendorPreferenceQuery.data)),
     retry: false,
   });
+  const denialCode = getXometryBetaScopeDenialCode(xometryDispatchScopeQuery.error);
+  const quantityScope = useQuantityScope(
+    quoteAccessIdentity,
+    isVerifiedAuth === true && (singleQuantityFlagOn ||
+      denialCode === "xometry_beta_quantity_one_required" ||
+      denialCode === "xometry_beta_single_quantity_required"),
+  );
+  const singleQuantity = singleQuantityFlagOn
+    ? {
+        allowAboveOne: quantityScope.status === "multiple_allowed",
+        loading: quantityScope.status === "loading",
+        unavailable: quantityScope.status === "unavailable",
+      }
+    : undefined;
   const providerFanout = useProviderFanout({
     enabled: isFanoutEnabled && quoteCollectionMode.automaticEnabled,
     jobId: canonicalJobId,
