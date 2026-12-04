@@ -440,12 +440,17 @@ export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOption
         finish({ status: "unsupported", reason: "resource_limit", message: `Reading the STEP file took longer than ${Math.round(timeoutMs / 1000)} s.` });
         return;
       }
-      if (code !== 0 || signal !== null || received === 0) {
+      if (code !== 0 || signal !== null) {
+        // The child exits 2 on its own errors and is killed by a signal at its memory cap; both fail closed.
         finish({
           status: "unsupported",
           reason: "resource_limit",
-          message: `The STEP reader ran out of memory (${memoryMb} MiB) or stopped (${signal ?? `exit ${code}`}).`,
+          message: `The STEP reader ran out of memory (${memoryMb} MiB) or stopped (exit code ${code ?? "none"}, signal ${signal ?? "none"}).`,
         });
+        return;
+      }
+      if (received === 0) {
+        finish({ status: "unsupported", reason: "resource_limit", message: "The STEP reader exited cleanly without an answer." });
         return;
       }
       let parsed: unknown;
