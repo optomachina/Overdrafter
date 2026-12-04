@@ -14,6 +14,22 @@ type FoundingBetaAccessNoticeProps = Readonly<{
   className?: string;
 }>;
 
+function noticeAcceptanceError(error: unknown): string {
+  if (error instanceof Error) {
+    switch (error.message) {
+      case "The current Founding Beta notice must be accepted.":
+        return "The current access notice must be accepted.";
+      case "Founding Beta access and current notice acceptance are required.":
+        return "Access and current notice acceptance are required.";
+      case "You do not have access to this Founding Beta organization.":
+        return "You do not have access to this organization.";
+      case "This organization is not currently enrolled in the Founding Beta.":
+        return "This organization is not currently enrolled for access.";
+    }
+  }
+  return "Unable to accept the current notice.";
+}
+
 export function FoundingBetaAccessNotice({
   organizationId,
   userId,
@@ -49,13 +65,14 @@ function ConnectedFoundingBetaAccessNotice({
       await access.acceptNotice();
       toast.success("Notice accepted. New-part access is ready.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message.replace(/Founding Beta/gi, "access") : "Unable to accept the current notice.");
+      toast.error(noticeAcceptanceError(error));
     }
   };
 
   return (
     <section
       aria-live="polite"
+      aria-label="New-part access"
       className={`border-y border-border bg-muted px-4 py-3 text-sm text-foreground md:px-6 ${className}`.trim()}
     >
       <p className="font-medium">New-part access</p>
