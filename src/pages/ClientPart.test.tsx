@@ -4732,6 +4732,77 @@ describe("ClientPart", () => {
     expect(api.resetClientPartPropertyOverrides).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks saving after an uncertain reset until the page is refreshed (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    await screen.findByLabelText("Description");
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["reject", "resolve"])("ignores a reset that %s after navigating to another part (OVD-1155)", async (outcome) => {
+    const base = createPartDetail();
+    api.resolveClientPartDetailRoute.mockImplementation(async (jobId: string) => ({ routeId: jobId, jobId, source: "job" }));
+    api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => createPartDetail({
+      job: { ...base.job, id: jobId },
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, description: `Description for ${jobId}` } },
+    }));
+    const reset = createDeferredPromise<void>();
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(() => reset.promise);
+    const { result, rerender } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-1"));
+    act(() => result.current.handleResetField("description"));
+    await waitFor(() => expect(api.resetClientPartPropertyOverrides).toHaveBeenCalled());
+
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    await act(async () => {
+      if (outcome === "reject") reset.reject(new Error("Response lost"));
+      else reset.resolve();
+    });
+    await waitFor(() => expect(result.current.resetFieldMutation.isPending).toBe(false));
+    expect(result.current.resetRefreshRequired).toBe(false);
+    expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2");
+    rerender({ jobId: "job-1" });
+    await waitFor(() => expect(result.current.resetRefreshRequired).toBe(true));
+    act(() => result.current.handleSaveRequest());
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    act(() => result.current.handleSaveRequest());
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ jobId: "job-2", description: "Description for job-2" }),
+    ));
+  });
+
+  it("ignores a reset refresh that finishes after navigating to another part (OVD-1155)", async () => {
+    const base = createPartDetail();
+    const detail = (jobId: string) => createPartDetail({
+      job: { ...base.job, id: jobId },
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, description: `Description for ${jobId}` } },
+    });
+    api.resolveClientPartDetailRoute.mockImplementation(async (jobId: string) => ({ routeId: jobId, jobId, source: "job" }));
+    api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => detail(jobId));
+    const refresh = createDeferredPromise<ReturnType<typeof createPartDetail>>();
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+      api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => jobId === "job-1" ? refresh.promise : detail(jobId));
+    });
+    const { result, rerender } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-1"));
+    act(() => result.current.handleResetField("description"));
+    await waitFor(() => expect(result.current.resetRefreshRequired).toBe(true));
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    await act(async () => refresh.resolve(detail("job-1")));
+    await waitFor(() => expect(result.current.resetFieldMutation.isPending).toBe(false));
+    expect(result.current.resetRefreshRequired).toBe(false);
+    expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2");
+  });
+
   it("ignores a full save called while a field reset is pending (OVD-1155)", async () => {
     const reset = createDeferredPromise<void>();
     api.resetClientPartPropertyOverrides.mockImplementationOnce(() => reset.promise);

@@ -167,6 +167,8 @@ type PatchDraftPreservation = {
 };
 
 type ResetFieldMutationInput = {
+  jobId: string;
+  routeJobId: string;
   fields: ClientPartPropertyOverrideField[];
   preserveUnresetFields: boolean;
   requestId: number;
@@ -312,7 +314,7 @@ export function useClientPartController(
   // undefined follows the request's own date; a value or null is the user's results filter (OVD-981).
   const [viewRequestedByDate, setViewRequestedByDate] = useState<string | null | undefined>(undefined);
   const [requestDraft, setRequestDraft] = useState<ClientPartRequestUpdateInput | null>(null);
-  const [resetRefreshRequired, setResetRefreshRequired] = useState(false);
+  const [resetRefreshRequiredJobs, setResetRefreshRequiredJobs] = useState<Set<string>>(() => new Set());
   const preserveRemovedDateDraftRef = useRef(false);
   const serverDraftRef = useRef<ClientPartRequestUpdateInput | null>(null);
   const fullSavePendingRef = useRef<ClientPartRequestUpdateInput | null>(null);
@@ -438,6 +440,9 @@ export function useClientPartController(
   });
   const partDetail = partDetailQuery.data;
   const canonicalJobId = resolvedJobId ?? partDetail?.job?.id ?? routeJobId;
+  const resetRefreshRequired = resetRefreshRequiredJobs.has(canonicalJobId);
+  const resetIdentityRef = useRef({ jobId: canonicalJobId, routeJobId });
+  resetIdentityRef.current = { jobId: canonicalJobId, routeJobId };
   const quoteAccessIdentity =
     user?.id && partDetail?.job?.organization_id && partDetail.job.id === canonicalJobId
       ? { actorUserId: user.id, organizationId: partDetail.job.organization_id, jobId: canonicalJobId }
@@ -677,25 +682,34 @@ export function useClientPartController(
   const resetFieldMutation = useMutation({
     mutationFn: (input: ResetFieldMutationInput) =>
       serializeRequestMutation(async () => {
+        const isCurrentPart = () => resetIdentityRef.current.jobId === input.jobId &&
+          resetIdentityRef.current.routeJobId === input.routeJobId;
+        if (!isCurrentPart()) return;
+        setResetRefreshRequiredJobs((current) => new Set(current).add(input.jobId));
         let resetSucceeded = false;
         try {
           await resetClientPartPropertyOverrides({
-            jobId: canonicalJobId,
+            jobId: input.jobId,
             fields: input.fields,
           });
           resetSucceeded = true;
-          setResetRefreshRequired(true);
-          await invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId });
+          if (!isCurrentPart()) return;
+          await invalidateClientWorkspaceQueries(queryClient, { jobId: input.jobId });
 
           // Invalidation can swallow refetch errors and leave the old cached override behind.
-          const refreshedDetail = await fetchPartDetailByJobId(canonicalJobId);
+          const refreshedDetail = await fetchPartDetailByJobId(input.jobId);
+          if (!isCurrentPart()) return;
           const refreshedDraft = buildRequestDraftFromPartDetail(
             refreshedDetail,
-            canonicalJobId,
+            input.jobId,
           );
           if (!refreshedDraft) throw new Error("Reset succeeded, but request details could not be refreshed. Reload this page before saving.");
-          queryClient.setQueryData(workspaceQueryKeys.partDetail(canonicalJobId, workspaceAccessScope), refreshedDetail);
-          setResetRefreshRequired(false);
+          queryClient.setQueryData(workspaceQueryKeys.partDetail(input.jobId, workspaceAccessScope), refreshedDetail);
+          setResetRefreshRequiredJobs((current) => {
+            const next = new Set(current);
+            next.delete(input.jobId);
+            return next;
+          });
 
           if (input.preserveUnresetFields && refreshedDraft) {
             const currentPreservation = patchDraftPreservationRef.current;
@@ -719,6 +733,7 @@ export function useClientPartController(
           patchDraftPreservationRef.current = null;
           setRequestDraft(refreshedDraft);
         } catch (error) {
+          if (!isCurrentPart()) return;
           const currentPreservation = patchDraftPreservationRef.current;
           const draftToRestore = currentPreservation?.draft ?? input.draftSnapshot;
           if (draftToRestore) {
@@ -734,11 +749,15 @@ export function useClientPartController(
           throw error;
         }
       }),
-    onSuccess: () => {
-      toast.success("Field reset to extracted value.");
+    onSuccess: (_, input) => {
+      if (resetIdentityRef.current.jobId === input.jobId && resetIdentityRef.current.routeJobId === input.routeJobId) {
+        toast.success("Field reset to extracted value.");
+      }
     },
-    onError: (error: Error) => {
-      toast.error(error.message || "Failed to reset field.");
+    onError: (error: Error, input) => {
+      if (resetIdentityRef.current.jobId === input.jobId && resetIdentityRef.current.routeJobId === input.routeJobId) {
+        toast.error(error.message || "Failed to reset field.");
+      }
     },
   });
 
@@ -752,6 +771,8 @@ export function useClientPartController(
       patchDraftPreservationRef.current = { requestId, draft: draftSnapshot };
     }
     resetFieldMutation.mutate({
+      jobId: canonicalJobId,
+      routeJobId,
       fields: [field],
       preserveUnresetFields: true,
       requestId,
@@ -770,6 +791,8 @@ export function useClientPartController(
     fullSavePendingRef.current = null;
     setRequestDraft(null);
     resetFieldMutation.mutate({
+      jobId: canonicalJobId,
+      routeJobId,
       fields: [...CLIENT_PART_PROPERTY_OVERRIDE_FIELDS],
       preserveUnresetFields: false,
       requestId,
@@ -1237,7 +1260,6 @@ export function useClientPartController(
     preserveRemovedDateDraftRef.current = false;
     fullSavePendingRef.current = null;
     patchDraftPreservationRef.current = null;
-    setResetRefreshRequired(false);
     setRequestDraft(null);
     setQuoteQuantityInput("");
     setPartRenameValue("");
