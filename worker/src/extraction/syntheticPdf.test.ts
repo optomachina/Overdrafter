@@ -755,6 +755,44 @@ describe.skipIf(!hasPoppler)("synthetic sheets through poppler", { timeout: 60_0
       });
     const CELL_FIELDS = ["partNumber", "revision", "material", "finish", "description"] as const;
 
+    it.each([0, 90, 270] as const)("vetoes horizontal and vertical strokes through each value, rotation %s", async (rotate) => {
+      const plain = await read({}, { rotate });
+      for (const item of FIELDS) {
+        const b = boxOf(plain.pdfText, item);
+        const x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2;
+        for (const rule of [
+          { x0: b.x0 - 3, x1: b.x1 + 3, y0: y, y1: y },
+          { x0: x, x1: x, y0: b.y0 - 3, y1: b.y1 + 3 },
+        ]) {
+          const { signals } = await read({}, { rotate, rules: [rule] });
+          expect(signals[item.field].reviewNeeded, item.field).toBe(true);
+          expect(signals[item.field].reasons, item.field).toContain("geometry_strike_through_value");
+          expect(signals[item.field].value, item.field).toBe(item.text);
+        }
+      }
+    });
+
+    it.each([0, 90, 270] as const)("keeps proven values with a cell border and label divider, rotation %s", async (rotate) => {
+      const { signals } = await read({}, { rotate, rules: [
+        { x0: 320, x1: 590, y0: 718, y1: 718 },
+        { x0: 320, x1: 590, y0: 725, y1: 725 },
+      ] });
+      expect(signals.material.reasons).not.toContain("geometry_strike_through_value");
+      expect(signals.material.reviewNeeded).toBe(!fullyRead);
+      if (fullyRead) expect(signals.material.reasons).toContain("title_block_cell_proven");
+    });
+
+    it("keeps all fields proven with 64 circles of 64 segments away from the title block", async () => {
+      const circles = Array.from({ length: 64 }, (_, i) => circle(70 + (i % 8) * 75, 70 + Math.floor(i / 8) * 65, 24, 64));
+      const { pdfText, signals } = await read({}, { polylines: circles });
+      expect(pdfText.pages[0]?.vectorGeometry?.complete).toBe(true);
+      expect(pdfText.pages[0]?.vectorGeometry?.issues.map((issue) => issue.cause)).not.toContain("strike_limit");
+      for (const field of CELL_FIELDS) {
+        expect(signals[field].reviewNeeded, field).toBe(!fullyRead);
+        if (fullyRead) expect(signals[field].reasons, field).toContain("title_block_cell_proven");
+      }
+    });
+
     it.each([0, 90, 270] as const)("sends each field to review when a diagonal strikes through its value, rotation %s", async (rotate) => {
       const plain = await read({}, { rotate });
       for (const item of FIELDS) {

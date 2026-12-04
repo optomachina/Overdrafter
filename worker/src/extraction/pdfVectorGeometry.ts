@@ -21,7 +21,7 @@ export type PageVectorGeometry = {
 /** A diagonal segment shorter than this is arc or curve noise and is never kept (most polyline arc segments are under 1 pt). */
 export const MIN_STRIKE_POINTS = 2;
 /** The cap on kept strike candidates; one more trips `strike_limit`, which vetoes like `border_limit`. */
-export const MAX_STRIKE_CANDIDATES = 2_000;
+export const MAX_STRIKE_CANDIDATES = 20_000;
 /** A stroke vetoes a value only if it is at least this share of that word box's height long: arcs are shorter than text. */
 const STRIKE_MIN_SHARE_OF_HEIGHT = 0.75;
 /** Slack around a word box when testing a stroke against it (half a typical stroke width). */
@@ -380,5 +380,15 @@ export function geometryIssuesInRegion(geometry: PageVectorGeometry | undefined,
     });
     if (struck) causes.push("strike_through_value");
   }
+  // Rules also contain axis-aligned strokes. Only their intersection with located value words is
+  // strike evidence: testing the whole cell would mistake its borders and dividers for strikes.
+  if (value?.boxes?.length && geometry.rules?.some((rule) => value.boxes!.some((box) => {
+    const horizontal = Math.abs(rule.y1-rule.y0) < 0.01;
+    const crossesInterior = horizontal
+      ? rule.y0 > box.y0 && rule.y0 < box.y1
+      : rule.x0 > box.x0 && rule.x0 < box.x1;
+    return crossesInterior && Math.hypot(rule.x1-rule.x0, rule.y1-rule.y0) >=
+      STRIKE_MIN_SHARE_OF_HEIGHT * (box.y1-box.y0) && segmentTouchesBox(rule, box, 0);
+  }))) causes.push("strike_through_value");
   return [...new Set(causes)];
 }
