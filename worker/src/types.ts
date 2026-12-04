@@ -26,7 +26,9 @@ export type QueueTaskType =
   | "publish_package"
   | "repair_adapter_candidate"
   // OVD-723 scan only export marking rescan (expand draft adds the enum value).
-  | "export_marking_rescan";
+  | "export_marking_rescan"
+  // OVD-1205 S4: Pack and Go / assembly STEP import (payload {cad_import_id, attempt}).
+  | "cad_package_import";
 
 export type QueueTaskStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type VendorName =
