@@ -176,7 +176,8 @@ alter table public.item_versions
   drop constraint if exists item_versions_geometry_signature_check,
   drop constraint if exists item_versions_cad_configurations_check,
   drop column if exists geometry_signature,
-  drop column if exists cad_configurations;
+  drop column if exists cad_configurations,
+  drop column if exists bom_recorded_at;
 drop index if exists public.items_part_key_idx;
 drop index if exists public.items_recorded_part_number_idx;
 alter table public.items

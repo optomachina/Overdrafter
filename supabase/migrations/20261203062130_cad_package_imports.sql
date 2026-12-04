@@ -53,7 +53,7 @@ alter table public.items
 alter table public.items
   add column recorded_part_number text,
   add constraint items_recorded_part_number_check check (
-    recorded_part_number is null or (part_number is null and char_length(btrim(recorded_part_number)) between 1 and 200)
+    recorded_part_number is null or (part_number is null and char_length(btrim(recorded_part_number)) between 1 and 300)
   );
 
 comment on column public.items.recorded_part_number is
@@ -74,6 +74,7 @@ comment on column public.items.is_purchased is
 alter table public.item_versions
   add column cad_configurations jsonb not null default '[]'::jsonb,
   add column geometry_signature text,
+  add column bom_recorded_at timestamptz,
   add constraint item_versions_cad_configurations_check check (
     jsonb_typeof(cad_configurations) = 'array'
     and pg_column_size(cad_configurations) <= 262144
@@ -84,6 +85,8 @@ alter table public.item_versions
 
 comment on column public.item_versions.cad_configurations is
   'Configurations read from the CAD file, for the configuration picker. configuration_name is the one the BOM lines were built from.';
+comment on column public.item_versions.bom_recorded_at is
+  'When an import recorded this assembly version''s BOM, even an empty one. A version with lines or this mark holds a BOM that is history; a later different BOM becomes a new version.';
 comment on column public.item_versions.geometry_signature is
   'Unit-aware geometry hash from the STEP reader. Equal signatures are only suggested as duplicates, never merged.';
 
@@ -176,7 +179,7 @@ create table public.pdm_item_duplicates (
 );
 
 comment on table public.pdm_item_duplicates is
-  'Possible duplicate items recorded when an upload or import matched more than one item, or an item in another project. Kept for reconciliation; never merged automatically.';
+  'Possible duplicate items recorded when an upload or import matched more than one item, or an item in another project. Kept for reconciliation; never merged automatically. Upload rows are suggestions that any editor of the item can add, so reconciliation must not treat them as authoritative.';
 
 create index pdm_item_duplicates_org_open_idx on public.pdm_item_duplicates (organization_id, created_at desc)
   where resolved_at is null;
@@ -197,7 +200,8 @@ using (
 -- pdm_record_upload runs as its caller: an editor of the uploaded item's
 -- scope may record its candidates, for an upload only, within the item's
 -- organization, about items they can read, in their own name and tied to a
--- version of the saved item only.
+-- version of the saved item only. Nothing ties a row to a real upload, so
+-- an editor can add noise pairs; reconciliation treats them as suggestions.
 create policy pdm_item_duplicates_insert_upload_editors on public.pdm_item_duplicates
 for insert to authenticated
 with check (
@@ -308,7 +312,7 @@ begin
   perform public.pdm_lock_identity(p_organization_id, v_part_key, v_file_key);
 
   for v_candidate in
-    select item.id, item.part_number, item.identity_key, item.filename, item.recorded_part_number
+    select item.id, item.kind, item.part_number, item.identity_key, item.filename, item.recorded_part_number
     from public.items item
     where item.organization_id = p_organization_id
       and (
@@ -343,9 +347,10 @@ begin
                 or public.normalize_file_basename(item.filename) = v_file_key
               )
             )
-            -- OVD-1205: a file without a part number matches any item with
-            -- that file name, as cad_import_resolve_item does.
-            or (v_part_key is null and public.normalize_file_basename(item.filename) = v_file_key)
+            -- OVD-1205: a file without a part number matches any item of its
+            -- kind with that file name (a plain part upload never becomes a
+            -- version of a numbered assembly).
+            or (v_part_key is null and item.kind = p_kind and public.normalize_file_basename(item.filename) = v_file_key)
           )
         )
       )
@@ -379,7 +384,7 @@ begin
             or public.normalize_file_basename(v_candidate.filename) = v_file_key
           )
         )
-        or (v_part_key is null and public.normalize_file_basename(v_candidate.filename) = v_file_key)
+        or (v_part_key is null and v_candidate.kind = p_kind and public.normalize_file_basename(v_candidate.filename) = v_file_key)
       )
     then
       if v_file_item_id is null then
@@ -405,9 +410,12 @@ begin
   -- OVD-1205: a file-name-only item matched by an upload that carries a part
   -- number learns it, as cad_import_resolve_item does.
   if v_item_id is not null and v_part_key is not null then
+    -- The whole number, as part_number holds it (300 characters at most), so
+    -- a later lookup by the full number finds this item.
     update public.items item
-    set recorded_part_number = left(btrim(p_part_number), 200)
-    where item.id = v_item_id and item.part_number is null and item.recorded_part_number is null;
+    set recorded_part_number = btrim(p_part_number)
+    where item.id = v_item_id and item.part_number is null and item.recorded_part_number is null
+      and char_length(btrim(p_part_number)) <= 300;
   end if;
 
   if v_item_id is null then
@@ -788,12 +796,13 @@ begin
   -- number) beats a file-name match. A file with a part number matches by
   -- file name only items without a different part number; a file without one
   -- matches any item with that file name. Items of the other kind never take
-  -- the file while one of this kind matches. The first candidate in that
-  -- order takes the file; every other match is recorded in
-  -- pdm_item_duplicates, never refused (Blaine, Dec 3).
+  -- the file while one of this kind matches, even by file name. The first
+  -- candidate in that order takes the file; every other match, skipped or
+  -- not, is recorded in pdm_item_duplicates, never refused (Blaine, Dec 3).
+  -- When no candidate has this kind, the file is a kind conflict.
   for v_candidate in
     select item.*,
-      (
+      coalesce(
         v_part_key is not null
         and (
           lower(btrim(coalesce(item.part_number, item.recorded_part_number))) = v_part_key
@@ -801,7 +810,8 @@ begin
             item.part_number is null and item.identity_key = v_part_key
             and (item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key)
           )
-        )
+        ),
+        false
       ) as by_part
     from public.items item
     where item.organization_id = v_import.organization_id
@@ -832,9 +842,9 @@ begin
           )
         )
       )
-    order by by_part desc, (item.kind = p_kind) desc, item.created_at, item.id
+    order by (item.kind = p_kind) desc, by_part desc, item.created_at, item.id
   loop
-    if v_item.id is null then
+    if v_matched is null then
       v_item_kind_ok := v_candidate.kind = p_kind;
       v_matched := v_candidate.id;
       v_match_by_part := v_candidate.by_part;
@@ -847,7 +857,7 @@ begin
     end if;
   end loop;
 
-  -- The best match is the other kind (a part number that was an assembly, or
+  -- Every match is the other kind (a part number that was an assembly, or
   -- the reverse): a file cannot change an item's kind.
   if v_matched is not null and not v_item_kind_ok then
     raise exception 'cad_import_kind_conflict' using errcode = 'P0001';
@@ -861,9 +871,9 @@ begin
   -- that part number (part_number itself is immutable), so the next import of
   -- the part under another file name finds it by part number.
   if v_item.id is not null and v_part_key is not null and v_item.part_number is null
-    and v_item.recorded_part_number is null
+    and v_item.recorded_part_number is null and char_length(btrim(p_part_number)) <= 300
   then
-    update public.items set recorded_part_number = left(btrim(p_part_number), 200) where id = v_item.id
+    update public.items set recorded_part_number = btrim(p_part_number) where id = v_item.id
     returning * into v_item;
   end if;
 
@@ -992,12 +1002,13 @@ $$;
 -- configuration). Lines are an object array:
 --   {child_item_version_id, quantity, instance_path, transform?, is_bought_part?}
 -- Returns the version that holds exactly these lines, and how:
---   written      the version had no lines; they were written to it
+--   written      the version had no BOM recorded yet; these lines, possibly
+--                none, were recorded on it
 --   unchanged    the version, or the latest version of the item with the same
 --                bytes and configuration, already holds these lines (the
 --                returned id can be that sibling: callers must use it)
 -- An empty array is an empty BOM (every component suppressed or excluded).
---   new_version  the version already held other lines (a BOM is history and is
+--   new_version  the version already held another BOM (a BOM is history and is
 --                never rewritten), so a new version of the item with the same
 --                file and configuration was added to hold these lines
 -- The caller points parents and the import's root at the returned version.
@@ -1015,6 +1026,7 @@ declare
   v_existing jsonb;
   v_incoming jsonb;
   v_target uuid;
+  v_kind text;
 begin
   select import.* into v_import from public.cad_imports import where import.id = p_import_id for update;
   if v_import.id is null then
@@ -1042,15 +1054,19 @@ begin
   end if;
   -- Only an assembly in this import's scope (project, or job when unscoped):
   -- a worker bug cannot write or version another project's BOM.
-  if not exists (
-    select 1 from public.items item
-    where item.id = v_version.item_id
-      and (
-        (v_import.project_id is not null and item.project_id = v_import.project_id)
-        or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
-      )
-  ) then
+  select item.kind into v_kind
+  from public.items item
+  where item.id = v_version.item_id
+    and (
+      (v_import.project_id is not null and item.project_id = v_import.project_id)
+      or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+    );
+  if v_kind is null then
     raise exception 'cad_import_bom_scope' using errcode = 'P0001';
+  end if;
+  -- A part version has no BOM, not even an empty one.
+  if v_kind <> 'assembly' then
+    raise exception 'cad_import_bom_not_assembly' using errcode = 'P0001';
   end if;
   -- Every child version must be in the same scope too, so a line cannot
   -- point at another project's version in the organization.
@@ -1081,23 +1097,27 @@ begin
 
   v_target := v_version.id;
   outcome := 'written';
-  -- A version without lines and an empty incoming BOM: nothing to write.
-  if jsonb_array_length(v_existing) = 0 and jsonb_array_length(v_incoming) = 0 then
-    item_version_id := v_version.id;
-    outcome := 'unchanged';
-    return next;
-    return;
-  end if;
-  if jsonb_array_length(v_existing) > 0 then
+  -- A version holds a BOM once lines or the bom_recorded_at mark exist, so a
+  -- recorded empty BOM is history too: a later different BOM is a new version,
+  -- and replaying the empty one returns this version. A released version's
+  -- BOM is frozen as it stands.
+  if v_version.bom_recorded_at is null and jsonb_array_length(v_existing) = 0
+    and v_version.state not in ('released', 'obsolete')
+  then
+    update public.item_versions set bom_recorded_at = timezone('utc', now()) where id = v_version.id;
+  else
     if v_existing = v_incoming then
       item_version_id := v_version.id;
       outcome := 'unchanged';
       return next;
       return;
     end if;
-    -- The version's BOM is history. Serialize with pdm_assign_version_number,
-    -- then use the latest sibling (same item, bytes and configuration) when it
-    -- already holds these lines (a retry), or add a version for them.
+    -- The version's BOM is history. Lock the item row first, then serialize
+    -- with pdm_assign_version_number: the same order pdm_record_upload takes
+    -- (item row, then the version-number lock), so the two cannot deadlock.
+    -- Then use the latest sibling (same item, bytes and configuration) when
+    -- it already holds this BOM (a retry), or add a version for it.
+    perform 1 from public.items item where item.id = v_version.item_id for no key update;
     perform pg_advisory_xact_lock(hashtextextended('pdm-item-version:' || v_version.item_id::text, 0));
     select version.* into v_sibling
     from public.item_versions version
@@ -1107,18 +1127,23 @@ begin
       and version.configuration_name is not distinct from v_version.configuration_name
     order by version.version_number desc
     limit 1;
-    if v_sibling.id is not null and public.cad_import_bom_signature(v_sibling.id) = v_incoming then
+    if v_sibling.id is not null
+      and (v_sibling.bom_recorded_at is not null or exists (
+        select 1 from public.assembly_bom_lines line where line.assembly_item_version_id = v_sibling.id
+      ))
+      and public.cad_import_bom_signature(v_sibling.id) = v_incoming
+    then
       item_version_id := v_sibling.id;
       outcome := 'unchanged';
       return next;
       return;
     end if;
     insert into public.item_versions (item_id, organization_id, comment, configuration_name, job_file_id, content_sha256,
-      cad_configurations, geometry_signature, created_by)
+      cad_configurations, geometry_signature, bom_recorded_at, created_by)
     values (
       v_version.item_id, v_version.organization_id, 'Imported from ' || v_import.source_kind || ': BOM changed',
       v_version.configuration_name, v_version.job_file_id, v_version.content_sha256,
-      v_version.cad_configurations, v_version.geometry_signature, v_import.created_by
+      v_version.cad_configurations, v_version.geometry_signature, timezone('utc', now()), v_import.created_by
     )
     returning id into v_target;
     outcome := 'new_version';
@@ -1166,6 +1191,13 @@ begin
   end if;
   if v_import.status not in ('queued', 'running') then
     raise exception 'cad_import_not_open' using errcode = 'P0001';
+  end if;
+  -- Only a running attempt can succeed or partly succeed; a queued attempt
+  -- can only be closed as failed (for example by export control). A
+  -- succeeded import may still have no single root: a zip of loose parts or
+  -- of several top-level assemblies lists them in its report.
+  if p_status <> 'failed' and v_import.status <> 'running' then
+    raise exception 'cad_import_not_running' using errcode = 'P0001';
   end if;
   if p_root_item_version_id is not null and not exists (
     select 1 from public.item_versions version
