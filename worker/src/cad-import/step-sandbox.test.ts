@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import ts from "typescript";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildStepText } from "../../test-support/stepBuilder.js";
 import { stepSandboxEntry } from "../../test-support/stepSandboxEntry.js";
@@ -11,6 +12,21 @@ import { parseStepSandboxChildOptions, splitStep, splitStepInSandbox, StepSandbo
 
 const fixture = (name: string) => new Uint8Array(fs.readFileSync(path.resolve(__dirname, "fixtures", name)));
 const timestamp = "2026-01-01T00:00:00";
+
+describe("the sandbox child in the worker build", () => {
+  // In production the default entry is dist/cad-import/step-sandbox-child.js next to the
+  // compiled step-sandbox.js; the tests above use a bundled copy, so check the build emits it.
+  it("is part of the tsc build that produces dist/", () => {
+    const configPath = path.resolve(__dirname, "../../tsconfig.json");
+    const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
+    expect(error).toBeUndefined();
+    const parsed = ts.parseJsonConfigFileContent(config, ts.sys, path.dirname(configPath));
+    const files = parsed.fileNames.map((file) => path.resolve(file));
+    expect(files).toContain(path.resolve(__dirname, "step-sandbox-child.ts"));
+    expect(files).toContain(path.resolve(__dirname, "step-sandbox.ts"));
+    expect(parsed.options.noEmit).toBeFalsy();
+  });
+});
 
 describe("splitStepInSandbox", () => {
   let entry: string;
