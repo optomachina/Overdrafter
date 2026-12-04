@@ -292,10 +292,10 @@ const ClientPart = () => {
     refetchXometryDispatchScope,
     isXometryDispatchScopeLoading,
   } = useClientPartController(undefined, { warmNavigation: false });
-  // A pending field reset counts as a request write: until it lands, the draft still holds the
-  // override it removes, so any save would put it back (OVD-1155).
+  // A reset remains a write until its refreshed draft is available.
   const isRequestWritePending =
     saveRequestMutation.isPending || clearNeedByMutation.isPending || resetFieldMutation.isPending;
+  const areRequestControlsDisabled = isRequestWritePending || resetRefreshRequired;
   const focusNeedByAfterRemove = useRef(false);
   useEffect(() => {
     if (focusNeedByAfterRemove.current && !saveRequestMutation.isPending && !clearNeedByMutation.isPending) {
@@ -1063,7 +1063,7 @@ const ClientPart = () => {
                   <ClientSourcingResultPanel
                     result={sourcingResult}
                     selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={isRequestWritePending}
+                    isProcessSaving={areRequestControlsDisabled}
                     onProcessSelect={(process) => handleSaveRequestPatch({ process })}
                   />
                 ) : null}
@@ -1138,7 +1138,7 @@ const ClientPart = () => {
                               focusNeedByAfterRemove.current = true;
                               clearNeedByMutation.mutate();
                             }}
-                            disabled={isRequestWritePending}
+                            disabled={areRequestControlsDisabled}
                           />
                         ) : null}
                         <QuoteSelectionFunctionBar
@@ -1148,7 +1148,7 @@ const ClientPart = () => {
                           deadlineCounts={viewDeadline ? deadlineCounts : null}
                           onScopeChange={(nextScope) => applyPartPreset(partPresetMode, nextScope)}
                           onRequestedByDateChange={handleNeedByFilterChange}
-                          disabled={isRequestWritePending}
+                          disabled={areRequestControlsDisabled}
                           dueDateHelpText={
                             needByFilterIsViewOnly
                               ? NEED_BY_VIEW_ONLY_HELP_TEXT
@@ -1162,7 +1162,7 @@ const ClientPart = () => {
                   <ClientSourcingResultPanel
                     result={sourcingResult}
                     selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={isRequestWritePending}
+                    isProcessSaving={areRequestControlsDisabled}
                     onProcessSelect={(process) => handleSaveRequestPatch({ process })}
                   />
                 ) : null}

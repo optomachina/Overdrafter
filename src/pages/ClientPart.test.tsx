@@ -4744,6 +4744,62 @@ describe("ClientPart", () => {
     expect(api.updateClientPartRequest).not.toHaveBeenCalled();
   });
 
+  it.each(["reset", "refresh"])("disables process and saved Need by controls after a %s failure (OVD-1155)", async (failure) => {
+    const base = createPartDetail();
+    const cadFile = mockPartWithCadFile();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      part: {
+        ...base.part,
+        cadFile,
+        clientRequirement: {
+          description: "Bracket", partNumber: "BRKT-001", revision: "A",
+          material: "6061-T6 aluminum", finish: null, tightestToleranceInch: null,
+          process: "3D printing", notes: null, quantity: 10, quoteQuantities: [10],
+          requestedByDate: "2026-04-15",
+        },
+      },
+    }));
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "blocked";
+    renderWithClient("/parts/job-1");
+
+    const milling = await screen.findByRole("button", { name: "CNC milling" });
+    const turning = screen.getByRole("button", { name: "CNC turning" });
+    const needBy = screen.getByLabelText("Need by date");
+    expect(milling).toBeEnabled();
+    expect(turning).toBeEnabled();
+    expect(needBy).toBeEnabled();
+    if (failure === "reset") {
+      api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    } else {
+      api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+        api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+      });
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(milling).toBeDisabled();
+    expect(turning).toBeDisabled();
+    expect(needBy).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    fireEvent.click(milling);
+    fireEvent.change(needBy, { target: { value: "2026-04-22" } });
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it("disables removing a saved Need by date after a reset failure (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    const remove = await screen.findByRole("button", { name: "Remove Need by from request" });
+    expect(remove).toBeEnabled();
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(remove).toBeDisabled();
+    fireEvent.click(remove);
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
   it.each(["reject", "resolve"])("ignores a reset that %s after navigating to another part (OVD-1155)", async (outcome) => {
     const base = createPartDetail();
     api.resolveClientPartDetailRoute.mockImplementation(async (jobId: string) => ({ routeId: jobId, jobId, source: "job" }));
