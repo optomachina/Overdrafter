@@ -244,6 +244,8 @@ const ITEM_SUPERTYPES = new Set(["REPRESENTATION_ITEM", "GEOMETRIC_REPRESENTATIO
 
 const normalizeName = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
 const shortHash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
+// Code-unit order, the same order as a bare sort(): signatures must not depend on the locale.
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 type ProductDef = {
   id: number;
@@ -742,7 +744,7 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
     if (types.size > 1) {
       throw new Unsupported(
         "unsupported_encoding",
-        `"${product.name}" mixes bodies (${[...types].sort().join(", ")}) that no one B-rep shape representation can hold.`,
+        `"${product.name}" mixes bodies (${[...types].sort(byCodeUnit).join(", ")}) that no one B-rep shape representation can hold.`,
       );
     }
   }
@@ -762,7 +764,7 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
   let mergedDuplicates = 0;
 
   const bodiesSignature = (list: StepBodyInfo[]) =>
-    list.length === 0 ? null : shortHash(list.map((body) => body.signature).sort().join(","));
+    list.length === 0 ? null : shortHash(list.map((body) => body.signature).sort(byCodeUnit).join(","));
 
   const makePart = (product: ProductDef, name: string, list: StepBodyInfo[]): string => {
     const geometry = bodiesSignature(list);
@@ -819,7 +821,7 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
         quantities.set(loose, (quantities.get(loose) ?? 0) + 1);
         warnings.add(`Assembly "${product.name}" also holds its own bodies; they are listed as a separate part.`);
       }
-      const shape = [...quantities.entries()].map(([child, quantity]) => `${child}x${quantity}`).sort().join(",");
+      const shape = [...quantities.entries()].map(([child, quantity]) => `${child}x${quantity}`).sort(byCodeUnit).join(",");
       key = `a-${shortHash(`${normalizeName(product.name)}|${shape}`).slice(0, 16)}`;
       const existing = nodes.get(key);
       if (existing && existing.kind === "assembly") {
@@ -1069,7 +1071,7 @@ function brepRepresentationType(cursor: Cursor, bodyTypes: string[], closureIds:
       `These bodies do not fit a B-rep shape representation (${why}); extract them one body at a time or leave them unsplit.`,
     );
   };
-  if (!rule) return refuse(`body types ${distinct.sort().join(", ")} cannot share one representation`);
+  if (!rule) return refuse(`body types ${distinct.sort(byCodeUnit).join(", ")} cannot share one representation`);
   let faces = 0;
   for (const id of closureIds) {
     const ref = index.entities.get(id)!;
