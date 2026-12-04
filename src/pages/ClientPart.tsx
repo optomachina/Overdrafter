@@ -186,6 +186,7 @@ const ClientPart = () => {
     activeMembership,
     automaticQuoteCollectionEnabled,
     quoteAccessState,
+    quoteAccessReasonCode,
     isQuoteCollectionModeLoading,
     isVerifiedAuth,
     activityEntries,
@@ -255,6 +256,7 @@ const ClientPart = () => {
     clearNeedByMutation,
     revisionOptions,
     resetFieldMutation,
+    resetRefreshRequired,
     saveRequestMutation,
     singleQuantity,
     selectedQuoteOption,
@@ -291,10 +293,19 @@ const ClientPart = () => {
     refetchXometryDispatchScope,
     isXometryDispatchScopeLoading,
   } = useClientPartController(undefined, { warmNavigation: false });
-  // A pending field reset counts as a request write: until it lands, the draft still holds the
-  // override it removes, so any save would put it back (OVD-1155).
+  const quoteAccessMessage = !isVerifiedAuth
+    ? "Verify your email to request a quote."
+    : isQuoteCollectionModeLoading
+      ? "Checking automatic quote access."
+      : quoteAccessState === "unknown"
+        ? "Quote is unavailable: automatic quote access could not be verified. Reload the page to try again."
+        : quoteAccessReasonCode === "beta_access_required" || quoteAccessReasonCode === "free_policy_unavailable"
+          ? "Automatic quote collection is currently unavailable for this request."
+          : "Automatic quote collection is not enabled for this organization.";
+  // A reset remains a write until its refreshed draft is available.
   const isRequestWritePending =
     saveRequestMutation.isPending || clearNeedByMutation.isPending || resetFieldMutation.isPending;
+  const areRequestControlsDisabled = isRequestWritePending || resetRefreshRequired;
   const focusNeedByAfterRemove = useRef(false);
   useEffect(() => {
     if (focusNeedByAfterRemove.current && !saveRequestMutation.isPending && !clearNeedByMutation.isPending) {
@@ -581,13 +592,17 @@ const ClientPart = () => {
         onSave={handleSaveRequest}
         onUploadRevision={attachFilesPicker.openFilePicker}
         isSaving={isRequestWritePending}
-        onResetField={handleResetField}
-        onResetAllFields={handleResetAllFields}
+        saveDisabled={resetRefreshRequired}
+        onResetField={resetRefreshRequired ? undefined : handleResetField}
+        onResetAllFields={resetRefreshRequired ? undefined : handleResetAllFields}
         fieldDefaults={partFieldDefaults}
         singleQuantity={singleQuantity}
         jobTags={partDetail.job.tags}
         statusContent={
           <>
+            {resetRefreshRequired && !resetFieldMutation.isPending ? (
+              <p role="alert">Request details could not be refreshed after reset. Reload this page before saving.</p>
+            ) : null}
             {revisionOptions.length > 1 ? (
               <section aria-label="Revision navigation" className="border-b border-border pb-4">
                 <div className="flex items-center justify-between gap-3">
@@ -633,11 +648,15 @@ const ClientPart = () => {
                   !automaticQuoteCollectionEnabled &&
                   (quoteRequestViewModel.action.kind === "request" ||
                     quoteRequestViewModel.action.kind === "retry")
+<<<<<<< HEAD
                     ? isQuoteCollectionModeLoading
                       ? "Checking automatic quote access."
                       : quoteAccessState === "unknown"
                       ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly."
                       : "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. No payment card, order, or supplier commitment is created."
+=======
+                    ? quoteAccessMessage
+>>>>>>> origin/main
                     : quoteRequestViewModel.detail
                 }
                 actionLabel={
@@ -734,7 +753,7 @@ const ClientPart = () => {
         scopeError={
           automaticQuoteCollectionEnabled
             ? xometryDispatchScopeError
-            : "Quote requests aren't turned on for your organization yet."
+            : "Quote request access is currently unavailable."
         }
         scopeDenialCode={automaticQuoteCollectionEnabled ? xometryDispatchScopeDenialCode : null}
         organizationId={partDetail?.job.organization_id ?? null}
@@ -814,14 +833,14 @@ const ClientPart = () => {
                       type="button"
                       onClick={() => setIsQuoteRequestFlowOpen(true)}
                       disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled}
-                      title={isQuoteCollectionModeLoading ? "Checking automatic quote access." : !automaticQuoteCollectionEnabled ? quoteAccessState === "unknown" ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly." : "Automatic quote collection is not enabled for this organization." : undefined}
+                      title={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
                       aria-describedby={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
                     >
                       Quote
                     </Button>
                     {isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
                       <span id="quote-disabled-reason" className="sr-only">
-                        {isQuoteCollectionModeLoading ? "Checking automatic quote access." : quoteAccessState === "unknown" ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly." : "Quote is unavailable: automatic quote collection is not enabled."}
+                        {quoteAccessMessage}
                       </span>
                     ) : null}
                     <Button
@@ -1058,7 +1077,7 @@ const ClientPart = () => {
                   <ClientSourcingResultPanel
                     result={sourcingResult}
                     selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={isRequestWritePending}
+                    isProcessSaving={areRequestControlsDisabled}
                     onProcessSelect={(process) => handleSaveRequestPatch({ process })}
                   />
                 ) : null}
@@ -1133,7 +1152,7 @@ const ClientPart = () => {
                               focusNeedByAfterRemove.current = true;
                               clearNeedByMutation.mutate();
                             }}
-                            disabled={isRequestWritePending}
+                            disabled={areRequestControlsDisabled}
                           />
                         ) : null}
                         <QuoteSelectionFunctionBar
@@ -1143,7 +1162,7 @@ const ClientPart = () => {
                           deadlineCounts={viewDeadline ? deadlineCounts : null}
                           onScopeChange={(nextScope) => applyPartPreset(partPresetMode, nextScope)}
                           onRequestedByDateChange={handleNeedByFilterChange}
-                          disabled={isRequestWritePending}
+                          disabled={areRequestControlsDisabled}
                           dueDateHelpText={
                             needByFilterIsViewOnly
                               ? NEED_BY_VIEW_ONLY_HELP_TEXT
@@ -1157,7 +1176,7 @@ const ClientPart = () => {
                   <ClientSourcingResultPanel
                     result={sourcingResult}
                     selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={isRequestWritePending}
+                    isProcessSaving={areRequestControlsDisabled}
                     onProcessSelect={(process) => handleSaveRequestPatch({ process })}
                   />
                 ) : null}
@@ -1288,7 +1307,7 @@ const ClientPart = () => {
         placeholder="Part name"
         isPending={isRenamingPart}
         isSubmitDisabled={
-          resetFieldMutation.isPending ||
+          resetFieldMutation.isPending || resetRefreshRequired ||
           partRenameValue.trim().length === 0 ||
           partRenameValue.trim() === currentPartName
         }

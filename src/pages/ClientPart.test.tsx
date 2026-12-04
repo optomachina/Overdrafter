@@ -78,6 +78,7 @@ const {
     automaticEnabled: true,
     // Mirrors useQuoteAccess: "unknown" while loading, refetching or errored.
     state: "eligible" as "eligible" | "blocked" | "unknown",
+    reasonCode: null as "eligible" | "automatic_quote_disabled" | "beta_access_required" | "free_policy_unavailable" | null,
     hasAutomaticEntitlement: true,
     isLoading: false,
     plan: "pro",
@@ -523,6 +524,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
     statusContent,
     onSave,
     isSaving,
+    saveDisabled,
     onResetField,
   }: {
     effectiveRequestDraft?: ClientPartRequestUpdateInput | null;
@@ -530,6 +532,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
     statusContent?: ReactNode;
     onSave?: () => void;
     isSaving?: boolean;
+    saveDisabled?: boolean;
     onResetField?: (field: "description") => void;
   }) => {
 
@@ -552,7 +555,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
             shipping: { ...effectiveRequestDraft.shipping, packagingNotes: event.target.value },
           })} />
         <input aria-label="Draft Need by" value={effectiveRequestDraft?.requestedByDate ?? ""} readOnly />
-        <button type="button" disabled={isSaving} onClick={() => onSave?.()}>
+        <button type="button" disabled={isSaving || saveDisabled} onClick={() => onSave?.()}>
           Save Request
         </button>
         <button type="button" onClick={() => onResetField?.("description")}>
@@ -1063,6 +1066,7 @@ describe("ClientPart", () => {
     vi.resetAllMocks();
     mockQuoteCollectionMode.automaticEnabled = true;
     mockQuoteCollectionMode.state = "eligible";
+    mockQuoteCollectionMode.reasonCode = null;
     mockQuoteCollectionMode.isLoading = false;
     mockQuoteCollectionMode.hasAutomaticEntitlement = true;
     mockQuoteCollectionMode.plan = "pro";
@@ -1528,7 +1532,11 @@ describe("ClientPart", () => {
     expect(screen.getByText(/received/i)).toBeInTheDocument();
   });
 
+<<<<<<< HEAD
   it("shows quote access guidance without exposing the manual quote path", async () => {
+=======
+  it("shows organization denial without exposing the manual quote path", async () => {
+>>>>>>> origin/main
     mockQuoteCollectionMode.automaticEnabled = false;
     mockQuoteCollectionMode.hasAutomaticEntitlement = false;
     mockQuoteCollectionMode.plan = "free";
@@ -1538,13 +1546,17 @@ describe("ClientPart", () => {
     expect(await screen.findByText("Automatic quote access")).toBeInTheDocument();
     expect(
       screen.getByText(
+<<<<<<< HEAD
         "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. No payment card, order, or supplier commitment is created.",
+=======
+        "Automatic quote collection is not enabled for this organization.", { selector: "div" },
+>>>>>>> origin/main
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /request manual quote/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Quote" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Quote" })).toHaveAccessibleDescription(/not enabled/);
-    expect(screen.getAllByText(/Automatic quote collection is not enabled for this organization/)).toHaveLength(1);
+    expect(screen.getAllByText(/Automatic quote collection is not enabled for this organization/, { selector: "div" })).toHaveLength(1);
     expect(api.requestQuote).not.toHaveBeenCalled();
   });
 
@@ -1556,7 +1568,7 @@ describe("ClientPart", () => {
     renderWithClient("/parts/job-1");
 
     await screen.findByText("Automatic quote access");
-    const message = "Quote is unavailable: automatic quote access could not be verified. Try again shortly.";
+    const message = "Quote is unavailable: automatic quote access could not be verified. Reload the page to try again.";
     expect(screen.getByText(message, { selector: "div" })).toBeInTheDocument();
     const quoteButton = screen.getByRole("button", { name: "Quote" });
     expect(quoteButton).toBeDisabled();
@@ -1565,6 +1577,34 @@ describe("ClientPart", () => {
     expect(quoteButton).toHaveAttribute("title", message);
     expect(screen.queryByText(/automatic quote collection is not enabled/i)).not.toBeInTheDocument();
     expect(api.requestQuote).not.toHaveBeenCalled();
+  });
+
+  it("guides an unverified user to verify their email across access surfaces", async () => {
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "unknown";
+    mockUseAppSession.mockReturnValue({
+      user: { id: "user-1", email: "client@example.com" }, isVerifiedAuth: false,
+      activeMembership: { organizationId: "org-1", role: "client" }, signOut: vi.fn(),
+    });
+    renderWithClient("/parts/job-1");
+    const message = "Verify your email to request a quote.";
+    expect(await screen.findByText(message, { selector: "div" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Quote" });
+    expect(button).toHaveAttribute("title", message);
+    expect(button).toHaveAccessibleDescription(message);
+  });
+
+  it.each(["beta_access_required", "free_policy_unavailable"] as const)("uses neutral request wording for %s", async (reasonCode) => {
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "blocked";
+    mockQuoteCollectionMode.reasonCode = reasonCode;
+    renderWithClient("/parts/job-1");
+    const message = "Automatic quote collection is currently unavailable for this request.";
+    expect(await screen.findByText(message, { selector: "div" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Quote" });
+    expect(button).toHaveAttribute("title", message);
+    expect(button).toHaveAccessibleDescription(message);
+    expect(screen.queryByText(/not enabled for this organization/i)).not.toBeInTheDocument();
   });
 
   it("says access is being checked, not unverifiable, while the access lookup is loading", async () => {
@@ -2861,9 +2901,11 @@ describe("ClientPart", () => {
 
       // Automatic collection turns off, which also turns fan out off.
       mockQuoteCollectionMode.automaticEnabled = false;
+      mockQuoteCollectionMode.state = "unknown";
       await act(async () => { await queryClient.invalidateQueries({ queryKey: ["job-vendor-preferences"] }); });
       fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
       fireEvent.click(await screen.findByRole("button", { name: "Check previous quote request" }));
+      expect(screen.getByRole("dialog")).not.toHaveTextContent(/quote requests aren't turned on for your organization/i);
       mockXometryRequestServerRule(["xometry", "fictiv"]);
       await waitFor(() => expect(screen.getByRole("button", { name: "Send quote request" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Send quote request" }));
@@ -4712,6 +4754,149 @@ describe("ClientPart", () => {
         expect.objectContaining({ description: "Extracted bracket description" }),
       );
     });
+  });
+
+  it("blocks saving when reset succeeds but refreshing the request fails (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    await waitFor(() => expect(screen.getByLabelText("Description")).toBeInTheDocument());
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+      api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    expect(api.resetClientPartPropertyOverrides).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks saving after an uncertain reset until the page is refreshed (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    await screen.findByLabelText("Description");
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["reset", "refresh"])("disables process and saved Need by controls after a %s failure (OVD-1155)", async (failure) => {
+    const base = createPartDetail();
+    const cadFile = mockPartWithCadFile();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      part: {
+        ...base.part,
+        cadFile,
+        clientRequirement: {
+          description: "Bracket", partNumber: "BRKT-001", revision: "A",
+          material: "6061-T6 aluminum", finish: null, tightestToleranceInch: null,
+          process: "3D printing", notes: null, quantity: 10, quoteQuantities: [10],
+          requestedByDate: "2026-04-15",
+        },
+      },
+    }));
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "blocked";
+    renderWithClient("/parts/job-1");
+
+    const milling = await screen.findByRole("button", { name: "CNC milling" });
+    const turning = screen.getByRole("button", { name: "CNC turning" });
+    const needBy = screen.getByLabelText("Need by date");
+    expect(milling).toBeEnabled();
+    expect(turning).toBeEnabled();
+    expect(needBy).toBeEnabled();
+    if (failure === "reset") {
+      api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    } else {
+      api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+        api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+      });
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(milling).toBeDisabled();
+    expect(turning).toBeDisabled();
+    expect(needBy).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    fireEvent.click(milling);
+    fireEvent.change(needBy, { target: { value: "2026-04-22" } });
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it("disables removing a saved Need by date after a reset failure (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    const remove = await screen.findByRole("button", { name: "Remove Need by from request" });
+    expect(remove).toBeEnabled();
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(remove).toBeDisabled();
+    fireEvent.click(remove);
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["reject", "resolve"])("ignores a reset that %s after navigating to another part (OVD-1155)", async (outcome) => {
+    const base = createPartDetail();
+    api.resolveClientPartDetailRoute.mockImplementation(async (jobId: string) => ({ routeId: jobId, jobId, source: "job" }));
+    api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => createPartDetail({
+      job: { ...base.job, id: jobId },
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, description: `Description for ${jobId}` } },
+    }));
+    const reset = createDeferredPromise<void>();
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(() => reset.promise);
+    const { result, rerender } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-1"));
+    act(() => result.current.handleResetField("description"));
+    await waitFor(() => expect(api.resetClientPartPropertyOverrides).toHaveBeenCalled());
+
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    await act(async () => {
+      if (outcome === "reject") reset.reject(new Error("Response lost"));
+      else reset.resolve();
+    });
+    await waitFor(() => expect(result.current.resetFieldMutation.isPending).toBe(false));
+    expect(result.current.resetRefreshRequired).toBe(false);
+    expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2");
+    rerender({ jobId: "job-1" });
+    await waitFor(() => expect(result.current.resetRefreshRequired).toBe(true));
+    act(() => result.current.handleSaveRequest());
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    act(() => result.current.handleSaveRequest());
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ jobId: "job-2", description: "Description for job-2" }),
+    ));
+  });
+
+  it("ignores a reset refresh that finishes after navigating to another part (OVD-1155)", async () => {
+    const base = createPartDetail();
+    const detail = (jobId: string) => createPartDetail({
+      job: { ...base.job, id: jobId },
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, description: `Description for ${jobId}` } },
+    });
+    api.resolveClientPartDetailRoute.mockImplementation(async (jobId: string) => ({ routeId: jobId, jobId, source: "job" }));
+    api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => detail(jobId));
+    const refresh = createDeferredPromise<ReturnType<typeof createPartDetail>>();
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+      api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => jobId === "job-1" ? refresh.promise : detail(jobId));
+    });
+    const { result, rerender } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-1"));
+    act(() => result.current.handleResetField("description"));
+    await waitFor(() => expect(result.current.resetRefreshRequired).toBe(true));
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    await act(async () => refresh.resolve(detail("job-1")));
+    await waitFor(() => expect(result.current.resetFieldMutation.isPending).toBe(false));
+    expect(result.current.resetRefreshRequired).toBe(false);
+    expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2");
   });
 
   it("ignores a full save called while a field reset is pending (OVD-1155)", async () => {

@@ -174,6 +174,22 @@ describe("ClientParts prefetch (OVD-1033 P2-11)", () => {
     expect(prefetchPartMock).toHaveBeenCalledTimes(1);
     expect(prefetchPartMock).toHaveBeenCalledWith("job-4");
   });
+
+  it("cancels a pending prefetch when the pointer leaves a row", () => {
+    renderParts();
+
+    fireEvent.mouseEnter(rowLink("Part 1"));
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    fireEvent.mouseLeave(rowLink("Part 1"));
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(prefetchPartMock).not.toHaveBeenCalled();
+    expect(prefetchProjectMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("ClientParts bulk select and Unused", () => {

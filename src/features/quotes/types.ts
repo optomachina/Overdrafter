@@ -219,6 +219,7 @@ export type DrawingExtractionData = {
     unit: string | null;
     /** Shown when valueInch is null and raw text exists; never prefilled as a value. */
     hint: string | null;
+    reviewNeeded: boolean;
     confidence: number;
   };
   evidence: EvidenceItem[];
