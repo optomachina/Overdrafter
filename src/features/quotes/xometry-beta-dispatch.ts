@@ -582,6 +582,7 @@ const NON_MANUFACTURING_SERVICES = joinWithOr(
 
 /** Facts about the request that sharpen a denial message. */
 export type XometryBetaScopeFailureContext = {
+  quantityScope?: { grant: "participant" | "request" | null; grantedQuantity?: number };
   /** The drawing has thread callouts that can populate the request's Threads field. */
   drawingThreads?: boolean;
   /** Known saved request fields, used only to shorten denial copy. */
@@ -694,9 +695,18 @@ export function getXometryBetaScopeFailureMessage(
     case "xometry_beta_standard_tolerance_required":
       return "Enter this part's tightest tolerance. We can quote ±0.005 in (0.127 mm) or looser right now.";
     case "xometry_beta_quantity_one_required":
-      return "We can quote quantity 1 only right now. Set Qty to 1 and clear extra Quote quantities, then check again.";
-    case "xometry_beta_single_quantity_required":
+    case "xometry_beta_single_quantity_required": {
+      if (context.quantityScope?.grant === "request") {
+        const quantity = context.quantityScope.grantedQuantity;
+        return quantity === undefined
+          ? "This request has a quantity-specific approval. Set Qty to the approved quantity and clear extra Quote quantities, then check again. If the request changed, contact support."
+          : `This request is approved for quantity ${quantity} only. Set Qty to ${quantity} and clear extra Quote quantities, then check again. If the request changed, contact support.`;
+      }
+      if (getXometryBetaScopeDenialCode(error) === "xometry_beta_quantity_one_required") {
+        return "We can quote quantity 1 only right now. Set Qty to 1 and clear extra Quote quantities, then check again.";
+      }
       return "We can quote one quantity per request. Remove extra Quote quantities so exactly one quantity of 1 or more remains, then check again. To see another quantity, request it as its own quote.";
+    }
     case "xometry_beta_special_delivery_date_not_supported":
       return "We can't quote a Need by date yet. Clear Need by in the request, then check again.";
     case "xometry_beta_special_requirements_not_supported":

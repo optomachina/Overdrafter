@@ -9,10 +9,11 @@ import { callUntypedRpc } from "@/features/quotes/api/shared/rpc";
  * answer; it never grants anything, and the server resolver still denies any quantity it has not
  * scoped when a quote is requested, so a wrong client answer cannot widen what is quoted.
  *
- * Contract for the server read `api_get_quantity_scope(p_job_id uuid)` (not built yet; see the PR
- * body). It returns exactly these six keys for the signed-in caller, echoing the identity it checked:
+ * Contract for the server read `api_get_quantity_scope(p_job_id uuid)`. It returns these six keys
+ * for the signed-in caller, echoing the identity it checked:
  *   { schema: "quantity-scope.v1", jobId, organizationId, actorUserId,
  *     state: "single_only" | "multiple_allowed", grant: "participant" | "request" | null }
+ * A future response may include `grantedQuantity` for a request grant; it is validated before use.
  * `grant` is null exactly when `state` is `single_only`. Only that verified answer can fix the field at
  * quantity 1 with the policy copy. An error, an answer for a different caller or job, or an answer that
  * does not match this contract is `unavailable`: the policy is unknown, so the field stays read only and
@@ -25,6 +26,7 @@ export type QuantityScope = QuantityScopeIdentity & {
   schema: "quantity-scope.v1";
   state: "single_only" | "multiple_allowed";
   grant: "participant" | "request" | null;
+  grantedQuantity?: number;
 };
 
 /**
@@ -42,7 +44,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseQuantityScope(value: unknown, identity: QuantityScopeIdentity): QuantityScope {
   const invalid = () => new TypeError("Quantity scope could not be verified.");
   const keys = isRecord(value) ? Object.keys(value) : [];
-  if (!isRecord(value) || keys.length !== FIELDS.length || !FIELDS.every((key) => keys.includes(key))) {
+  if (!isRecord(value) || !FIELDS.every((key) => keys.includes(key)) || keys.some((key) => ![...FIELDS, "grantedQuantity"].includes(key))) {
     throw invalid();
   }
   if (
@@ -57,6 +59,10 @@ export function parseQuantityScope(value: unknown, identity: QuantityScopeIdenti
     throw invalid();
   }
   const { state, grant } = value;
+  if ("grantedQuantity" in value) {
+    if (state !== "multiple_allowed" || grant !== "request" || typeof value.grantedQuantity !== "number" || !Number.isSafeInteger(value.grantedQuantity) || value.grantedQuantity <= 1) throw invalid();
+    return { ...identity, schema: "quantity-scope.v1", state, grant, grantedQuantity: value.grantedQuantity };
+  }
   if (state === "single_only" && grant === null) {
     return { ...identity, schema: "quantity-scope.v1", state, grant: null };
   }
@@ -84,7 +90,7 @@ export async function fetchQuantityScope(identity: QuantityScopeIdentity): Promi
 export function useQuantityScope(
   identity: QuantityScopeIdentity | null,
   enabled: boolean,
-): { status: QuantityScopeStatus } {
+): { status: QuantityScopeStatus; scope?: QuantityScope } {
   const query = useQuery({
     queryKey: ["quantity-scope", identity?.actorUserId, identity?.organizationId, identity?.jobId],
     queryFn: () => {
@@ -101,5 +107,6 @@ export function useQuantityScope(
   });
   if (!enabled || !identity) return { status: "unavailable" };
   if (query.isFetching) return { status: "loading" };
-  return { status: query.isError || !query.data ? "unavailable" : query.data.state };
+  if (query.isError || !query.data) return { status: "unavailable" };
+  return { status: query.data.state, scope: query.data };
 }

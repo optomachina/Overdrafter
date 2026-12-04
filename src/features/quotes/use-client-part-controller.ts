@@ -1951,6 +1951,7 @@ export function useClientPartController(
     ? getXometryBetaScopeFailureMessage(xometryDispatchScopeQuery.error, dispatchProvider, {
         drawingThreads: drawingHasThreads,
         request: fallbackRequestDraft ?? undefined,
+        quantityScope: quantityScope.scope,
       })
     : null;
   const xometryDispatchScopeDenialCode = xometryDispatchScopeQuery.error

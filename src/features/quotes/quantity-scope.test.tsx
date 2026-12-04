@@ -48,6 +48,15 @@ describe("quantity scope contract", () => {
     expect(parseQuantityScope(multiple(grant), identity)).toEqual(multiple(grant));
   });
 
+  it("accepts only a verified positive request grant quantity", () => {
+    const scope = { ...multiple("request"), grantedQuantity: 10 };
+    expect(parseQuantityScope(scope, identity)).toEqual(scope);
+    for (const value of [0, 1, -1, 1.5, "10", null]) {
+      expect(() => parseQuantityScope({ ...scope, grantedQuantity: value }, identity)).toThrow();
+    }
+    expect(() => parseQuantityScope({ ...multiple("participant"), grantedQuantity: 10 }, identity)).toThrow();
+  });
+
   it("accepts single only with no grant", () => {
     expect(parseQuantityScope(single(), identity)).toEqual(single());
   });
@@ -110,6 +119,12 @@ describe("quantity scope hook", () => {
     rpc.mockResolvedValue({ data: single(), error: null });
     const { result } = renderHook(() => useQuantityScope(identity, true), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.status).toBe("single_only"));
+  });
+
+  it("exposes the verified request grant for denial copy", async () => {
+    rpc.mockResolvedValue({ data: { ...multiple("request"), grantedQuantity: 10 }, error: null });
+    const { result } = renderHook(() => useQuantityScope(identity, true), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.scope?.grantedQuantity).toBe(10));
   });
 
   it.each([
