@@ -1,12 +1,13 @@
 // @vitest-environment node
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildStepText } from "../../test-support/stepBuilder.js";
 import { stepSandboxEntry } from "../../test-support/stepSandboxEntry.js";
-import { analyzeStepAssembly } from "./step-assembly.js";
-import { splitStep, splitStepInSandbox, StepSandboxStartError } from "./step-sandbox.js";
+import { analyzeStepAssembly, resolveStepReadLimits } from "./step-assembly.js";
+import { parseStepSandboxChildOptions, splitStep, splitStepInSandbox, StepSandboxStartError } from "./step-sandbox.js";
 
 const fixture = (name: string) => new Uint8Array(fs.readFileSync(path.resolve(__dirname, "fixtures", name)));
 const timestamp = "2026-01-01T00:00:00";
@@ -62,29 +63,104 @@ describe("splitStepInSandbox", () => {
     expect(result.status === "unsupported" && result.message).toContain("longer than");
   }, 60_000);
 
+  // Scripts that stand in for the child: they speak its protocol (bytes on stdin, one answer on fd 3).
+  const script = (name: string, body: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "step-sandbox-script-"));
+    const file = path.join(dir, `${name}.mjs`);
+    fs.writeFileSync(file, `import net from "node:net";\nconst reply = (text, code = 0) => { const out = new net.Socket({ fd: 3, readable: false }); out.end(text, () => process.exit(code)); };\n${body}\n`);
+    return file;
+  };
+  const afterInput = (body: string) => `process.stdin.resume();\nprocess.stdin.on("end", () => { ${body} });`;
+
   it("turns a crash into resource_limit, and a child that cannot start into an error", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "step-sandbox-crash-"));
-    const crash = path.join(dir, "crash.mjs");
-    fs.writeFileSync(crash, "process.once('message', () => { throw new Error('boom'); });\n");
-    expect(await splitStepInSandbox(fixture("frame-assembly.step"), { entry: crash })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
-    const silent = path.join(dir, "silent.mjs");
-    fs.writeFileSync(silent, "process.exit(3);\n");
-    expect(await splitStepInSandbox(fixture("frame-assembly.step"), { entry: silent })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
-    const garbled = path.join(dir, "garbled.mjs");
-    fs.writeFileSync(garbled, "process.once('message', () => process.send({ status: 'ok' }, () => process.exit(0)));\n");
-    expect(await splitStepInSandbox(fixture("frame-assembly.step"), { entry: garbled })).toMatchObject({ status: "unsupported", reason: "corrupt" });
+    const input = fixture("frame-assembly.step");
+    const crash = script("crash", afterInput("throw new Error('boom');"));
+    expect(await splitStepInSandbox(input, { entry: crash })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    const silent = script("silent", "process.exit(3);");
+    expect(await splitStepInSandbox(input, { entry: silent })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    const quiet = script("quiet", afterInput("process.exit(0);"));
+    expect(await splitStepInSandbox(input, { entry: quiet })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    // A complete answer from a child that then fails is not trusted.
+    const failedAfter = script("failed-after", afterInput("reply(JSON.stringify({ status: 'unsupported', reason: 'corrupt', message: 'x' }), 4);"));
+    expect(await splitStepInSandbox(input, { entry: failedAfter })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
     // A missing entry makes node exit at once: the file is not to blame, but the import still fails closed.
-    const missing = await splitStepInSandbox(fixture("frame-assembly.step"), { entry: path.join(dir, "missing.mjs") }).catch((error: unknown) => error);
+    const missing = await splitStepInSandbox(input, { entry: path.join(path.dirname(crash), "missing.mjs") }).catch((error: unknown) => error);
     expect(missing instanceof StepSandboxStartError || (missing as { reason?: string }).reason === "resource_limit").toBe(true);
   }, 60_000);
 
-  it("gives the child no environment", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "step-sandbox-env-"));
-    const probe = path.join(dir, "probe.mjs");
-    fs.writeFileSync(
-      probe,
-      "process.once('message', () => process.send({ status: 'unsupported', reason: 'corrupt', message: String(Object.keys(process.env).length) }, () => process.exit(0)));\n",
+  it("validates every field of the answer and refuses anything inconsistent", async () => {
+    const input = fixture("frame-assembly.step");
+    const real = splitStep({ input, extractParts: true, timestamp });
+    expect(real.status).toBe("ok");
+    if (real.status !== "ok") return;
+    const answers: unknown[] = [
+      "not json",
+      { status: "ok" },
+      { status: "unsupported", reason: "made_up", message: "x" },
+      { ...real, files: [...real.files, { ...real.files[0]!, partKey: "unknown-part" }] },
+      { ...real, files: real.files.slice(1) },
+      { ...real, files: [...real.files, real.files[0]] },
+      { ...real, files: real.files.map((file, i) => (i === 0 ? { ...file, step: 42 } : file)) },
+      { ...real, structure: { ...real.structure, rootKeys: ["nowhere"] } },
+      { ...real, structure: { ...real.structure, parts: real.structure.parts.map((part, i) => (i === 0 ? { ...part, quantity: -1 } : part)) } },
+      { ...real, structure: { ...real.structure, bom: [{ ...real.structure.bom[0]!, key: "nowhere" }] } },
+      { ...real, structure: { ...real.structure, stats: { ...real.structure.stats, bodies: "13" } } },
+    ];
+    for (const answer of answers) {
+      const text = typeof answer === "string" ? answer : JSON.stringify(answer);
+      const entry = script("answer", afterInput(`reply(${JSON.stringify(text)});`));
+      expect(await splitStepInSandbox(input, { entry, extractParts: true }), text.slice(0, 80)).toMatchObject({ status: "unsupported", reason: "corrupt" });
+    }
+    // The real answer, sent by a stand-in, passes the same checks.
+    const good = script("good", afterInput(`reply(${JSON.stringify(JSON.stringify(real))});`));
+    expect(await splitStepInSandbox(input, { entry: good, extractParts: true })).toEqual(real);
+  }, 60_000);
+
+  it("stops reading an answer at maxResultBytes and fails the file", async () => {
+    // 8 MiB of answer against a 1 MiB cap: the parent keeps none of it and kills the child.
+    const flood = script(
+      "flood",
+      afterInput("const out = new net.Socket({ fd: 3, readable: false }); const block = 'x'.repeat(1 << 20); let n = 0; const pump = () => { while (n < 8) { n += 1; if (!out.write(block)) return out.once('drain', pump); } out.end(() => process.exit(0)); }; pump();"),
     );
-    expect(await splitStepInSandbox(fixture("frame-assembly.step"), { entry: probe })).toMatchObject({ message: "0" });
+    const result = await splitStepInSandbox(fixture("frame-assembly.step"), { entry: flood, maxResultBytes: 1 << 20 });
+    expect(result).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    expect(result.status === "unsupported" && result.message).toContain("larger than");
+  }, 60_000);
+
+  it("reads a large, slowly written answer to the end before judging it", async () => {
+    const input = fixture("frame-assembly.step");
+    const real = splitStep({ input, extractParts: true, timestamp });
+    // The answer arrives in small pieces with pauses, then the child exits at once: nothing may be cut off.
+    const slow = script(
+      "slow",
+      afterInput(
+        `const text = ${JSON.stringify(JSON.stringify(real))}; const out = new net.Socket({ fd: 3, readable: false }); let at = 0; const step = () => { if (at >= text.length) return out.end(() => process.exit(0)); out.write(text.slice(at, at + 65536)); at += 65536; setTimeout(step, 2); }; step();`,
+      ),
+    );
+    expect(await splitStepInSandbox(input, { entry: slow, extractParts: true })).toEqual(real);
+  }, 60_000);
+
+  it("streams the file to the child and gives it no environment", async () => {
+    const input = fixture("frame-assembly.step");
+    const probe = script(
+      "probe",
+      "const parts = []; process.stdin.on('data', (c) => parts.push(c)); process.stdin.on('end', () => reply(JSON.stringify({ status: 'unsupported', reason: 'corrupt', message: `${Object.keys(process.env).length}:${Buffer.concat(parts).length}` })));",
+    );
+    expect(await splitStepInSandbox(input, { entry: probe })).toMatchObject({ message: `0:${input.length}` });
+  }, 60_000);
+
+  it("parses the child options defensively, and the child applies its own read limit", async () => {
+    expect(parseStepSandboxChildOptions(JSON.stringify({ limits: { maxChars: 10 } })).limits.maxChars).toBe(10);
+    expect(parseStepSandboxChildOptions("{not json").limits.maxChars).toBe(resolveStepReadLimits(undefined).maxChars);
+    expect(parseStepSandboxChildOptions(JSON.stringify({ extractParts: "yes" })).extractParts).toBe(false);
+    // Run the real child directly with a 10-character limit and a whole file on stdin.
+    const child = spawn(process.execPath, [entry, JSON.stringify({ limits: { maxChars: 10 } })], { env: {}, stdio: ["pipe", "ignore", "ignore", "pipe"] });
+    const parts: Buffer[] = [];
+    (child.stdio[3] as NodeJS.ReadableStream).on("data", (chunk: Buffer) => parts.push(chunk));
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(fixture("frame-assembly.step"));
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+    expect(code).toBe(0);
+    expect(JSON.parse(Buffer.concat(parts).toString("utf8"))).toMatchObject({ status: "unsupported", reason: "too_large" });
   }, 60_000);
 });
