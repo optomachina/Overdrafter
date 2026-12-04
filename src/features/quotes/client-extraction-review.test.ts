@@ -49,12 +49,13 @@ function savedProperties(overrides: Partial<ClientPartPropertyState> = {}): Clie
     },
     createdAt: SAVED_AFTER,
     updatedAt: SAVED_AFTER,
+    requestDetailsSavedAt: SAVED_AFTER,
     ...overrides,
   };
 }
 
 describe("resolveClientExtractionReview (OVD-1165)", () => {
-  it("drops fields with a customer override from Verify and Missing", () => {
+  it("keeps Verify fields until confirmation while entered values resolve Missing", () => {
     const result = resolveClientExtractionReview(
       diagnostics({
         missingFields: ["tightestToleranceInch", "threads"],
@@ -67,12 +68,12 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
           finish: "Clear anodize",
           tightestToleranceInch: 0.001,
         },
-        updatedAt: SAVED_BEFORE,
+        requestDetailsSavedAt: SAVED_BEFORE,
       }),
     );
 
     expect(result?.lifecycle).toBe("partial");
-    expect(result?.reviewFields).toEqual(["partNumber", "revision"]);
+    expect(result?.reviewFields).toEqual(ALL_REVIEW_FIELDS);
     expect(result?.missingFields).toEqual(["threads"]);
   });
 
@@ -81,7 +82,7 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
       diagnostics({ missingFields: ["material", "threads"], reviewFields: ["description"] }),
       savedProperties({
         overrides: { material: "Unknown material", threads: "", description: "   " },
-        updatedAt: SAVED_BEFORE,
+        requestDetailsSavedAt: SAVED_BEFORE,
       }),
     );
 
@@ -122,25 +123,25 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
     );
 
     expect(result?.lifecycle).toBe("partial");
-    expect(result?.reviewFields).toEqual(["partNumber", "revision"]);
+    expect(result?.reviewFields).toEqual(ALL_REVIEW_FIELDS);
     expect(result?.missingFields).toEqual(["tightestToleranceInch"]);
   });
 
-  it("uses the later of the extraction and task times as the drawing read time", () => {
+  it("ignores a later task update for another part", () => {
     const result = resolveClientExtractionReview(
       diagnostics({ updatedAt: "2026-11-04T06:30:00+00:00" }),
       savedProperties(),
     );
 
-    expect(result?.reviewFields).toEqual(["partNumber", "revision"]);
+    expect(result?.lifecycle).toBe("succeeded");
   });
 
   it.each([
-    ["no save time", { updatedAt: null }, {}],
-    ["an unzoned save time", { updatedAt: "2026-11-04 06:25:03" }, {}],
-    ["an unreadable save time", { updatedAt: "yesterday" }, {}],
+    ["no save time", { requestDetailsSavedAt: null }, {}],
+    ["an unzoned save time", { requestDetailsSavedAt: "2026-11-04 06:25:03" }, {}],
+    ["an unreadable save time", { requestDetailsSavedAt: "yesterday" }, {}],
     ["no extraction time", {}, { extractedAt: null }],
-    ["a save at the same instant", { updatedAt: "2026-11-04 06:18:41.512345+00" }, {}],
+    ["a save at the same instant", { requestDetailsSavedAt: "2026-11-04 06:18:41.512345+00" }, {}],
   ] as const)("keeps unconfirmed fields flagged with %s", (_label, propertyPatch, diagnosticsPatch) => {
     const result = resolveClientExtractionReview(
       diagnostics(diagnosticsPatch),
@@ -148,8 +149,18 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
     );
 
     expect(result?.lifecycle).toBe("partial");
-    expect(result?.reviewFields).toEqual(["partNumber", "revision"]);
+    expect(result?.reviewFields).toEqual(ALL_REVIEW_FIELDS);
   });
+
+  it.each(["need-by", "process", "6061 fix", "rename", "quantity"])(
+    "keeps flagged fields after a %s save without confirmation", () => {
+      const result = resolveClientExtractionReview(diagnostics(), savedProperties({
+        updatedAt: SAVED_AFTER, requestDetailsSavedAt: null,
+      }));
+      expect(result?.reviewFields).toEqual(ALL_REVIEW_FIELDS);
+      expect(result?.lifecycle).toBe("partial");
+    },
+  );
 
   it("keeps every raw field when the customer has saved nothing", () => {
     const raw = diagnostics({ missingFields: ["tightestToleranceInch"] });
@@ -170,7 +181,7 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
 
   it("keeps a warnings-only notice until the customer saves after the drawing read", () => {
     const raw = diagnostics({ reviewFields: [], warningCount: 1, warnings: ["Low confidence title block."] });
-    const result = resolveClientExtractionReview(raw, savedProperties({ updatedAt: SAVED_BEFORE }));
+    const result = resolveClientExtractionReview(raw, savedProperties({ requestDetailsSavedAt: SAVED_BEFORE }));
 
     expect(result?.lifecycle).toBe("partial");
     expect(result?.warningCount).toBe(1);
@@ -185,11 +196,11 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
   it("keeps the notice for remaining warnings when overrides cleared every field without a later save", () => {
     const result = resolveClientExtractionReview(
       diagnostics({ reviewFields: ["material"], warningCount: 2, warnings: ["a", "b"] }),
-      savedProperties({ updatedAt: SAVED_BEFORE }),
+      savedProperties({ requestDetailsSavedAt: SAVED_BEFORE }),
     );
 
     expect(result?.lifecycle).toBe("partial");
-    expect(result?.reviewFields).toEqual([]);
+    expect(result?.reviewFields).toEqual(["material"]);
     expect(result?.warningCount).toBe(2);
   });
 
@@ -206,13 +217,13 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
     const sameMillisecond = { extractedAt: "2026-11-04T06:18:41.512345+00:00", updatedAt: "2026-11-04T06:18:41.512345+00:00" };
 
     expect(
-      resolveClientExtractionReview(diagnostics(sameMillisecond), savedProperties({ updatedAt: "2026-11-04 06:18:41.512346+00" }))
+      resolveClientExtractionReview(diagnostics(sameMillisecond), savedProperties({ requestDetailsSavedAt: "2026-11-04 06:18:41.512346+00" }))
         ?.lifecycle,
     ).toBe("succeeded");
     expect(
-      resolveClientExtractionReview(diagnostics(sameMillisecond), savedProperties({ updatedAt: "2026-11-04 06:18:41.512344+00" }))
+      resolveClientExtractionReview(diagnostics(sameMillisecond), savedProperties({ requestDetailsSavedAt: "2026-11-04 06:18:41.512344+00" }))
         ?.reviewFields,
-    ).toEqual(["partNumber", "revision"]);
+    ).toEqual(ALL_REVIEW_FIELDS);
   });
 
   it("does not modify the raw diagnostics", () => {

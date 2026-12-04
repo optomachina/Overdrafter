@@ -184,6 +184,7 @@ function normalizeClientPartPropertyState(value: unknown): ClientPartPropertySta
     overrides: normalizePropertyMap(payload.overrides),
     createdAt: typeof payload.createdAt === "string" ? payload.createdAt : null,
     updatedAt: typeof payload.updatedAt === "string" ? payload.updatedAt : null,
+    requestDetailsSavedAt: typeof payload.requestDetailsSavedAt === "string" ? payload.requestDetailsSavedAt : null,
   };
 }
 

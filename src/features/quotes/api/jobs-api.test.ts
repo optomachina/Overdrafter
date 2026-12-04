@@ -47,6 +47,17 @@ describe("updateClientPartRequest finish handling", () => {
     vi.clearAllMocks();
   });
 
+  it("sends confirmation only when explicitly requested and does not fall back", async () => {
+    callRpcMock.mockResolvedValue({ data: "job-1", error: null });
+    await updateClientPartRequest(makeInput(null));
+    expect(callRpcMock.mock.calls[0][1]).not.toHaveProperty("p_confirm_request_details");
+    await updateClientPartRequest({ ...makeInput(null), confirmRequestDetails: true });
+    expect(callRpcMock.mock.calls[1][1]).toHaveProperty("p_confirm_request_details", true);
+    callRpcMock.mockReset().mockResolvedValue({ data: null, error: { code: "PGRST202", message: "Could not find the function api_update_client_part_request" } });
+    await expect(updateClientPartRequest({ ...makeInput(null), confirmRequestDetails: true })).rejects.toBeDefined();
+    expect(callRpcMock).toHaveBeenCalledTimes(1);
+  });
+
   it("saves tolerance while leaving a string finish intact", async () => {
     callRpcMock.mockResolvedValue({ data: "job-1", error: null });
 

@@ -1242,6 +1242,7 @@ export async function updateClientPartRequest(input: ClientPartRequestUpdateInpu
     p_finish: typeof input.finish === "string" ? input.finish : null,
     p_threads: input.threads ?? null,
     ...(input.clearThreads ? { p_clear_threads: true } : {}),
+    ...(input.confirmRequestDetails ? { p_confirm_request_details: true } : {}),
     p_tightest_tolerance_inch: input.tightestToleranceInch ?? null,
     p_process: input.process ?? null,
     p_notes: input.notes ?? null,
@@ -1255,7 +1256,7 @@ export async function updateClientPartRequest(input: ClientPartRequestUpdateInpu
   };
   const { data, error } = await callRpc("api_update_client_part_request", currentArgs);
 
-  if (error && !input.clearThreads && isMissingFunctionError(error, "api_update_client_part_request")) {
+  if (error && !input.clearThreads && !input.confirmRequestDetails && isMissingFunctionError(error, "api_update_client_part_request")) {
     const legacyArgs = {
       p_job_id: input.jobId,
       p_requested_service_kinds: input.requestedServiceKinds,

@@ -868,6 +868,7 @@ export type PartDetailAggregate = {
 export type ClientPartRequestUpdateInput = {
   jobId: string;
   clearThreads?: boolean;
+  confirmRequestDetails?: boolean;
 } & ClientPartRequestEditableFields &
   RfqLineItemExtendedMetadata;
 
@@ -890,6 +891,7 @@ export type ClientPartPropertyState = {
   overrides: Partial<Record<ClientPartPropertyOverrideField, string | number | null>>;
   createdAt: string | null;
   updatedAt: string | null;
+  requestDetailsSavedAt?: string | null;
 };
 
 export type ClientQuoteWorkspaceItem = {

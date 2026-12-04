@@ -35,7 +35,7 @@ describe("OVD-1011 client reset defaults migration", () => {
     // OVD-1151 restates only the public wrapper, on top of this private body.
     expect(newer.filter((name) => /create or replace function public\.api_list_client_part_metadata/.test(
       readFileSync(`supabase/migrations/${name}`, "utf8"),
-    ))).toEqual(["20261104032200_ovd1151_client_part_request_metadata.sql"]);
+    ))).toEqual(["20261104032200_ovd1151_client_part_request_metadata.sql", "20261204230000_ovd1171_request_details_saved_marker.sql"]);
   });
 
   it("preserves security attributes and the private ACL in both directions", () => {
@@ -69,7 +69,7 @@ describe("OVD-1011 client reset defaults migration", () => {
       createdAt: "2026-11-01T00:00:00Z",
       updatedAt: "2026-11-01T01:00:00Z",
     };
-    expect(normalizeClientPartMetadata({ partId: "part-1", jobId: "job-1", organizationId: "org-1", projectPartProperties: state })?.requirement.projectPartProperties).toEqual(state);
+    expect(normalizeClientPartMetadata({ partId: "part-1", jobId: "job-1", organizationId: "org-1", projectPartProperties: state })?.requirement.projectPartProperties).toEqual({ ...state, requestDetailsSavedAt: null });
     expect(readFileSync("src/pages/ClientPart.tsx", "utf8")).toContain("const dbDefaults = partDetail?.part?.clientRequirement?.projectPartProperties?.defaults;");
     expect(readFileSync("src/features/quotes/use-client-part-controller.ts", "utf8")).toContain("part?.clientRequirement?.projectPartProperties?.defaults");
   });

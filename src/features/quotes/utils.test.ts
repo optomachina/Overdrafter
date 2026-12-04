@@ -553,6 +553,7 @@ describe("quotes utils", () => {
         },
       }),
       approvedRequirement: {
+        request_details_saved_at: null,
         id: "req-1",
         part_id: "part-1",
         organization_id: "org-1",
@@ -673,6 +674,7 @@ describe("quotes utils", () => {
         updated_at: "2026-03-04T00:00:00Z",
       }),
       approvedRequirement: {
+        request_details_saved_at: null,
         id: "req-legacy",
         part_id: "part-1",
         organization_id: "org-1",
@@ -787,6 +789,7 @@ describe("quotes utils", () => {
         updated_at: "2026-03-04T00:00:00Z",
       }),
       approvedRequirement: {
+        request_details_saved_at: null,
         id: "req-user",
         part_id: "part-1",
         organization_id: "org-1",
@@ -860,6 +863,7 @@ describe("quotes utils", () => {
         updated_at: "2026-03-04T00:00:00Z",
       }),
       approvedRequirement: {
+        request_details_saved_at: null,
         id: "req-cleared",
         part_id: "part-1",
         organization_id: "org-1",
@@ -913,6 +917,7 @@ describe("quotes utils", () => {
         updated_at: "2026-03-04T00:00:00Z",
       }),
       approvedRequirement: {
+        request_details_saved_at: null,
         id: "req-auto",
         part_id: "part-1",
         organization_id: "org-1",
@@ -1302,6 +1307,7 @@ describe("tolerance without re-parsing raw drawing text (OVD-984)", () => {
     } as Partial<PartAggregate>);
     const approvedPart = partWithTolerances(tolerances, {
       approvedRequirement: {
+        request_details_saved_at: null,
         id: "req-1",
         part_id: "part-1",
         organization_id: "org-1",
@@ -1366,6 +1372,7 @@ it("keeps explicitly cleared Threads empty when rebuilding a draft from a thread
   const part = makePartAggregate({
     extraction: makeExtractionRecord({ extraction: { threads: ["M6x1"] } }),
     approvedRequirement: {
+      request_details_saved_at: null,
       id: "requirement-1", part_id: "part-1", organization_id: "org-1",
       approved_by: "user-1", approved_at: "2026-11-02T00:00:00Z",
       created_at: "2026-11-02T00:00:00Z", updated_at: "2026-11-02T00:00:00Z",

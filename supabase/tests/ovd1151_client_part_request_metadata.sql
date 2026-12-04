@@ -97,11 +97,12 @@ select throws_ok(format('select public.api_list_client_part_metadata(array[%L]::
 reset role;
 
 savepoint ovd1151_rollback;
+\ir fixtures/ovd1171_rollback.inc
 \ir fixtures/ovd1151_client_part_request_metadata_rollback.inc
 select is((select md5(prosrc) from pg_proc where oid = 'public.api_list_client_part_metadata(uuid[])'::regprocedure),
   '9127a3995b7bb5fc089ea4fa91525652', 'rollback restores the exact previous wrapper body');
 rollback to savepoint ovd1151_rollback;
 select is((select md5(prosrc) from pg_proc where oid = 'public.api_list_client_part_metadata(uuid[])'::regprocedure),
-  'a195ef0e6fa0d766369b404638832123', 'rollback drill leaves the migration applied');
+  '86df392150b493cc38d7a9c61fd32bd3', 'rollback drill leaves the migration applied');
 select * from finish();
 rollback;
