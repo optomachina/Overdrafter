@@ -648,15 +648,7 @@ const ClientPart = () => {
                   !automaticQuoteCollectionEnabled &&
                   (quoteRequestViewModel.action.kind === "request" ||
                     quoteRequestViewModel.action.kind === "retry")
-<<<<<<< HEAD
-                    ? isQuoteCollectionModeLoading
-                      ? "Checking automatic quote access."
-                      : quoteAccessState === "unknown"
-                      ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly."
-                      : "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. No payment card, order, or supplier commitment is created."
-=======
                     ? quoteAccessMessage
->>>>>>> origin/main
                     : quoteRequestViewModel.detail
                 }
                 actionLabel={

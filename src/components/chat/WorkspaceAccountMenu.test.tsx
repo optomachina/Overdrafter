@@ -902,7 +902,7 @@ describe("WorkspaceAccountMenu", () => {
     expect(await screen.findByText("Quote shipping destination: Confirmed")).toBeInTheDocument();
   });
 
-  it("describes unavailable automatic quote access without a paid action", async () => {
+  it("describes the free invitation-only Founding Beta without a paid action", async () => {
     render(<WorkspaceAccountMenu user={makeUser()} activeMembership={membership} onSignOut={vi.fn()} />);
 
     await openMainMenu();
@@ -911,7 +911,7 @@ describe("WorkspaceAccountMenu", () => {
     expect(await screen.findByText("Automatic quote access")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. No payment card, order, or supplier commitment is created.",
+        "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /upgrade/i })).not.toBeInTheDocument();

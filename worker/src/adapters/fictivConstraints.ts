@@ -1,5 +1,3 @@
-import { isAluminum6061, normalizeMaterial } from "./aluminum6061.js";
-
 export const FICTIV_URLS = {
   home: "https://app.fictiv.com/home",
   quotes: "https://app.fictiv.com/quotes",
@@ -195,6 +193,7 @@ const MATERIAL_TERM_MAPPINGS: ReadonlyArray<{
   patterns: readonly string[];
   terms: string[];
 }> = [
+  { patterns: ["6061"], terms: ["6061", "6061-T6"] },
   { patterns: ["7075"], terms: ["7075", "7075-T6"] },
   { patterns: ["2024"], terms: ["2024", "2024-T3"] },
   { patterns: ["303"], terms: ["303", "303 Stainless"] },
@@ -214,7 +213,7 @@ const MATERIAL_TERM_MAPPINGS: ReadonlyArray<{
 
 /**
  * Map a material description to canonical Fictiv material search terms.
- * Matching is case-insensitive; 6061 uses an anchored check and other materials use substring checks.
+ * Matching is case-insensitive and uses substring checks (for example, "6061" or "ti-6al-4v").
  * Returns `null` when no mapping exists so callers can fail closed to manual follow-up.
  *
  * @param material Material text from requirements.
@@ -222,8 +221,6 @@ const MATERIAL_TERM_MAPPINGS: ReadonlyArray<{
  */
 export function buildMaterialSearchTerms(material: string) {
   const source = material.toLowerCase();
-  const normalized = normalizeMaterial(source);
-  if (normalized.includes("6061")) return isAluminum6061(normalized) ? ["6061", "6061-T6"] : null;
 
   for (const mapping of MATERIAL_TERM_MAPPINGS) {
     if (mapping.patterns.some((pattern) => source.includes(pattern))) {

@@ -169,8 +169,8 @@ function getFoundingBetaPresentation(
   if (isLoading) {
     return {
       badge: "Checking",
-      description: "Confirming this organization's automatic quote access.",
-      title: "Checking quote access",
+      description: "Confirming this organization's Founding Beta access.",
+      title: "Checking beta access",
     };
   }
 
@@ -178,7 +178,7 @@ function getFoundingBetaPresentation(
     return {
       badge: "Enabled",
       description:
-        "Automatic quote collection is enabled for this organization. No payment card, order, or supplier commitment is created.",
+        "Automatic quote collection is enabled for this organization. Founding Beta enrollment and provider dispatch are separate controls. No payment card, order, or supplier commitment is created.",
       title: "Automatic quote collection",
     };
   }
@@ -186,7 +186,7 @@ function getFoundingBetaPresentation(
   return {
     badge: "Not enabled",
     description:
-      "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. No payment card, order, or supplier commitment is created.",
+      "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created.",
     title: "Automatic quote collection",
   };
 }
