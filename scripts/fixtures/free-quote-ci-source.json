@@ -468,7 +468,7 @@
     {
       "path": "supabase/migrations/20261203062130_cad_package_imports.sql",
       "issue": "OVD-1205",
-      "sha256": "d5f7872c9b3d697f5a996d8f04091fe4aa408a6651cb9d683576df2451d36dad"
+      "sha256": "2832a419a88c89c782faf643bd3b776f242d70ce2c5d783d0e790950c6af9940"
     }
   ],
   "baselineSuites": [
@@ -919,6 +919,6 @@
     "supabase/migrations/20261201184904_native_conversion_requeue.sql": "add10c81d5f7db90d1065dda0bb5f6773472551e6def5c2702d86a9c8618c880",
     "supabase/migrations/20261201200000_project_rename_editors.sql": "4580c176e01821117ef8c050cd0e1251624d21cee750952bf688e4bd1efb205d",
     "supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql": "059f0cf3f78725ba4e85fbf1954fba98521a3dc9ef47436dea5b0fb65e2fce76",
-    "supabase/migrations/20261203062130_cad_package_imports.sql": "d5f7872c9b3d697f5a996d8f04091fe4aa408a6651cb9d683576df2451d36dad"
+    "supabase/migrations/20261203062130_cad_package_imports.sql": "2832a419a88c89c782faf643bd3b776f242d70ce2c5d783d0e790950c6af9940"
   }
 }

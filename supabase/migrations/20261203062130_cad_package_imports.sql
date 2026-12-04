@@ -63,6 +63,11 @@ create index items_recorded_part_number_idx
   on public.items (organization_id, lower(btrim(recorded_part_number)))
   where recorded_part_number is not null;
 
+-- Part-number lookups match part_number or recorded_part_number by this
+-- expression across the organization, under the identity locks.
+create index items_part_key_idx
+  on public.items (organization_id, lower(btrim(coalesce(part_number, recorded_part_number))));
+
 comment on column public.items.is_purchased is
   'Purchased (bought) part: counted in assembly BOMs, never sent for machining quotes.';
 
@@ -1030,6 +1035,21 @@ begin
   ) then
     raise exception 'cad_import_bom_scope' using errcode = 'P0001';
   end if;
+  -- Every child version must be in the same scope too, so a line cannot
+  -- point at another project's version in the organization.
+  if exists (
+    select 1
+    from jsonb_array_elements(p_lines) entry
+    left join public.item_versions child on child.id = (entry ->> 'child_item_version_id')::uuid
+    left join public.items item on item.id = child.item_id
+    where item.id is null
+      or not (
+        (v_import.project_id is not null and item.project_id = v_import.project_id)
+        or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+      )
+  ) then
+    raise exception 'cad_import_bom_scope' using errcode = 'P0001';
+  end if;
 
   v_existing := public.cad_import_bom_signature(v_version.id);
 
@@ -1135,6 +1155,20 @@ begin
     where version.id = p_root_item_version_id and version.organization_id = v_import.organization_id
   ) then
     raise exception 'pdm_version_organization_mismatch' using errcode = 'P0001';
+  end if;
+  -- The root is an item in the import's scope (project, or job when unscoped),
+  -- so job readers never see another project's version id here.
+  if p_root_item_version_id is not null and not exists (
+    select 1
+    from public.item_versions version
+    join public.items item on item.id = version.item_id
+    where version.id = p_root_item_version_id
+      and (
+        (v_import.project_id is not null and item.project_id = v_import.project_id)
+        or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+      )
+  ) then
+    raise exception 'cad_import_root_scope' using errcode = 'P0001';
   end if;
   update public.cad_imports
   set status = p_status,
