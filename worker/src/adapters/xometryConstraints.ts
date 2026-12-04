@@ -303,19 +303,18 @@ export const XOMETRY_AS_MACHINED_FINISH_TERMS = ["As Machined", "Standard"];
  * other stated temper (O, F, T4, T451, T62 ...) is a different material and is
  * refused rather than quoted as 6061-T6.
  */
-// Every temper stated after "6061" ("6061-T6/T4", "6061-T6 (T4)"), not only the first.
-const ALUMINUM_6061_TEMPER = /(?:^|[^a-z0-9])[\s-]*(t\d+|[of])(?![a-z0-9])/g;
-const ALUMINUM_6061_T6_TEMPERS = new Set(["t6", "t651", "t6511"]);
+// Keep this normalized, anchored pattern aligned with the OVD-1163 dispatch check.
+const ALUMINUM_6061 = /^(aluminum|aluminium|al)?(alloy)?6061(t6|t651|t6511|t6t651)?(aluminum|aluminium|al)?(alloy)?$/;
 
-function hasNonT6Temper6061(source: string) {
-  const afterAlloy = source.slice(source.indexOf("6061") + "6061".length);
-  return [...afterAlloy.matchAll(ALUMINUM_6061_TEMPER)].some(([, temper]) => !ALUMINUM_6061_T6_TEMPERS.has(temper));
+function normalizeMaterial(source: string) {
+  return source.replace(/[^a-z0-9]/g, "");
 }
 
 export function buildMaterialSearchTerms(material: string) {
   const source = material.toLowerCase();
 
-  if (source.includes("6061")) return hasNonT6Temper6061(source) ? null : ["6061-T6", "6061"];
+  const normalized = normalizeMaterial(source);
+  if (normalized.includes("6061")) return ALUMINUM_6061.test(normalized) ? ["6061-T6", "6061"] : null;
   if (source.includes("7075")) return ["7075-T6", "7075"];
   if (source.includes("2024")) return ["2024-T3", "2024"];
   if (source.includes("303")) return ["303 Stainless", "303"];
@@ -347,7 +346,6 @@ const MATERIAL_SUMMARY_MAPPINGS: Array<{
   needles: string[];
   terms: string[];
 }> = [
-  { needles: ["6061"], terms: ["6061-T6x", "6061-T6"] },
   { needles: ["7075"], terms: ["7075-T6x", "7075-T6"] },
   { needles: ["2024"], terms: ["2024-T3"] },
   { needles: ["303"], terms: ["Stainless Steel 303"] },
@@ -370,7 +368,10 @@ const MATERIAL_SUMMARY_MAPPINGS: Array<{
 
 export function buildMaterialSummaryTerms(material: string) {
   const source = material.toLowerCase();
-  if (source.includes("6061") && hasNonT6Temper6061(source)) return null;
+  const normalized = normalizeMaterial(source);
+  if (normalized.includes("6061")) {
+    return ALUMINUM_6061.test(normalized) ? ["6061-T6x", "6061-T6"] : null;
+  }
   const mapping = MATERIAL_SUMMARY_MAPPINGS.find(({ needles }) =>
     needles.some((needle) => source.includes(needle)),
   );

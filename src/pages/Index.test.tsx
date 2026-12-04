@@ -9,7 +9,7 @@ import Index from "./Index";
 
 const guestLandingHeading = /^cad in\s+parts out$/i;
 const guestLandingBody =
-  /organize CAD files and drawings, review provider recommendations, and compare quote results.*free, invitation-only Founding Beta/i;
+  /organize CAD files and drawings, review provider recommendations, and compare quote results.*vendor collection is available for eligible accounts/i;
 
 vi.mock("@/components/quotes/ClientQuoteComparisonChart", () => ({
   ClientQuoteComparisonChart: () => <div data-testid="anonymous-quote-chart" />,
