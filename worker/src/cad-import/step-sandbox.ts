@@ -4,15 +4,20 @@
  * running too long or crashing becomes an `unsupported` result with reason `resource_limit`, and the
  * worker process that runs everything else is never touched.
  *
- * The child gets no environment variables, no stdio and no secrets: only the file bytes and the read
- * limits over IPC, and it answers with the analysis and the extracted part files.
+ * The child gets no environment variables and no IPC channel. The file bytes stream to it over stdin
+ * (no serialized copy in the parent), the read options go on its command line, and it writes one JSON
+ * answer to file descriptor 3. The parent reads that answer in chunks and stops at `maxResultBytes`, so
+ * the size of what comes back is bounded too; it settles only after the child has exited and every pipe
+ * has closed, so a large answer is never cut short. Everything the child sends is validated field by
+ * field before the caller sees it.
  */
 
-import { fork } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   analyzeStepAssembly,
   createStepExtractor,
+  DEFAULT_STEP_READ_LIMITS,
   resolveStepReadLimits,
   type ExtractedStep,
   type StepReadLimits,
@@ -67,12 +72,16 @@ export type StepSandboxOptions = {
   memoryMb?: number;
   /** Wall-clock limit for the child, in milliseconds, from spawn to answer. */
   timeoutMs?: number;
+  /** The most bytes of answer the parent reads from the child; more fails the file with `resource_limit`. */
+  maxResultBytes?: number;
   /** The child entry; defaults to step-sandbox-child next to this module. Tests pass a bundled copy. */
   entry?: string | URL;
 };
 
 export const DEFAULT_STEP_SANDBOX_MEMORY_MB = 1536;
 export const DEFAULT_STEP_SANDBOX_TIMEOUT_MS = 180_000;
+/** 256 MiB of JSON: far more than the extracted parts of any file the worker accepts today. */
+export const DEFAULT_STEP_SANDBOX_MAX_RESULT_BYTES = 256 * 1024 * 1024;
 
 /** Thrown only when the sandbox cannot be started at all (a deployment fault, not a property of the file). */
 export class StepSandboxStartError extends Error {
@@ -103,11 +112,186 @@ function defaultEntry(): URL {
   return new URL(self.endsWith(".ts") ? "./step-sandbox-child.ts" : "./step-sandbox-child.js", self);
 }
 
-const isResult = (value: unknown): value is StepSplitResult =>
-  typeof value === "object" &&
-  value !== null &&
-  (((value as { status?: unknown }).status === "ok" && Array.isArray((value as { files?: unknown }).files)) ||
-    ((value as { status?: unknown }).status === "unsupported" && typeof (value as { reason?: unknown }).reason === "string"));
+// ---------------------------------------------------------------------------------------------
+// The child's command line
+
+/** What the child receives on its command line: everything but the bytes, which come over stdin. */
+export type StepSandboxChildOptions = {
+  limits: StepReadLimits;
+  extractParts: boolean;
+  timestamp?: string;
+};
+
+/** Parses the child's command-line options; anything malformed falls back to the defaults (never looser). */
+export function parseStepSandboxChildOptions(raw: string | undefined): StepSandboxChildOptions {
+  let value: unknown = null;
+  try {
+    value = raw ? JSON.parse(raw) : null;
+  } catch {
+    value = null;
+  }
+  const record = isRecord(value) ? value : {};
+  const limitsIn = isRecord(record.limits) ? record.limits : {};
+  const limits: Partial<StepReadLimits> = {};
+  for (const key of Object.keys(DEFAULT_STEP_READ_LIMITS) as Array<keyof StepReadLimits>) {
+    const candidate = limitsIn[key];
+    if (typeof candidate === "number") limits[key] = candidate;
+  }
+  return {
+    limits: resolveStepReadLimits(limits),
+    extractParts: record.extractParts === true,
+    timestamp: typeof record.timestamp === "string" && record.timestamp.length <= 64 ? record.timestamp : undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Validating the child's answer
+
+const UNSUPPORTED_REASONS: ReadonlySet<string> = new Set<StepUnsupportedReason>([
+  "empty",
+  "not_step",
+  "too_large",
+  "no_product_structure",
+  "unsupported_encoding",
+  "assembly_cycle",
+  "limits_exceeded",
+  "corrupt",
+  "resource_limit",
+]);
+const STRUCTURE_KINDS: ReadonlySet<string> = new Set(["assembly", "single_part", "multi_body_part", "part_set"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+const isString = (value: unknown): value is string => typeof value === "string";
+const isNullableString = (value: unknown): value is string | null => value === null || typeof value === "string";
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isQuantity = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+const isArrayOf = <T>(value: unknown, item: (entry: unknown) => entry is T): value is T[] => Array.isArray(value) && value.every(item);
+
+function isBody(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isCount(value.entityId) &&
+    isCount(value.representationId) &&
+    isString(value.name) &&
+    (value.kind === "solid" || value.kind === "surface") &&
+    isString(value.representationType) &&
+    isString(value.signature)
+  );
+}
+
+function isPart(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.key) &&
+    isString(value.name) &&
+    isNullableString(value.partNumber) &&
+    Array.isArray(value.bodies) &&
+    value.bodies.every(isBody) &&
+    isNullableString(value.geometrySignature) &&
+    isArrayOf(value.productDefinitionIds, isCount) &&
+    isCount(value.quantity) &&
+    typeof value.splittable === "boolean"
+  );
+}
+
+function isChildLink(value: unknown): boolean {
+  return isRecord(value) && isString(value.key) && (value.kind === "part" || value.kind === "assembly") && isQuantity(value.quantity);
+}
+
+function isAssembly(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.key) &&
+    isString(value.name) &&
+    isNullableString(value.partNumber) &&
+    Array.isArray(value.children) &&
+    value.children.every(isChildLink) &&
+    isArrayOf(value.productDefinitionIds, isCount) &&
+    isCount(value.quantity)
+  );
+}
+
+function isBomLine(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.key) &&
+    isString(value.name) &&
+    isNullableString(value.partNumber) &&
+    isCount(value.quantity) &&
+    isCount(value.bodyCount) &&
+    isNullableString(value.geometrySignature)
+  );
+}
+
+function isStructure(value: unknown): value is StepStructure {
+  if (!isRecord(value)) return false;
+  const stats = value.stats;
+  if (
+    !isNullableString(value.schema) ||
+    !isString(value.kind) ||
+    !STRUCTURE_KINDS.has(value.kind) ||
+    !isArrayOf(value.rootKeys, isString) ||
+    !Array.isArray(value.assemblies) ||
+    !value.assemblies.every(isAssembly) ||
+    !Array.isArray(value.parts) ||
+    !value.parts.every(isPart) ||
+    !Array.isArray(value.bom) ||
+    !value.bom.every(isBomLine) ||
+    !Array.isArray(value.similarGeometry) ||
+    !value.similarGeometry.every((entry) => isRecord(entry) && isString(entry.geometrySignature) && isArrayOf(entry.partKeys, isString)) ||
+    !isArrayOf(value.warnings, isString) ||
+    !isRecord(stats) ||
+    !["entities", "productDefinitions", "occurrences", "bodies", "mergedDuplicates"].every((key) => isCount(stats[key]))
+  ) {
+    return false;
+  }
+  // Every key the structure refers to must name a node in it.
+  const partKeys = new Set((value.parts as Array<{ key: string }>).map((part) => part.key));
+  const assemblyKeys = new Set((value.assemblies as Array<{ key: string }>).map((assembly) => assembly.key));
+  if (partKeys.size !== value.parts.length || assemblyKeys.size !== value.assemblies.length) return false;
+  const known = (key: string) => partKeys.has(key) || assemblyKeys.has(key);
+  if (!(value.rootKeys as string[]).every(known)) return false;
+  for (const assembly of value.assemblies as Array<{ children: Array<{ key: string; kind: string }> }>) {
+    for (const child of assembly.children) {
+      if (!(child.kind === "part" ? partKeys : assemblyKeys).has(child.key)) return false;
+    }
+  }
+  if (!(value.bom as Array<{ key: string }>).every((line) => partKeys.has(line.key))) return false;
+  return (value.similarGeometry as Array<{ partKeys: string[] }>).every((entry) => entry.partKeys.every((key) => partKeys.has(key)));
+}
+
+/**
+ * Checks everything the child answered, field by field: a malformed or inconsistent answer is never
+ * passed on. Returns null for anything that is not a well-formed result.
+ */
+export function validateStepSplitResult(value: unknown, extractParts: boolean): StepSplitResult | null {
+  if (!isRecord(value)) return null;
+  if (value.status === "unsupported") {
+    if (!isString(value.reason) || !UNSUPPORTED_REASONS.has(value.reason) || !isString(value.message)) return null;
+    return { status: "unsupported", reason: value.reason as StepUnsupportedReason, message: value.message.slice(0, 2000) };
+  }
+  if (value.status !== "ok" || !isStructure(value.structure) || !Array.isArray(value.files)) return null;
+  const structure = value.structure;
+  const parts = new Map(structure.parts.map((part) => [part.key, part]));
+  const seen = new Set<string>();
+  for (const file of value.files as unknown[]) {
+    if (!isRecord(file) || !isString(file.partKey) || !isString(file.name) || !isString(file.step) || !isQuantity(file.bodyCount)) return null;
+    const part = parts.get(file.partKey);
+    if (!part || part.bodies.length === 0 || file.bodyCount !== part.bodies.length || seen.has(file.partKey)) return null;
+    seen.add(file.partKey);
+  }
+  // Every part with geometry has its file when parts were asked for, and none when they were not.
+  const withGeometry = structure.parts.filter((part) => part.bodies.length > 0).length;
+  if (seen.size !== (extractParts ? withGeometry : 0)) return null;
+  return { status: "ok", structure, files: value.files as StepSplitFile[] };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Running the child
+
+const unreadable: StepSplitResult = { status: "unsupported", reason: "corrupt", message: "The STEP reader gave an unreadable answer." };
 
 export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOptions = {}): Promise<StepSplitResult> {
   const limits = resolveStepReadLimits(options.limits);
@@ -117,24 +301,42 @@ export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOption
   }
   const memoryMb = Math.max(16, Math.floor(options.memoryMb ?? DEFAULT_STEP_SANDBOX_MEMORY_MB));
   const timeoutMs = Math.max(1, Math.floor(options.timeoutMs ?? DEFAULT_STEP_SANDBOX_TIMEOUT_MS));
+  const maxResultBytes = Math.max(1024, Math.floor(options.maxResultBytes ?? DEFAULT_STEP_SANDBOX_MAX_RESULT_BYTES));
+  const extractParts = options.extractParts ?? false;
   const entry = options.entry ?? defaultEntry();
   const entryPath = entry instanceof URL ? fileURLToPath(entry) : entry;
+  const childOptions: StepSandboxChildOptions = { limits, extractParts, timestamp: options.timestamp };
 
   return new Promise<StepSplitResult>((resolve, reject) => {
     let settled = false;
     let timedOut = false;
-    let answer: StepSplitResult | null = null;
-    const child = fork(entryPath, [], {
-      execArgv: [...inheritedLoaderFlags(), `--max-old-space-size=${memoryMb}`, "--max-semi-space-size=16", "--disallow-code-generation-from-strings"],
-      // No environment at all: the reader needs none, and nothing secret should reach it.
-      env: {},
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-      serialization: "advanced",
-    });
+    let overflow = false;
+    let started = false;
+    let received = 0;
+    const chunks: Buffer[] = [];
+    const child = spawn(
+      process.execPath,
+      [
+        ...inheritedLoaderFlags(),
+        `--max-old-space-size=${memoryMb}`,
+        "--max-semi-space-size=16",
+        "--disallow-code-generation-from-strings",
+        entryPath,
+        JSON.stringify(childOptions),
+      ],
+      {
+        // No environment at all: the reader needs none, and nothing secret should reach it.
+        env: {},
+        // stdin carries the file, fd 3 the answer; nothing else is connected.
+        stdio: ["pipe", "ignore", "ignore", "pipe"],
+        windowsHide: true,
+      },
+    );
     const finish = (result: StepSplitResult | Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      chunks.length = 0;
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
       if (result instanceof Error) reject(result);
       else resolve(result);
@@ -143,29 +345,72 @@ export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOption
       timedOut = true;
       child.kill("SIGKILL");
     }, timeoutMs);
+    child.on("spawn", () => {
+      started = true;
+    });
     child.on("error", (error) => {
-      // Spawn failures surface here; a child that started and then died is handled on exit.
-      if (child.pid === undefined) finish(new StepSandboxStartError(`The STEP reader could not be started: ${error.message}`));
+      // Spawn failures surface here; a child that started and then died is handled on close.
+      if (!started) finish(new StepSandboxStartError(`The STEP reader could not be started: ${error.message}`));
     });
-    child.on("message", (message: unknown) => {
-      answer = isResult(message) ? message : { status: "unsupported", reason: "corrupt", message: "The STEP reader gave an unreadable answer." };
-      finish(answer);
+
+    const answer = child.stdio[3] as NodeJS.ReadableStream | null;
+    answer?.on("data", (chunk: Buffer) => {
+      if (overflow) return;
+      received += chunk.length;
+      if (received > maxResultBytes) {
+        // Stop holding the answer at once; the child is killed and the file fails closed.
+        overflow = true;
+        chunks.length = 0;
+        child.kill("SIGKILL");
+        return;
+      }
+      chunks.push(chunk);
     });
-    child.on("exit", (code, signal) => {
-      if (answer) return;
+    answer?.on("error", () => {
+      // A broken pipe means the child died; its exit status decides the result on close.
+    });
+
+    // "close" fires only after the child has exited and every pipe has been drained, so an answer is
+    // never judged before all of it has been read.
+    child.on("close", (code, signal) => {
+      if (!started) return;
+      if (overflow) {
+        finish({
+          status: "unsupported",
+          reason: "resource_limit",
+          message: `The STEP reader's answer was larger than ${Math.round(maxResultBytes / (1024 * 1024))} MiB.`,
+        });
+        return;
+      }
       if (timedOut) {
         finish({ status: "unsupported", reason: "resource_limit", message: `Reading the STEP file took longer than ${Math.round(timeoutMs / 1000)} s.` });
         return;
       }
-      finish({
-        status: "unsupported",
-        reason: "resource_limit",
-        message: `The STEP reader ran out of memory (${memoryMb} MiB) or stopped (${signal ?? `exit ${code}`}).`,
+      if (code !== 0 || signal !== null || received === 0) {
+        finish({
+          status: "unsupported",
+          reason: "resource_limit",
+          message: `The STEP reader ran out of memory (${memoryMb} MiB) or stopped (${signal ?? `exit ${code}`}).`,
+        });
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks, received).toString("utf8"));
+      } catch {
+        finish(unreadable);
+        return;
+      }
+      finish(validateStepSplitResult(parsed, extractParts) ?? unreadable);
+    });
+
+    // Stream the file in: no serialized copy of it is made in this process.
+    const stdin = child.stdin;
+    if (stdin) {
+      stdin.on("error", () => {
+        // The child died before it read everything; its exit status decides the result.
       });
-    });
-    child.send({ input, limits: options.limits, extractParts: options.extractParts ?? false, timestamp: options.timestamp } satisfies StepSplitRequest, (error) => {
-      // The child died before it read the request; its exit decides the result.
-      if (error && child.pid === undefined) finish(new StepSandboxStartError(`The STEP reader could not be started: ${error.message}`));
-    });
+      stdin.end(Buffer.from(input.buffer, input.byteOffset, input.byteLength));
+    }
   });
 }
