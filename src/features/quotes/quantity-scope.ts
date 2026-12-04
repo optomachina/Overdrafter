@@ -9,11 +9,11 @@ import { callUntypedRpc } from "@/features/quotes/api/shared/rpc";
  * answer; it never grants anything, and the server resolver still denies any quantity it has not
  * scoped when a quote is requested, so a wrong client answer cannot widen what is quoted.
  *
- * Contract for the server read `api_get_quantity_scope(p_job_id uuid)`. It returns these six keys
+ * Contract for the server read `api_get_quantity_scope(p_job_id uuid)`. It returns these keys
  * for the signed-in caller, echoing the identity it checked:
  *   { schema: "quantity-scope.v1", jobId, organizationId, actorUserId,
  *     state: "single_only" | "multiple_allowed", grant: "participant" | "request" | null }
- * A future response may include `grantedQuantity` for a request grant; it is validated before use.
+ * `grantedQuantity` is a number for a request grant and null otherwise. Older servers may omit it.
  * `grant` is null exactly when `state` is `single_only`. Only that verified answer can fix the field at
  * quantity 1 with the policy copy. An error, an answer for a different caller or job, or an answer that
  * does not match this contract is `unavailable`: the policy is unknown, so the field stays read only and
@@ -59,7 +59,7 @@ export function parseQuantityScope(value: unknown, identity: QuantityScopeIdenti
     throw invalid();
   }
   const { state, grant } = value;
-  if ("grantedQuantity" in value) {
+  if ("grantedQuantity" in value && value.grantedQuantity !== null) {
     if (state !== "multiple_allowed" || grant !== "request" || typeof value.grantedQuantity !== "number" || !Number.isSafeInteger(value.grantedQuantity) || value.grantedQuantity <= 1) throw invalid();
     return { ...identity, schema: "quantity-scope.v1", state, grant, grantedQuantity: value.grantedQuantity };
   }

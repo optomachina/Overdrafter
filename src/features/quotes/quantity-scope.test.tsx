@@ -51,10 +51,17 @@ describe("quantity scope contract", () => {
   it("accepts only a verified positive request grant quantity", () => {
     const scope = { ...multiple("request"), grantedQuantity: 10 };
     expect(parseQuantityScope(scope, identity)).toEqual(scope);
-    for (const value of [0, 1, -1, 1.5, "10", null]) {
+    for (const value of [0, 1, -1, 1.5, "10"]) {
       expect(() => parseQuantityScope({ ...scope, grantedQuantity: value }, identity)).toThrow();
     }
     expect(() => parseQuantityScope({ ...multiple("participant"), grantedQuantity: 10 }, identity)).toThrow();
+  });
+
+  it("accepts a null quantity as unavailable for old or non-request scopes", () => {
+    for (const scope of [single(), multiple("participant"), multiple("request")]) {
+      expect(parseQuantityScope({ ...scope, grantedQuantity: null }, identity)).toEqual(scope);
+    }
+    expect(() => parseQuantityScope({ ...single(), grantedQuantity: 10 }, identity)).toThrow();
   });
 
   it("accepts single only with no grant", () => {
