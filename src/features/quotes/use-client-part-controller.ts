@@ -312,6 +312,7 @@ export function useClientPartController(
   // undefined follows the request's own date; a value or null is the user's results filter (OVD-981).
   const [viewRequestedByDate, setViewRequestedByDate] = useState<string | null | undefined>(undefined);
   const [requestDraft, setRequestDraft] = useState<ClientPartRequestUpdateInput | null>(null);
+  const [resetRefreshRequired, setResetRefreshRequired] = useState(false);
   const preserveRemovedDateDraftRef = useRef(false);
   const serverDraftRef = useRef<ClientPartRequestUpdateInput | null>(null);
   const fullSavePendingRef = useRef<ClientPartRequestUpdateInput | null>(null);
@@ -676,20 +677,25 @@ export function useClientPartController(
   const resetFieldMutation = useMutation({
     mutationFn: (input: ResetFieldMutationInput) =>
       serializeRequestMutation(async () => {
+        let resetSucceeded = false;
         try {
           await resetClientPartPropertyOverrides({
             jobId: canonicalJobId,
             fields: input.fields,
           });
+          resetSucceeded = true;
+          setResetRefreshRequired(true);
           await invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId });
 
-          const refreshedDetail = queryClient.getQueryData<PartDetailAggregate>(
-            workspaceQueryKeys.partDetail(canonicalJobId, workspaceAccessScope),
-          );
+          // Invalidation can swallow refetch errors and leave the old cached override behind.
+          const refreshedDetail = await fetchPartDetailByJobId(canonicalJobId);
           const refreshedDraft = buildRequestDraftFromPartDetail(
             refreshedDetail,
             canonicalJobId,
           );
+          if (!refreshedDraft) throw new Error("Reset succeeded, but request details could not be refreshed. Reload this page before saving.");
+          queryClient.setQueryData(workspaceQueryKeys.partDetail(canonicalJobId, workspaceAccessScope), refreshedDetail);
+          setResetRefreshRequired(false);
 
           if (input.preserveUnresetFields && refreshedDraft) {
             const currentPreservation = patchDraftPreservationRef.current;
@@ -722,6 +728,9 @@ export function useClientPartController(
             };
             setRequestDraft(draftToRestore);
           }
+          if (resetSucceeded) {
+            throw new Error("Reset succeeded, but request details could not be refreshed. Reload this page before saving.");
+          }
           throw error;
         }
       }),
@@ -734,6 +743,7 @@ export function useClientPartController(
   });
 
   const handleResetField = (field: ClientPartPropertyOverrideField) => {
+    if (resetFieldMutation.isPending || resetRefreshRequired) return;
     const draftSnapshot = requestDraft ?? fallbackRequestDraft;
     const requestId = patchDraftRequestIdRef.current + 1;
     patchDraftRequestIdRef.current = requestId;
@@ -750,6 +760,7 @@ export function useClientPartController(
   };
 
   const handleResetAllFields = () => {
+    if (resetFieldMutation.isPending || resetRefreshRequired) return;
     const draftSnapshot = requestDraft ?? fallbackRequestDraft;
     const requestId = patchDraftRequestIdRef.current + 1;
     patchDraftRequestIdRef.current = requestId;
@@ -1226,6 +1237,7 @@ export function useClientPartController(
     preserveRemovedDateDraftRef.current = false;
     fullSavePendingRef.current = null;
     patchDraftPreservationRef.current = null;
+    setResetRefreshRequired(false);
     setRequestDraft(null);
     setQuoteQuantityInput("");
     setPartRenameValue("");
@@ -1464,7 +1476,7 @@ export function useClientPartController(
 
     // The rename resends the whole draft, which still holds the override a pending reset
     // removes; queued behind the reset it would put that override back (OVD-1155).
-    if (!baseDraft || targetJobId !== canonicalJobId || resetFieldMutation.isPending) {
+    if (!baseDraft || targetJobId !== canonicalJobId || resetFieldMutation.isPending || resetRefreshRequired) {
       return;
     }
 
@@ -1678,7 +1690,7 @@ export function useClientPartController(
 
   const handleSaveRequest = () => {
     // The draft still holds the override a pending reset removes; saving it would put it back (OVD-1155).
-    if (!effectiveRequestDraft || resetFieldMutation.isPending) {
+    if (!effectiveRequestDraft || resetFieldMutation.isPending || resetRefreshRequired) {
       return;
     }
 
@@ -1720,7 +1732,7 @@ export function useClientPartController(
   /** Saves a field patch over the server draft; resolves false when nothing was saved. */
   const saveRequestPatch = async (next: Partial<ClientPartRequestUpdateInput>): Promise<boolean> => {
     // The server draft still holds the override a pending reset removes (OVD-1155).
-    if (!fallbackRequestDraft || resetFieldMutation.isPending) {
+    if (!fallbackRequestDraft || resetFieldMutation.isPending || resetRefreshRequired) {
       return false;
     }
 
@@ -2077,6 +2089,7 @@ export function useClientPartController(
     requestQuantities,
     requestQuoteMutation,
     resetFieldMutation,
+    resetRefreshRequired,
     cancelQuoteRequestMutation,
     requestSummaryQuantity,
     requestSummaryRequestedByDate,

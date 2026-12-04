@@ -22,6 +22,7 @@ type ClientPartRequestEditorProps = {
   onSave: () => void;
   onUploadRevision: () => void;
   isSaving?: boolean;
+  saveDisabled?: boolean;
   footer?: ReactNode;
   onResetField?: (field: ClientPartPropertyOverrideField) => void;
   onResetAllFields?: () => void;
@@ -119,6 +120,7 @@ export function ClientPartRequestEditor({
   onSave,
   onUploadRevision,
   isSaving = false,
+  saveDisabled = false,
   footer = null,
   onResetField,
   onResetAllFields,
@@ -417,7 +419,7 @@ export function ClientPartRequestEditor({
           type="button"
           className="rounded-full"
           onClick={onSave}
-          disabled={isSaving || toleranceBlocked || quantityInput.blocked || quoteQuantitiesBlocked || (materialRequired && !draft.material.trim())}
+          disabled={isSaving || saveDisabled || toleranceBlocked || quantityInput.blocked || quoteQuantitiesBlocked || (materialRequired && !draft.material.trim())}
         >
           {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
           Save request details

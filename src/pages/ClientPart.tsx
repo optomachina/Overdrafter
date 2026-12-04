@@ -255,6 +255,7 @@ const ClientPart = () => {
     clearNeedByMutation,
     revisionOptions,
     resetFieldMutation,
+    resetRefreshRequired,
     saveRequestMutation,
     singleQuantity,
     selectedQuoteOption,
@@ -581,13 +582,17 @@ const ClientPart = () => {
         onSave={handleSaveRequest}
         onUploadRevision={attachFilesPicker.openFilePicker}
         isSaving={isRequestWritePending}
-        onResetField={handleResetField}
-        onResetAllFields={handleResetAllFields}
+        saveDisabled={resetRefreshRequired}
+        onResetField={resetRefreshRequired ? undefined : handleResetField}
+        onResetAllFields={resetRefreshRequired ? undefined : handleResetAllFields}
         fieldDefaults={partFieldDefaults}
         singleQuantity={singleQuantity}
         jobTags={partDetail.job.tags}
         statusContent={
           <>
+            {resetRefreshRequired && !resetFieldMutation.isPending ? (
+              <p role="alert">Request details could not be refreshed after reset. Reload this page before saving.</p>
+            ) : null}
             {revisionOptions.length > 1 ? (
               <section aria-label="Revision navigation" className="border-b border-border pb-4">
                 <div className="flex items-center justify-between gap-3">
@@ -1288,7 +1293,7 @@ const ClientPart = () => {
         placeholder="Part name"
         isPending={isRenamingPart}
         isSubmitDisabled={
-          resetFieldMutation.isPending ||
+          resetFieldMutation.isPending || resetRefreshRequired ||
           partRenameValue.trim().length === 0 ||
           partRenameValue.trim() === currentPartName
         }

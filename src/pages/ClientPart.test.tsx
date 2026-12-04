@@ -523,6 +523,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
     statusContent,
     onSave,
     isSaving,
+    saveDisabled,
     onResetField,
   }: {
     effectiveRequestDraft?: ClientPartRequestUpdateInput | null;
@@ -530,6 +531,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
     statusContent?: ReactNode;
     onSave?: () => void;
     isSaving?: boolean;
+    saveDisabled?: boolean;
     onResetField?: (field: "description") => void;
   }) => {
 
@@ -552,7 +554,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
             shipping: { ...effectiveRequestDraft.shipping, packagingNotes: event.target.value },
           })} />
         <input aria-label="Draft Need by" value={effectiveRequestDraft?.requestedByDate ?? ""} readOnly />
-        <button type="button" disabled={isSaving} onClick={() => onSave?.()}>
+        <button type="button" disabled={isSaving || saveDisabled} onClick={() => onSave?.()}>
           Save Request
         </button>
         <button type="button" onClick={() => onResetField?.("description")}>
@@ -4712,6 +4714,22 @@ describe("ClientPart", () => {
         expect.objectContaining({ description: "Extracted bracket description" }),
       );
     });
+  });
+
+  it("blocks saving when reset succeeds but refreshing the request fails (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    await waitFor(() => expect(screen.getByLabelText("Description")).toBeInTheDocument());
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+      api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    expect(api.resetClientPartPropertyOverrides).toHaveBeenCalledTimes(1);
   });
 
   it("ignores a full save called while a field reset is pending (OVD-1155)", async () => {
