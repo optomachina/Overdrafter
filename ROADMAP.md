@@ -1,6 +1,6 @@
 # OverDrafter Roadmap
 
-Last updated: September 28, 2026
+Last updated: December 4, 2026
 
 ## Purpose
 
@@ -8,6 +8,9 @@ This file is the repository bridge between active product contracts and the
 Linear portfolio. It intentionally does not duplicate the future-feature
 inventory.
 
+- [`docs/MISSION.md`](docs/MISSION.md) states what we are doing, why, how, and
+  the phased route to get there. It is a direction document and does not
+  override the contracts below.
 - `PRD.md` defines stable product intent.
 - `PLAN.md` defines the exact active execution queue.
 - Numbered Linear release projects define release scope.
@@ -19,9 +22,61 @@ inventory.
 Git history preserves the superseded horizon, capability-map, TODO, and
 speculative roadmap documents removed during the August 2026 consolidation.
 
+## Direction (December 4, 2026)
+
+OverDrafter is evolving from a CAD and manufacturing quoting tool into the
+upstream design-engineering layer of the hardware stack: requirements capture,
+PDM as the system of record, automated quoting and supplier matching, a clean
+factory handoff bundle, and later generative design against load cases and cost
+targets. The full statement is in [`docs/MISSION.md`](docs/MISSION.md).
+
+What changes in this file:
+
+- CAD package import and PDM are in scope as the **design lifecycle track**
+  below. They were excluded from the 1.0 plan. They still do not widen the 1.0
+  customer promise or its gates in `ACCEPTANCE_CRITERIA.md`.
+- The 1.0 release ladder, the four-provider launch set, the promotion gate and
+  the portfolio rules below are unchanged.
+- Whether the design lifecycle track becomes part of a numbered release, and
+  whether the target customer changes, are open decisions for Blaine.
+
+## Now, next, later (December 4, 2026)
+
+Statuses are from GitHub and Linear on December 4, 2026. `PLAN.md` carries the
+detail and the exit criteria are in `docs/MISSION.md`.
+
+### Finish first
+
+| Item | Status |
+|---|---|
+| Pack and Go and assembly-STEP import (`OVD-1205`) | Reader, STEP splitter, import schema and worker merged (#1100 to #1103). Upload screen (S5) not started. Follow-ups open in Backlog: `OVD-1211` (do before S5), `OVD-1209`, `OVD-1212`, `OVD-1213`, `OVD-1206`. |
+| Beta vendor work | #1073, #1074 and #1076 open and mergeable with a failing merge gate; #1076 also fails vendor-pr-serialization. #1075 is a draft, conflicts with main and fails `test` and `ci`. Issues `OVD-199`, `OVD-1177`, `OVD-1178`, `OVD-1179`, `OVD-520` In Progress. `OVD-319` (certify and enable the beta) in Backlog. The November 13 target and November 20 fallback in the launch plan have passed. |
+| Export-control preference follow-ups | `OVD-1204` Done (#1099). `OVD-1207` and `OVD-1208` in Backlog. |
+
+### Then, in order
+
+1. **PDM as the system of record** (now). Base exists: items, versions,
+   revisions, release states, BOM snapshots, version history and release UI.
+   Remaining: approval flow, configuration picker (`OVD-1189`), purchased-part
+   flag in the product (`OVD-1194`), delete block for released parts in Trash
+   (`OVD-1193`), metadata model (`OVD-323`). All Backlog.
+2. **Requirements capture** (now, alongside 1). Structured requirements per part
+   version, plus new load-case and cost-target fields. No issue yet for the new
+   fields. Drawing title-block extraction already feeds the base.
+3. **Automated quoting and supplier matching** (next). Builds on the costed BOM
+   and the vendor work. `OVD-1192`, `OVD-1172` in Backlog.
+4. **Factory handoff bundle** (next). One versioned bundle per released part.
+   First step is to get the target system's input specification. Nothing in the
+   repository describes one. Hadrian's Opus is an example target only; there is
+   no partnership or integration.
+5. **Generative design against load cases and cost** (later). No code. Needs 2
+   and 3, then one narrow test case.
+
 ## Product wedge
 
 **One upload. One trustworthy quote decision.**
+
+The wedge is the first release, not the destination (see Direction above).
 
 OverDrafter first serves hands-on buyers who need a price for a manufacturable
 part: individual tinkerers, students, freelance engineers, and very small
@@ -83,6 +138,8 @@ Deferred capabilities live in the portfolio index and route to one project:
 - [Supplier Network](https://linear.app/overdrafter/project/incubator-supplier-network-125e906d0457)
 - [Manufacturing Intelligence](https://linear.app/overdrafter/project/incubator-manufacturing-intelligence-292d715bc3c5)
 - [CAD & Design Lifecycle](https://linear.app/overdrafter/project/incubator-cad-and-design-lifecycle-ee2229ff978d)
+  (CAD package import and PDM are active as the design lifecycle track above;
+  the rest of this project stays deferred)
 - [Native & Cross-platform Apps](https://linear.app/overdrafter/project/incubator-native-and-cross-platform-apps-65f3c7856fc7)
 - [Compliance, Quality & Managed Services](https://linear.app/overdrafter/project/incubator-compliance-quality-and-managed-services-1d364989fee2)
 
@@ -117,6 +174,12 @@ is insufficient.
   active release?**
 
 ## Terminology
+
+- **Item, version, revision, release:** the PDM records in
+  `docs/pdm-versions-revisions.md`. A version is never overwritten; a revision
+  labels one version; release locks it.
+- **Handoff bundle:** the planned versioned package for one released part (STEP,
+  BOM, requirements, chosen supplier). Not built yet.
 
 - **Validation part:** CAD model used to exercise a live beta/provider path.
 - **Validation package:** validation part plus frozen requirements and exact

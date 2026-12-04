@@ -37,6 +37,9 @@ Use repo documentation in this order when documents overlap:
 7. specialized docs for a specific area
 8. `README.md` - repo entry point and setup guidance
 
+[`docs/MISSION.md`](docs/MISSION.md) states the product direction (what, why, how,
+phased roadmap). It is a direction document with no precedence over the files above.
+
 If a lower-priority doc disagrees with one of the files above, the higher-priority doc wins. `ROADMAP.md` precedence is limited to sequencing and classification; it cannot weaken architecture, security, privacy, testing, acceptance, or implementation constraints.
 
 ## Planning Material Status

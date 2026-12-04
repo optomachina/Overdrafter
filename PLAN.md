@@ -1,6 +1,6 @@
 # OverDrafter Execution Plan
 
-Last updated: September 28, 2026
+Last updated: December 4, 2026
 
 ## Purpose
 
@@ -8,6 +8,10 @@ This is the active execution queue. `PRD.md` defines the product contract,
 `ROADMAP.md` bridges to the release ladder and promotion rules, and Linear
 holds the detailed deferred-feature index plus issue-level state for human
 visibility.
+
+[`docs/MISSION.md`](docs/MISSION.md) states the product direction behind this
+queue: from a quoting tool to the upstream design-engineering layer. It does not
+override this plan.
 
 If another document or Linear priority implies a different next task, this plan
 wins until it is deliberately updated.
@@ -42,6 +46,67 @@ Release is evidence-based and currently has no calendar target. “Bug-free” i
 not a usable gate, and a first paid customer belongs to the 1.2 commercial
 pilot. The measurable 1.0 gates are in `ACCEPTANCE_CRITERIA.md`.
 
+## Status and direction update — December 4, 2026
+
+This section is newer than the numbered queue below and wins where they differ.
+The sequencing is proposed and awaits Blaine's confirmation; the direction
+itself is recorded in the decision log.
+
+### Where the old queue is out of date
+
+- `OVD-419` and `OVD-206` are Done in Linear. `OVD-199` is In Progress. The
+  "Next: `OVD-419`" sentence and the `OVD-199` Blocked line below are history.
+- The November 13 beta target and November 20 fallback in
+  `docs/plans/beta-launch-plan.md` have passed. `OVD-319` is still in Backlog,
+  so the beta is not enabled. A new target is an open question.
+- `OVD-1168` (urgent, Backlog): a live Xometry quote failed with
+  `login_required` because the hosted session was not authenticated.
+
+### Finish first
+
+1. **Pack and Go and assembly-STEP import (`OVD-1205`, In Progress).** Merged:
+   SOLIDWORKS reader (#1100), STEP splitter (#1101), import schema (#1102),
+   import worker (#1103). Not started: upload screen (S5). Open follow-ups, all
+   Backlog: `OVD-1211` (deny file and network access in the STEP reader's sandbox before S5 queues imports),
+   `OVD-1209`, `OVD-1212`, `OVD-1213`, `OVD-1206`. Related: `OVD-1203` (read
+   SOLIDWORKS properties) is In Progress; `OVD-1189`, `OVD-1192` and `OVD-1194`
+   are Backlog. Behavior is in `docs/cad-package-import.md`.
+2. **Beta vendor work.** #1073 (RMFG stock, `OVD-1178`), #1074 (SendCutSend
+   sheet lane, `OVD-1177`) and #1076 (OSH Cut cart configuration, `OVD-1055`) are
+   open and mergeable; #1073 and #1074 fail only the merge gate, #1076 also fails
+   vendor-pr-serialization. Draft #1075 (`OVD-1179`, vendor set with
+   parent-bound permits) conflicts with main and fails `test` and `ci`. Also
+   `OVD-199`, `OVD-380`, `OVD-1176`, `OVD-1180`, `OVD-520` (Jarvis; due date
+   November 20 has passed; it must not hold 1.0).
+3. **Export-control preference follow-ups.** `OVD-1204` is Done (#1099).
+   `OVD-1207` and `OVD-1208` are Backlog.
+
+### Then, in order
+
+1. **PDM as the system of record (now).** Add the approval flow with a defined
+   approver, configuration picker (`OVD-1189`), purchased-part flag in the
+   product (`OVD-1194`), delete block for released parts in Trash (`OVD-1193`)
+   and the metadata model (`OVD-323`). The schema, version history, compare and
+   release button already exist.
+2. **Requirements capture (now, alongside 1).** Structured requirements per part
+   version with load-case and cost-target fields. No issue exists yet; start
+   with a schema proposal.
+3. **Automated quoting and supplier matching (next).** Built on the costed BOM
+   (`src/features/assembly-bom`) and the vendor work.
+4. **Factory handoff bundle (next).** Obtain the target system's input
+   specification first. Hadrian's Opus is an example target, not a partner.
+5. **Generative design against load cases and cost (later).** No code. Needs 2
+   and 3, then one narrow test case.
+
+Exit criteria for each phase are in `docs/MISSION.md`.
+
+### Admission note
+
+The promotion gate in `ROADMAP.md` and the work admission rule below still
+apply. Items 1 to 5 are admitted as a track alongside the 1.0 gates, not instead
+of them. If a design lifecycle task would delay the next 1.0 proof, the 1.0 proof
+goes first.
+
 ## Scope
 
 ### Included
@@ -68,6 +133,9 @@ pilot. The measurable 1.0 gates are in `ACCEPTANCE_CRITERIA.md`.
 - external design-partner validation of the complete journey
 - approved customer file-disclosure confirmation, data-handling notice, and
   support path before any proprietary external upload
+- design lifecycle track (December 4, 2026): CAD package import, PDM, then
+  requirements capture, as listed in the status update above. This track does
+  not widen the 1.0 promise or its acceptance gates.
 
 ### Excluded
 
@@ -79,7 +147,8 @@ pilot. The measurable 1.0 gates are in `ACCEPTANCE_CRITERIA.md`.
   live evaluation adds them to the launch set
 - supplier directory and outreach agents
 - geometry/cost intelligence and DFM/DFA services
-- CAD/drawing generation, reconstruction, editing, or PDM
+- CAD/drawing generation, reconstruction, or editing (PDM and CAD package import
+  moved into the design lifecycle track on December 4, 2026)
 - inspection, warehousing, shipping, and fulfillment
 - native mobile, desktop, or CAD plug-in release work
 - team procurement workflow
@@ -318,7 +387,8 @@ release impact rather than silently inheriting an older image's qualification.
 - internal manual-request operations: 1.2 unless external validation proves it
   is required for a trustworthy 1.0 outcome.
 - all CAD-native, supplier-network, intelligence, fulfillment, and mobile work:
-  2.0 or an incubator as routed in `ROADMAP.md`.
+  2.0 or an incubator as routed in `ROADMAP.md`, except CAD package import and
+  PDM, which are the active design lifecycle track (December 4, 2026).
 
 ### Close or de-duplicate during normal triage
 
@@ -366,7 +436,7 @@ Run a 30-minute review once a week:
    incubator route; create no issue unless the promotion gate passes.
 6. End by writing one sentence: `Next: <issue> because <missing proof>.`
 
-Current sentence:
+Current sentence (superseded by the December 4, 2026 sentence below; kept as history):
 
 > **Next: `OVD-419` because the `22ac6bba` image was built and inspected but is
 > not promotion-eligible: production database readback did not precede its build.
@@ -376,7 +446,30 @@ Current sentence:
 > sequential no-upload authentication checks. The approved three-provider
 > offline wave proceeds independently, with operational criteria left unproven.**
 
+December 4, 2026 sentence (proposed, awaiting Blaine):
+
+> **Next: finish the three in-flight items (import behind `OVD-1211`, the beta
+> vendor pull requests, `OVD-1207` and `OVD-1208`), then PDM and requirements
+> capture together, because they are already underway and everything after them
+> depends on a released, requirement-carrying part version.**
+
 ## Decision log
+
+### December 4, 2026 — Design-engineering direction
+
+- Blaine asked for the roadmap docs to reflect the evolution of OverDrafter from
+  a CAD and manufacturing quoting tool into the upstream design-engineering
+  layer, and for a mission document (`docs/MISSION.md`). The sequencing above
+  was sent to him the same day.
+- CAD package import and PDM move into scope as a track alongside 1.0. They do
+  not change the 1.0 customer promise, the four-provider launch set or
+  `ACCEPTANCE_CRITERIA.md`.
+- Import defaults from December 2 and 3 (reuse and duplicates, purchased parts,
+  last-saved configuration, multi-body STEP) are in `docs/cad-package-import.md`
+  and `OVD-1205`.
+- Open for Blaine: whether the track joins 1.0 scope or becomes its own numbered
+  release, the target customer, a new 1.0 date, approval authority for PDM
+  release, and the sheet and plate beta vendor set (see the pull request).
 
 ### September 10, 2026 — Durable private engineering intake
 
