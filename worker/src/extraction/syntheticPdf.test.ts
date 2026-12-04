@@ -754,6 +754,43 @@ describe.skipIf(!hasPoppler)("synthetic sheets through poppler", { timeout: 60_0
         return [Number((cx + radius * Math.cos(angle)).toFixed(3)), Number((cy + radius * Math.sin(angle)).toFixed(3))];
       });
     const CELL_FIELDS = ["partNumber", "revision", "material", "finish", "description"] as const;
+    const splitRule = (rule: Box, count: number): Box[] => Array.from({ length: count }, (_, index) => ({
+      x0: rule.x0 + (rule.x1 - rule.x0) * index / count,
+      y0: rule.y0 + (rule.y1 - rule.y0) * index / count,
+      x1: rule.x0 + (rule.x1 - rule.x0) * (index + 1) / count,
+      y1: rule.y0 + (rule.y1 - rule.y0) * (index + 1) / count,
+    }));
+
+    it.each([0, 90, 270] as const)("vetoes segmented horizontal and vertical strokes through each value, rotation %s", async (rotate) => {
+      const plain = await read({}, { rotate });
+      for (const item of FIELDS) {
+        const b = boxOf(plain.pdfText, item);
+        const x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2;
+        for (const rule of [
+          { x0: b.x0 - 3, x1: b.x1 + 3, y0: y, y1: y },
+          { x0: x, x1: x, y0: b.y0 - 3, y1: b.y1 + 3 },
+        ]) {
+          const count = Math.max(4, Math.ceil(Math.hypot(rule.x1-rule.x0, rule.y1-rule.y0) / ((b.y1-b.y0) * 0.5)));
+          const pieces = splitRule(rule, count);
+          expect(pieces.every((piece) => Math.hypot(piece.x1-piece.x0, piece.y1-piece.y0) < 0.75 * (b.y1-b.y0))).toBe(true);
+          const { signals } = await read({}, { rotate, rules: pieces.reverse() });
+          expect(signals[item.field].reviewNeeded, item.field).toBe(true);
+          expect(signals[item.field].reasons, item.field).toContain("geometry_strike_through_value");
+          expect(signals[item.field].value, item.field).toBe(item.text);
+        }
+      }
+    });
+
+    it.each([0, 90, 270] as const)("keeps a segmented cell border and label divider from vetoing a value, rotation %s", async (rotate) => {
+      const rules = [
+        { x0: 320, x1: 590, y0: 718, y1: 718 },
+        { x0: 320, x1: 590, y0: 725, y1: 725 },
+      ].flatMap((rule) => splitRule(rule, 8));
+      const { signals } = await read({}, { rotate, rules });
+      expect(signals.material.reasons).not.toContain("geometry_strike_through_value");
+      expect(signals.material.reviewNeeded).toBe(!fullyRead);
+      if (fullyRead) expect(signals.material.reasons).toContain("title_block_cell_proven");
+    });
 
     it.each([0, 90, 270] as const)("vetoes horizontal and vertical strokes through each value, rotation %s", async (rotate) => {
       const plain = await read({}, { rotate });

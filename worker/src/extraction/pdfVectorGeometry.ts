@@ -360,6 +360,29 @@ export function segmentTouchesBox(s: GeometryBounds, box: GeometryBounds, margin
  */
 export type CellValue = { boxes?: readonly GeometryBounds[] };
 
+/** Join overlapping or abutting rules on the same axis, retaining the original rules as well. */
+function mergeAxisRules(rules: readonly GeometryBounds[], horizontal: boolean): GeometryBounds[] {
+  const tolerance = 0.01;
+  const segments = rules.filter((rule) => horizontal
+    ? Math.abs(rule.y1-rule.y0) < tolerance
+    : Math.abs(rule.x1-rule.x0) < tolerance)
+    .map((rule) => ({
+      axis: horizontal ? rule.y0 : rule.x0,
+      start: horizontal ? Math.min(rule.x0, rule.x1) : Math.min(rule.y0, rule.y1),
+      end: horizontal ? Math.max(rule.x0, rule.x1) : Math.max(rule.y0, rule.y1),
+    })).sort((a, b) => a.start - b.start);
+  const merged: typeof segments = [];
+  for (const segment of segments) {
+    const prior = merged.find((candidate) => Math.abs(candidate.axis-segment.axis) < tolerance &&
+      segment.start <= candidate.end + tolerance);
+    if (prior) prior.end = Math.max(prior.end, segment.end);
+    else merged.push({ ...segment });
+  }
+  return merged.map(({ axis, start, end }) => horizontal
+    ? { x0: start, y0: axis, x1: end, y1: axis }
+    : { x0: axis, y0: start, x1: axis, y1: end });
+}
+
 export function geometryIssuesInRegion(geometry: PageVectorGeometry | undefined, region: GeometryBounds | undefined, value?: CellValue): string[] {
   if (!geometry) return ["vector_geometry_unavailable"];
   const causes = geometry.complete ? [] : ["vector_geometry_incomplete"];
@@ -382,13 +405,13 @@ export function geometryIssuesInRegion(geometry: PageVectorGeometry | undefined,
   }
   // Rules also contain axis-aligned strokes. Only their intersection with located value words is
   // strike evidence: testing the whole cell would mistake its borders and dividers for strikes.
-  if (value?.boxes?.length && geometry.rules?.some((rule) => value.boxes!.some((box) => {
-    const horizontal = Math.abs(rule.y1-rule.y0) < 0.01;
-    const crossesInterior = horizontal
+  if (value?.boxes?.length && value.boxes.some((box) => {
+    const rules = (geometry.rules ?? []).filter((rule) => Math.abs(rule.y1-rule.y0) < 0.01
       ? rule.y0 > box.y0 && rule.y0 < box.y1
-      : rule.x0 > box.x0 && rule.x0 < box.x1;
-    return crossesInterior && Math.hypot(rule.x1-rule.x0, rule.y1-rule.y0) >=
-      STRIKE_MIN_SHARE_OF_HEIGHT * (box.y1-box.y0) && segmentTouchesBox(rule, box, 0);
-  }))) causes.push("strike_through_value");
+      : rule.x0 > box.x0 && rule.x0 < box.x1);
+    const axisRules = [...rules, ...mergeAxisRules(rules, true), ...mergeAxisRules(rules, false)];
+    return axisRules.some((rule) => Math.hypot(rule.x1-rule.x0, rule.y1-rule.y0) >=
+      STRIKE_MIN_SHARE_OF_HEIGHT * (box.y1-box.y0) && segmentTouchesBox(rule, box, 0));
+  })) causes.push("strike_through_value");
   return [...new Set(causes)];
 }
