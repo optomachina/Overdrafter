@@ -733,7 +733,7 @@ describe.skipIf(!hasPoppler)("synthetic sheets through poppler", { timeout: 60_0
       { field: "finish", text: "AS MACHINED", x: 340, y: 760, size: 9 },
       { field: "description", text: "SAMPLE BRACKET", x: 760, y: 665, size: 14 },
     ] as const;
-    type Field = (typeof FIELDS)[number];
+    type Field = { field: (typeof FIELDS)[number]["field"]; text: string; x: number; y: number; size: number };
     type Box = { x0: number; y0: number; x1: number; y1: number };
     const boxOf = (pdfText: PdfTextExtraction, item: Field): Box => {
       const tokens = item.text.split(" ");
@@ -760,6 +760,18 @@ describe.skipIf(!hasPoppler)("synthetic sheets through poppler", { timeout: 60_0
       x1: rule.x0 + (rule.x1 - rule.x0) * (index + 1) / count,
       y1: rule.y0 + (rule.y1 - rule.y0) * (index + 1) / count,
     }));
+
+    it.each([0, 90, 270] as const)("vetoes a short stroke spanning a narrow revision, rotation %s", async (rotate) => {
+      const item = { ...FIELDS[1], text: "I" };
+      const plain = await read({ revision: "I" }, { rotate });
+      const b = boxOf(plain.pdfText, item);
+      const y = (b.y0 + b.y1) / 2;
+      expect(b.x1 - b.x0).toBeLessThan(0.75 * (b.y1 - b.y0));
+      const { signals } = await read({ revision: "I" }, { rotate, rules: splitRule({ x0: b.x0, x1: b.x1, y0: y, y1: y }, 2) });
+      expect(signals.revision.value).toBe("I");
+      expect(signals.revision.reasons).toContain("geometry_strike_through_value");
+      expect(signals.revision.reviewNeeded).toBe(true);
+    });
 
     it.each([0, 90, 270] as const)("vetoes segmented horizontal and vertical strokes through each value, rotation %s", async (rotate) => {
       const plain = await read({}, { rotate });

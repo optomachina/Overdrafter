@@ -236,6 +236,16 @@ describe("I7 complete vector geometry", () => {
       expect(causes([line(0, 3), line(3.1, 6), line(6.1, 9)])).not.toContain("strike_through_value");
       expect(causes([line(0, 3), line(3, 6, 5.1), line(6, 9)])).not.toContain("strike_through_value");
     });
+
+    it("strikes narrow words with short merged rules, but ignores boundary touches", () => {
+      const box = { x0: 10, y0: 10, x1: 14, y1: 30 };
+      const causes = (rules: Array<{ x0: number; y0: number; x1: number; y1: number }>) =>
+        geometryIssuesInRegion({ complete: true, issues: [], rules }, box, { boxes: [box] });
+      expect(causes([{ x0: 10, y0: 20, x1: 12, y1: 20 }, { x0: 12, y0: 20, x1: 14, y1: 20 }])).toContain("strike_through_value");
+      expect(causes([{ x0: 0, y0: 20, x1: 10, y1: 20 }])).not.toContain("strike_through_value");
+      expect(causes([{ x0: 12, y0: 0, x1: 12, y1: 10 }])).not.toContain("strike_through_value");
+      expect(causes([{ x0: 0, y0: 10, x1: 20, y1: 10 }])).not.toContain("strike_through_value");
+    });
   });
 
   it("missing or partial SVG geometry cannot prove an empty region", () => {

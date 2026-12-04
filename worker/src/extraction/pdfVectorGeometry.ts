@@ -410,8 +410,20 @@ export function geometryIssuesInRegion(geometry: PageVectorGeometry | undefined,
       ? rule.y0 > box.y0 && rule.y0 < box.y1
       : rule.x0 > box.x0 && rule.x0 < box.x1);
     const axisRules = [...rules, ...mergeAxisRules(rules, true), ...mergeAxisRules(rules, false)];
-    return axisRules.some((rule) => Math.hypot(rule.x1-rule.x0, rule.y1-rule.y0) >=
-      STRIKE_MIN_SHARE_OF_HEIGHT * (box.y1-box.y0) && segmentTouchesBox(rule, box, 0));
+    const epsilon = 1e-6;
+    return axisRules.some((rule) => {
+      const horizontal = Math.abs(rule.y1-rule.y0) < 0.01;
+      const start = horizontal ? Math.min(rule.x0, rule.x1) : Math.min(rule.y0, rule.y1);
+      const end = horizontal ? Math.max(rule.x0, rule.x1) : Math.max(rule.y0, rule.y1);
+      const boxStart = horizontal ? box.x0 : box.y0;
+      const boxEnd = horizontal ? box.x1 : box.y1;
+      const crossAxis = horizontal ? rule.y0 : rule.x0;
+      const crossStart = horizontal ? box.y0 : box.x0;
+      const crossEnd = horizontal ? box.y1 : box.x1;
+      return crossAxis > crossStart + epsilon && crossAxis < crossEnd - epsilon &&
+        start < boxEnd - epsilon && end > boxStart + epsilon &&
+        end - start >= STRIKE_MIN_SHARE_OF_HEIGHT * Math.min(boxEnd - boxStart, box.y1 - box.y0);
+    });
   })) causes.push("strike_through_value");
   return [...new Set(causes)];
 }
