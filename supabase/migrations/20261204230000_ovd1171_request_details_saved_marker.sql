@@ -17,6 +17,23 @@ $ovd1171_guard$;
 
 alter table public.approved_part_requirements add column request_details_saved_at timestamptz;
 
+-- Preserve the last known read time for existing rows before status updates can move it.
+alter table public.drawing_extractions add column content_read_at timestamptz;
+update public.drawing_extractions set content_read_at = updated_at;
+alter table public.drawing_extractions alter column content_read_at set default pg_catalog.clock_timestamp();
+
+create function private.ovd1171_stamp_extraction_content() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.content_read_at := pg_catalog.clock_timestamp();
+  return new;
+end;
+$$;
+revoke all on function private.ovd1171_stamp_extraction_content() from public, anon, authenticated, service_role;
+create trigger ovd1171_stamp_extraction_content
+before update of extraction on public.drawing_extractions
+for each row execute function private.ovd1171_stamp_extraction_content();
+
 drop function public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean);
 
 create or replace function public.api_update_client_part_request(
@@ -339,10 +356,11 @@ begin
   perform public.require_verified_auth();
   return coalesce((
     select pg_catalog.jsonb_agg(
-      (case when pg_catalog.jsonb_typeof(item.value -> 'projectPartProperties') = 'object'
+      pg_catalog.jsonb_set((case when pg_catalog.jsonb_typeof(item.value -> 'projectPartProperties') = 'object'
         then pg_catalog.jsonb_set(item.value, '{projectPartProperties,requestDetailsSavedAt}',
           coalesce(pg_catalog.to_jsonb(requirement.request_details_saved_at), 'null'::jsonb))
-        else item.value end) || pg_catalog.jsonb_build_object('requestMetadata', pg_catalog.jsonb_build_object(
+        else item.value end), '{clientExtraction,contentReadAt}',
+        coalesce(pg_catalog.to_jsonb(extraction.content_read_at), 'null'::jsonb)) || pg_catalog.jsonb_build_object('requestMetadata', pg_catalog.jsonb_build_object(
         'shipping', pg_catalog.jsonb_build_object(
           'packagingNotes', requirement.spec_snapshot #> '{shipping,packagingNotes}',
           'shippingNotes', requirement.spec_snapshot #> '{shipping,shippingNotes}'
@@ -371,6 +389,8 @@ begin
       with ordinality as item(value, ordinality)
     left join public.approved_part_requirements requirement
       on requirement.part_id = (item.value ->> 'partId')::uuid
+    left join public.drawing_extractions extraction
+      on extraction.part_id = (item.value ->> 'partId')::uuid
   ), '[]'::jsonb);
 end;
 $$;

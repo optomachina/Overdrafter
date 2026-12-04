@@ -6,7 +6,7 @@ begin
   if (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = pg_catalog.to_regprocedure('public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean)')) is distinct from '6c3f5b1ecb184add7b18aa60e7f8ed8f' then
     raise exception 'OVD-1171 refused: unexpected body for public.api_update_client_part_request' using errcode = '55000';
   end if;
-  if (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = pg_catalog.to_regprocedure('public.api_list_client_part_metadata(uuid[])')) is distinct from '86df392150b493cc38d7a9c61fd32bd3' then
+  if (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = pg_catalog.to_regprocedure('public.api_list_client_part_metadata(uuid[])')) is distinct from '93dda3476eeef582ebe6dbbdaf272bdf' then
     raise exception 'OVD-1171 refused: unexpected body for public.api_list_client_part_metadata' using errcode = '55000';
   end if;
   if (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = pg_catalog.to_regprocedure('public.api_auto_approve_job_requirements(uuid)')) is distinct from 'f0abfc56b06a0239bffbb6383f506fd6' then
@@ -970,3 +970,6 @@ grant execute on function public.api_auto_approve_job_requirements(uuid) to serv
 
 
 alter table public.approved_part_requirements drop column request_details_saved_at;
+drop trigger ovd1171_stamp_extraction_content on public.drawing_extractions;
+drop function private.ovd1171_stamp_extraction_content();
+alter table public.drawing_extractions drop column content_read_at;

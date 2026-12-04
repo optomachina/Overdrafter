@@ -820,6 +820,7 @@ export function normalizeClientPartMetadata(
       lastFailureCode: typeof extraction.lastFailureCode === "string" ? extraction.lastFailureCode : null,
       lastFailureMessage: typeof extraction.lastFailureMessage === "string" ? extraction.lastFailureMessage : null,
       extractedAt: typeof extraction.extractedAt === "string" ? extraction.extractedAt : null,
+      contentReadAt: typeof extraction.contentReadAt === "string" ? extraction.contentReadAt : null,
       failedAt: typeof extraction.failedAt === "string" ? extraction.failedAt : null,
       updatedAt: typeof extraction.updatedAt === "string" ? extraction.updatedAt : null,
       pageCount:

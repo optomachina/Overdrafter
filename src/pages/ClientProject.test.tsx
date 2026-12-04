@@ -817,6 +817,7 @@ describe("ClientProject", () => {
     if (expected) {
       await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalled());
       expect(api.updateClientPartRequest.mock.calls[0]?.[0]).toMatchObject({ requestedQuoteQuantities: expected });
+      expect(api.updateClientPartRequest.mock.calls[0]?.[0]).not.toHaveProperty("confirmRequestDetails");
     } else {
       expect(toastMock.error).toHaveBeenCalled();
       expect(api.updateClientPartRequest).not.toHaveBeenCalled();

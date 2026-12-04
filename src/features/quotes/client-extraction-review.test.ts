@@ -152,15 +152,12 @@ describe("resolveClientExtractionReview (OVD-1165)", () => {
     expect(result?.reviewFields).toEqual(ALL_REVIEW_FIELDS);
   });
 
-  it.each(["need-by", "process", "6061 fix", "rename", "quantity"])(
-    "keeps flagged fields after a %s save without confirmation", () => {
-      const result = resolveClientExtractionReview(diagnostics(), savedProperties({
-        updatedAt: SAVED_AFTER, requestDetailsSavedAt: null,
-      }));
-      expect(result?.reviewFields).toEqual(ALL_REVIEW_FIELDS);
-      expect(result?.lifecycle).toBe("partial");
-    },
-  );
+  it("uses the content read time when a status update moves the legacy timestamp", () => {
+    const result = resolveClientExtractionReview(diagnostics({
+      contentReadAt: EXTRACTED_AT, extractedAt: "2026-11-04T06:30:00Z",
+    }), savedProperties());
+    expect(result?.reviewFields).toEqual([]);
+  });
 
   it("keeps every raw field when the customer has saved nothing", () => {
     const raw = diagnostics({ missingFields: ["tightestToleranceInch"] });

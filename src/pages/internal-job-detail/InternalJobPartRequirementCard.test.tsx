@@ -110,6 +110,7 @@ function makeExtractionRecord(selectedBy: "parser" | "model" | "review"): Drawin
     part_id: "part-1",
     organization_id: "org-1",
     extractor_version: "test-extractor",
+    content_read_at: null,
     source_attempt_id: null,
     extraction: {
       description: "Bracket",

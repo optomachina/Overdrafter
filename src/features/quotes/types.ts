@@ -264,6 +264,7 @@ export type ClientExtractionDiagnostics = {
   lastFailureCode: string | null;
   lastFailureMessage: string | null;
   extractedAt: string | null;
+  contentReadAt?: string | null;
   failedAt: string | null;
   updatedAt: string | null;
   pageCount: number;

@@ -87,6 +87,7 @@ function makePart(overrides: Partial<PartAggregate> = {}): PartAggregate {
       part_id: "part-1",
       organization_id: "org-1",
       extractor_version: "worker-pdf-v3",
+      content_read_at: null,
       source_attempt_id: null,
       extraction: {
         workerBuildVersion: "build-canonical",
