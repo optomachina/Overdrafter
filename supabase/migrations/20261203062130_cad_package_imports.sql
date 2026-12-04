@@ -319,7 +319,12 @@ begin
         (
           v_part_key is not null
           and (
-            item.identity_key = v_part_key
+            (
+              item.identity_key = v_part_key
+              -- A file-name-only item that learned another part number through
+              -- an import is not this part's item, as in cad_import_resolve_item.
+              and (item.part_number is not null or item.recorded_part_number is null or lower(btrim(item.recorded_part_number)) = v_part_key)
+            )
             or lower(btrim(item.part_number)) = v_part_key
             or lower(btrim(item.recorded_part_number)) = v_part_key
           )
@@ -348,7 +353,10 @@ begin
     for update
   loop
     if v_part_key is not null and (
-      v_candidate.identity_key = v_part_key
+      (
+        v_candidate.identity_key = v_part_key
+        and (v_candidate.part_number is not null or v_candidate.recorded_part_number is null or lower(btrim(v_candidate.recorded_part_number)) = v_part_key)
+      )
       or lower(btrim(v_candidate.part_number)) = v_part_key
       or lower(btrim(v_candidate.recorded_part_number)) = v_part_key
     ) then
@@ -420,17 +428,24 @@ begin
           from public.items item
           where item.organization_id = p_organization_id
             and item.project_id = p_project_id
-            and item.identity_key = v_key;
+            and item.identity_key = v_key
+            and (v_part_key is null or item.part_number is not null or item.recorded_part_number is null
+              or lower(btrim(item.recorded_part_number)) = v_part_key);
         else
           select item.id into v_item_id
           from public.items item
           where item.organization_id = p_organization_id
             and item.project_id is null
             and item.job_id = p_job_id
-            and item.identity_key = v_key;
+            and item.identity_key = v_key
+            and (v_part_key is null or item.part_number is not null or item.recorded_part_number is null
+              or lower(btrim(item.recorded_part_number)) = v_part_key);
         end if;
+        -- The identity is held by an item this file does not match (a
+        -- file-name-only item that learned another part number): a conflict,
+        -- as in cad_import_resolve_item, never a version of the wrong part.
         if v_item_id is null then
-          raise;
+          raise exception 'pdm_identity_conflict' using errcode = 'P0001';
         end if;
     end;
   end if;
@@ -1019,7 +1034,9 @@ begin
     raise exception 'cad_import_bom_lines' using errcode = 'P0001';
   end if;
   -- Lock the parent version so two imports cannot both see it without lines.
-  select version.* into v_version from public.item_versions version where version.id = p_assembly_item_version_id for update;
+  -- NO KEY UPDATE serializes these writes without blocking the FOR KEY SHARE
+  -- that a parent assembly's BOM insert takes on this version as its child.
+  select version.* into v_version from public.item_versions version where version.id = p_assembly_item_version_id for no key update;
   if v_version.id is null or v_version.organization_id is distinct from v_import.organization_id then
     raise exception 'pdm_bom_organization_mismatch' using errcode = 'P0001';
   end if;
