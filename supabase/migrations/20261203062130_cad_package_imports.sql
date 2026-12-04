@@ -191,13 +191,22 @@ using (
 );
 -- pdm_record_upload runs as its caller: an editor of the uploaded item's
 -- scope may record its candidates, for an upload only, within the item's
--- organization, about items they can read.
+-- organization, about items they can read, in their own name and tied to a
+-- version of the saved item only.
 create policy pdm_item_duplicates_insert_upload_editors on public.pdm_item_duplicates
 for insert to authenticated
 with check (
   source = 'upload'
   and cad_import_id is null
   and resolved_at is null
+  and (created_by is null or created_by = (select auth.uid()))
+  and (
+    item_version_id is null
+    or exists (
+      select 1 from public.item_versions version
+      where version.id = pdm_item_duplicates.item_version_id and version.item_id = pdm_item_duplicates.item_id
+    )
+  )
   and exists (
     select 1 from public.items item
     where item.id = pdm_item_duplicates.item_id
@@ -1008,6 +1017,18 @@ begin
   select version.* into v_version from public.item_versions version where version.id = p_assembly_item_version_id for update;
   if v_version.id is null or v_version.organization_id is distinct from v_import.organization_id then
     raise exception 'pdm_bom_organization_mismatch' using errcode = 'P0001';
+  end if;
+  -- Only an assembly in this import's scope (project, or job when unscoped):
+  -- a worker bug cannot write or version another project's BOM.
+  if not exists (
+    select 1 from public.items item
+    where item.id = v_version.item_id
+      and (
+        (v_import.project_id is not null and item.project_id = v_import.project_id)
+        or (v_import.project_id is null and item.project_id is null and item.job_id = v_import.job_id)
+      )
+  ) then
+    raise exception 'cad_import_bom_scope' using errcode = 'P0001';
   end if;
 
   v_existing := public.cad_import_bom_signature(v_version.id);

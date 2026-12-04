@@ -163,6 +163,8 @@ select results_eq($$select item_version_id, outcome from public.cad_import_write
   $$select (select id from t where key = 'dolly'), 'unchanged'::text$$, 'writing the same lines again is a no-op');
 select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'tray'), jsonb_build_array(jsonb_build_object('child_item_version_id', (select id from t where key = 'nut'), 'quantity', 1, 'instance_path', 'n-1')))$$,
   'P0001', 'pdm_bom_parent_not_assembly', 'a part cannot hold BOM lines');
+select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), '[]'::jsonb)$$,
+  'P0001', 'cad_import_bom_scope', 'an import cannot write the BOM of another project''s item');
 select is((select sum(quantity)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and configuration_name = 'Weldment'), 13, 'the lines carry quantities and the BOM configuration');
 select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and is_bought_part), 2, 'hardware lines are marked bought');
 
@@ -411,6 +413,23 @@ select throws_ok($$insert into public.pdm_item_duplicates (organization_id, item
 select throws_ok($$update public.pdm_item_duplicates set resolution = 'same_item', resolved_at = now()$$, '42501', null, 'an editor cannot resolve pairs yet');
 reset role;
 select is((select count(*)::int from public.pdm_item_duplicates where item_id = 'c1d00000-0000-4000-8000-000000000067' or candidate_item_id = 'c1d00000-0000-4000-8000-000000000067'), 1, 'one pair for U-7');
+-- A pair an editor records directly names themselves and a version of the saved item.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"c1d00000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok($$insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source, created_by)
+  select 'c1d00000-0000-4000-8000-000000000010', v.item_id, 'c1d00000-0000-4000-8000-000000000067', 'geometry', 'upload', 'c1d00000-0000-4000-8000-000000000002'
+  from public.item_versions v where v.id = (select id from t where key = 'u7v')$$,
+  '42501', null, 'an editor cannot record a pair in another user''s name');
+select throws_ok($$insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source, item_version_id)
+  select 'c1d00000-0000-4000-8000-000000000010', v.item_id, 'c1d00000-0000-4000-8000-000000000067', 'geometry', 'upload',
+    (select other.id from public.item_versions other where other.item_id <> v.item_id limit 1)
+  from public.item_versions v where v.id = (select id from t where key = 'u7v')$$,
+  '42501', null, 'an editor cannot tie a pair to another item''s version');
+select lives_ok($$insert into public.pdm_item_duplicates (organization_id, item_id, candidate_item_id, match_kind, source, item_version_id, created_by)
+  select 'c1d00000-0000-4000-8000-000000000010', v.item_id, 'c1d00000-0000-4000-8000-000000000067', 'geometry', 'upload', v.id, 'c1d00000-0000-4000-8000-000000000001'
+  from public.item_versions v where v.id = (select id from t where key = 'u7v')$$,
+  'an editor can record a pair in their own name for the saved version');
+reset role;
 
 -- Access ----------------------------------------------------------------------
 set local role authenticated;
