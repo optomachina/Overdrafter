@@ -184,6 +184,10 @@ export function buildStepText(options: BuildStepOptions): string {
     const axis = axisFor();
     const solids = (spec.boxes ?? []).map((box, i) => writeBox(w, box, `Body${i + 1}`));
     const context = contextFor(spec.lengthPrefix ?? ".MILLI.");
+    if (spec.mappedItem && (spec.linkedGeometry || spec.chainedGeometry)) {
+      // The linked forms below never list the item, so the analyzer would not reach it and a test could not fail on it.
+      throw new Error(`Product ${spec.name}: mappedItem cannot be combined with linkedGeometry or chainedGeometry.`);
+    }
     const mapped = spec.mappedItem ? `,#${w.add(`MAPPED_ITEM('',#${axis},#${axis})`)}` : "";
     let representation: number;
     if (spec.chainedGeometry && solids.length > 0) {

@@ -27,7 +27,8 @@ export type StepEntityRef = {
 
 export type StepArg =
   | { k: "ref"; id: number }
-  | { k: "str"; v: string }
+  /** `cut` is set when the decoded text was longer than the reader keeps; `v` then holds only its start. */
+  | { k: "str"; v: string; cut?: true }
   | { k: "list"; items: StepArg[] }
   | { k: "typed"; name: string; args: StepArg[] }
   | { k: "raw"; v: string };
@@ -128,6 +129,11 @@ class Lexer {
       if (close < 0) throw new StepFormatError("corrupt", "A resource identifier is not closed.");
       j = close + 1;
       kind = Tok.Other;
+    } else if (code === 0x21 /* ! */ && isIdentChar(text.charCodeAt(j)) && !isDigit(text.charCodeAt(j)) && text.charCodeAt(j) !== 0x2d) {
+      // A user-defined keyword (!NAME) is one keyword, so a header record such as !EXPORTNOTE('x'); reads like
+      // any other and is skipped.
+      while (isIdentChar(text.charCodeAt(j))) j += 1;
+      kind = Tok.Keyword;
     } else if (code === 0x23 /* # */ && isDigit(text.charCodeAt(j))) {
       while (isDigit(text.charCodeAt(j))) j += 1;
       kind = Tok.Instance;
@@ -180,9 +186,10 @@ const isDelimiter = (code: number) =>
 const SKIPPED_SECTIONS = new Set(["ANCHOR", "REFERENCE"]);
 
 /**
- * Indexes a Part 21 file. Everything is read from tokens: the HEADER, exactly one DATA section (plain
- * `DATA;` or the edition-3 `DATA(...);`), optional ANCHOR/REFERENCE sections and the closing
- * `END-ISO-10303-21;`. A second DATA section is refused, never skipped.
+ * Indexes a Part 21 file. Everything is read from tokens: the HEADER, then at most one ANCHOR and at most one
+ * REFERENCE section in that order (edition 3), then exactly one DATA section (plain `DATA;` or the edition-3
+ * `DATA(...);`) and the closing `END-ISO-10303-21;`. A second DATA section is refused, never skipped, and so
+ * is an ANCHOR or REFERENCE section out of that order.
  */
 export function indexStep(text: string, limits: StepScanLimits): StepIndex {
   if (text.length > limits.maxChars) {
@@ -227,6 +234,7 @@ export function indexStep(text: string, limits: StepScanLimits): StepIndex {
   const entities = new Map<number, StepEntityRef>();
   const order: number[] = [];
   let sawData = false;
+  const seenSections = new Set<string>();
   for (;;) {
     const kind = lex.next();
     if (kind === Tok.End) throw new StepFormatError("corrupt", "The file does not end with END-ISO-10303-21;.");
@@ -255,6 +263,11 @@ export function indexStep(text: string, limits: StepScanLimits): StepIndex {
       continue;
     }
     if (SKIPPED_SECTIONS.has(word)) {
+      // Part 21 edition 3: ANCHOR, then REFERENCE, each at most once, both before DATA.
+      if (sawData || seenSections.has(word) || (word === "ANCHOR" && seenSections.has("REFERENCE"))) {
+        throw new StepFormatError("corrupt", `The ${word} section is out of order or repeated.`);
+      }
+      seenSections.add(word);
       lex.expect(Tok.Semi, `";" after ${word}`);
       for (;;) {
         const inner = lex.next();
@@ -313,6 +326,11 @@ function readDataSection(lex: Lexer, text: string, limits: StepScanLimits, entit
 
 /** Decodes the `\X2\...\X0\`, `\X4\...\X0\`, `\X\hh`, `\S\c` and `\\\\` escapes and removes control characters. */
 export function decodeStepString(raw: string): string {
+  return decodeStepStringWithCut(raw).v;
+}
+
+/** As decodeStepString, and whether the text was cut at the reader's string length. */
+function decodeStepStringWithCut(raw: string): { v: string; cut: boolean } {
   let out = raw.replace(/''/g, "'");
   if (out.includes("\\")) {
     out = out.replace(
@@ -338,11 +356,18 @@ export function decodeStepString(raw: string): string {
     );
   }
   let cleaned = "";
-  for (let i = 0; i < out.length && cleaned.length < MAX_STRING_CHARS; i += 1) {
+  let i = 0;
+  for (; i < out.length && cleaned.length < MAX_STRING_CHARS; i += 1) {
     const code = out.charCodeAt(i);
     if (code >= 0x20 && code !== 0x7f) cleaned += out[i];
   }
-  return cleaned.trim();
+  // Anything left after the cap other than control characters and spaces means the text was cut.
+  let cut = false;
+  for (; i < out.length && !cut; i += 1) {
+    const code = out.charCodeAt(i);
+    cut = code > 0x20 && code !== 0x7f;
+  }
+  return { v: cleaned.trim(), cut };
 }
 
 /** Writes a string as a Part 21 string literal: quotes doubled, backslashes doubled, other characters as \X2\ or \X4\ escapes. */
@@ -438,7 +463,8 @@ class ArgParser {
       case Tok.Str: {
         const raw = text.slice(lex.start + 1, lex.end - 1);
         this.advance();
-        return { k: "str", v: decodeStepString(raw) };
+        const { v, cut } = decodeStepStringWithCut(raw);
+        return cut ? { k: "str", v, cut: true } : { k: "str", v };
       }
       case Tok.Open:
         return { k: "list", items: this.parseList(depth) };
@@ -503,6 +529,11 @@ export function strValue(arg: StepArg | undefined): string {
   return arg && arg.k === "str" ? arg.v : "";
 }
 
+/** Whether a string argument was cut at the reader's string length, so its text is not the whole value. */
+export function isCutString(arg: StepArg | undefined): boolean {
+  return arg !== undefined && arg.k === "str" && arg.cut === true;
+}
+
 
 /** Walks the tokens of one indexed entity (its text is already known to be balanced and closed). */
 function entityTokens(index: StepIndex, ref: StepEntityRef, visit: (lex: Lexer, kind: Tok) => void): void {
@@ -542,6 +573,18 @@ export function forEachEntityRef(index: StepIndex, ref: StepEntityRef, visit: (t
   entityTokens(index, ref, (lex, kind) => {
     if (kind === Tok.Instance) visit(instanceId(index.text, lex));
   });
+}
+
+/**
+ * Whether the entity uses an edition-3 value instance (`@name`). Those are defined in the REFERENCE section,
+ * which this reader skips, so an entity that uses one cannot be copied into a standalone file.
+ */
+export function usesValueInstance(index: StepIndex, ref: StepEntityRef): boolean {
+  let found = false;
+  entityTokens(index, ref, (lex, kind) => {
+    if (kind === Tok.Other && index.text.charCodeAt(lex.start) === 0x40) found = true;
+  });
+  return found;
 }
 
 export function entityRefs(index: StepIndex, ref: StepEntityRef): number[] {

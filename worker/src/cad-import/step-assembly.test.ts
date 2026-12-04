@@ -213,6 +213,19 @@ describe("analyzeStepAssembly unsupported results", () => {
     expect(reason(deep)).toBe("ok");
   });
 
+  it("applies the depth limit to a shared subassembly whichever path reaches it first", () => {
+    // A uses S at depth 1; B reaches S through X at depth 2, so L sits at depth 3 on that path.
+    const roots: StepProductSpec[] = [
+      { name: "A", children: ["S"] },
+      { name: "B", children: ["X"] },
+    ];
+    for (const order of [roots, [...roots].reverse()]) {
+      const text = build([...order, { name: "X", children: ["S"] }, { name: "S", children: ["L"] }, unit("L")]);
+      expect(reason(text, { limits: { maxDepth: 2 } })).toBe("limits_exceeded");
+      expect(reason(text, { limits: { maxDepth: 3 } })).toBe("ok");
+    }
+  });
+
   it("refuses quantities that overflow", () => {
     const products: StepProductSpec[] = [];
     for (let level = 0; level < 12; level += 1) {
@@ -404,6 +417,9 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
       expect(reason(withLinked(linked(), "REPRESENTATION('')"))).toBe("unsupported_encoding");
       expect(reason(withLinked(linked(), "PRODUCT('a','b','',(#1))"))).toBe("unsupported_encoding");
       expect(reason(withLinked(linked(), "SHAPE_REPRESENTATION_WITH_PARAMETERS('',(#9),#1)"))).toBe("unsupported_encoding");
+      // A complex representation is judged by every part, not read as a plain REPRESENTATION.
+      expect(reason(withLinked(linked(), "(REPRESENTATION('',(#9),#1) SHAPE_REPRESENTATION_WITH_PARAMETERS())"))).toBe("unsupported_encoding");
+      expect(reason(withLinked(linked(), "(REPRESENTATION('',(#9),#1) SHAPE_REPRESENTATION())"))).toBe("ok");
       const missing = linked().replace(/(SHAPE_REPRESENTATION_RELATIONSHIP\('','',#\d+,)#\d+\)/, "$1#66666)");
       expect(reason(missing)).toBe("corrupt");
       expect(reason(withLinked(linked(), "DRAUGHTING_MODEL('',(#9),#1)"))).toBe("ok");
@@ -429,7 +445,9 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
       const two = source.replace(/END-ISO[^;]*;\s*$/, `DATA;${body}ENDSEC;\nEND-ISO-10303-21;\n`);
       expect(two).not.toBe(source);
       expect(reason(two)).toBe("unsupported_encoding");
-      expect(reason(`${source.replace(/END-ISO[^;]*;\s*$/, "")}ANCHOR;\nENDSEC;\nEND-ISO-10303-21;\n`)).toBe("ok");
+      expect(reason(source.replace("DATA;", "ANCHOR;\nENDSEC;\nDATA;"))).toBe("ok");
+      // Edition 3 puts ANCHOR and REFERENCE before DATA; one after it is out of order.
+      expect(reason(`${source.replace(/END-ISO[^;]*;\s*$/, "")}ANCHOR;\nENDSEC;\nEND-ISO-10303-21;\n`)).toBe("corrupt");
       expect(reason(source)).toBe("ok");
     });
   });
@@ -441,6 +459,31 @@ describe("analyzeStepAssembly identity, quantities and encodings", () => {
     );
     expect(analyze(text).parts[0]).toMatchObject({ name: "Plate", partNumber: "PN-7" });
     expect(analyze(text).parts[0]!.bodies).toHaveLength(1);
+  });
+
+  it("reads shape links written with their inherited arguments in the supertype part", () => {
+    const plain = build([unit("Plate", [1, 2, 3])]);
+    const text = plain
+      .replace(/#(\d+)=PRODUCT_DEFINITION_SHAPE\(([^;]*)\);/g, "#$1=(PRODUCT_DEFINITION_SHAPE() PROPERTY_DEFINITION($2));")
+      .replace(/#(\d+)=SHAPE_DEFINITION_REPRESENTATION\(([^;]*)\);/g, "#$1=(PROPERTY_DEFINITION_REPRESENTATION($2) SHAPE_DEFINITION_REPRESENTATION());");
+    expect(text).not.toBe(plain);
+    expect(analyze(text).parts[0]!.bodies).toHaveLength(1);
+    expect(analyze(text).parts[0]!.geometrySignature).toBe(analyze(plain).parts[0]!.geometrySignature);
+  });
+
+  it("refuses a product's shape link that names no representation", () => {
+    const plain = build([unit("Plate")]);
+    const broken = plain.replace(/(SHAPE_DEFINITION_REPRESENTATION\(#\d+,)#\d+\)/, "$1$)");
+    expect(broken).not.toBe(plain);
+    expect(reason(broken)).toBe("corrupt");
+  });
+
+  it("never merges products whose names were cut at the reader's length", () => {
+    const long = "n".repeat(1100);
+    const structure = analyze(build([{ name: "Top", children: [`${long}A`, `${long}B`] }, unit(`${long}A`), unit(`${long}B`)]));
+    expect(structure.parts).toHaveLength(2);
+    // The same short name and geometry still merge.
+    expect(analyze(build([{ name: "Top", children: ["Bolt-1", "Bolt-2"] }, unit("Bolt", undefined, { id: "Bolt-1" }), unit("Bolt", undefined, { id: "Bolt-2" })])).parts).toHaveLength(1);
   });
 
   it("reads occurrences written as complex entities", () => {
@@ -581,8 +624,12 @@ describe("standalone output is a valid B-rep file", () => {
     const surface = plate.replace(/MANIFOLD_SOLID_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
     expect(surface).not.toBe(plate);
     expect(extractAll(surface)).toEqual(["MANIFOLD_SURFACE_SHAPE_REPRESENTATION"]);
+    // AP214 bounds manifold-surface faces with edge or vertex loops only, so poly loops there are refused.
     const facetedSurface = faceted.replace(/FACETED_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
-    expect(extractAll(facetedSurface)).toEqual(["MANIFOLD_SURFACE_SHAPE_REPRESENTATION"]);
+    expect(facetedSurface).not.toBe(faceted);
+    expect(analyzeStepAssembly(facetedSurface)).toMatchObject({ status: "unsupported", reason: "unsupported_encoding" });
+    const part = analyze(faceted).parts[0]!;
+    expect(() => createStepExtractor(facetedSurface, { timestamp }).partToStep(part)).toThrow(expect.objectContaining({ reason: "unsupported_encoding" }));
   });
 
   it("validates faces, shells and loops against the chosen type and refuses a mismatch", () => {
@@ -613,10 +660,42 @@ describe("standalone output is a valid B-rep file", () => {
     refusal(plate.replace("CLOSED_SHELL(", "OPEN_SHELL("));
     const surface = plate.replace(/MANIFOLD_SOLID_BREP\(('[^']*'),#(\d+)\)/, "SHELL_BASED_SURFACE_MODEL($1,(#$2))");
     refusal(surface.replace("ADVANCED_FACE(", "SUBFACE("));
-    // A complex face is classified by its most specific part: ADVANCED_FACE with its supertypes is fine.
-    const complexFace = plate.replace(/#(\d+)=ADVANCED_FACE\(([^;]*)\);/, "#$1=(ADVANCED_FACE() FACE($2) FACE_SURFACE() REPRESENTATION_ITEM(''));");
+    // A complex face is classified by its most specific part. This is the external mapping: FACE carries the
+    // bounds, FACE_SURFACE the surface and sense, REPRESENTATION_ITEM the name, and the other supertypes are empty.
+    const complexFace = plate.replace(
+      /#(\d+)=ADVANCED_FACE\(('[^']*'),(\([^)]*\)),(#\d+),(\.[TF]\.)\);/,
+      "#$1=(ADVANCED_FACE() FACE($3) FACE_SURFACE($4,$5) GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM($2) TOPOLOGICAL_REPRESENTATION_ITEM());",
+    );
     expect(complexFace).not.toBe(plate);
-    expect(() => createStepExtractor(complexFace, timestampOnly).partToStep(analyze(complexFace).parts[0]!)).not.toThrow();
+    const complexPart = analyze(complexFace).parts[0]!;
+    const written = createStepExtractor(complexFace, timestampOnly).partToStep(complexPart).step;
+    expect(written).toMatch(/=\(ADVANCED_FACE\(\) FACE\(\(#\d+\)\) FACE_SURFACE\(#\d+,\.T\.\) /);
+    expect(analyze(written).parts[0]!.geometrySignature).toBe(complexPart.geometrySignature);
+    // An externally mapped EDGE_LOOP carries a PATH part (its supertype): accepted. PATH alone is not.
+    const complexLoop = plate.replace(
+      /#(\d+)=EDGE_LOOP\(('[^']*'),(\([^)]*\))\);/g,
+      "#$1=(EDGE_LOOP() LOOP() PATH($3) REPRESENTATION_ITEM($2) TOPOLOGICAL_REPRESENTATION_ITEM());",
+    );
+    expect(complexLoop).not.toBe(plate);
+    expect(() => createStepExtractor(complexLoop, timestampOnly).partToStep(analyze(complexLoop).parts[0]!)).not.toThrow();
+    refusal(plate.replace(/#(\d+)=EDGE_LOOP\(('[^']*'),(\([^)]*\))\);/, "#$1=PATH($2,$3);"));
+    // A body using an edition-3 @ value, whose definition sits in the skipped REFERENCE section.
+    const withValue = plate
+      .replace("DATA;", "REFERENCE;\n@90000 = <#x>;\nENDSEC;\nDATA;")
+      .replace(/CARTESIAN_POINT\('',\(([^,()]+),/g, "CARTESIAN_POINT('',(@90000,");
+    expect(withValue).toContain("(@90000,");
+    refusal(withValue);
+  });
+
+  it("counts the product structure against the entities-per-file limit", () => {
+    const source = build([unit("Plate")]);
+    const part = analyze(source).parts[0]!;
+    const full = createStepExtractor(source, { timestamp }).partToStep(part).step;
+    const written = (full.match(/^#\d+=/gm) ?? []).length;
+    expect(() => createStepExtractor(source, { timestamp, limits: { maxExtractEntities: written } }).partToStep(part)).not.toThrow();
+    expect(() => createStepExtractor(source, { timestamp, limits: { maxExtractEntities: written - 1 } }).partToStep(part)).toThrow(
+      expect.objectContaining({ reason: "limits_exceeded" }),
+    );
   });
 
   it("refuses bodies no B-rep representation can hold together instead of writing an invalid file", () => {
