@@ -97,6 +97,7 @@ select throws_ok(format('select public.api_list_client_part_metadata(array[%L]::
 reset role;
 
 savepoint ovd1151_rollback;
+\ir fixtures/ovd1158_rollback.inc
 \ir fixtures/ovd1171_rollback.inc
 \ir fixtures/ovd1151_client_part_request_metadata_rollback.inc
 select is((select md5(prosrc) from pg_proc where oid = 'public.api_list_client_part_metadata(uuid[])'::regprocedure),

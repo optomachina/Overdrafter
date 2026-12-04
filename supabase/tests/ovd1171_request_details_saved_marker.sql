@@ -4,6 +4,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select plan(12);
 savepoint rollback_drill;
+\ir fixtures/ovd1158_rollback.inc
 \ir fixtures/ovd1171_rollback.inc
 select hasnt_column('public','approved_part_requirements','request_details_saved_at','rollback removes marker');
 select is((select md5(prosrc) from pg_proc where oid = 'public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean)'::regprocedure), '2f184e048127be1ae423d906cda314bb', 'rollback restores public.api_update_client_part_request');

@@ -6,6 +6,7 @@ select plan(18);
 
 -- Drill the exact rollback inside a savepoint, leaving the applied schema intact.
 savepoint rollback_drill;
+\ir fixtures/ovd1158_rollback.inc
 \ir fixtures/ovd1171_rollback.inc
 \ir fixtures/ovd994_rollback.inc
 select ok(to_regprocedure('public.api_clear_client_part_requested_by_date(uuid)') is null, 'rollback drops narrow RPC');
