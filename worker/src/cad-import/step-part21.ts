@@ -215,7 +215,11 @@ export function indexStep(text: string, limits: StepScanLimits): StepIndex {
       if (inner === Tok.End) throw new StepFormatError("corrupt", "The HEADER section is not closed.");
       if (inner === Tok.Open) depth += 1;
       else if (inner === Tok.Close) depth -= 1;
-      else if (inner === Tok.Str && isSchema && schema === null) schema = text.slice(lex.start + 1, lex.end - 1).replace(/''/g, "'");
+      else if (inner === Tok.Str && isSchema) {
+        // Several schemas would let a named DATA section be governed by one this reader never checks.
+        if (schema !== null) throw new StepFormatError("unsupported_encoding", "The file declares more than one schema, which this reader does not read.");
+        schema = text.slice(lex.start + 1, lex.end - 1).replace(/''/g, "'");
+      }
     }
     lex.expect(Tok.Semi, '";" after a HEADER entity');
   }

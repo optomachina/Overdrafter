@@ -52,7 +52,7 @@ describe("splitStepInSandbox", () => {
     expect(result).toMatchObject({ status: "unsupported", reason: "resource_limit" });
     expect(Date.now() - started).toBeLessThan(30_000);
     // The same file reads with the default limit: the heap limit, not the file, caused the failure.
-    expect((await splitStepInSandbox(input, { entry })).status).toBe("ok");
+    expect((await splitStepInSandbox(input, { entry, extractParts: true })).status).toBe("ok");
   }, 60_000);
 
   it("turns a timeout into a clean resource_limit failure and kills the child", async () => {
@@ -84,8 +84,8 @@ describe("splitStepInSandbox", () => {
     const failedAfter = script("failed-after", afterInput("reply(JSON.stringify({ status: 'unsupported', reason: 'corrupt', message: 'x' }), 4);"));
     expect(await splitStepInSandbox(input, { entry: failedAfter })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
     // A missing entry makes node exit at once: the file is not to blame, but the import still fails closed.
-    const missing = await splitStepInSandbox(input, { entry: path.join(path.dirname(crash), "missing.mjs") }).catch((error: unknown) => error);
-    expect(missing instanceof StepSandboxStartError || (missing as { reason?: string }).reason === "resource_limit").toBe(true);
+    // A missing entry is a deployment fault, reported as one and never blamed on the file.
+    await expect(splitStepInSandbox(input, { entry: path.join(path.dirname(crash), "missing.mjs") })).rejects.toBeInstanceOf(StepSandboxStartError);
   }, 60_000);
 
   it("validates every field of the answer and refuses anything inconsistent", async () => {
@@ -105,6 +105,18 @@ describe("splitStepInSandbox", () => {
       { ...real, structure: { ...real.structure, parts: real.structure.parts.map((part, i) => (i === 0 ? { ...part, quantity: -1 } : part)) } },
       { ...real, structure: { ...real.structure, bom: [{ ...real.structure.bom[0]!, key: "nowhere" }] } },
       { ...real, structure: { ...real.structure, stats: { ...real.structure.stats, bodies: "13" } } },
+      // A BOM line whose quantity disagrees with its part.
+      { ...real, structure: { ...real.structure, bom: real.structure.bom.map((line, i) => (i === 0 ? { ...line, quantity: line.quantity + 1 } : line)) } },
+      // A cycle: the root assembly lists itself as a child.
+      {
+        ...real,
+        structure: {
+          ...real.structure,
+          assemblies: real.structure.assemblies.map((assembly) =>
+            assembly.key === real.structure.rootKeys[0] ? { ...assembly, children: [...assembly.children, { key: assembly.key, kind: "assembly", quantity: 1 }] } : assembly,
+          ),
+        },
+      },
     ];
     for (const answer of answers) {
       const text = typeof answer === "string" ? answer : JSON.stringify(answer);
@@ -114,6 +126,15 @@ describe("splitStepInSandbox", () => {
     // The real answer, sent by a stand-in, passes the same checks.
     const good = script("good", afterInput(`reply(${JSON.stringify(JSON.stringify(real))});`));
     expect(await splitStepInSandbox(input, { entry: good, extractParts: true })).toEqual(real);
+  }, 60_000);
+
+  it("honors a small result cap and keeps an over-long timeout within Node's timer range", async () => {
+    const input = fixture("frame-assembly.step");
+    const small = await splitStepInSandbox(input, { entry, extractParts: true, maxResultBytes: 512 });
+    expect(small).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    // 2^31 ms would fire after 1 ms if passed through; clamped, the file reads normally.
+    expect((await splitStepInSandbox(input, { entry, timeoutMs: 2 ** 31 })).status).toBe("ok");
+    expect((await splitStepInSandbox(input, { entry, timeoutMs: Number.NaN, maxResultBytes: Number.NaN })).status).toBe("ok");
   }, 60_000);
 
   it("stops reading an answer at maxResultBytes and fails the file", async () => {
