@@ -4,8 +4,11 @@
  * (cad_import_progress / _add_member_file / _resolve_item / _write_bom / _finish).
  *
  * Blaine's approved defaults:
- *   1. Part-number matches are reused organization-wide and file-name matches in the same project
- *      (the database decides); changed bytes make a new version; equal geometry is only suggested.
+ *   1. Part-number and file-name matches in the job's own project are reused (the database decides);
+ *      changed bytes make a new version; equal geometry is only suggested. Duplicates are allowed
+ *      (Blaine, Dec 3): a part number held in another project never redirects or refuses a file.
+ *      The file is saved here as its own item and the pair is recorded in pdm_item_duplicates for
+ *      later reconciliation; the report only counts them (possible_duplicates).
  *   2. Toolbox / McMaster parts are Purchased: counted in the BOM, never quoted. A referenced
  *      Toolbox file missing from the zip becomes a list-only row.
  *   3. The last-saved configuration builds the BOM; the other configurations are kept on the
@@ -58,7 +61,7 @@ export type CadImportRecord = {
 
 export type ExportControlVerdict = { allowed: true } | { allowed: false; reasonCode: string };
 
-export type ResolvedItem = { item_id: string; item_version_id: string; outcome: string; elsewhere_item_id: string | null };
+export type ResolvedItem = { item_id: string; item_version_id: string; outcome: string; duplicate_count: number | null };
 
 export type CadImportPorts = {
   loadImport(importId: string): Promise<CadImportRecord | null>;
@@ -97,6 +100,20 @@ export class CadImportStaleError extends Error {
 
 const STALE_CODES = /\b(cad_import_stale_attempt|cad_import_not_open)\b/;
 
+/**
+ * Errors that say nothing about the file: a lost connection, a timeout, a lock or serialization
+ * conflict, an overloaded server. The task fails and retries the whole attempt (every write is
+ * idempotent), instead of recording the file as failed.
+ */
+const TRANSIENT_SQLSTATES = /^(08\d{3}|40001|40P01|53\d{3}|55P03|57014|57P0[1-5])$/;
+const TRANSIENT_MESSAGE = /fetch failed|network|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|timed? ?out|\b50[234]\b|too many connections/i;
+
+export function isTransientRpcError(error: unknown): boolean {
+  if (!(error instanceof CadImportRpcError)) return false;
+  if (error.code && TRANSIENT_SQLSTATES.test(error.code)) return true;
+  return !error.code && TRANSIENT_MESSAGE.test(error.message);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Plan
 
@@ -119,8 +136,13 @@ export type PlanNode = {
   lines: PlanLine[];
   /** An assembly whose component tree could not be read: its BOM is never written. */
   bomUnknown?: boolean;
-  /** The source file a node comes from, when several nodes (an assembly's configurations) share one. */
+  /** The source file a node comes from, when several nodes (one per configuration) share one. */
   fileKey?: string;
+  /**
+   * Components of this assembly that could not become BOM lines (an ambiguous or missing file, or
+   * an instance count past what one version holds): its BOM is never written, since it would be wrong.
+   */
+  droppedLines?: number;
 };
 
 export type PlanLine = { childKey: string; quantity: number; instancePath: string; transform: unknown | null };
@@ -140,7 +162,11 @@ export type CadImportReport = {
   geometry_suggestions: ReportEntry[];
   /** Parts that look purchased without strong evidence: imported as made parts, offered for review. */
   purchase_suggestions: ReportEntry[];
-  part_number_elsewhere: ReportEntry[];
+  /**
+   * Items that may be the same part as one elsewhere in the organization (same part number or file
+   * name). Each is saved as its own item; the pairs are in pdm_item_duplicates for reconciliation.
+   */
+  possible_duplicates: ReportEntry[];
   errors: ReportEntry[];
   warnings: string[];
   step_fallback?: ReportEntry;
@@ -174,7 +200,7 @@ export function emptyReport(sourceKind: string): CadImportReport {
     split_suggestions: [],
     geometry_suggestions: [],
     purchase_suggestions: [],
-    part_number_elsewhere: [],
+    possible_duplicates: [],
     errors: [],
     warnings: [],
   };
@@ -342,13 +368,29 @@ function uniquePath(used: Set<string>, wanted: string): string {
 
 const MAX_LINES_PER_ASSEMBLY = 5000;
 
-/** More instances than one version can hold become one line per child with the summed quantity. */
-function capLines(lines: PlanLine[], displayOf: (key: string) => string, report: CadImportReport, assembly: string): PlanLine[] {
+/**
+ * More instances than one version can hold: the lines are kept as one line per child with the
+ * summed quantity, but the BOM is not written (it would lose every instance's placement) and the
+ * import is partial.
+ */
+function capLines(
+  lines: PlanLine[],
+  displayOf: (key: string) => string,
+  report: CadImportReport,
+  assembly: PlanNode,
+  assemblyName: string,
+): PlanLine[] {
   if (lines.length <= MAX_LINES_PER_ASSEMBLY) return lines;
   const byChild = new Map<string, number>();
   for (const line of lines) byChild.set(line.childKey, (byChild.get(line.childKey) ?? 0) + line.quantity);
   const used = new Set<string>();
-  report.warnings.push(`${assembly}: ${lines.length} instances were merged into one BOM line per part.`);
+  assembly.droppedLines = (assembly.droppedLines ?? 0) + lines.length;
+  pushCapped(report, "errors", {
+    file: assemblyName.slice(0, 255),
+    code: "bom_too_many_instances",
+    instances: lines.length,
+    limit: MAX_LINES_PER_ASSEMBLY,
+  });
   return [...byChild].map(([childKey, quantity]) => ({
     childKey,
     quantity,
@@ -416,27 +458,21 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
 
   const lastSavedOf = (cad: ZipCadFile) => cad.info?.configurations.find((c) => c.isLastSaved)?.name ?? null;
   /**
-   * A part is one node per file. An assembly is one node per file and configuration: each
-   * configuration has its own component tree, so its own version and BOM.
+   * One node per file and configuration, for parts and assemblies alike: each configuration can
+   * carry its own part number (so its own item), and each assembly configuration has its own
+   * component tree, so its own version and BOM. Configurations with the same identity become
+   * versions of one item; the same bytes are reused, so they share one version.
    */
-  const keyFor = (cad: ZipCadFile, configurationName: string | null, kind: "part" | "assembly") => {
-    if (kind === "part") return `zip:${cad.entry.name}`;
+  const keyFor = (cad: ZipCadFile, configurationName: string | null) => {
     const configuration = configurationName ?? lastSavedOf(cad);
     return configuration === null ? `zip:${cad.entry.name}` : `zip:${cad.entry.name}|${configuration}`;
   };
+  const usedFiles = new Set<string>();
   const nodeForFile = (cad: ZipCadFile, configurationName: string | null, purchase: PurchaseClass, kind: "part" | "assembly"): PlanNode => {
-    const key = keyFor(cad, configurationName, kind);
+    const key = keyFor(cad, configurationName);
+    usedFiles.add(`zip:${cad.entry.name}`);
     const existing = nodes.get(key);
-    if (existing) {
-      if (kind === "part" && existing.configurationName !== configurationName && configurationName !== null) {
-        pushCapped(
-          report,
-          "warnings",
-          `${cad.entry.baseName} is used in configurations ${existing.configurationName ?? "(none)"} and ${configurationName}; the first one was imported.`,
-        );
-      }
-      return existing;
-    }
+    if (existing) return existing;
     const configuration = configurationName ?? lastSavedOf(cad);
     const partNumber = partNumberFrom(cad.info, configuration) ?? (purchase.purchased ? purchase.catalogNumber : null);
     suggestPurchase(report, cad.entry.baseName, purchase);
@@ -500,7 +536,9 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
         const found = match(component.originalPath, component.fileName);
         const kind = component.documentType === "assembly" || extOf(component.fileName) === "sldasm" ? "assembly" : "part";
         if (found === "ambiguous") {
+          // The parent's BOM would be missing this line: it is not written, and the import is partial.
           incomplete = true;
+          assembly.droppedLines = (assembly.droppedLines ?? 0) + 1;
           pushCapped(report, "errors", { file: component.fileName.slice(0, 255), code: "ambiguous_file", assembly: assemblyName });
           continue;
         }
@@ -511,7 +549,10 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
         });
         if (!found) {
           if (kind === "assembly") {
+            // A missing subassembly cannot be a list-only row (its contents are unknown): the
+            // parent's BOM is not written, and the import is partial.
             incomplete = true;
+            assembly.droppedLines = (assembly.droppedLines ?? 0) + 1;
             pushCapped(report, "missing", { file: component.fileName.slice(0, 255), kind, assembly: assemblyName, list_only: false });
             continue;
           }
@@ -546,7 +587,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
             });
           }
         } else {
-          const seen = nodes.has(keyFor(found, component.configurationName, kind));
+          const seen = nodes.has(keyFor(found, component.configurationName));
           child = nodeForFile(found, component.configurationName, purchase, kind);
           if (!seen) {
             if (kind === "assembly") {
@@ -572,7 +613,8 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
       }
       lines.push({ childKey: child.key, quantity: 1, instancePath: uniquePath(used, label), transform: transformOf(component) });
     }
-    assembly.lines = capLines(lines, (key) => nodes.get(key)?.displayName ?? key, report, assemblyName);
+    assembly.lines = capLines(lines, (key) => nodes.get(key)?.displayName ?? key, report, assembly, assemblyName);
+    if (assembly.droppedLines) incomplete = true;
   };
 
   const roots = assemblies.filter((cad) => !referenced.has(cad.entry.baseName.toLowerCase()));
@@ -623,7 +665,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
   for (const cad of allCad) {
     const kind = extOf(cad.entry.baseName) === "sldasm" ? "assembly" : "part";
     if (kind === "assembly") continue; // only reachable in a cycle, reported above
-    if (nodes.has(`zip:${cad.entry.name}`)) continue;
+    if (usedFiles.has(`zip:${cad.entry.name}`)) continue;
     const node = nodeForFile(
       cad,
       null,
@@ -937,6 +979,8 @@ export async function runCadPackageImport(
     await call("cad_import_progress", { p_parts_total: total, p_parts_done: 0 });
     const resolved = new Map<string, ResolvedItem>();
     const failed = new Set<string>();
+    /** Assemblies whose BOM was not written: a parent that holds one is not written either. */
+    const bomNotWritten = new Set<string>();
     const nodeByKey = new Map(plan.nodes.map((node) => [node.key, node]));
     const duplicates = duplicateIdentities(plan);
     const counts: Record<string, number> = { created: 0, new_version: 0, reused: 0, failed: 0, bom_lines: 0 };
@@ -973,6 +1017,7 @@ export async function runCadPackageImport(
           })) as string;
         }
         const missingChildren = node.lines.filter((line) => failed.has(line.childKey) || !resolved.has(line.childKey));
+        const staleChildren = node.lines.filter((line) => resolved.has(line.childKey) && bomNotWritten.has(line.childKey));
         const rows = (await call("cad_import_resolve_item", {
           p_kind: node.kind,
           p_part_number: node.partNumber,
@@ -1002,29 +1047,44 @@ export async function runCadPackageImport(
           list_only: node.file === null,
         };
         pushCapped(report, "files", fileEntry);
-        if (row.elsewhere_item_id) {
-          pushCapped(report, "part_number_elsewhere", {
+        if (row.duplicate_count && row.duplicate_count > 0) {
+          pushCapped(report, "possible_duplicates", {
             name: node.fileName.slice(0, 255),
             part_number: node.partNumber,
-            item_id: row.elsewhere_item_id,
+            item_id: row.item_id,
+            count: row.duplicate_count,
           });
         }
 
-        if (node.kind === "assembly" && (node.bomUnknown || missingChildren.length > 0)) {
-          // A BOM is written whole or not at all: an assembly with a child that failed, is missing or
-          // whose own tree is unknown keeps the BOM it had, and the import is partial.
+        const dropped = node.droppedLines ?? 0;
+        if (node.kind === "assembly" && (node.bomUnknown || dropped > 0 || missingChildren.length > 0 || staleChildren.length > 0)) {
+          // A BOM is written whole or not at all: an assembly with a child that failed or is missing,
+          // a component that could not become a line, a child assembly whose own BOM was not written,
+          // or a tree that is unknown keeps the BOM it had, and the import is partial.
           for (const line of missingChildren) {
             pushCapped(report, "errors", { file: node.fileName.slice(0, 255), code: "bom_line_skipped", instance: line.instancePath });
+          }
+          for (const line of staleChildren) {
+            pushCapped(report, "errors", {
+              file: node.fileName.slice(0, 255),
+              code: "bom_line_skipped",
+              instance: line.instancePath,
+              reason: "child_bom_incomplete",
+            });
           }
           pushCapped(report, "errors", {
             file: node.fileName.slice(0, 255),
             code: "bom_incomplete",
             configuration: node.configurationName,
-            missing_lines: missingChildren.length,
+            missing_lines: missingChildren.length + dropped,
+            child_boms_incomplete: staleChildren.length,
             tree_unknown: node.bomUnknown === true,
           });
+          bomNotWritten.add(node.key);
           bomFailures += 1;
-        } else if (node.kind === "assembly" && node.lines.length > 0) {
+        } else if (node.kind === "assembly") {
+          // An assembly whose components are all suppressed or excluded gets an empty BOM, so lines
+          // from an earlier version are not carried over.
           const lines = node.lines.map((line) => {
             const child = nodeByKey.get(line.childKey);
             return {
@@ -1043,22 +1103,28 @@ export async function runCadPackageImport(
             const bom = Array.isArray(result) ? result[0] : result;
             if (!bom?.item_version_id) throw new CadImportRpcError("cad_import_write_bom returned no row");
             if (bom.outcome !== "unchanged") counts.bom_lines += lines.length;
-            if (bom.outcome === "new_version" && bom.item_version_id !== row.item_version_id) {
-              // The assembly file is unchanged but its BOM is not: the database made a new version for
-              // it, and parents and the import's root point at that one.
-              resolved.set(node.key, { ...row, item_version_id: bom.item_version_id, outcome: "new_version" });
-              counts.bom_new_version = (counts.bom_new_version ?? 0) + 1;
+            if (bom.item_version_id !== row.item_version_id) {
+              // The assembly file is unchanged but its BOM is not. The database either made a new
+              // version for it (new_version) or found a sibling version of the same bytes that already
+              // holds this BOM (unchanged): parents and the import's root point at that one.
+              resolved.set(node.key, {
+                ...row,
+                item_version_id: bom.item_version_id,
+                outcome: bom.outcome === "new_version" ? "new_version" : row.outcome,
+              });
+              if (bom.outcome === "new_version") counts.bom_new_version = (counts.bom_new_version ?? 0) + 1;
               fileEntry.item_version_id = bom.item_version_id;
-              fileEntry.bom_outcome = "new_version";
+              fileEntry.bom_outcome = bom.outcome;
             }
           } catch (error) {
-            if (error instanceof CadImportStaleError || !(error instanceof CadImportRpcError)) throw error;
+            if (error instanceof CadImportStaleError || !(error instanceof CadImportRpcError) || isTransientRpcError(error)) throw error;
             pushCapped(report, "errors", { file: node.fileName.slice(0, 255), code: rpcCode(error), stage: "bom" });
+            bomNotWritten.add(node.key);
             bomFailures += 1;
           }
         }
       } catch (error) {
-        if (error instanceof CadImportStaleError) throw error;
+        if (error instanceof CadImportStaleError || isTransientRpcError(error)) throw error;
         if (!(error instanceof CadImportRpcError) && !isPerFileError(error)) throw error;
         failed.add(node.key);
         counts.failed += 1;
@@ -1077,10 +1143,17 @@ export async function runCadPackageImport(
     if (signatures.length > 0) {
       await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
       const ownItems = new Set([...resolved.values()].map((row) => row.item_id));
-      // Matches among this package's own parts are already in the report (within_file).
-      const matches = (await ports.findGeometryMatches(record.organizationId, signatures.slice(0, 1000))).filter(
-        (m) => !ownItems.has(m.itemId),
-      );
+      // Matches among this package's own parts are already in the report (within_file). The lookup
+      // only adds suggestions: when it fails, the import is still complete and says so.
+      let matches: Array<{ signature: string; itemId: string; itemVersionId: string }> = [];
+      try {
+        matches = (await ports.findGeometryMatches(record.organizationId, signatures.slice(0, 1000))).filter(
+          (m) => !ownItems.has(m.itemId),
+        );
+      } catch (error) {
+        if (error instanceof CadImportStaleError) throw error;
+        report.warnings.push(`Same-geometry suggestions are missing: the lookup failed (${String((error as Error).message).slice(0, 200)}).`);
+      }
       for (const node of plan.nodes) {
         const own = resolved.get(node.key);
         if (!node.geometrySignature || !own) continue;

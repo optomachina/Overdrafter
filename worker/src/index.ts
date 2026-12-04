@@ -80,7 +80,13 @@ import {
   nextRetryAt,
   retryCountForAttempts,
 } from "./vendorTaskRetry.js";
-import { CadImportSettleError, failCadImport, parseCadImportPayload, runCadPackageImport } from "./cad-import/package-import.js";
+import {
+  CadImportSettleError,
+  failCadImport,
+  isTransientRpcError,
+  parseCadImportPayload,
+  runCadPackageImport,
+} from "./cad-import/package-import.js";
 import { createSupabaseCadImportPorts } from "./cad-import/supabase-ports.js";
 import {
   createProviderMutationPhase,
@@ -2683,7 +2689,8 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
 /**
  * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
  * A stale or closed attempt completes the task without writing. A failed export-control lookup
- * retries while retries remain (the import stays queued) and then closes the import as failed;
+ * retries while retries remain (the import stays queued) and then closes the import as failed,
+ * and so does a transient database error (the same attempt picks the import up again);
  * any other error closes the import as failed. When closing it fails too, the task retries while
  * retries remain (CadImportSettleError), and after that the database lets a new request take over
  * an import left open for an hour, so it never stays stuck.
@@ -2695,7 +2702,9 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
   try {
     outcome = { ...(await runCadPackageImport(ports, payload)) };
   } catch (error) {
-    if (error instanceof ExportControlLookupError && nextRetryAt(task.attempts) !== null) throw error;
+    // A failed export-control lookup or a transient database error (connection, timeout, lock or
+    // serialization conflict) retries the same attempt while retries remain: every write is idempotent.
+    if ((error instanceof ExportControlLookupError || isTransientRpcError(error)) && nextRetryAt(task.attempts) !== null) throw error;
     const message = error instanceof ExportControlLookupError
       ? "export_control:export_control_lookup_failed"
       : `worker_error: ${error instanceof Error ? error.message : String(error)}`;
@@ -2814,7 +2823,7 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
         (task.task_type === "cad_package_import" &&
-          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError)) ||
+          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError || isTransientRpcError(error))) ||
         (task.task_type === "run_vendor_quote" &&
           isRetryableVendorTaskError(error, providerMutationPhase));
       if (shouldRetry) {

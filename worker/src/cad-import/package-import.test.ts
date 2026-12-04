@@ -12,6 +12,8 @@ import {
   EXTRACTED_STEP_TIMESTAMP,
   failCadImport,
   classifyPurchase,
+  duplicateIdentities,
+  isTransientRpcError,
   normalizeFileBasename,
   parseCadImportPayload,
   planPackAndGo,
@@ -127,7 +129,13 @@ function fakePorts(options: {
   rpcError?: (call: Call) => string | null;
   geometry?: Array<{ signature: string; itemId: string; itemVersionId: string }>;
   bomOutcome?: (call: Call) => string;
+  /** The version id write_bom answers with; defaults to the assembly's, or a new id for new_version. */
+  bomVersion?: (call: Call) => string | null;
   resolveOutcome?: (call: Call) => string;
+  duplicateCount?: (call: Call) => number;
+  /** The SQLSTATE of rpcError's errors (P0001 by default; null for a transport error). */
+  rpcCode?: string | null;
+  geometryError?: Error;
 }) {
   const calls: Call[] = [];
   const uploads = new Map<string, Uint8Array>();
@@ -162,7 +170,7 @@ function fakePorts(options: {
       const call = { fn, args };
       calls.push(call);
       const failure = options.rpcError?.(call);
-      if (failure) throw new CadImportRpcError(failure, "P0001");
+      if (failure) throw new CadImportRpcError(failure, options.rpcCode === undefined ? "P0001" : options.rpcCode);
       if (fn === "cad_import_add_member_file") return `file-${String(args.p_original_name)}`;
       if (fn === "cad_import_resolve_item") {
         next += 1;
@@ -171,18 +179,21 @@ function fakePorts(options: {
             item_id: `item-${String(args.p_filename)}`,
             item_version_id: `version-${next}`,
             outcome: options.resolveOutcome?.(call) ?? "created",
-            elsewhere_item_id: null,
+            duplicate_count: options.duplicateCount?.(call) ?? 0,
           },
         ];
       }
       if (fn === "cad_import_write_bom") {
         const outcome = options.bomOutcome?.(call) ?? "written";
         const id = String(args.p_assembly_item_version_id);
-        return [{ item_version_id: outcome === "new_version" ? `${id}-bom` : id, outcome }];
+        return [{ item_version_id: options.bomVersion?.(call) ?? (outcome === "new_version" ? `${id}-bom` : id), outcome }];
       }
       return null;
     },
-    findGeometryMatches: async () => options.geometry ?? [],
+    findGeometryMatches: async () => {
+      if (options.geometryError) throw options.geometryError;
+      return options.geometry ?? [];
+    },
   };
   return { ports, calls, uploads, record, downloads: () => downloads };
 }
@@ -341,7 +352,7 @@ describe("Pack and Go planning (approved defaults)", () => {
     expect(plan.nodes[3].lines.map((line) => [line.childKey, line.instancePath])).toEqual([
       ["zip:Top/Wheel.SLDASM|Big", "Wheel<1>"],
       ["zip:Top/Wheel.SLDASM|Big", "Wheel<2>"],
-      ["zip:Top/Hub.SLDPRT", "Spare hub<1>"],
+      ["zip:Top/Hub.SLDPRT|Default", "Spare hub<1>"],
     ]);
   });
 
@@ -362,6 +373,73 @@ describe("Pack and Go planning (approved defaults)", () => {
     ]);
     const root = plan.nodes.find((node) => node.key === plan.rootKeys[0])!;
     expect(root.lines.map((line) => line.instancePath)).toEqual(["Plate<1>", "Bracket<1>"]);
+    // The missing subassembly is not a line, so the top BOM would be wrong: it is not written.
+    expect(root.droppedLines).toBe(1);
+    const { ports, calls, record } = fakePorts({ source: zip });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "partial" });
+    expect(boms(calls)).toEqual([]);
+    expect((finishOf(calls).p_report as { errors: unknown[] }).errors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ file: "Top.SLDASM", code: "bom_incomplete", missing_lines: 1 })]),
+    );
+  });
+
+  it("writes no BOM for an assembly whose component file is ambiguous in the zip", async () => {
+    const top = assemblyInfo([
+      configuration("Default", [component("Plate", "Plate.SLDPRT", { originalPath: "C:\\Work\\Plate.SLDPRT" }), component("Pin", "Pin.SLDPRT")], true),
+    ]);
+    const { zip, readFile } = fakeZip({ "Top.SLDASM": top, "a/Plate.SLDPRT": info({}), "b/Plate.SLDPRT": info({}), "Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.report.errors).toEqual([expect.objectContaining({ file: "Plate.SLDPRT", code: "ambiguous_file" })]);
+    expect(plan.nodes.find((node) => node.key === plan.rootKeys[0])!.droppedLines).toBe(1);
+    const { ports, calls, record } = fakePorts({ source: zip });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "partial" });
+    expect(boms(calls)).toEqual([]);
+  });
+
+  it("writes an empty BOM for an assembly whose components are all suppressed", async () => {
+    const top = assemblyInfo([configuration("Default", [component("Shim", "Shim.SLDPRT", { suppressed: true })], true)]);
+    const { zip, readFile } = fakeZip({ "Top.SLDASM": top, "Shim.SLDPRT": info({}) });
+    const { ports, calls, record } = fakePorts({ source: zip });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "succeeded" });
+    expect(boms(calls)).toEqual([expect.objectContaining({ p_lines: [] })]);
+  });
+
+  it("makes one part node per configuration, each with its own part number", () => {
+    const top = assemblyInfo([
+      configuration(
+        "Default",
+        [component("Bolt", "Bolt.SLDPRT", { configurationName: "M6x20" }), component("Bolt", "Bolt.SLDPRT", { configurationName: "M6x30", instanceNumber: 2 })],
+        true,
+      ),
+    ]);
+    const bolt = info({
+      configurationNames: ["M6x20", "M6x30"],
+      configurationProperties: [
+        { configurationName: "M6x20", properties: [{ name: "PartNo", value: "B-20", expression: null, isEquation: false }] },
+        { configurationName: "M6x30", properties: [{ name: "PartNo", value: "B-30", expression: null, isEquation: false }] },
+      ],
+    });
+    const { zip, readFile } = fakeZip({ "Top.SLDASM": top, "Bolt.SLDPRT": bolt });
+    const plan = planPackAndGo(zip, { readFile });
+    const parts = plan.nodes.filter((node) => node.kind === "part");
+    expect(parts.map((node) => [node.key, node.partNumber, node.configurationName])).toEqual([
+      ["zip:Bolt.SLDPRT|M6x20", "B-20", "M6x20"],
+      ["zip:Bolt.SLDPRT|M6x30", "B-30", "M6x30"],
+    ]);
+    expect(plan.report.warnings).toEqual([]);
+    expect(duplicateIdentities(plan).size).toBe(0);
+  });
+
+  it("collapses more instances than one version holds, writes no BOM and is partial", async () => {
+    const many = Array.from({ length: 5001 }, (_, i) => component("Pin", "Pin.SLDPRT", { instanceNumber: i + 1 }));
+    const top = assemblyInfo([configuration("Default", many, true)]);
+    const { zip, readFile } = fakeZip({ "Top.SLDASM": top, "Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.incomplete).toBe(true);
+    expect(plan.report.errors).toEqual([expect.objectContaining({ code: "bom_too_many_instances", instances: 5001 })]);
+    const { ports, calls, record } = fakePorts({ source: zip });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "partial" });
+    expect(boms(calls)).toEqual([]);
   });
 
   it("stops before any write when a file property carries an export-control marking", async () => {
@@ -541,10 +619,54 @@ describe("runCadPackageImport fencing and failures", () => {
       expect.arrayContaining([
         expect.objectContaining({ file: "Wheel.SLDASM", code: "assembly_tree_unreadable" }),
         expect.objectContaining({ file: "Wheel.SLDASM", code: "bom_incomplete", tree_unknown: true }),
+        expect.objectContaining({ file: "Top.SLDASM", code: "bom_line_skipped", reason: "child_bom_incomplete" }),
+        expect.objectContaining({ file: "Top.SLDASM", code: "bom_incomplete", child_boms_incomplete: 1 }),
       ]),
     );
-    // Only the top assembly's BOM is written; the wheel keeps whatever BOM it had.
-    expect(boms(calls)).toHaveLength(1);
+    // Neither BOM is written: the wheel's is unknown, and the top's would hold a wheel with a stale BOM.
+    expect(boms(calls)).toEqual([]);
+  });
+
+  it("follows a sibling version write_bom answers with as unchanged", async () => {
+    const wheel = component("Wheel", "Wheel.SLDASM", { configurationName: "Big", children: [component("Hub", "Hub.SLDPRT")] });
+    const top = assemblyInfo([configuration("Default", [wheel], true)]);
+    const { zip, readFile } = fakeZip({
+      "Top.SLDASM": top,
+      "Wheel.SLDASM": assemblyInfo([configuration("Big", wheel.children, true)]),
+      "Hub.SLDPRT": info({}),
+    });
+    const { ports, calls, record } = fakePorts({
+      source: zip,
+      resolveOutcome: () => "reused",
+      bomOutcome: () => "unchanged",
+      bomVersion: (call) => (call.args.p_assembly_item_version_id === "version-2" ? "wheel-sibling" : null),
+    });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "succeeded" });
+    const [, topBom] = boms(calls);
+    expect(topBom.p_lines).toEqual([expect.objectContaining({ child_item_version_id: "wheel-sibling" })]);
+    const report = finishOf(calls).p_report as { files: Array<Record<string, unknown>> };
+    expect(report.files.find((file) => file.name === "Wheel.SLDASM")).toMatchObject({ item_version_id: "wheel-sibling", bom_outcome: "unchanged" });
+  });
+
+  it("counts possible duplicates in the report without naming other projects' items", async () => {
+    const { zip, readFile } = fakeZip({ "Plate.SLDPRT": info({ properties: [{ name: "PartNo", value: "P-1", expression: null, isEquation: false }] }) });
+    const { ports, calls, record } = fakePorts({ source: zip, duplicateCount: () => 2 });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "succeeded" });
+    const report = finishOf(calls).p_report as Record<string, unknown>;
+    expect(report.possible_duplicates).toEqual([{ name: "Plate.SLDPRT", part_number: "P-1", item_id: "item-Plate.SLDPRT", count: 2 }]);
+    expect(report).not.toHaveProperty("part_number_elsewhere");
+  });
+
+  it("lets a transient database error fail the task so it retries, instead of failing the file", async () => {
+    const { zip, readFile } = fakeZip({ "Plate.SLDPRT": info({}) });
+    const lost = fakePorts({ source: zip, rpcError: (call) => (call.fn === "cad_import_resolve_item" ? "fetch failed" : null), rpcCode: null });
+    await expect(runCadPackageImport(lost.ports, { importId: lost.record.id, attempt: 1 }, { readFile })).rejects.toBeInstanceOf(CadImportRpcError);
+    expect(fns(lost.calls)).not.toContain("cad_import_finish");
+    const deadlock = fakePorts({ source: zip, rpcError: (call) => (call.fn === "cad_import_resolve_item" ? "deadlock detected" : null), rpcCode: "40P01" });
+    await expect(runCadPackageImport(deadlock.ports, { importId: deadlock.record.id, attempt: 1 }, { readFile })).rejects.toThrow("deadlock");
+    expect(isTransientRpcError(new CadImportRpcError("pdm_identity_conflict", "P0001"))).toBe(false);
+    expect(isTransientRpcError(new CadImportRpcError("canceling statement due to statement timeout", "57014"))).toBe(true);
+    expect(isTransientRpcError(new Error("fetch failed"))).toBe(false);
   });
 
   it("points parents and the root at the new version the database makes for a changed BOM", async () => {
@@ -706,5 +828,13 @@ describe("assembly STEP import", () => {
     expect(
       report.geometry_suggestions.some((entry) => (entry.same_geometry_item_ids as string[] | undefined)?.includes("older-item")),
     ).toBe(true);
+  });
+
+  it("finishes the import with a warning when the same-geometry lookup fails", async () => {
+    const bytes = read(path.join(STEP, "frame-assembly.step"));
+    const { ports, calls, record } = fakePorts({ source: bytes, record: stepRecord, geometryError: new Error("URI too long") });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({ status: "succeeded" });
+    const report = finishOf(calls).p_report as { warnings: string[] };
+    expect(report.warnings.some((warning) => warning.includes("Same-geometry suggestions are missing"))).toBe(true);
   });
 });

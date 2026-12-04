@@ -1,4 +1,6 @@
 /** The Supabase side of the cad_package_import task (OVD-1205 S4). */
+import { createHash } from "node:crypto";
+
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
@@ -20,6 +22,8 @@ type ImportRow = {
   status: string;
   source_job_file_id: string;
 };
+
+const GEOMETRY_BATCH = 100;
 
 type FileRow = { id: string; storage_bucket: string; storage_path: string; original_name: string; size_bytes: number | null };
 
@@ -102,10 +106,15 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
         upsert: false,
       });
       if (!error) return;
-      // The path is content addressed, so an existing object already holds these bytes.
+      // The path is content addressed, so an existing object should already hold these bytes. Check
+      // it does before trusting it: a different object at the path is never linked to a version.
       const status = String((error as { statusCode?: string | number }).statusCode ?? "");
-      if (status === "409" || /already exists|duplicate/i.test(error.message)) return;
-      throw error;
+      if (status !== "409" && !/already exists|duplicate/i.test(error.message)) throw error;
+      const { data: existing, error: readError } = await supabase.storage.from(bucket).download(path);
+      if (readError || !existing) throw readError ?? new Error("The existing upload could not be read back.");
+      const want = createHash("sha256").update(bytes).digest("hex");
+      const have = createHash("sha256").update(new Uint8Array(await existing.arrayBuffer())).digest("hex");
+      if (have !== want) throw new Error(`A different file already exists at ${path}.`);
     },
 
     async rpc(fn, args) {
@@ -115,18 +124,22 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
     },
 
     async findGeometryMatches(organizationId, signatures) {
-      const { data, error } = await supabase
-        .from("item_versions")
-        .select("id, item_id, geometry_signature")
-        .eq("organization_id", organizationId)
-        .in("geometry_signature", signatures)
-        .limit(2000);
-      if (error) throw new CadImportRpcError(error.message, error.code ?? null);
-      return ((data ?? []) as Array<{ id: string; item_id: string; geometry_signature: string }>).map((row) => ({
-        signature: row.geometry_signature,
-        itemId: row.item_id,
-        itemVersionId: row.id,
-      }));
+      // The signatures go in the query string, 64 characters each: ask in batches so the URL stays
+      // well under proxy limits (100 signatures is about 7 KB).
+      const out: Array<{ signature: string; itemId: string; itemVersionId: string }> = [];
+      for (let at = 0; at < signatures.length && out.length < 2000; at += GEOMETRY_BATCH) {
+        const { data, error } = await supabase
+          .from("item_versions")
+          .select("id, item_id, geometry_signature")
+          .eq("organization_id", organizationId)
+          .in("geometry_signature", signatures.slice(at, at + GEOMETRY_BATCH))
+          .limit(2000 - out.length);
+        if (error) throw new CadImportRpcError(error.message, error.code ?? null);
+        for (const row of (data ?? []) as Array<{ id: string; item_id: string; geometry_signature: string }>) {
+          out.push({ signature: row.geometry_signature, itemId: row.item_id, itemVersionId: row.id });
+        }
+      }
+      return out;
     },
   };
 }
