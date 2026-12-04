@@ -121,6 +121,10 @@ describe("splitStepInSandbox", () => {
       { ...real, structure: { ...real.structure, parts: real.structure.parts.map((part, i) => (i === 0 ? { ...part, quantity: -1 } : part)) } },
       { ...real, structure: { ...real.structure, bom: [{ ...real.structure.bom[0]!, key: "nowhere" }] } },
       { ...real, structure: { ...real.structure, stats: { ...real.structure.stats, bodies: "13" } } },
+      // A BOM that leaves out a part, or lists one twice.
+      { ...real, structure: { ...real.structure, bom: [] } },
+      { ...real, structure: { ...real.structure, bom: real.structure.bom.slice(1) } },
+      { ...real, structure: { ...real.structure, bom: [...real.structure.bom, real.structure.bom[0]!] } },
       // A BOM line whose quantity disagrees with its part.
       { ...real, structure: { ...real.structure, bom: real.structure.bom.map((line, i) => (i === 0 ? { ...line, quantity: line.quantity + 1 } : line)) } },
       // A cycle: the root assembly lists itself as a child.

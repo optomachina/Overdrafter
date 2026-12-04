@@ -294,8 +294,12 @@ function isStructure(value: unknown): value is StepStructure {
       (part) => [part.key, part],
     ),
   );
+  // The reader lists every part exactly once, so a missing or repeated line is not its answer.
+  const bomKeys = new Set<string>();
   for (const line of value.bom as Array<{ key: string; name: string; partNumber: string | null; quantity: number; bodyCount: number; geometrySignature: string | null }>) {
     const part = partByKey.get(line.key);
+    if (bomKeys.has(line.key)) return false;
+    bomKeys.add(line.key);
     if (
       !part ||
       line.quantity !== part.quantity ||
@@ -307,6 +311,7 @@ function isStructure(value: unknown): value is StepStructure {
       return false;
     }
   }
+  if (bomKeys.size !== partByKey.size) return false;
   return (value.similarGeometry as Array<{ partKeys: string[] }>).every((entry) => entry.partKeys.every((key) => partKeys.has(key)));
 }
 
