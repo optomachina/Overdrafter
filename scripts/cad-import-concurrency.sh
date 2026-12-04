@@ -81,15 +81,47 @@ SQL
 IMP1=$("${PSQL[@]}" -c "select id from public.cad_imports where source_job_file_id = '$ZIP1'")
 IMP2=$("${PSQL[@]}" -c "select id from public.cad_imports where source_job_file_id = '$ZIP2'")
 IMP3=$("${PSQL[@]}" -c "select id from public.cad_imports where source_job_file_id = '$ZIP3'")
+# Handshake instead of fixed sleeps: the holder session does its work, then
+# waits (at most 20 s) until the contender session is seen waiting on a lock,
+# and only then goes on and commits. The contender starts only once the holder
+# is in that wait. Either side timing out fails the check, so a run where the
+# two transactions did not overlap can never pass.
+gate() { # contender application_name
+  cat <<SQL
+reset role;
+do \$\$
+declare deadline timestamptz := clock_timestamp() + interval '20 seconds';
+begin
+  loop
+    perform pg_stat_clear_snapshot();
+    exit when exists (select 1 from pg_stat_activity where application_name = '$1' and wait_event_type = 'Lock');
+    if clock_timestamp() > deadline then
+      raise exception 'handshake: % never waited on a lock', '$1';
+    end if;
+    perform pg_sleep(0.05);
+  end loop;
+end
+\$\$;
+SQL
+}
+ready() { # holder application_name holder_pid
+  local i
+  for ((i = 0; i < 400; i++)); do
+    kill -0 "$2" 2> /dev/null || return 0 # it ended early; its wait reports why
+    [[ $("${PSQL[@]}" -c "select count(*) from pg_stat_activity where application_name = '$1' and query like '%handshake%'") == "1" ]] && return 0
+    sleep 0.05
+  done
+  fail "handshake: $1 never reached its wait"
+}
 resolve() { # import part_number_sql file_id sha_char
   echo "select outcome from public.cad_import_resolve_item('$1', 1, 'part', $2, 'race.SLDPRT', 'Race', '$3', repeat('$4', 64), false, null, null, null, null);"
 }
 
 # 1. Identity race ----------------------------------------------------------------
-{ echo "begin; $SERVICE"; resolve "$IMP1" "'RACE-1'" "$F1" a; echo "select pg_sleep(2); commit;"; } | "${PSQL[@]}" > "$OUT/1a.log" 2>&1 &
+{ echo "begin; $SERVICE"; resolve "$IMP1" "'RACE-1'" "$F1" a; gate conc_1b; echo "commit;"; } | PGAPPNAME=conc_1a "${PSQL[@]}" > "$OUT/1a.log" 2>&1 &
 A=$!
-sleep 0.5
-{ echo "begin; $SERVICE"; resolve "$IMP2" "null" "$F2" a; echo "commit;"; } | "${PSQL[@]}" > "$OUT/1b.log" 2>&1 &
+ready conc_1a $A
+{ echo "begin; $SERVICE"; resolve "$IMP2" "null" "$F2" a; echo "commit;"; } | PGAPPNAME=conc_1b "${PSQL[@]}" > "$OUT/1b.log" 2>&1 &
 B=$!
 wait $A || fail "identity race: session A"
 wait $B || fail "identity race: session B"
@@ -100,12 +132,12 @@ echo "ok 1 - a part-number and a file-name import of one file make one item"
 ITEM=$("${PSQL[@]}" -c "select id from public.items where organization_id = '$ORG'")
 
 # 2. Lock order vs the version trigger path -----------------------------------------
-{ echo "begin; select pg_advisory_xact_lock(hashtextextended('pdm-item-version:$ITEM', 0)); select pg_sleep(1.5);
-  insert into public.item_versions (item_id, organization_id, job_file_id, content_sha256) values ('$ITEM', '$ORG', '$F3', repeat('c', 64));
-  commit;"; } | "${PSQL[@]}" > "$OUT/2a.log" 2>&1 &
+{ echo "begin; select pg_advisory_xact_lock(hashtextextended('pdm-item-version:$ITEM', 0));"; gate conc_2b;
+  echo "insert into public.item_versions (item_id, organization_id, job_file_id, content_sha256) values ('$ITEM', '$ORG', '$F3', repeat('c', 64));
+  commit;"; } | PGAPPNAME=conc_2a "${PSQL[@]}" > "$OUT/2a.log" 2>&1 &
 A=$!
-sleep 0.5
-{ echo "begin; $SERVICE"; resolve "$IMP1" "'RACE-1'" "$F4" d; echo "commit;"; } | "${PSQL[@]}" > "$OUT/2b.log" 2>&1 &
+ready conc_2a $A
+{ echo "begin; $SERVICE"; resolve "$IMP1" "'RACE-1'" "$F4" d; echo "commit;"; } | PGAPPNAME=conc_2b "${PSQL[@]}" > "$OUT/2b.log" 2>&1 &
 B=$!
 wait $A || fail "trigger lock order: version insert"
 wait $B || fail "trigger lock order: import"
@@ -115,17 +147,17 @@ echo "ok 2 - an import waiting behind a version insert on the same item does not
 
 # 3. Lock order vs pdm_record_upload, both ways ----------------------------------------
 upload="select public.pdm_record_upload('$ORG', '$PROJECT', null, 'part', 'RACE-1', 'race.SLDPRT', 'Race', '$F5', 'upload', null);"
-{ echo "begin; $upload select pg_sleep(1.5); commit;"; } | "${PSQL[@]}" > "$OUT/3a.log" 2>&1 &
+{ echo "begin; $upload"; gate conc_3b; echo "commit;"; } | PGAPPNAME=conc_3a "${PSQL[@]}" > "$OUT/3a.log" 2>&1 &
 A=$!
-sleep 0.5
-{ echo "begin; $SERVICE"; resolve "$IMP1" "'RACE-1'" "$F6" e; echo "commit;"; } | "${PSQL[@]}" > "$OUT/3b.log" 2>&1 &
+ready conc_3a $A
+{ echo "begin; $SERVICE"; resolve "$IMP1" "'RACE-1'" "$F6" e; echo "commit;"; } | PGAPPNAME=conc_3b "${PSQL[@]}" > "$OUT/3b.log" 2>&1 &
 B=$!
 wait $A || fail "upload lock order: upload first"
 wait $B || fail "upload lock order: import second"
-{ echo "begin; $SERVICE"; resolve "$IMP2" "'RACE-1'" "$F2" f; echo "select pg_sleep(1.5); commit;"; } | "${PSQL[@]}" > "$OUT/3c.log" 2>&1 &
+{ echo "begin; $SERVICE"; resolve "$IMP2" "'RACE-1'" "$F2" f; gate conc_3d; echo "commit;"; } | PGAPPNAME=conc_3c "${PSQL[@]}" > "$OUT/3c.log" 2>&1 &
 A=$!
-sleep 0.5
-{ echo "begin; ${upload/$F5/$F1}"; echo "commit;"; } | "${PSQL[@]}" > "$OUT/3d.log" 2>&1 &
+ready conc_3c $A
+{ echo "begin; ${upload/$F5/$F1}"; echo "commit;"; } | PGAPPNAME=conc_3d "${PSQL[@]}" > "$OUT/3d.log" 2>&1 &
 B=$!
 wait $A || fail "upload lock order: import first"
 wait $B || fail "upload lock order: upload second"
@@ -136,10 +168,10 @@ echo "ok 3 - imports and pdm_record_upload on the same item do not deadlock in e
 
 # 4. Concurrent retries --------------------------------------------------------------
 "${PSQL[@]}" -c "begin; $SERVICE select public.cad_import_finish('$IMP3', 1, 'failed', null, null, null, 'crash'); commit;" > /dev/null
-{ echo "begin; $SERVICE select public.cad_import_request('$ZIP3', 'packgo_zip'); select pg_sleep(1); commit;"; } | "${PSQL[@]}" > "$OUT/4a.log" 2>&1 &
+{ echo "begin; $SERVICE select public.cad_import_request('$ZIP3', 'packgo_zip');"; gate conc_4b; echo "commit;"; } | PGAPPNAME=conc_4a "${PSQL[@]}" > "$OUT/4a.log" 2>&1 &
 A=$!
-sleep 0.3
-{ echo "begin; $SERVICE select public.cad_import_request('$ZIP3', 'packgo_zip'); commit;"; } | "${PSQL[@]}" > "$OUT/4b.log" 2>&1 &
+ready conc_4a $A
+{ echo "begin; $SERVICE select public.cad_import_request('$ZIP3', 'packgo_zip'); commit;"; } | PGAPPNAME=conc_4b "${PSQL[@]}" > "$OUT/4b.log" 2>&1 &
 B=$!
 wait $A || fail "retry: session A"
 wait $B || fail "retry: session B"
@@ -158,17 +190,17 @@ select id::uuid, '$JOB', '$ORG', '$USR', 'conc/' || id, name, lower(name), 'cad'
 from (values ('$F7', 'mix.SLDPRT'), ('$F8', 'mix.SLDPRT'), ('$F9', 'mix2.SLDPRT'), ('$F10', 'mix2.SLDPRT')) file(id, name);" > /dev/null
 mixresolve() { echo "select outcome from public.cad_import_resolve_item('$IMP1', 1, 'part', '$1', '$2', 'Mix', '$3', repeat('$4', 64), false, null, null, null, null);"; }
 mixupload() { echo "select public.pdm_record_upload('$ORG', '$PROJECT', null, 'part', null, '$1', 'Mix', '$2', 'upload', null);"; }
-{ echo "begin; $SERVICE"; mixresolve MIX-1 mix.SLDPRT "$F7" 1; echo "select pg_sleep(1.5); commit;"; } | "${PSQL[@]}" > "$OUT/5a.log" 2>&1 &
+{ echo "begin; $SERVICE"; mixresolve MIX-1 mix.SLDPRT "$F7" 1; gate conc_5b; echo "commit;"; } | PGAPPNAME=conc_5a "${PSQL[@]}" > "$OUT/5a.log" 2>&1 &
 A=$!
-sleep 0.5
-{ echo "begin;"; mixupload mix.SLDPRT "$F8"; echo "commit;"; } | "${PSQL[@]}" > "$OUT/5b.log" 2>&1 &
+ready conc_5a $A
+{ echo "begin;"; mixupload mix.SLDPRT "$F8"; echo "commit;"; } | PGAPPNAME=conc_5b "${PSQL[@]}" > "$OUT/5b.log" 2>&1 &
 B=$!
 wait $A || fail "import vs upload: import first"
 wait $B || fail "import vs upload: upload second"
-{ echo "begin;"; mixupload mix2.SLDPRT "$F9"; echo "select pg_sleep(1.5); commit;"; } | "${PSQL[@]}" > "$OUT/5c.log" 2>&1 &
+{ echo "begin;"; mixupload mix2.SLDPRT "$F9"; gate conc_5d; echo "commit;"; } | PGAPPNAME=conc_5c "${PSQL[@]}" > "$OUT/5c.log" 2>&1 &
 A=$!
-sleep 0.5
-{ echo "begin; $SERVICE"; mixresolve MIX-2 mix2.SLDPRT "$F10" 2; echo "commit;"; } | "${PSQL[@]}" > "$OUT/5d.log" 2>&1 &
+ready conc_5c $A
+{ echo "begin; $SERVICE"; mixresolve MIX-2 mix2.SLDPRT "$F10" 2; echo "commit;"; } | PGAPPNAME=conc_5d "${PSQL[@]}" > "$OUT/5d.log" 2>&1 &
 B=$!
 wait $A || fail "import vs upload: upload first"
 wait $B || fail "import vs upload: import second"
