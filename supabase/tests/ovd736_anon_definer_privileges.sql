@@ -377,6 +377,7 @@ insert into ovd736_authenticated_allowlist (sig, reason) values
   ('public.current_user_can_access_manual_quote_artifact(uuid,text,text,boolean,boolean)', 'RLS helper: called by authenticated policies on public.vendor_quote_artifacts, storage.objects'),
   ('public.current_user_can_delete_unregistered_manual_quote_upload(text,text,text,timestamp with time zone)', 'RLS helper: called by authenticated policies on storage.objects'),
   ('public.current_user_has_commercial_capability(text)', 'RLS helper: called by authenticated policies on public.commercial_admin_audit_events'),
+  ('public.cad_import_request(uuid,text)', 'signed in RPC: CAD package import request for the OVD-1205 upload path; only for user_can_edit_job on the source file job, service role otherwise'),
   ('public.current_user_has_current_founding_beta_access(uuid)', 'RLS helper: called by authenticated policies on public.jobs, storage.objects'),
   ('public.current_user_has_export_cleared_upload(text,text)', 'RLS helper: called by the OVD-723 authenticated insert policy on storage.objects'),
   ('public.is_internal_user(uuid)', 'RLS helper: called by authenticated policies on public.approved_part_requirements, public.audit_events, public.debug_extraction_runs and 21 more'),
