@@ -165,6 +165,8 @@ select throws_ok($$select * from public.cad_import_write_bom((select id from t w
   'P0001', 'pdm_bom_parent_not_assembly', 'a part cannot hold BOM lines');
 select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060'), '[]'::jsonb)$$,
   'P0001', 'cad_import_bom_scope', 'an import cannot write the BOM of another project''s item');
+select throws_ok($$select * from public.cad_import_write_bom((select id from t where key = 'import'), 1, (select id from t where key = 'dolly'), jsonb_build_array(jsonb_build_object('child_item_version_id', (select id from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060' limit 1), 'quantity', 1, 'instance_path', 'x-1')))$$,
+  'P0001', 'cad_import_bom_scope', 'a BOM line cannot point at another project''s version');
 select is((select sum(quantity)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and configuration_name = 'Weldment'), 13, 'the lines carry quantities and the BOM configuration');
 select is((select count(*)::int from public.assembly_bom_lines where assembly_item_version_id = (select id from t where key = 'dolly') and is_bought_part), 2, 'hardware lines are marked bought');
 
@@ -330,6 +332,8 @@ select ok(not has_function_privilege('authenticated', 'public.cad_import_add_mem
 
 -- Finish.
 select throws_ok($$select public.cad_import_finish((select id from t where key = 'import'), 1, 'done', null, null, null, null)$$, 'P0001', 'cad_import_status', 'unknown final status is refused');
+select throws_ok($$select public.cad_import_finish((select id from t where key = 'import'), 1, 'succeeded', (select id from public.item_versions where item_id = 'c1d00000-0000-4000-8000-000000000060' limit 1), null, null, null)$$,
+  'P0001', 'cad_import_root_scope', 'the import root must be in the import''s scope');
 select lives_ok($$select public.cad_import_finish((select id from t where key = 'import'), 1, 'succeeded', (select id from t where key = 'dolly'), 'Weldment', '{"missing":[],"suppressed":["Rivet-3"],"suggestions":[]}'::jsonb, null)$$, 'the worker closes the import');
 select results_eq($$select status, parts_done, completed_at is not null, root_item_version_id from public.cad_imports where id = (select id from t where key = 'import')$$,
   $$select 'succeeded'::text, 6, true, (select id from t where key = 'dolly')$$, 'the import is closed with its root and progress');
@@ -358,7 +362,10 @@ select throws_ok($$select public.cad_import_finish((select id from t where key =
 select throws_ok($$select public.cad_import_progress((select id from t where key = 'cart'), 3, 3, 0)$$, 'P0001', 'cad_import_stale_attempt', 'a future attempt number is refused too');
 select lives_ok($$select public.cad_import_progress((select id from t where key = 'cart'), 2, 3, 1)$$, 'progress lower than before is accepted');
 select is((select parts_done from public.cad_imports where id = (select id from t where key = 'cart')), 2, 'but progress never goes backwards');
-select lives_ok($$select public.cad_import_finish((select id from t where key = 'cart'), 2, 'partial', (select id from t where key = 'dolly'), 'Default', '{"missing":["a.sldprt"]}'::jsonb, null)$$, 'attempt 2 ends partial');
+insert into t select 'cartroot', item_version_id from public.cad_import_resolve_item((select id from t where key = 'cart'), 2, 'part', null, 'Cart.step', 'Cart', 'c1d00000-0000-4000-8000-000000000049', repeat('9', 64), false, null, null, null, null);
+select throws_ok($$select public.cad_import_finish((select id from t where key = 'cart'), 2, 'partial', (select id from t where key = 'dolly'), 'Default', '{}'::jsonb, null)$$,
+  'P0001', 'cad_import_root_scope', 'a root from another job''s scope is refused');
+select lives_ok($$select public.cad_import_finish((select id from t where key = 'cart'), 2, 'partial', (select id from t where key = 'cartroot'), 'Default', '{"missing":["a.sldprt"]}'::jsonb, null)$$, 'attempt 2 ends partial');
 
 -- A partial import is retried with its run state cleared.
 select is(public.cad_import_request('c1d00000-0000-4000-8000-000000000049', 'step_assembly'), (select id from t where key = 'cart'), 'requesting a partial import again returns the same import');
