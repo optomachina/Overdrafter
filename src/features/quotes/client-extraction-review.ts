@@ -94,7 +94,7 @@ function savedAfterExtraction(
   propertyState: ClientPartPropertyState | null,
 ) {
   const savedAt = parseZonedTimestampMicros(propertyState?.requestDetailsSavedAt);
-  const extractedAt = parseZonedTimestampMicros(diagnostics.extractedAt);
+  const extractedAt = parseZonedTimestampMicros(diagnostics.contentReadAt ?? diagnostics.extractedAt);
 
   if (savedAt === null || extractedAt === null) {
     return false;

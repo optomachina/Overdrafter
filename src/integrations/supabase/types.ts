@@ -538,6 +538,7 @@ export type Database = {
       }
       drawing_extractions: {
         Row: {
+          content_read_at: string | null
           confidence: number | null
           created_at: string
           evidence: Json
@@ -552,6 +553,7 @@ export type Database = {
           warnings: Json
         }
         Insert: {
+          content_read_at?: string | null
           confidence?: number | null
           created_at?: string
           evidence?: Json
@@ -566,6 +568,7 @@ export type Database = {
           warnings?: Json
         }
         Update: {
+          content_read_at?: string | null
           confidence?: number | null
           created_at?: string
           evidence?: Json
