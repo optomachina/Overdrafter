@@ -50,7 +50,7 @@ describe("useClientJobFilePicker Founding Beta guard", () => {
       } as never);
     });
     expect(onFilesSelected).not.toHaveBeenCalled();
-    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("invitation required"));
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("An invitation is required"));
   });
 
   it("rechecks access after selection and catches a revocation", async () => {

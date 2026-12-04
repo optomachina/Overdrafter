@@ -24,7 +24,7 @@ const CLIENT_QUOTED_PROJECT_NAME = "Synthetic quote comparison";
 // Seeded part names owned by client.demo; job titles contain them too.
 const CLIENT_PART_NAMES = ["FX-100", "FX-101", "FX-200"];
 
-const NOT_ENROLLED_MESSAGE = /Founding Beta invitation required to create new parts or upload files/;
+const NOT_ENROLLED_MESSAGE = /An invitation is required to create new parts or upload files/;
 const PART_DENIED_MESSAGE = "This part could not be loaded.";
 const ACCESS_STATE_RPC = "api_get_founding_beta_access_state";
 const WRITE_RPCS = [
@@ -150,7 +150,7 @@ async function readJobRows(actor: Actor, jobId: string): Promise<unknown> {
 }
 
 function foundingBetaNotice(page: Page): Locator {
-  return page.locator("section").filter({ hasText: "Founding Beta new-part access" });
+  return page.getByRole("region", { name: "New-part access", exact: true });
 }
 
 function notEnrolledToast(page: Page): Locator {
