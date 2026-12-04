@@ -12,6 +12,7 @@ type PartInfoPanelProps = {
   onSave: () => void;
   onUploadRevision: () => void;
   isSaving?: boolean;
+  saveDisabled?: boolean;
   statusContent?: ReactNode;
   onResetField?: (field: ClientPartPropertyOverrideField) => void;
   onResetAllFields?: () => void;
@@ -28,6 +29,7 @@ export function PartInfoPanel({
   onSave,
   onUploadRevision,
   isSaving = false,
+  saveDisabled = false,
   statusContent = null,
   onResetField,
   onResetAllFields,
@@ -54,6 +56,7 @@ export function PartInfoPanel({
               onSave={onSave}
               onUploadRevision={onUploadRevision}
               isSaving={isSaving}
+              saveDisabled={saveDisabled}
               onResetField={onResetField}
               onResetAllFields={onResetAllFields}
               fieldDefaults={fieldDefaults}
