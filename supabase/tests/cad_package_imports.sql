@@ -268,6 +268,11 @@ insert into t select 'b9', item_id from public.item_versions where id = (select 
 select isnt((select id from t where key = 'b9'), (select id from t where key = 'bolt'), 'an upload with part number B-9 does not become a version of the item that recorded B-1');
 select results_eq($$select part_number, filename from public.items where id = (select id from t where key = 'b9')$$, $$values ('B-9'::text, 'bolt.SLDPRT'::text)$$, 'it gets an item of its own');
 select is((select count(*)::int from public.item_versions where item_id = (select id from t where key = 'bolt')), 2, 'bolt''s version history is untouched');
+-- Nor does a part number equal to that item's file-name identity: the item
+-- learned B-1, so part number BOLT is a different part (as in the import).
+select throws_ok($$select public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', 'BOLT', 'bolt-plain.SLDPRT', 'Bolt', 'c1d00000-0000-4000-8000-000000000050', 'upload', null)$$,
+  'P0001', 'pdm_identity_conflict', 'an upload whose part number is the file-name identity of an item that recorded another part number is a conflict');
+select is((select count(*)::int from public.item_versions where item_id = (select id from t where key = 'bolt')), 2, 'and bolt gets no version from it');
 -- A part-number-less upload matches any project item with its file name (as the import does) ...
 insert into t values ('y9v', public.pdm_record_upload('c1d00000-0000-4000-8000-000000000010', 'c1d00000-0000-4000-8000-000000000030', null, 'part', null, 'y9.SLDPRT', 'Y9', 'c1d00000-0000-4000-8000-000000000050', 'upload', null));
 select is((select item_id from public.item_versions where id = (select id from t where key = 'y9v')),
