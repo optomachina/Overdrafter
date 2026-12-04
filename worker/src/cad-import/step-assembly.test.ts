@@ -178,7 +178,14 @@ describe("analyzeStepAssembly unsupported results", () => {
     expect(reason(new Uint8Array())).toBe("empty");
     expect(reason("not a step file")).toBe("not_step");
     expect(reason(new Uint8Array([0, 1, 2, 3]))).toBe("not_step");
-    expect(reason("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;")).toBe("no_product_structure");
+    const pointOnly = (schemas: string) =>
+      `ISO-10303-21;\nHEADER;\nFILE_SCHEMA((${schemas}));\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;`;
+    expect(reason(pointOnly("'AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'"))).toBe("no_product_structure");
+    // The schema is checked first, and must be the whole declared name: one schema, no suffix.
+    expect(reason("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\nENDSEC;\nEND-ISO-10303-21;")).toBe("unsupported_encoding");
+    expect(reason(pointOnly("'AUTOMOTIVE_DESIGN-EXPERIMENTAL'"))).toBe("unsupported_encoding");
+    expect(reason(pointOnly("'AUTOMOTIVE_DESIGN','VENDOR_SCHEMA'"))).toBe("unsupported_encoding");
+    expect(reason(pointOnly("'CONFIG_CONTROL_DESIGN'"))).toBe("no_product_structure");
     expect(reason(build([unit("Plate")]).slice(0, 4000))).toBe("corrupt");
   });
 

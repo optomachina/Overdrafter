@@ -13,6 +13,7 @@
  */
 
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   analyzeStepAssembly,
@@ -258,7 +259,54 @@ function isStructure(value: unknown): value is StepStructure {
       if (!(child.kind === "part" ? partKeys : assemblyKeys).has(child.key)) return false;
     }
   }
-  if (!(value.bom as Array<{ key: string }>).every((line) => partKeys.has(line.key))) return false;
+  // The assembly graph must be acyclic (a shared subassembly is fine): a consumer walks it.
+  const childrenOf = new Map(
+    (value.assemblies as Array<{ key: string; children: Array<{ key: string; kind: string }> }>).map((assembly) => [
+      assembly.key,
+      assembly.children.filter((child) => child.kind === "assembly").map((child) => child.key),
+    ]),
+  );
+  const state = new Map<string, 1 | 2>();
+  for (const start of childrenOf.keys()) {
+    if (state.has(start)) continue;
+    const stack: Array<{ key: string; next: number }> = [{ key: start, next: 0 }];
+    state.set(start, 1);
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!;
+      const children = childrenOf.get(top.key)!;
+      if (top.next >= children.length) {
+        state.set(top.key, 2);
+        stack.pop();
+        continue;
+      }
+      const child = children[top.next++]!;
+      const seen = state.get(child);
+      if (seen === 1) return false;
+      if (seen === undefined) {
+        state.set(child, 1);
+        stack.push({ key: child, next: 0 });
+      }
+    }
+  }
+  // Each BOM line repeats its part's totals; any disagreement means the answer is not the reader's.
+  const partByKey = new Map(
+    (value.parts as Array<{ key: string; quantity: number; bodies: unknown[]; geometrySignature: string | null; name: string; partNumber: string | null }>).map(
+      (part) => [part.key, part],
+    ),
+  );
+  for (const line of value.bom as Array<{ key: string; name: string; partNumber: string | null; quantity: number; bodyCount: number; geometrySignature: string | null }>) {
+    const part = partByKey.get(line.key);
+    if (
+      !part ||
+      line.quantity !== part.quantity ||
+      line.bodyCount !== part.bodies.length ||
+      line.geometrySignature !== part.geometrySignature ||
+      line.name !== part.name ||
+      line.partNumber !== part.partNumber
+    ) {
+      return false;
+    }
+  }
   return (value.similarGeometry as Array<{ partKeys: string[] }>).every((entry) => entry.partKeys.every((key) => partKeys.has(key)));
 }
 
@@ -291,6 +339,9 @@ export function validateStepSplitResult(value: unknown, extractParts: boolean): 
 // ---------------------------------------------------------------------------------------------
 // Running the child
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const finiteOr = (value: number | undefined, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
+
 const unreadable: StepSplitResult = { status: "unsupported", reason: "corrupt", message: "The STEP reader gave an unreadable answer." };
 
 export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOptions = {}): Promise<StepSplitResult> {
@@ -300,11 +351,14 @@ export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOption
     return Promise.resolve({ status: "unsupported", reason: "too_large", message: "The file is larger than the reader allows." });
   }
   const memoryMb = Math.max(16, Math.floor(options.memoryMb ?? DEFAULT_STEP_SANDBOX_MEMORY_MB));
-  const timeoutMs = Math.max(1, Math.floor(options.timeoutMs ?? DEFAULT_STEP_SANDBOX_TIMEOUT_MS));
-  const maxResultBytes = Math.max(1024, Math.floor(options.maxResultBytes ?? DEFAULT_STEP_SANDBOX_MAX_RESULT_BYTES));
+  // Node's timers hold at most 2^31 - 1 ms; a longer delay would fire after 1 ms.
+  const timeoutMs = Math.min(MAX_TIMER_MS, Math.max(1, Math.floor(finiteOr(options.timeoutMs, DEFAULT_STEP_SANDBOX_TIMEOUT_MS))));
+  const maxResultBytes = Math.max(1, Math.floor(finiteOr(options.maxResultBytes, DEFAULT_STEP_SANDBOX_MAX_RESULT_BYTES)));
   const extractParts = options.extractParts ?? false;
   const entry = options.entry ?? defaultEntry();
   const entryPath = entry instanceof URL ? fileURLToPath(entry) : entry;
+  // A missing entry is a deployment fault, not the file's: say so instead of failing the file.
+  if (!fs.existsSync(entryPath)) return Promise.reject(new StepSandboxStartError(`The STEP reader is missing: ${entryPath}`));
   const childOptions: StepSandboxChildOptions = { limits, extractParts, timestamp: options.timestamp };
 
   return new Promise<StepSplitResult>((resolve, reject) => {

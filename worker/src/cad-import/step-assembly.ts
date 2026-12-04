@@ -277,6 +277,10 @@ function walkClosure(
   const stack: number[] = [...roots].reverse();
   const local = new Set<number>();
   const fresh: number[] = [];
+  // Every distinct entity found so far, visited or waiting: the cap applies before a new one is kept.
+  // Every one of them is visited in the end, so this accepts exactly the closures the order check does.
+  const discovered = new Set<number>(roots);
+  if (discovered.size > maxEntities) fail("limits_exceeded", "A body reaches more entities than the reader allows.");
   while (stack.length > 0) {
     const id = stack.pop()!;
     if (seen.has(id)) continue;
@@ -295,6 +299,10 @@ function walkClosure(
       budget.references -= 1;
       if (budget.references < 0) fail("limits_exceeded", "The geometry holds more references than the reader allows.");
       if (!seen.has(target) && !local.has(target)) {
+        if (!discovered.has(target)) {
+          discovered.add(target);
+          if (discovered.size > maxEntities) fail("limits_exceeded", "A body reaches more entities than the reader allows.");
+        }
         local.add(target);
         fresh.push(target);
       }
@@ -329,7 +337,10 @@ function geometrySignature(
   try {
     representationType = brepRepresentationType(cursor, [cursor.index.entities.get(bodyId)!.type], order);
   } catch (error) {
-    if (error instanceof StepFormatError) throw new Unsupported("unsupported_encoding", error.message);
+    // A representation mismatch is unsupported_encoding; running out of parse budget stays limits_exceeded.
+    if (error instanceof StepFormatError) {
+      throw new Unsupported(error.reason === "limits_exceeded" ? "limits_exceeded" : "unsupported_encoding", error.message);
+    }
     throw error;
   }
   const hash = createHash("sha256");
@@ -662,17 +673,19 @@ export function analyzeStepAssembly(
       }
       throw error;
     }
-    const cursor: Cursor = { index, cache: new Map(), budget: { values: limits.maxParsedValues } };
-    const warnings = new Warn();
-    const structure = readStructure(cursor, limits);
-    if (structure.products.size === 0) {
-      throw new Unsupported("no_product_structure", "The file has no product definitions with geometry or assembly links.");
-    }
+    // The schema first: a file in a schema this reader does not read is unsupported_encoding, as the
+    // extractor says, whatever its product structure looks like.
     if (!isSupportedSchema(index.schema)) {
       throw new Unsupported(
         "unsupported_encoding",
         `The file declares schema ${index.schema === null ? "(none)" : `"${index.schema.slice(0, 80)}"`}; this reader reads AP203, AP214 and AP242 files only.`,
       );
+    }
+    const cursor: Cursor = { index, cache: new Map(), budget: { values: limits.maxParsedValues } };
+    const warnings = new Warn();
+    const structure = readStructure(cursor, limits);
+    if (structure.products.size === 0) {
+      throw new Unsupported("no_product_structure", "The file has no product definitions with geometry or assembly links.");
     }
     return { status: "ok", structure: buildStructure(cursor, structure, limits, warnings) };
   } catch (error) {
@@ -716,7 +729,15 @@ function buildStructure(cursor: Cursor, structure: Structure, limits: StepReadLi
       body.representationType = checked.representationType;
       bodies += 1;
     }
-    // A part is written as one file, so its bodies must share one representation type.
+    // A part is written as one file, so its bodies must share one representation context (units and
+    // tolerance) and one representation type: the same checks extraction makes, so ok means writable.
+    if (product.bodies.length > 0) {
+      const contexts = new Set(product.bodies.map((body) => contextForRepresentation(body.representationId)));
+      if (contexts.has(null)) throw new Unsupported("corrupt", `"${product.name}" has a shape representation with no context.`);
+      if (contexts.size > 1) {
+        throw new Unsupported("unsupported_encoding", `"${product.name}" has bodies in different units or contexts, which cannot be written as one part.`);
+      }
+    }
     const types = new Set(product.bodies.map((body) => body.representationType));
     if (types.size > 1) {
       throw new Unsupported(
@@ -1081,7 +1102,7 @@ function brepRepresentationType(cursor: Cursor, bodyTypes: string[], closureIds:
  * Source schemas whose geometry and topology entities (ISO 10303-42 resources) an AP214 file can carry.
  * Extracted files always declare AP214 to match the AP214 product structure written around the bodies.
  */
-const SUPPORTED_SCHEMA = /^(AUTOMOTIVE_DESIGN(_CC2)?|CONFIG_CONTROL_DESIGN|AP203_CONFIGURATION_CONTROLLED_3D_DESIGN_OF_MECHANICAL_PARTS_AND_ASSEMBLY_MIM_LF|AP214_AUTOMOTIVE_DESIGN|AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF|AP242_MANAGED_MODEL_BASED_3D_ENGINEERING)\b/i;
+const SUPPORTED_SCHEMA = /^(AUTOMOTIVE_DESIGN(_CC2)?|CONFIG_CONTROL_DESIGN|AP203_CONFIGURATION_CONTROLLED_3D_DESIGN_OF_MECHANICAL_PARTS_AND_ASSEMBLY_MIM_LF|AP214_AUTOMOTIVE_DESIGN|AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF|AP242_MANAGED_MODEL_BASED_3D_ENGINEERING)(\s*\{[^{}]*\})?$/i;
 const OUTPUT_SCHEMA = "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }";
 
 function isSupportedSchema(schema: string | null): boolean {
