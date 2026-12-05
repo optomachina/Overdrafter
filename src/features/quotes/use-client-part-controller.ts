@@ -770,12 +770,37 @@ export function useClientPartController(
         : null;
       if (!refreshedDraft) throw new Error("Request details could not be refreshed.");
       const properties = refreshedDetail.part?.clientRequirement?.projectPartProperties;
+      const textDefault = (field: ClientPartPropertyOverrideField) => {
+        const value = properties?.defaults[field];
+        return typeof value === "string" ? value : null;
+      };
+      const defaultDraft = refreshedDetail.part?.clientRequirement && properties
+        ? buildRequestDraftFromPartDetail({
+          ...refreshedDetail,
+          part: {
+            ...refreshedDetail.part,
+            clientRequirement: {
+              ...refreshedDetail.part.clientRequirement,
+              description: textDefault("description"),
+              partNumber: textDefault("partNumber"),
+              revision: textDefault("revision"),
+              material: textDefault("material"),
+              finish: textDefault("finish"),
+              threads: textDefault("threads"),
+              process: textDefault("process"),
+              tightestToleranceInch: typeof properties.defaults.tightestToleranceInch === "number"
+                ? properties.defaults.tightestToleranceInch : null,
+            },
+          },
+        }, input.jobId)
+        : null;
       const resetApplied = properties && input.fields.every((field) =>
         Object.prototype.hasOwnProperty.call(properties.defaults, field) &&
+        (properties.defaults[field] === null || typeof properties.defaults[field] === (field === "tightestToleranceInch" ? "number" : "string")) &&
         !Object.prototype.hasOwnProperty.call(properties.overrides, field) &&
-        refreshedDraft[field] === properties.defaults[field],
+        defaultDraft && refreshedDraft[field] === defaultDraft[field],
       );
-      if (!resetApplied) throw new Error("The reset hasn't been applied yet. Try again in a moment, or reload the page.");
+      if (!resetApplied) throw new Error("The reset hasn't been applied yet. If it still hasn't applied after a retry, reload the page to start over. Unsaved edits will be lost.");
 
       const currentPreservation = patchDraftPreservationRef.current;
       const draftToPreserve = currentPreservation?.draft ?? input.draftSnapshot;

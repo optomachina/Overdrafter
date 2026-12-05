@@ -4835,7 +4835,7 @@ describe("ClientPart", () => {
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Unsaved note" } });
     fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
     fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    await screen.findByText("The reset hasn't been applied yet. Try again in a moment, or reload the page.");
+    await screen.findByText("The reset hasn't been applied yet. If it still hasn't applied after a retry, reload the page to start over. Unsaved edits will be lost.");
     expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
     expect(screen.getByLabelText("Description")).toHaveValue("Old override");
     description = "Extracted description";
@@ -4892,6 +4892,27 @@ describe("ClientPart", () => {
     act(() => result.current.handleRetryResetRefresh());
     await waitFor(() => expect(result.current.resetRefreshRequired).toBe(false));
     expect(result.current.effectiveRequestDraft?.description).toBe("Extracted description");
+    expect(result.current.effectiveRequestDraft?.notes).toBe("Unsaved note");
+  });
+
+  it("accepts a null process default after reset all for a manufacturing quote (OVD-1155)", async () => {
+    const base = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      job: { ...base.job, requested_service_kinds: ["manufacturing_quote"], primary_service_kind: "manufacturing_quote" },
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, process: null, projectPartProperties: {
+        defaults: { description: null, partNumber: null, revision: null, material: "Unknown material", finish: null, tightestToleranceInch: null, threads: null, process: null },
+        overrides: {}, createdAt: null, updatedAt: null,
+      } } },
+    }));
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    const { result } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.process).toBe("CNC Machining"));
+    act(() => result.current.handleDraftChange({ notes: "Unsaved note" }));
+    act(() => result.current.handleResetAllFields());
+    await waitFor(() => expect(result.current.resetFieldMutation.isError).toBe(true));
+    act(() => result.current.handleRetryResetRefresh());
+    await waitFor(() => expect(result.current.resetRefreshRequired).toBe(false));
+    expect(result.current.effectiveRequestDraft?.process).toBe("CNC Machining");
     expect(result.current.effectiveRequestDraft?.notes).toBe("Unsaved note");
   });
 

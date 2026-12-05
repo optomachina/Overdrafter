@@ -608,7 +608,7 @@ const ClientPart = () => {
                 <Button type="button" variant="outline" size="sm" onClick={handleRetryResetRefresh} disabled={retryResetRefreshMutation.isPending}>
                   {retryResetRefreshMutation.isPending ? "Refreshing…" : "Try again"}
                 </Button>
-                {retryResetRefreshMutation.isError ? <p>{retryResetRefreshMutation.error.message === "The reset hasn't been applied yet. Try again in a moment, or reload the page." ? retryResetRefreshMutation.error.message : "Refresh failed. Please try again."}</p> : null}
+                {retryResetRefreshMutation.isError ? <p>{retryResetRefreshMutation.error.message.startsWith("The reset hasn't been applied yet.") ? retryResetRefreshMutation.error.message : "Refresh failed. Please try again."}</p> : null}
               </div>
             ) : null}
             {revisionOptions.length > 1 ? (
