@@ -13,10 +13,12 @@ import dns from "node:dns";
 import fs from "node:fs";
 import http from "node:http";
 import net, { connect as namedConnect } from "node:net";
+import moduleApi from "node:module";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import v8 from "node:v8";
 
 type Orders = { mode: "probe" | "read" | "connect" | "stdinConnect" | "throw"; outsideFile: string; port: number };
 
@@ -38,7 +40,7 @@ function attempt(run: () => unknown): string {
 const require = createRequire(import.meta.url);
 const parts: Buffer[] = [];
 process.stdin.on("data", (chunk: Buffer) => parts.push(chunk));
-process.stdin.on("end", () => {
+process.stdin.on("end", async () => {
   const orders = JSON.parse(Buffer.concat(parts).toString("utf8")) as Orders;
   const own = path.dirname(fileURLToPath(import.meta.url));
   if (orders.mode === "read") fs.readFileSync(orders.outsideFile);
@@ -84,7 +86,19 @@ process.stdin.on("end", () => {
     dns: attempt(() => dns.lookup("localhost", () => {})),
     spawn: attempt(() => childProcess.spawnSync("/bin/sh", ["-c", "true"])),
     worker: attempt(() => new Worker("process.exit(0)", { eval: true })),
+    heapSnapshot: attempt(() => v8.writeHeapSnapshot(path.join(own, "heap.heapsnapshot"))),
+    report: attempt(() => process.report!.writeReport(path.join(own, "report.json"))),
+    reportOnFatalError: attempt(() => { process.report!.reportOnFatalError = true; }),
+    loadEnvFile: attempt(() => process.loadEnvFile(orders.outsideFile)),
+    register: attempt(() => moduleApi.register("file:///unused.mjs")),
   };
+  let sqlite: string;
+  try {
+    const sqliteModule = await import("node:sqlite");
+    sqlite = attempt(() => new sqliteModule.DatabaseSync(path.join(own, "sqlite-probe.db")));
+  } catch (error) {
+    sqlite = String((error as NodeJS.ErrnoException).code ?? (error as Error).name);
+  }
   // Give any connection that did start a moment to reach the parent's server before answering.
-  setTimeout(() => reply(JSON.stringify(results)), 100);
+  setTimeout(() => reply(JSON.stringify({ ...results, sqlite })), 100);
 });

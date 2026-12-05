@@ -275,7 +275,7 @@ describe("the sandbox's confinement", () => {
         // Classes and functions reached without the module exports.
         stdinConstructor: denied,
         prototypeConnect: denied,
-        builtinModule: typeof process.getBuiltinModule === "function" ? denied : "unavailable",
+        builtinModule: denied,
         legacyTls: denied,
         legacyClient: denied,
         globalAgent: denied,
@@ -292,7 +292,16 @@ describe("the sandbox's confinement", () => {
         dns: denied,
         spawn: denied,
         worker: denied,
+        sqlite: expect.stringMatching(/^(ERR_STEP_READER_DENIED|ERR_UNKNOWN_BUILTIN_MODULE)$/),
+        heapSnapshot: denied,
+        report: denied,
+        reportOnFatalError: denied,
+        loadEnvFile: denied,
+        register: denied,
       });
+      for (const name of ["sqlite-probe.db", "heap.heapsnapshot", "report.json"]) {
+        expect(fs.existsSync(path.join(path.dirname(hostile), name))).toBe(false);
+      }
       expect(connections).toBe(0);
       expect(signals).toBe(0);
     } finally {
@@ -325,6 +334,8 @@ describe("the sandbox's confinement", () => {
     ]);
     expect(stepSandboxPermissionFlags("/x", new Set(["--experimental-permission", "--allow-fs-read"]))?.[0]).toBe("--experimental-permission");
     expect(stepSandboxPermissionFlags("/x", new Set(["--permission", "--allow-fs-read", "--disable-sigusr1"]))).toContain("--disable-sigusr1");
+    expect(stepSandboxPermissionFlags("/x", new Set(["--permission", "--allow-fs-read", "--no-experimental-sqlite"]))).toContain("--no-experimental-sqlite");
+    expect(stepSandboxPermissionFlags("/x", new Set(["--permission", "--allow-fs-read"]))).not.toContain("--no-experimental-sqlite");
     expect(stepSandboxPermissionFlags("/x", new Set(["--permission", "--allow-fs-read"]))).not.toContain("--disable-sigusr1");
     expect(stepSandboxPermissionFlags("/x", new Set())).toBeNull();
     const current = stepSandboxPermissionFlags("/x");

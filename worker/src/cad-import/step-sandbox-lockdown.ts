@@ -39,7 +39,17 @@ const DENIED_MODULES = [
   "cluster",
   "worker_threads",
   "inspector",
+  "inspector/promises",
   "v8",
+  "vm",
+  "wasi",
+  "repl",
+  "trace_events",
+  "node:sqlite",
+  "node:ffi",
+  "node:sea",
+  "node:test",
+  "node:test/reporters",
   // Deprecated public aliases of the internal HTTP and TLS modules: separate export objects.
   "_http_agent",
   "_http_client",
@@ -144,8 +154,17 @@ for (const name of DENIED_MODULES) {
 for (const name of DENIED_GLOBALS) {
   Object.defineProperty(globalThis, name, { value: denied, writable: false, configurable: false, enumerable: false });
 }
-for (const name of ["binding", "_linkedBinding", "dlopen", "_debugProcess"] as const) {
+for (const name of ["binding", "_linkedBinding", "dlopen", "_debugProcess", "_debugEnd", "getBuiltinModule", "loadEnvFile", "execve", "chdir", "setSourceMapsEnabled", "initgroups", "setgroups", "setuid", "seteuid", "setgid", "setegid"] as const) {
   Object.defineProperty(process, name, { value: denied, writable: false, configurable: false });
 }
+if (process.report) {
+  deny(process.report, "writeReport");
+  for (const key of ["reportOnFatalError", "reportOnSignal", "reportOnUncaughtException"]) {
+    Object.defineProperty(process.report, key, { get: () => false, set: denied, configurable: false });
+  }
+}
+deny(require("node:crypto") as object, "setEngine");
+const moduleExports = require("node:module") as Record<string, unknown>;
+for (const name of ["register", "registerHooks"]) deny(moduleExports, name);
 // Named ESM imports of the builtins (import { connect } from "node:net") see the replacements too.
 syncBuiltinESMExports();
