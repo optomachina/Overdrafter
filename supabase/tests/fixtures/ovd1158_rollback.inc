@@ -3,7 +3,7 @@ set local lock_timeout = '5s';
 
 do $ovd1158_rollback_guard$
 begin
-  if (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = pg_catalog.to_regprocedure('public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean)')) is distinct from 'bfc55495a3fe3c006f0884311dd9c47a' then
+  if (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = pg_catalog.to_regprocedure('public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean)')) is distinct from '08dd62ae9a193f2e93b191a0086ced98' then
     raise exception 'OVD1158_ROLLBACK refused: unexpected body for public.api_update_client_part_request' using errcode = '55000';
   end if;
 end;

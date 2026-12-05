@@ -129,18 +129,13 @@ begin
   v_property_created_at := nullif(trim(coalesce(v_property_state ->> 'createdAt', '')), '');
   v_property_defaults   := public.seed_project_part_property_defaults(v_requirement, v_extraction.extraction, v_property_defaults);
 
-  -- Old clients may send presentation-only placeholders. Resolve them as defaults.
-  if v_description_override = 'Untitled part' then
-    v_description_override := nullif(trim(coalesce(v_property_defaults ->> 'description', '')), '');
-  end if;
-  if p_material is null or p_material = '' or v_material_override = 'Unknown material' then
-    v_material_override := coalesce(nullif(trim(coalesce(v_property_defaults ->> 'material', '')), ''), '');
-  end if;
-
-  if v_description_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'description', '')), '') then
-    v_property_overrides := v_property_overrides || jsonb_build_object('description', to_jsonb(v_description_override));
-  else
-    v_property_overrides := v_property_overrides - 'description';
+  -- Missing inputs and old-client display placeholders leave existing values alone.
+  if v_description_override is not null and p_description <> 'Untitled part' then
+    if v_description_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'description', '')), '') then
+      v_property_overrides := v_property_overrides || jsonb_build_object('description', to_jsonb(v_description_override));
+    else
+      v_property_overrides := v_property_overrides - 'description';
+    end if;
   end if;
 
   if v_part_number_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'partNumber', '')), '') then
@@ -149,10 +144,12 @@ begin
     v_property_overrides := v_property_overrides - 'partNumber';
   end if;
 
-  if v_material_override is distinct from coalesce(nullif(trim(coalesce(v_property_defaults ->> 'material', '')), ''), '') then
-    v_property_overrides := v_property_overrides || jsonb_build_object('material', to_jsonb(v_material_override));
-  else
-    v_property_overrides := v_property_overrides - 'material';
+  if v_material_override <> '' and p_material <> 'Unknown material' then
+    if v_material_override is distinct from coalesce(nullif(trim(coalesce(v_property_defaults ->> 'material', '')), ''), '') then
+      v_property_overrides := v_property_overrides || jsonb_build_object('material', to_jsonb(v_material_override));
+    else
+      v_property_overrides := v_property_overrides - 'material';
+    end if;
   end if;
 
   if v_finish_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'finish', '')), '') then
@@ -199,7 +196,7 @@ begin
   from public.resolve_project_part_property_values(v_property_defaults, v_property_overrides) resolved;
 
   if v_requires_material and p_material is not null and p_material <> ''
-    and trim(p_material) = '' and v_material_effective = '' then
+    and trim(p_material) = '' then
     raise exception 'Material is required for manufacturing quote requests.';
   end if;
 

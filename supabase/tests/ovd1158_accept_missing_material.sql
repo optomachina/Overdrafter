@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(20);
+select plan(28);
 
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data) values
  ('11580000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'ovd1158@example.test', now(), '{"provider":"email"}');
@@ -26,13 +26,29 @@ set local role authenticated;
 select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_material => null)$q$, 'null material succeeds');
 select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_material => '')$q$, 'empty material succeeds');
 select throws_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_material => '   ')$q$, 'P0001', 'Material is required for manufacturing quote requests.', 'explicit whitespace-only material remains invalid');
-select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_material => '  6061 Aluminum  ')$q$, 'typed material succeeds');
+select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_description => 'Untitled part', p_material => 'Unknown material')$q$, 'placeholders are accepted without existing overrides');
+reset role;
+select ok((select not (spec_snapshot #> '{projectPartProperties,overrides}' ?| array['material','description']) and material = '' and description is null from public.approved_part_requirements where part_id = '11580000-0000-4000-8000-000000000005'), 'placeholders create no overrides or stored values');
+set local role authenticated;
+select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_description => 'Mounting bracket', p_material => '  6061 Aluminum  ')$q$, 'typed material and description succeed');
 reset role;
 select is((select material from public.approved_part_requirements where part_id = '11580000-0000-4000-8000-000000000005'), '6061 Aluminum', 'typed material persists');
 set local role authenticated;
+select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_notes => 'Notes only')$q$, 'notes-only save preserves existing overrides');
+reset role;
+select ok((select material = '6061 Aluminum' and description = 'Mounting bracket' and spec_snapshot #>> '{projectPartProperties,overrides,material}' = '6061 Aluminum' and spec_snapshot #>> '{projectPartProperties,overrides,description}' = 'Mounting bracket' and spec_snapshot ->> 'notes' = 'Notes only' from public.approved_part_requirements where part_id = '11580000-0000-4000-8000-000000000005'), 'notes-only save retains stored values and overrides');
+set local role authenticated;
 select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_description => 'Untitled part', p_material => 'Unknown material')$q$, 'old client placeholders are accepted');
 reset role;
-select ok((select not (spec_snapshot #> '{projectPartProperties,overrides}' ?| array['material','description']) and material <> 'Unknown material' and description is null from public.approved_part_requirements where part_id = '11580000-0000-4000-8000-000000000005'), 'display placeholders are not stored as overrides or values');
+select ok((select material = '6061 Aluminum' and description = 'Mounting bracket' and spec_snapshot #>> '{projectPartProperties,overrides,material}' = '6061 Aluminum' and spec_snapshot #>> '{projectPartProperties,overrides,description}' = 'Mounting bracket' from public.approved_part_requirements where part_id = '11580000-0000-4000-8000-000000000005'), 'placeholders preserve existing values and overrides');
+set local role authenticated;
+select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_description => '', p_material => null)$q$, 'empty description and null material preserve overrides');
+select lives_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_description => null, p_material => '')$q$, 'null description and empty material preserve overrides');
+reset role;
+select ok((select material = '6061 Aluminum' and description = 'Mounting bracket' and spec_snapshot #>> '{projectPartProperties,overrides,material}' = '6061 Aluminum' and spec_snapshot #>> '{projectPartProperties,overrides,description}' = 'Mounting bracket' from public.approved_part_requirements where part_id = '11580000-0000-4000-8000-000000000005'), 'null and empty inputs retain values and overrides');
+set local role authenticated;
+select throws_ok($q$select public.api_update_client_part_request(p_job_id => '11580000-0000-4000-8000-000000000004', p_requested_service_kinds => array['manufacturing_quote'], p_material => '   ')$q$, 'P0001', 'Material is required for manufacturing quote requests.', 'whitespace-only material remains invalid with an existing value');
+reset role;
 select ok(not has_function_privilege('anon', 'public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean)', 'execute'), 'anonymous execution remains revoked');
 select is((select proconfig from pg_proc where oid = 'public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean)'::regprocedure), array['search_path=pg_catalog'], 'search path remains restricted');
 -- A saved default is retained when an older client sends placeholders or no material.
