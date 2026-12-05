@@ -59,6 +59,30 @@ export async function fetchCapped(
   /** Test seam for observing the download's own buffer allocations. */
   allocate: (size: number) => Uint8Array = (size) => new Uint8Array(size),
 ): Promise<Uint8Array> {
+  let buffer: Uint8Array;
+  const received = await streamCapped(fetchImpl, url, maxBytes, (exact) => {
+    const hinted = sizeHint !== null && Number.isSafeInteger(sizeHint) && sizeHint > 0 ? Math.min(sizeHint, maxBytes) : null;
+    buffer = allocate(exact ?? hinted ?? Math.min(UNKNOWN_LENGTH_FIRST_BYTES, maxBytes));
+  }, (chunk, offset) => {
+    const total = offset + chunk.byteLength;
+    if (total > buffer.byteLength) {
+      const grown = allocate(Math.min(maxBytes, Math.max(total, buffer.byteLength * 2)));
+      grown.set(buffer.subarray(0, offset));
+      buffer = grown;
+    }
+    buffer.set(chunk, offset);
+  });
+  return received === buffer!.byteLength ? buffer! : buffer!.subarray(0, received);
+}
+
+/** Consume each capped chunk before requesting the next; never retain a complete response body. */
+async function streamCapped(
+  fetchImpl: typeof fetch,
+  url: string,
+  maxBytes: number,
+  onStart: (exact: number | null) => void,
+  onChunk: (chunk: Uint8Array, offset: number) => void,
+): Promise<number> {
   const controller = new AbortController();
   let response: Response;
   try {
@@ -79,8 +103,7 @@ export async function fetchCapped(
     throw new CadImportSourceTooLargeError(declared, maxBytes);
   }
   const exact = declared !== null && (encoding === null || encoding.trim().toLowerCase() === "identity") ? declared : null;
-  const hinted = sizeHint !== null && Number.isSafeInteger(sizeHint) && sizeHint > 0 ? Math.min(sizeHint, maxBytes) : null;
-  let buffer = allocate(exact ?? hinted ?? Math.min(UNKNOWN_LENGTH_FIRST_BYTES, maxBytes));
+  onStart(exact);
   const reader = response.body.getReader();
   const stop = async () => {
     controller.abort();
@@ -101,27 +124,22 @@ export async function fetchCapped(
       await stop();
       throw new CadImportSourceTooLargeError(total, maxBytes);
     }
-    if (total > buffer.byteLength) {
-      if (exact !== null) {
-        await stop();
-        throw new Error(`The package download was longer than its declared ${exact} bytes.`);
-      }
-      const grown = allocate(Math.min(maxBytes, Math.max(total, buffer.byteLength * 2)));
-      grown.set(buffer.subarray(0, received));
-      buffer = grown;
+    if (exact !== null && total > exact) {
+      await stop();
+      throw new Error(`The package download was longer than its declared ${exact} bytes.`);
     }
-    buffer.set(chunk, received);
+    onChunk(chunk, received);
     received = total;
   }
   if (exact !== null && received !== exact) {
     throw new Error(`The package download ended after ${received} of its declared ${exact} bytes.`);
   }
-  return received === buffer.byteLength ? buffer : buffer.subarray(0, received);
+  return received;
 }
 
 export function createSupabaseCadImportPorts(
   supabase: SupabaseClient,
-  options: { maxSourceBytes?: number; fetch?: typeof fetch } = {},
+  options: { maxSourceBytes?: number; fetch?: typeof fetch; allocateDownloadBuffer?: (size: number) => Uint8Array } = {},
 ): CadImportPorts {
   const maxSourceBytes = options.maxSourceBytes ?? CAD_IMPORT_MAX_SOURCE_BYTES;
   const fetchImpl = options.fetch ?? fetch;
@@ -194,7 +212,7 @@ export function createSupabaseCadImportPorts(
       // an object larger than job_files.size_bytes claims would be held in full before any check.
       const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, SIGNED_URL_SECONDS);
       if (error || !data?.signedUrl) throw error ?? new Error("The package could not be downloaded.");
-      return await fetchCapped(fetchImpl, data.signedUrl, maxSourceBytes, sizeHint ?? null);
+      return await fetchCapped(fetchImpl, data.signedUrl, maxSourceBytes, sizeHint ?? null, options.allocateDownloadBuffer);
     },
 
     async upload(bucket, path, bytes) {
@@ -207,11 +225,17 @@ export function createSupabaseCadImportPorts(
       // it does before trusting it: a different object at the path is never linked to a version.
       const status = String((error as { statusCode?: string | number }).statusCode ?? "");
       if (status !== "409" && !/already exists|duplicate/i.test(error.message)) throw error;
-      const { data: existing, error: readError } = await supabase.storage.from(bucket).download(path);
-      if (readError || !existing) throw readError ?? new Error("The existing upload could not be read back.");
+      const { data, error: readError } = await supabase.storage.from(bucket).createSignedUrl(path, SIGNED_URL_SECONDS);
+      if (readError || !data?.signedUrl) throw readError ?? new Error("The existing upload could not be read back.");
       const want = createHash("sha256").update(bytes).digest("hex");
-      const have = createHash("sha256").update(new Uint8Array(await existing.arrayBuffer())).digest("hex");
-      if (have !== want) throw new Error(`A different file already exists at ${path}.`);
+      const hash = createHash("sha256");
+      try {
+        await streamCapped(fetchImpl, data.signedUrl, bytes.byteLength, () => undefined, (chunk) => { hash.update(chunk); });
+      } catch (error) {
+        if (error instanceof CadImportSourceTooLargeError) throw new Error(`A different file already exists at ${path}.`);
+        throw error;
+      }
+      if (hash.digest("hex") !== want) throw new Error(`A different file already exists at ${path}.`);
     },
 
     async rpc(fn, args) {

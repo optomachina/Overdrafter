@@ -25,10 +25,7 @@ function fakeClient(options: {
           data: { signedUrl: `https://storage.test/object/sign/${path}?token=secret-token&expires=${expiresIn}` },
           error: null,
         }),
-        download: async (path: string) => {
-          const bytes = stored.get(path);
-          return bytes ? { data: new Blob([bytes]), error: null } : { data: null, error: new Error("not found") };
-        },
+        download: () => { throw new Error("whole-object download must not be used"); },
       }),
     },
     from: () => {
@@ -48,13 +45,52 @@ function fakeClient(options: {
 }
 
 describe("cad import Supabase ports", () => {
-  it("accepts an existing upload only when it holds the same bytes", async () => {
+  it("streams an existing upload in chunks and accepts it only when its hash matches", async () => {
     const { client, stored } = fakeClient({});
-    const ports = createSupabaseCadImportPorts(client);
-    await ports.upload("job-files", "a/b", new TextEncoder().encode("same"));
-    await expect(ports.upload("job-files", "a/b", new TextEncoder().encode("same"))).resolves.toBeUndefined();
-    stored.set("a/c", new TextEncoder().encode("other"));
-    await expect(ports.upload("job-files", "a/c", new TextEncoder().encode("mine"))).rejects.toThrow("different file");
+    const size = 1024 * 1024;
+    const bytes = new Uint8Array(size).fill(42);
+    const chunkSize = 16 * 1024;
+    const chunkSizes: number[] = [];
+    let pulls = 0;
+    const fetchImpl = (async (url: string) => {
+      const path = new URL(url).pathname.replace("/object/sign/", "");
+      const existing = stored.get(path)!;
+      let offset = 0;
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (offset === existing.length) return controller.close();
+          const chunk = existing.subarray(offset, offset + chunkSize);
+          offset += chunk.length;
+          pulls += 1;
+          chunkSizes.push(chunk.byteLength);
+          controller.enqueue(chunk);
+        },
+      }, { highWaterMark: 0 }), { headers: { "content-length": String(existing.length) } });
+    }) as typeof fetch;
+    const ports = createSupabaseCadImportPorts(client, {
+      fetch: fetchImpl,
+      allocateDownloadBuffer: () => { throw new Error("conflict verification must not allocate a download buffer"); },
+    });
+    await ports.upload("job-files", "a/b", bytes);
+    await expect(ports.upload("job-files", "a/b", bytes)).resolves.toBeUndefined();
+    expect(pulls).toBe(size / chunkSize);
+    expect(Math.max(...chunkSizes)).toBe(chunkSize);
+    stored.set("a/c", new Uint8Array(size).fill(43));
+    await expect(ports.upload("job-files", "a/c", bytes)).rejects.toThrow("A different file already exists at a/c.");
+    stored.set("a/d", new Uint8Array(size + 1));
+    await expect(ports.upload("job-files", "a/d", bytes)).rejects.toThrow("A different file already exists at a/d.");
+  });
+
+  it("aborts conflict verification when an unknown-length object exceeds the member size", async () => {
+    const { client, stored } = fakeClient({ stored: new Map([["a/b", new Uint8Array(8)]]) });
+    let cancelled = false;
+    const fetchImpl = (async () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { controller.enqueue(new Uint8Array(4)); },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 }))) as typeof fetch;
+    const ports = createSupabaseCadImportPorts(client, { fetch: fetchImpl });
+    await expect(ports.upload("job-files", "a/b", new Uint8Array(8))).rejects.toThrow("A different file already exists at a/b.");
+    expect(cancelled).toBe(true);
   });
 
   it("asks for geometry matches in batches of 100 signatures", async () => {

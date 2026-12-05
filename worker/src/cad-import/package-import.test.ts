@@ -853,7 +853,7 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect(finishOf(calls)).toMatchObject({ p_status: "failed" });
   });
 
-  it("reads each member of a near-cap package once and uploads from that buffer, so the reader holds the archive plus one copy per member", async () => {
+  it("reads each near-cap package member once and reuses its buffer for upload", async () => {
     const plate = component("Plate", "Plate.SLDPRT");
     const top = assemblyInfo([
       configuration(
@@ -895,10 +895,11 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect([...metered.reads].sort()).toEqual(Object.keys(sizes).sort());
     expect(resolves(calls).filter((args) => args.p_filename === "Bracket.SLDPRT")).toHaveLength(2);
     // Every upload is a buffer planning read, never a fresh copy.
-    expect(uploaded).toHaveLength(5);
+    expect(uploaded).toHaveLength(4);
+    expect(uploaded.filter((bytes) => bytes.byteLength === sizes["Bracket.SLDPRT"])).toHaveLength(1);
     for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
     // Counted through the readEntry seam (the parser here is a stub, so its own allocations are not
-    // in this number): the archive and one copy of each member, never a second read.
+    // in this number): the archive and returned member buffers, excluding temporary allocations.
     expect(metered.peak()).toBe(zip.byteLength + memberTotal);
     expect(metered.peak()).toBeLessThanOrEqual(limits.maxSourceBytes + limits.maxMemberBytes);
     expect(planPackAndGo(zip, { readFile, limits }).memberBytes).toBe(memberTotal);
@@ -933,7 +934,7 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect(metered.peak()).toBe(zip.byteLength + memberTotal);
   });
 
-  it("holds one copy of each member while importing a scaled package", async () => {
+  it("reads each scaled package member once and reuses its buffer for upload", async () => {
     const member = 8 * MiB;
     const sizes = { "Top.SLDASM": member, "Plate.SLDPRT": member, "Pin.SLDPRT": member };
     const top = assemblyInfo([configuration("Default", [component("Plate", "Plate.SLDPRT"), component("Pin", "Pin.SLDPRT")], true)]);
@@ -952,7 +953,7 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect([...metered.reads].sort()).toEqual(Object.keys(sizes).sort());
     expect(uploaded).toHaveLength(3);
     for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
-    // Counts the archive and member buffers, not the parser's working memory or GC retention.
+    // Counts the archive and member buffers, not decompression or parser working memory or GC retention.
     expect(metered.peak()).toBe(zip.byteLength + 3 * member);
     expect(metered.peak()).toBeLessThanOrEqual(scaled.maxSourceBytes + scaled.maxMemberBytes);
   });
