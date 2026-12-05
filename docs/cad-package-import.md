@@ -1,6 +1,12 @@
-# CAD package import worker (OVD-1205 S4)
+# CAD package import (OVD-1205)
 
-The worker task `cad_package_import` turns a SOLIDWORKS Pack and Go zip or an assembly STEP into PDM items, item versions and assembly BOM lines. `cad_import_request` (S3) creates the import and queues the task with `{cad_import_id, attempt}`. The upload path that calls it is S5, so nothing queues this task in production yet.
+The worker task `cad_package_import` turns a SOLIDWORKS Pack and Go zip or an assembly STEP into PDM items, item versions and assembly BOM lines. `cad_import_request` (S3) creates the import and queues the task with `{cad_import_id, attempt}`.
+
+## Upload UI
+
+The new-part picker on the home and project pages accepts Pack and Go `.zip` files and multi-product assembly `.step`/`.stp` files when `VITE_ENABLE_CAD_PACKAGE_IMPORT=1`. The flag defaults off, including in production, until the migration and worker are available. Each package creates one job, passes through the existing export-control answer and job-file upload, and queues one import. Other archive formats and invalid ZIP signatures are rejected. Packages over 250 MiB are rejected before upload; the limit is shared with the worker. A STEP with a single product and no assembly usage stays on the existing single-part path. Detection scans the file for STEP product and assembly usage records; the worker remains responsible for parsing and validating the package.
+
+The part page polls the job's latest `cad_imports` row while queued or running, and displays completion, partial completion or failure. The migration grants authenticated users SELECT subject to job access. A failed request leaves an already uploaded file in its draft; retry by uploading again. Existing ordinary uploads retain their 200 MB limit.
 
 Code: `worker/src/cad-import/package-import.ts` (planning and the run), `package-zip.ts` (bounded ZIP reader), `supabase-ports.ts` (database, storage and export-control calls), wired in `worker/src/index.ts`.
 

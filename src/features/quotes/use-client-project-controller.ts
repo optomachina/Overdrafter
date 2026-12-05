@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -637,10 +638,12 @@ export function useClientProjectController() {
     organizationId: projectQuery.data?.organization_id,
     userId: user?.id,
     onRequireAuth: () => navigate("/?auth=signin"),
-    onFilesSelected: async (files) => {
+    acceptCadPackages: isCadPackageImportEnabled(),
+    onFilesSelected: async (files, cadPackages) => {
       const locationAtStart = uploadLocationKey();
       const result = await createJobsFromUploadFiles({
         files,
+        cadPackages,
         projectId,
       });
 

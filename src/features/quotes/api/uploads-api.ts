@@ -39,6 +39,12 @@ import { archiveJob } from "./archive-api";
 import { createClientDraft } from "./jobs-api";
 import { createProject, fetchJobsByProject, fetchProject, updateProject } from "./projects-api";
 import { reconcileJobParts, requestExtraction } from "./extraction-api";
+import { requestCadPackageImport } from "./cad-imports-api";
+import {
+  assertCadPackagesWithinCap,
+  type CadPackageKind,
+  type CadPackageUpload,
+} from "@/features/quotes/cad-package-import";
 import {
   EXPORT_CONTROL_TERMS_VERSION,
   ExportControlUploadBlockedError,
@@ -67,6 +73,8 @@ const CAD_EXTENSIONS = new Set([
   "asm",
   "x_t",
   "xt",
+  // A SOLIDWORKS Pack and Go. Only the package import path lets a .zip through validation.
+  "zip",
 ]);
 
 const DRAWING_EXTENSIONS = new Set(["pdf"]);
@@ -190,7 +198,7 @@ export type ExportControlUploadOptions = {
    */
   exportControlAnsweredAs?: string | null;
   /** Fired once a file is stored or reused, so a later failure can tell an empty draft from one that has files. */
-  onFileStored?: (fileName: string) => void;
+  onFileStored?: (fileName: string, jobFileId: string | null) => void;
 };
 
 /** A clean answer together with the user it was collected or remembered for. */
@@ -347,12 +355,36 @@ async function refreshAutoProjectName(projectId: string): Promise<void> {
   await updateProject({ projectId, name, description: freshProject.description ?? undefined });
 }
 
+function cadPackageGroup({ file }: CadPackageUpload): UploadFileGroup {
+  const displayStem = file.name.replace(/\.[^.]+$/, "");
+  return { normalizedStem: displayStem.trim().toLowerCase(), displayStem, files: [file], hasCad: true, hasDrawing: false };
+}
+
+/**
+ * OVD-1205 S5: a package is stored like any part file, then imported as one package
+ * instead of being reconciled and extracted as a single part.
+ */
+async function requestUploadedCadPackageImport(jobFileId: string | null, kind: CadPackageKind): Promise<void> {
+  if (!jobFileId) {
+    throw new Error("The package was not stored, so it could not be imported.");
+  }
+  await requestCadPackageImport(jobFileId, kind);
+}
+
 export async function createJobsFromUploadFiles(input: {
   files: File[];
+  /** Pack and Go zips and assembly STEPs, each uploaded to its own part and imported as one package. */
+  cadPackages?: readonly CadPackageUpload[];
   prompt?: string;
   projectId?: string | null;
 } & ExportControlUploadOptions): Promise<UploadBatchResult> {
-  const groups = orderUploadBatch(groupUploadFiles(input.files));
+  const cadPackages = input.cadPackages ?? [];
+  assertCadPackagesWithinCap(cadPackages);
+  const partGroups = orderUploadBatch(groupUploadFiles(input.files));
+  const packageKinds = new Map<UploadFileGroup, CadPackageKind>(
+    cadPackages.map((cadPackage) => [cadPackageGroup(cadPackage), cadPackage.kind]),
+  );
+  const groups = [...partGroups, ...packageKinds.keys()];
   const requestIntake = parseRequestIntake(input.prompt ?? "");
 
   if (groups.length === 0) {
@@ -361,11 +393,11 @@ export async function createJobsFromUploadFiles(input: {
 
   const sealAtStart = readUploadBatchSeal();
   const { answer: exportControlAnswer, userId: exportControlAnsweredAs } = await resolveCleanExportControlAnswer(input, {
-    fileNames: input.files.map((file) => file.name),
+    fileNames: groups.flatMap((group) => group.files.map((file) => file.name)),
     fileSetCount: groups.length,
   });
 
-  const warnings = findSameStemCadCollisions(groups)
+  const warnings = findSameStemCadCollisions(partGroups)
     .map((collision) => sameStemCadCollisionWarning(collision.fileNames))
     .filter((warning) => warning.length > 0);
 
@@ -398,12 +430,14 @@ export async function createJobsFromUploadFiles(input: {
   try {
     for (const group of groups) {
       const fileNames = group.files.map((file) => file.name);
+      const packageKind = packageKinds.get(group) ?? null;
       let draftId: string | null = null;
       let storedCount = 0;
+      let storedJobFileId: string | null = null;
 
       try {
         const title = buildDraftTitleFromPrompt("", group.files);
-        const hashedGroupFiles = await hashUploadFiles(group.files);
+        const hashedGroupFiles = packageKind ? [] : await hashUploadFiles(group.files);
         const cadHash = hashedGroupFiles.find(
           ({ file }) => inferFileKind(file.name) === "cad",
         )?.contentSha256 ?? null;
@@ -446,22 +480,27 @@ export async function createJobsFromUploadFiles(input: {
         await uploadFilesToJob(draftId, group.files, {
           exportControlAnswer,
           exportControlAnsweredAs,
-          onFileStored: () => {
+          onFileStored: (_fileName, jobFileId) => {
             storedCount += 1;
+            storedJobFileId = jobFileId;
           },
         });
 
-        // The part exists once its files are stored. Reconcile and extraction
-        // can fail without dropping the job or stopping the next group.
-        try {
-          await reconcileJobParts(draftId);
-        } catch {
-          // Kept in jobIds below.
-        }
-        try {
-          await requestExtraction(draftId);
-        } catch {
-          // Kept in jobIds below.
+        if (packageKind) {
+          await requestUploadedCadPackageImport(storedJobFileId, packageKind);
+        } else {
+          // The part exists once its files are stored. Reconcile and extraction
+          // can fail without dropping the job or stopping the next group.
+          try {
+            await reconcileJobParts(draftId);
+          } catch {
+            // Kept in jobIds below.
+          }
+          try {
+            await requestExtraction(draftId);
+          } catch {
+            // Kept in jobIds below.
+          }
         }
 
         jobIds.push(draftId);
@@ -588,7 +627,7 @@ export async function uploadFilesToJob(
 
     if (prepareResult.status === "reused") {
       reusedCount += 1;
-      options.onFileStored?.(file.name);
+      options.onFileStored?.(file.name, prepareResult.fileId);
       continue;
     }
 
@@ -600,7 +639,7 @@ export async function uploadFilesToJob(
       throw storageError;
     }
 
-    const { error: finalizeError } = await callUntypedRpc("api_finalize_job_file_upload", {
+    const { data: finalizedFileId, error: finalizeError } = await callUntypedRpc("api_finalize_job_file_upload", {
       p_job_id: jobId,
       p_storage_bucket: prepareResult.storageBucket,
       p_storage_path: prepareResult.storagePath,
@@ -617,7 +656,7 @@ export async function uploadFilesToJob(
     }
 
     uploadedCount += 1;
-    options.onFileStored?.(file.name);
+    options.onFileStored?.(file.name, typeof finalizedFileId === "string" ? finalizedFileId : null);
   }
 
   if (reusedCount > 0) {

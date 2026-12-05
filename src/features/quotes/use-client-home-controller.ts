@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -292,11 +293,12 @@ export function useClientHomeController({
     organizationId: activeMembership?.organizationId,
     userId: user?.id,
     onRequireAuth: () => openAuth("signin"),
-    onFilesSelected: async (files) => {
+    acceptCadPackages: isCadPackageImportEnabled(),
+    onFilesSelected: async (files, cadPackages) => {
       await ensureWorkspaceReady();
       const locationAtStart = uploadLocationKey();
 
-      const result = await createJobsFromUploadFiles({ files });
+      const result = await createJobsFromUploadFiles({ files, cadPackages });
 
       await invalidateClientWorkspaceQueries(queryClient);
       const path = navigationPathAfterUploadBatch(result, locationAtStart);

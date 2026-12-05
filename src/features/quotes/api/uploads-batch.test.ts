@@ -135,6 +135,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
         }
         return { data: "file-1", error: null };
       }
+      if (name === "cad_import_request") return { data: "import-1", error: null };
       if (name === "api_reconcile_job_parts") {
         if (args?.p_job_id === failReconcileForJobId) {
           return { data: null, error: { message: "reconcile_unavailable", code: "P0001" } };
@@ -151,6 +152,39 @@ describe("createJobsFromUploadFiles batch isolation", () => {
   afterEach(() => {
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
+  });
+
+  it.each([
+    ["packgo_zip", "assembly.zip"],
+    ["step_assembly", "assembly.step"],
+  ] as const)("uploads and queues one %s with the existing export declaration", async (kind, name) => {
+    const result = await createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile(name), kind }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+    expect(result).toMatchObject({ jobIds: ["job-1"], failed: [] });
+    expect(rpcCalls("api_declare_job_export_status")).toHaveLength(1);
+    expect(rpcCalls("api_prepare_job_file_upload")).toMatchObject([{ p_original_name: name, p_file_kind: "cad", p_export_declaration_id: "declaration-1" }]);
+    expect(rpcCalls("api_finalize_job_file_upload")).toMatchObject([{ p_export_declaration_id: "declaration-1" }]);
+    expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "file-1", p_source_kind: kind }]);
+    expect(rpcCalls("api_request_extraction")).toHaveLength(0);
+  });
+
+  it("refuses an oversized package before any upload or queue", async () => {
+    const file = { ...stepFile("large.zip"), size: 250 * 1024 * 1024 + 1 };
+    await expect(createJobsFromUploadFiles({ files: [], cadPackages: [{ file, kind: "packgo_zip" }] })).rejects.toThrow("250 MiB");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
+  it("blocks a controlled answer before creating or uploading a package", async () => {
+    await expect(createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+      exportControlAnswer: "controlled", exportControlAnsweredAs: "user-1",
+    })).rejects.toMatchObject({ reasonCode: "export_declaration_not_clean" });
+    expect(rpcCalls("api_create_client_draft")).toHaveLength(0);
+    expect(rpcCalls("cad_import_request")).toHaveLength(0);
+    expect(storageUpload).not.toHaveBeenCalled();
   });
 
   it("continues after a mid-batch upload failure, archives the empty draft, and renames from the groups that finished", async () => {
