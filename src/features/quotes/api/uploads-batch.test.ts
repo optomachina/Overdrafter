@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcTimeoutError } from "./shared/rpc";
 import { createJobsFromUploadFiles } from "./uploads-api";
+import { classifyComposerFiles } from "../cad-package-import";
 import {
   getUploadBatchSnapshot,
   resetUploadBatchStoreForTests,
@@ -168,6 +169,41 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     expect(rpcCalls("api_finalize_job_file_upload")).toMatchObject([{ p_export_declaration_id: "declaration-1" }]);
     expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "file-1", p_source_kind: kind }]);
     expect(rpcCalls("api_request_extraction")).toHaveLength(0);
+  });
+
+  it.each(["home composer", "project composer"]) ("routes raw %s files through import and ordinary upload", async (entry) => {
+    const raw = (name: string, content: string) => {
+      const bytes = new TextEncoder().encode(content);
+      return { ...stepFile(name), size: bytes.length, slice: (start: number, end: number) => ({
+        text: async () => content.slice(start, end),
+        arrayBuffer: async () => bytes.slice(start, end).buffer,
+      }) } as unknown as File;
+    };
+    for (const [name, content, kind] of [
+      ["assembly.zip", "PK\u0003\u0004zip", "packgo_zip"],
+      ["assembly.step", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;", "step_assembly"],
+      ["part.step", "DATA;#1=PRODUCT();ENDSEC;", null],
+    ] as const) {
+      rpcMock.mockClear();
+      const input = await classifyComposerFiles([raw(name, content)], true);
+      await createJobsFromUploadFiles({ ...input, projectId: entry === "project composer" ? "project-1" : null,
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" });
+      expect(rpcCalls("cad_import_request")).toHaveLength(kind ? 1 : 0);
+      if (kind) expect(rpcCalls("cad_import_request")[0]).toMatchObject({ p_source_kind: kind });
+      expect(rpcCalls("api_declare_job_export_status")).toHaveLength(1);
+    }
+  });
+
+  it("refuses an oversized raw composer package before any upload", async () => {
+    const file = { ...stepFile("large.zip"), size: 250 * 1024 * 1024 + 1 };
+    await expect(classifyComposerFiles([file], true)).rejects.toThrow("250 MiB");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
+  it("leaves raw files on the ordinary path when the flag is off", async () => {
+    const file = stepFile("part.step");
+    expect(await classifyComposerFiles([file], false)).toEqual({ files: [file], cadPackages: [] });
   });
 
   it("refuses an oversized package before any upload or queue", async () => {

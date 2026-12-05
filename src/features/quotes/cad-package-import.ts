@@ -52,35 +52,51 @@ async function hasZipSignature(file: Blob): Promise<boolean> {
   return ZIP_SIGNATURES.includes(text);
 }
 
-const SCAN_CHUNK_BYTES = 4 * 1024 * 1024;
-const SCAN_OVERLAP_CHARS = 64;
-const ASSEMBLY_USAGE = "NEXT_ASSEMBLY_USAGE_OCCURRENCE";
-const PRODUCT_INSTANCE = /=\s*PRODUCT\s*\(/g;
+const SCAN_CHUNK_BYTES = 1024 * 1024;
 
-/**
- * True when a STEP file holds an assembly (an assembly usage) or more than one product. Reads
- * the file in chunks and stops at the first proof, so a single part is read once, end to end.
- */
+/** Scan Part 21 statements without retaining file contents or trusting quoted text. */
 export async function isMultiProductStep(file: Blob): Promise<boolean> {
-  let carry = "";
+  let state: "normal" | "comment" | "string" | "quote" = "normal";
+  let pending = "";
+  let statement = "";
+  let inData = false;
   let products = 0;
+  let usage = false;
+  const append = (char: string) => { if (statement.length < 512) statement += char; };
+  const finish = () => {
+    const text = statement.trim();
+    statement = "";
+    if (/^DATA\s*(?:\([^;]*\))?$/i.test(text)) inData = true;
+    else if (/^ENDSEC$/i.test(text)) inData = false;
+    else if (inData) {
+      const match = /^#\d+\s*=\s*([A-Z0-9_]+)\s*\(/i.exec(text);
+      const type = match?.[1].toUpperCase();
+      if (type === "PRODUCT" || type === "PRODUCT_DEFINITION") products++;
+      if (type === "NEXT_ASSEMBLY_USAGE_OCCURRENCE") usage = true;
+    }
+  };
   for (let start = 0; start < file.size; start += SCAN_CHUNK_BYTES) {
-    const end = Math.min(file.size, start + SCAN_CHUNK_BYTES);
-    const text = carry + (await file.slice(start, end).text());
-    if (text.includes(ASSEMBLY_USAGE)) {
-      return true;
-    }
-    // A match starting in the overlap is counted on the next pass, so none is counted twice.
-    const limit = end === file.size ? text.length : Math.max(0, text.length - SCAN_OVERLAP_CHARS);
-    for (const match of text.matchAll(PRODUCT_INSTANCE)) {
-      if (match.index < limit) {
-        products += 1;
+    const chunk = await file.slice(start, Math.min(file.size, start + SCAN_CHUNK_BYTES)).text();
+    if (!chunk) break;
+    const text = pending + chunk;
+    pending = "";
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i];
+      if ((state === "normal" && char === "/") || (state === "comment" && char === "*")) {
+        if (i + 1 === text.length) { pending = char; break; }
+        if (state === "normal" && text[i + 1] === "*") { state = "comment"; append(" "); i++; continue; }
+        if (state === "comment" && text[i + 1] === "/") { state = "normal"; i++; continue; }
       }
+      if (state === "comment") continue;
+      if (state === "string") { if (char === "'") state = "quote"; continue; }
+      if (state === "quote") {
+        if (char === "'") { state = "string"; continue; }
+        state = "normal";
+      }
+      if (char === "'") { state = "string"; append(" "); }
+      else if (char === ";") { finish(); if (products >= 2 && usage) return true; }
+      else append(char);
     }
-    if (products > 1) {
-      return true;
-    }
-    carry = text.slice(limit);
   }
   return false;
 }
@@ -94,7 +110,7 @@ export type SortedCadPackageFiles = {
 
 /**
  * Splits a selection into package imports and plain part files. A `.zip` is a Pack and Go; a
- * STEP is a package only when it holds an assembly or several products, so a single-part STEP
+ * STEP is a package only when it has an assembly usage and at least two products or definitions, so a single-part STEP
  * keeps the normal part upload. Oversized packages, other archive types and a `.zip` that is not
  * a zip are refused here, before any upload.
  */
@@ -129,4 +145,12 @@ export async function sortCadPackageFiles(files: readonly File[]): Promise<Sorte
     }
   }
   return sorted;
+}
+
+/** Classify a raw composer selection before starting any upload. */
+export async function classifyComposerFiles(files: File[], enabled = isCadPackageImportEnabled()) {
+  if (!enabled) return { files, cadPackages: [] };
+  const sorted = await sortCadPackageFiles(files);
+  if (sorted.errors.length) throw new Error(sorted.errors.join(" "));
+  return { files: sorted.others, cadPackages: sorted.packages };
 }

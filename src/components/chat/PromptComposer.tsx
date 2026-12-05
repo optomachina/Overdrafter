@@ -1,3 +1,4 @@
+import { CAD_PACKAGE_ACCEPT, isCadPackageImportEnabled, sortCadPackageFiles } from "@/features/quotes/cad-package-import";
 import {
   forwardRef,
   useEffect,
@@ -199,7 +200,12 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
       if (!(await requireWriteAccess())) {
         return;
       }
-      const { accepted, errors } = validateQuoteFiles(incomingFiles);
+      const sorted = isCadPackageImportEnabled()
+        ? await sortCadPackageFiles(incomingFiles)
+        : { packages: [], others: incomingFiles, errors: [] };
+      const validated = validateQuoteFiles(sorted.others);
+      const accepted = [...validated.accepted, ...sorted.packages.map(({ file }) => file)];
+      const errors = [...sorted.errors, ...validated.errors];
 
       errors.forEach((error) => toast.error(error));
 
@@ -351,7 +357,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               ref={fileInputRef}
               type="file"
               multiple
-              accept={ALLOWED_QUOTE_UPLOAD_EXTENSIONS.join(",")}
+              accept={[...ALLOWED_QUOTE_UPLOAD_EXTENSIONS, ...(isCadPackageImportEnabled() ? [CAD_PACKAGE_ACCEPT] : [])].join(",")}
               onChange={handleFileUpload}
               className="hidden"
               aria-label="Upload files"

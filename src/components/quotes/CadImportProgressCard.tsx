@@ -17,7 +17,7 @@ const SOURCE_LABEL: Record<CadImport["sourceKind"], string> = {
 
 /** The worker's error text is internal; only these codes get their own line. */
 function failureDetail(error: string | null): string {
-  if (error === "source_too_large") {
+  if (error?.startsWith("source_too_large")) {
     return cadPackageTooLargeMessage("The package");
   }
   if (error?.startsWith("export_control:")) {
@@ -65,7 +65,7 @@ type CadImportProgressCardProps = {
 /**
  * OVD-1205 S5: status of the latest Pack and Go or assembly-STEP import of this part, read from
  * `cad_imports` (readable by anyone who can access the job). Shows nothing when the flag is off,
- * the part has no import, or the status cannot be read.
+ * or the part has no import.
  */
 export function CadImportProgressCard({ jobId, className }: CadImportProgressCardProps) {
   const enabled = isCadPackageImportEnabled() && Boolean(jobId);
@@ -74,12 +74,18 @@ export function CadImportProgressCard({ jobId, className }: CadImportProgressCar
     queryFn: () => fetchJobCadImports(jobId),
     enabled,
     retry: false,
-    refetchInterval: (query) => (isOpen(query.state.data?.[0]) ? POLL_MS : false),
+    refetchInterval: (query) => query.state.status === "error"
+      ? Math.min(POLL_MS * 2 ** Math.min(query.state.errorUpdateCount - 1, 4), 80_000)
+      : (isOpen(query.state.data?.[0]) ? POLL_MS : false),
   });
 
   const latest = enabled ? importsQuery.data?.[0] : undefined;
   if (!latest) {
-    return null;
+    return enabled && importsQuery.isError ? (
+      <div role="status" aria-label="Assembly import" className={cn(STATUS_TONE.callout, "px-3 py-2", className)}>
+        Unable to refresh assembly import status. Retrying.
+      </div>
+    ) : null;
   }
   const copy = getCadImportCopy(latest);
   const showBar = latest.status === "running" && latest.partsTotal > 0;
@@ -97,7 +103,7 @@ export function CadImportProgressCard({ jobId, className }: CadImportProgressCar
             <span className="mr-2 font-mono text-xs">{copy.state}</span>
             {copy.title}
           </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{copy.detail}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{importsQuery.isError ? "Unable to refresh assembly import status. Retrying." : copy.detail}</p>
           {showBar ? (
             <progress
               className="mt-2 h-1 w-full"

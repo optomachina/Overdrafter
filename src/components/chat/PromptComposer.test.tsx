@@ -199,6 +199,17 @@ describe("PromptComposer reentrancy guards", () => {
     }));
   });
 
+  it("stages a Pack and Go zip when package imports are enabled", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const { fileInput } = renderComposerWith();
+    const file = new File(["PK\u0003\u0004zip"], "assembly.zip");
+    const bytes = new TextEncoder().encode("PK\u0003\u0004zip");
+    Object.defineProperty(file, "slice", { value: (start: number, end: number) => ({ arrayBuffer: async () => bytes.slice(start, end).buffer }) });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    await waitFor(() => expect(stagedChips("assembly.zip")).toHaveLength(1));
+    vi.unstubAllEnvs();
+  });
+
   it("creates one draft when Enter is pressed twice during the access refetch", async () => {
     const refetch = holdAccessRefetch();
     const { onSubmit, textarea } = renderComposerWith();

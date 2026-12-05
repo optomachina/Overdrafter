@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
+import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -1575,7 +1575,7 @@ export function useClientProjectController() {
     const result =
       input.files.length > 0
         ? await createJobsFromUploadFiles({
-            files: input.files,
+            ...await classifyComposerFiles(input.files),
             prompt: input.prompt,
             projectId,
           })

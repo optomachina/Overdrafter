@@ -19,6 +19,17 @@ import { parseRequestIntake } from "@/features/quotes/request-intake";
 import ClientProject from "./ClientProject";
 import { useClientProjectController } from "@/features/quotes/use-client-project-controller";
 
+
+function syntheticCadFile(name: string, contents: string): File {
+  const file = new File([contents], name);
+  const bytes = new TextEncoder().encode(contents);
+  Object.defineProperty(file, "slice", { value: (start: number, end: number) => ({
+    text: async () => contents.slice(start, end),
+    arrayBuffer: async () => bytes.slice(start, end).buffer,
+  }) });
+  return file;
+}
+
 const {
   api,
   mockQuoteCollectionMode,
@@ -822,6 +833,30 @@ describe("ClientProject", () => {
       expect(api.updateClientPartRequest).not.toHaveBeenCalled();
       expect(toastMock.success).not.toHaveBeenCalled();
     }
+  });
+
+  it.each([
+    ["1", "assembly.zip", "PK\u0003\u0004zip", "packgo_zip"],
+    ["1", "assembly.step", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;", "step_assembly"],
+    ["1", "part.step", "DATA;#1=PRODUCT();ENDSEC;", null],
+    ["0", "assembly.zip", "PK\u0003\u0004zip", null],
+  ] as const)("classifies project composer raw file with flag %s: %s", async (flag, name, content, kind) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", flag);
+    api.createJobsFromUploadFiles.mockResolvedValue({ projectId: "project-1", jobIds: ["job-1"], failed: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Wrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}><MemoryRouter initialEntries={["/projects/project-1"]}>
+        <Routes><Route path="/projects/:projectId" element={children} /></Routes>
+      </MemoryRouter></QueryClientProvider>;
+    }
+    const { result, unmount } = renderHook(() => useClientProjectController(), { wrapper: Wrapper });
+    const file = syntheticCadFile(name, content);
+    await act(async () => result.current.handleAddPartSubmit({ prompt: "", files: [file], clear: vi.fn() }));
+    expect(api.createJobsFromUploadFiles).toHaveBeenCalledWith(expect.objectContaining({
+      files: kind ? [] : [file], cadPackages: kind ? [{ file, kind }] : [], projectId: "project-1",
+    }));
+    unmount();
+    vi.unstubAllEnvs();
   });
 
   // OVD-992: a need-by date typed in the Add part prompt is a display filter only. The draft must not
