@@ -340,54 +340,63 @@ describe("the sandbox's confinement", () => {
 describe("the compiled sandbox child", () => {
   it("runs the production build and denies reads of sibling worker modules", async () => {
     const worker = path.resolve(__dirname, "../..");
-    execFileSync("npm", ["--prefix", worker, "run", "build"], { stdio: "pipe" });
-    const outDir = path.join(worker, "dist");
-    const compiled = path.join(outDir, "cad-import", "step-sandbox.js");
-    const childDir = path.join(outDir, "step-sandbox-child");
-    const childEntry = path.join(childDir, "step-sandbox-child.mjs");
-    const sibling = path.join(outDir, "cad-import", "package-import.js");
-    expect(fs.readdirSync(childDir)).toEqual(["step-sandbox-child.mjs"]);
-    expect(fs.readFileSync(childEntry, "utf8")).toContain("ERR_STEP_READER_DENIED");
-    expect(fs.existsSync(sibling)).toBe(true);
-
-    const fixturePath = path.resolve(__dirname, "fixtures", "frame-assembly.step");
-    const run = `const { splitStepInSandbox } = await import(${JSON.stringify(pathToFileURL(compiled).href)});
-const fs = await import("node:fs");
-const result = await splitStepInSandbox(new Uint8Array(fs.readFileSync(${JSON.stringify(fixturePath)})), { extractParts: true, timestamp: ${JSON.stringify(timestamp)} });
-process.stdout.write(JSON.stringify(result));`;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", run], { cwd: outDir, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    child.stdout!.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
-    child.stderr!.on("data", (chunk: Buffer) => (err += chunk.toString("utf8")));
-    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
-    expect(code, err).toBe(0);
-    expect(JSON.parse(out)).toEqual(splitStep({ input: fixture("frame-assembly.step"), extractParts: true, timestamp }));
-
-    // Exercise the default production entry itself with an attempted sibling read.
-    const bundle = fs.readFileSync(childEntry, "utf8");
+    // Keep Node's package and dependency resolution identical to worker/dist, without sharing its files.
+    const outDir = fs.mkdtempSync(path.join(worker, ".step-sandbox-build-"));
     try {
-      fs.writeFileSync(childEntry, `import fsProbe from "node:fs"; fsProbe.readFileSync(${JSON.stringify(sibling)});\n${bundle}`);
-      const hostileRun = `const { splitStepInSandbox } = await import(${JSON.stringify(pathToFileURL(compiled).href)});
-const result = await splitStepInSandbox(new Uint8Array([1]));
-process.stdout.write(JSON.stringify(result));`;
-      const result = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", hostileRun], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
-      expect(result).toMatchObject({ status: "unsupported", reason: "corrupt", message: expect.stringContaining("exit code") });
-    } finally {
-      fs.writeFileSync(childEntry, bundle);
-    }
+      execFileSync(path.join(worker, "node_modules/.bin/tsc"), ["-p", "tsconfig.json", "--outDir", outDir], { cwd: worker, stdio: "pipe" });
+      execFileSync(path.join(worker, "node_modules/.bin/esbuild"), [
+        "src/cad-import/step-sandbox-child.ts", "--bundle", "--platform=node", "--format=esm", "--target=node20",
+        `--outfile=${path.join(outDir, "step-sandbox-child/step-sandbox-child.mjs")}`,
+      ], { cwd: worker, stdio: "pipe" });
+      const compiled = path.join(outDir, "cad-import", "step-sandbox.js");
+      const childDir = path.join(outDir, "step-sandbox-child");
+      const childEntry = path.join(childDir, "step-sandbox-child.mjs");
+      const sibling = path.join(outDir, "cad-import", "package-import.js");
+      expect(fs.readdirSync(childDir)).toEqual(["step-sandbox-child.mjs"]);
+      expect(fs.readFileSync(childEntry, "utf8")).toContain("ERR_STEP_READER_DENIED");
+      expect(fs.existsSync(sibling)).toBe(true);
 
-    // A stand-in in the exact production entry directory receives the same permission grant.
-    const probe = path.join(childDir, "read-probe.mjs");
-    try {
-      fs.writeFileSync(probe, `import fs from "node:fs"; let message = "allowed"; try { fs.readFileSync(${JSON.stringify(sibling)}); } catch (error) { message = error.code; } fs.writeSync(3, JSON.stringify({ status: "unsupported", reason: "corrupt", message }));`);
-      const probeRun = `const { splitStepInSandbox } = await import(${JSON.stringify(pathToFileURL(compiled).href)});
-const result = await splitStepInSandbox(new Uint8Array([1]), { entry: ${JSON.stringify(probe)} });
-process.stdout.write(JSON.stringify(result));`;
-      const result = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", probeRun], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
-      expect(result).toEqual({ status: "unsupported", reason: "corrupt", message: "ERR_ACCESS_DENIED" });
+      const fixturePath = path.resolve(__dirname, "fixtures", "frame-assembly.step");
+      const run = `const { splitStepInSandbox } = await import(${JSON.stringify(pathToFileURL(compiled).href)});
+  const fs = await import("node:fs");
+  const result = await splitStepInSandbox(new Uint8Array(fs.readFileSync(${JSON.stringify(fixturePath)})), { extractParts: true, timestamp: ${JSON.stringify(timestamp)} });
+  process.stdout.write(JSON.stringify(result));`;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", run], { cwd: outDir, stdio: ["ignore", "pipe", "pipe"] });
+      let out = "";
+      let err = "";
+      child.stdout!.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
+      child.stderr!.on("data", (chunk: Buffer) => (err += chunk.toString("utf8")));
+      const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+      expect(code, err).toBe(0);
+      expect(JSON.parse(out)).toEqual(splitStep({ input: fixture("frame-assembly.step"), extractParts: true, timestamp }));
+
+      // Exercise the default production entry itself with an attempted sibling read.
+      const bundle = fs.readFileSync(childEntry, "utf8");
+      try {
+        fs.writeFileSync(childEntry, `import fsProbe from "node:fs"; fsProbe.readFileSync(${JSON.stringify(sibling)});\n${bundle}`);
+        const hostileRun = `const { splitStepInSandbox } = await import(${JSON.stringify(pathToFileURL(compiled).href)});
+  const result = await splitStepInSandbox(new Uint8Array([1]));
+  process.stdout.write(JSON.stringify(result));`;
+        const result = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", hostileRun], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+        expect(result).toMatchObject({ status: "unsupported", reason: "corrupt", message: expect.stringContaining("exit code") });
+      } finally {
+        fs.writeFileSync(childEntry, bundle);
+      }
+
+      // A stand-in in the exact production entry directory receives the same permission grant.
+      const probe = path.join(childDir, "read-probe.mjs");
+      try {
+        fs.writeFileSync(probe, `import fs from "node:fs"; let message = "allowed"; try { fs.readFileSync(${JSON.stringify(sibling)}); } catch (error) { message = error.code; } fs.writeSync(3, JSON.stringify({ status: "unsupported", reason: "corrupt", message }));`);
+        const probeRun = `const { splitStepInSandbox } = await import(${JSON.stringify(pathToFileURL(compiled).href)});
+  const result = await splitStepInSandbox(new Uint8Array([1]), { entry: ${JSON.stringify(probe)} });
+  process.stdout.write(JSON.stringify(result));`;
+        const result = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", probeRun], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+        expect(result).toEqual({ status: "unsupported", reason: "corrupt", message: "ERR_ACCESS_DENIED" });
+      } finally {
+        fs.unlinkSync(probe);
+      }
     } finally {
-      fs.unlinkSync(probe);
+      fs.rmSync(outDir, { recursive: true, force: true });
     }
   }, 120_000);
 });
