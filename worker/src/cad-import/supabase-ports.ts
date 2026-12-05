@@ -107,8 +107,9 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
 
     async listObjects(bucket, prefix) {
       // Storage lists one folder level per call; a folder entry has no id. Walk the folders, a page
-      // at a time, so every sha folder under the import is seen.
-      const found: string[] = [];
+      // at a time, so every sha folder under the import is seen. Offset paging under concurrent
+      // writes can repeat an entry (deduplicated here) or skip one; the sweep re-lists until stable.
+      const found = new Set<string>();
       const walk = async (folder: string, depth: number): Promise<void> => {
         for (let offset = 0; ; offset += LIST_PAGE) {
           const { data, error } = await supabase.storage
@@ -118,14 +119,14 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
           const page = data ?? [];
           for (const entry of page) {
             const path = `${folder}${entry.name}`;
-            if (entry.id) found.push(path);
+            if (entry.id) found.add(path);
             else if (depth < LIST_DEPTH) await walk(`${path}/`, depth + 1);
           }
           if (page.length < LIST_PAGE) return;
         }
       };
       await walk(prefix.endsWith("/") ? prefix : `${prefix}/`, 1);
-      return found;
+      return [...found];
     },
 
     async discardUploads(bucket, paths) {

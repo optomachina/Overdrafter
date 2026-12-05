@@ -134,12 +134,26 @@ export class CadImportCleanupError extends Error {
 /** The attempt in a member path's file name (`.../<sha>/a<attempt>-<name>`). */
 const MEMBER_ATTEMPT = /\/a(\d+)-[^/]+$/;
 
+/** Full listings one sweep may take before it gives up and lets the task retry. */
+export const SWEEP_MAX_PASSES = 5;
+
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((path) => b.has(path));
+
 /**
  * Deletes every object under the import's folder whose attempt is at most `upTo` and that no job
  * file references. Call it only with attempts that can no longer register a path: superseded ones,
  * this run's own once the database called it stale, or any once the import is closed. Listing, not
  * memory, finds them, so an upload whose response was lost, or one left by a run that died, is
- * found too. Throws CadImportCleanupError when listing or deleting fails.
+ * found too.
+ *
+ * Storage lists by offset, so another worker adding or removing an object under the prefix while a
+ * listing runs can shift an entry past a page boundary and hide it. Each pass therefore lists the
+ * whole prefix first, then deletes in batches, then lists again. The sweep ends only on a listing
+ * that has no deletable object and matches the previous listing less what this sweep deleted: no
+ * one else changed the prefix in between, so nothing was hidden. Throws CadImportCleanupError when
+ * listing or deleting fails, or when SWEEP_MAX_PASSES listings never reach that state.
  */
 export async function sweepUnregisteredUploads(
   ports: CadImportPorts,
@@ -147,20 +161,37 @@ export async function sweepUnregisteredUploads(
   upTo: number,
 ): Promise<string[]> {
   if (upTo < 1) return [];
-  let candidates: string[] | null = null;
+  const bucket = record.source.bucket;
+  const prefix = `${record.jobId}/cad-imports/${record.id}/`;
+  const removed: string[] = [];
+  const linked = new Set<string>();
+  let previous: Set<string> | null = null;
+  let deletable: string[] | null = null;
   try {
-    const objects = await ports.listObjects(record.source.bucket, `${record.jobId}/cad-imports/${record.id}/`);
-    candidates = objects
-      .filter((path) => {
-        const match = MEMBER_ATTEMPT.exec(path);
-        return match !== null && Number(match[1]) <= upTo;
-      })
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    if (candidates.length === 0) return [];
-    return (await ports.discardUploads(record.source.bucket, candidates)).removed;
+    for (let pass = 1; ; pass += 1) {
+      const listed = new Set(await ports.listObjects(bucket, prefix));
+      deletable = [...listed]
+        .filter((path) => {
+          const match = MEMBER_ATTEMPT.exec(path);
+          return match !== null && Number(match[1]) <= upTo && !linked.has(path);
+        })
+        .sort(byCodeUnit);
+      if (deletable.length === 0 && previous !== null && sameSet(listed, previous)) return removed;
+      if (pass >= SWEEP_MAX_PASSES) break;
+      if (deletable.length > 0) {
+        const result = await ports.discardUploads(bucket, deletable);
+        removed.push(...result.removed);
+        for (const path of result.kept) linked.add(path);
+        for (const path of result.removed) listed.delete(path);
+      }
+      previous = listed;
+    }
   } catch (error) {
-    throw new CadImportCleanupError(candidates?.length ?? null, error);
+    throw new CadImportCleanupError(deletable?.length ?? null, error);
   }
+  // Out of passes: the prefix kept changing. Report what the last listing still showed, or an
+  // unknown count when it showed nothing deletable but could not be confirmed.
+  throw new CadImportCleanupError(deletable.length > 0 ? deletable.length : null, new Error("cleanup did not settle"));
 }
 
 const isOpen = (record: Pick<CadImportRecord, "status">) => record.status === "queued" || record.status === "running";

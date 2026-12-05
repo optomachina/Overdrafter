@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { CadImportCleanupError, sweepUnregisteredUploads } from "./package-import.js";
 import { createSupabaseCadImportPorts } from "./supabase-ports.js";
 
 /** Just the storage and query calls these ports use. */
@@ -12,6 +13,8 @@ function fakeClient(options: {
   linked?: string[];
   removeError?: Error;
   rpcResponse?: { data: unknown; error: unknown };
+  /** Runs before each storage list page is served (another worker writing mid-listing). */
+  beforeList?: (folder: string, offset: number) => void;
 }) {
   const stored = options.stored ?? new Map<string, Uint8Array>();
   const batches: string[][] = [];
@@ -36,6 +39,7 @@ function fakeClient(options: {
           return { data: [], error: null };
         },
         list: async (folder: string, page: { offset: number; limit: number }) => {
+          options.beforeList?.(folder, page.offset);
           const prefix = `${folder}/`;
           const entries = new Map<string, { name: string; id: string | null }>();
           for (const path of stored.keys()) {
@@ -126,5 +130,79 @@ describe("cad import Supabase ports", () => {
   it("throws when the delete fails, so the caller reports the leftovers", async () => {
     const { client } = fakeClient({ removeError: new Error("storage down") });
     await expect(createSupabaseCadImportPorts(client).discardUploads("job-files", ["a/b"])).rejects.toThrow("storage down");
+  });
+
+  describe("sweep while other workers write under the import prefix", () => {
+    const folder = "job/cad-imports/imp/sha";
+    const old = Array.from({ length: 150 }, (_, i) => `${folder}/a1-p${String(i).padStart(3, "0")}.step`);
+    const record = { jobId: "job", id: "imp", source: { id: "f", bucket: "job-files", path: "src.step", originalName: "src.step", sizeBytes: null } };
+    const setup = (beforeList: (stored: Map<string, Uint8Array>, offset: number, folder: string) => void) => {
+      const stored = new Map<string, Uint8Array>(old.map((path) => [path, new Uint8Array([1])]));
+      stored.set(`${folder}/a2-current.step`, new Uint8Array([2]));
+      const fake = fakeClient({ stored, linked: [old[120]!], beforeList: (at, offset) => beforeList(stored, offset, at) });
+      return { ...fake, ports: createSupabaseCadImportPorts(fake.client) };
+    };
+    const leftovers = (stored: Map<string, Uint8Array>) => [...stored.keys()].filter((path) => /\/a1-/.test(path)).sort();
+
+    it("deletes every unregistered old object when an insert lands before the listing offset", async () => {
+      let mutations = 0;
+      const { stored, ports } = setup((store, offset, at) => {
+        // A newer attempt uploads "a2-0..." mid-listing; it sorts first, shifting later entries back a page.
+        if (at === folder && offset === 100 && mutations++ === 0) store.set(`${folder}/a2-0-early.step`, new Uint8Array([3]));
+      });
+      const removed = await sweepUnregisteredUploads(ports, record, 1);
+      expect(leftovers(stored)).toEqual([old[120]]);
+      expect(new Set(removed)).toEqual(new Set(old.filter((_, i) => i !== 120)));
+      expect(stored.has(`${folder}/a2-current.step`) && stored.has(`${folder}/a2-0-early.step`)).toBe(true);
+    });
+
+    it("deletes every unregistered old object when another worker deletes before the listing offset", async () => {
+      let mutations = 0;
+      const { stored, ports } = setup((store, offset, at) => {
+        // Another sweep removes two first-page objects mid-listing: the next page starts two entries
+        // late, so one listing never sees old[100] and old[101].
+        if (at === folder && offset === 100 && mutations++ === 0) {
+          store.delete(old[0]!);
+          store.delete(old[1]!);
+        }
+      });
+      await sweepUnregisteredUploads(ports, record, 1);
+      expect(leftovers(stored)).toEqual([old[120]]);
+      expect(stored.has(`${folder}/a2-current.step`)).toBe(true);
+    });
+
+    it("re-lists a listing that found nothing to delete when the prefix changed under it", async () => {
+      // Every old object but one is registered; another writer deletes a non-member object that sorts first while
+      // the first listing runs, so that listing skips the one unregistered object.
+      const stored = new Map<string, Uint8Array>(old.map((path) => [path, new Uint8Array([1])]));
+      stored.set(`${folder}/000-scratch.bin`, new Uint8Array([2]));
+      let mutations = 0;
+      const fake = fakeClient({
+        stored,
+        linked: old.filter((_, i) => i !== 99),
+        beforeList: (at, offset) => {
+          if (at === folder && offset === 100 && mutations++ === 0) stored.delete(`${folder}/000-scratch.bin`);
+        },
+      });
+      const removed = await sweepUnregisteredUploads(createSupabaseCadImportPorts(fake.client), record, 1);
+      expect(removed).toEqual([old[99]]);
+      expect(stored.has(old[99]!)).toBe(false);
+    });
+
+    it("gives up with the retryable cleanup error when the prefix never settles", async () => {
+      // A stalled old attempt keeps re-uploading the object the sweep just deleted.
+      let listings = 0;
+      const { stored, ports } = setup((store, offset, at) => {
+        if (at === folder && offset === 0) {
+          listings += 1;
+          store.set(old[5]!, new Uint8Array([1]));
+        }
+      });
+      const error = await sweepUnregisteredUploads(ports, record, 1).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(CadImportCleanupError);
+      expect(String(error)).toContain("up to 1 unregistered");
+      expect(listings).toBe(5);
+      expect(leftovers(stored)).toEqual([old[5], old[120]]);
+    });
   });
 });
