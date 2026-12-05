@@ -955,10 +955,11 @@ export async function runCadPackageImport(
 
     // An oversized source is refused before it is downloaded when its size is known, and after
     // the download otherwise: a clean failure, never a retry.
-    const refuseTooLarge = async (sizeBytes: number) => {
+    // maxBytes is the limit that rejected the source: the runner's own, or the download port's.
+    const refuseTooLarge = async (sizeBytes: number, maxBytes = limits.maxSourceBytes) => {
       const report = emptyReport(record.sourceKind);
-      report.errors.push({ code: "source_too_large", size_bytes: sizeBytes, max_bytes: limits.maxSourceBytes });
-      await finish("failed", null, null, report, `source_too_large: ${sizeBytes} bytes, at most ${limits.maxSourceBytes} allowed`);
+      report.errors.push({ code: "source_too_large", size_bytes: sizeBytes, max_bytes: maxBytes });
+      await finish("failed", null, null, report, `source_too_large: ${sizeBytes} bytes, at most ${maxBytes} allowed`);
       return { status: "failed" as const, importId, attempt, error: "source_too_large", counts: {} };
     };
     if (record.source.sizeBytes !== null && record.source.sizeBytes > limits.maxSourceBytes) {
@@ -969,7 +970,7 @@ export async function runCadPackageImport(
     try {
       sourceBytes = await ports.download(record.source.bucket, record.source.path, record.source.sizeBytes);
     } catch (error) {
-      if (error instanceof CadImportSourceTooLargeError) return await refuseTooLarge(error.sizeBytes);
+      if (error instanceof CadImportSourceTooLargeError) return await refuseTooLarge(error.sizeBytes, error.maxBytes);
       throw error;
     }
     if (sourceBytes.byteLength > limits.maxSourceBytes) return await refuseTooLarge(sourceBytes.byteLength);
@@ -1053,6 +1054,8 @@ export async function runCadPackageImport(
           const bytes = node.file.read();
           contentSha = node.file.sha256 ?? sha256(bytes);
           const storagePath = `${record.jobId}/cad-imports/${record.id}/${contentSha}/${safeStorageName(node.file.name)}`;
+          // A repeated content path skips both the fence call and the upload: the first upload of
+          // this path already passed the fence in this run.
           if (!uploadedPaths.has(storagePath)) {
             // Fence: a superseded attempt or a closed import never writes to storage.
             await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });

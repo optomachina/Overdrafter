@@ -824,6 +824,22 @@ describe("package size cap and member buffers (OVD-1212)", () => {
       error: "source_too_large",
     });
     expect(fns(refused.calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
+    expect((finishOf(refused.calls).p_report as { errors: unknown[] }).errors).toEqual([
+      { code: "source_too_large", size_bytes: CAD_IMPORT_MAX_SOURCE_BYTES + 5, max_bytes: CAD_IMPORT_MAX_SOURCE_BYTES },
+    ]);
+
+    // The port's own cap rejected it, not the runner's: the refusal reports the port's cap.
+    const portCap = 64 * MiB;
+    const portCapped = fakePorts({ source: new Uint8Array() });
+    portCapped.ports.download = async () => {
+      throw new CadImportSourceTooLargeError(portCap + 1, portCap);
+    };
+    await runCadPackageImport(portCapped.ports, { importId: portCapped.record.id, attempt: 1 });
+    const portFinish = finishOf(portCapped.calls);
+    expect((portFinish.p_report as { errors: unknown[] }).errors).toEqual([
+      { code: "source_too_large", size_bytes: portCap + 1, max_bytes: portCap },
+    ]);
+    expect(portFinish.p_error).toBe(`source_too_large: ${portCap + 1} bytes, at most ${portCap} allowed`);
 
     // The size was unknown up front and the port let it through: the bytes are checked too.
     const { zip, readFile } = sizedPackage({ "Plate.SLDPRT": limits.maxSourceBytes }, { "Plate.SLDPRT": info({}) });
@@ -837,15 +853,17 @@ describe("package size cap and member buffers (OVD-1212)", () => {
   });
 
   it("refuses a package whose members expand past the member cap before reading any of them", async () => {
-    const parts = { "A.SLDPRT": 2 * MiB, "B.SLDPRT": 2 * MiB + 1 };
-    const deflated = buildZip(Object.entries(parts).map(([name, size]) => ({ name, data: new Uint8Array(size) })));
-    expect(deflated.byteLength).toBeLessThan(limits.maxSourceBytes);
-    const { ports, calls, record, uploads } = fakePorts({ source: deflated });
-    const metered = meteredReads(deflated);
+    // Stored entries (no compression ratio to trip) under a roomier source cap, so only the
+    // aggregate member check rejects: 4 MiB + 1 byte of members against a 4 MiB member cap.
+    const memberCapped = { maxSourceBytes: 8 * MiB, maxMemberBytes: 4 * MiB };
+    const { zip } = sizedPackage({ "A.SLDPRT": 2 * MiB, "B.SLDPRT": 2 * MiB + 1 }, {});
+    expect(zip.byteLength).toBeLessThan(memberCapped.maxSourceBytes);
+    const { ports, calls, record, uploads } = fakePorts({ source: zip });
+    const metered = meteredReads(zip);
     const outcome = await runCadPackageImport(
       ports,
       { importId: record.id, attempt: 1 },
-      { readFile: sizedPackage({}, {}).readFile, readEntry: metered.readEntry, limits },
+      { readFile: sizedPackage({}, {}).readFile, readEntry: metered.readEntry, limits: memberCapped },
     );
     expect(outcome).toMatchObject({ status: "failed", error: "zip_limits_exceeded" });
     expect(metered.reads).toEqual([]);
