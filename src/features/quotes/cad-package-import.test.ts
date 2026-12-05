@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { analyzeStepAssembly } from "../../../worker/src/cad-import/step-assembly";
 import { CAD_PACKAGE_MAX_BYTES, isCadPackageImportEnabled, sortCadPackageFiles } from "./cad-package-import";
 
 function file(name: string, contents: string, size = contents.length): File {
@@ -13,6 +15,54 @@ function file(name: string, contents: string, size = contents.length): File {
 }
 
 describe("CAD package selection", () => {
+  it("keeps a real-shaped single product and its definition on the ordinary path", async () => {
+    const part = file("part.step", `ISO-10303-21;HEADER;ENDSEC;DATA;
+      #1=PRODUCT('part','Part','',());
+      #2=PRODUCT_DEFINITION_FORMATION('','',#1);
+      #3=PRODUCT_DEFINITION('design','',#2,#4);
+      #5=SHAPE_REPRESENTATION('',(),#6);
+      ENDSEC;END-ISO-10303-21;`);
+    const result = await sortCadPackageFiles([part]);
+    expect(result.others).toEqual([part]);
+    expect(result.packages).toEqual([]);
+  });
+
+  it("routes two complex product definitions without assembly usage", async () => {
+    const step = file("complex.step", `DATA;
+      #1=(PRODUCT_DEFINITION('design','',#3,#4) OTHER());
+      #2=(OTHER() PRODUCT_DEFINITION('design','',#5,#4));
+      ENDSEC;`);
+    expect((await sortCadPackageFiles([step])).packages).toEqual([{ file: step, kind: "step_assembly" }]);
+  });
+
+  it("routes two products with definitions and no assembly usage", async () => {
+    const step = file("set.step", `DATA;
+      #1=PRODUCT('a','A','',()); #2=PRODUCT_DEFINITION_FORMATION('','',#1);
+      #3=PRODUCT_DEFINITION('design','',#2,#9);
+      #4=PRODUCT('b','B','',()); #5=PRODUCT_DEFINITION_FORMATION('','',#4);
+      #6=PRODUCT_DEFINITION('design','',#5,#9);
+      ENDSEC;`);
+    expect((await sortCadPackageFiles([step])).packages).toEqual([{ file: step, kind: "step_assembly" }]);
+  });
+
+  it("counts complex products and deduplicates types within an entity", async () => {
+    const products = file("products.step", "DATA;#1=(OTHER() PRODUCT());#2=(PRODUCT() OTHER());ENDSEC;");
+    const single = file("single.step", "DATA;#1=(PRODUCT() PRODUCT() PRODUCT_DEFINITION() PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS());ENDSEC;");
+    const result = await sortCadPackageFiles([products, single]);
+    expect(result.packages).toEqual([{ file: products, kind: "step_assembly" }]);
+    expect(result.others).toEqual([single]);
+  });
+
+  it("agrees with the worker on its single-part and assembly STEP fixtures", async () => {
+    for (const name of ["flat-multibody.step", "frame-assembly.step"]) {
+      const contents = readFileSync(`worker/src/cad-import/fixtures/${name}`, "utf8");
+      const analysis = analyzeStepAssembly(contents);
+      expect(analysis.status).toBe("ok");
+      if (analysis.status !== "ok") throw new Error(analysis.message);
+      const result = await sortCadPackageFiles([file(name, contents)]);
+      expect(result.packages.length > 0).toBe(analysis.structure.kind === "assembly" || analysis.structure.kind === "part_set");
+    }
+  });
   it("routes ZIP and multi-product STEP, leaving a single part on the ordinary path", async () => {
     const zip = file("assembly.ZIP", "PK\u0003\u0004test");
     const step = file("assembly.step", "DATA;#1=PRODUCT('a'); #2=PRODUCT('b'); #3=NEXT_ASSEMBLY_USAGE_OCCURRENCE(); ENDSEC;");

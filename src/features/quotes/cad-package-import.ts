@@ -61,15 +61,20 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
   let statement = "";
   let inData = false;
   let products = 0;
+  let definitions = 0;
   let usage = false;
+  let statementTypes = new Set<string>();
   let depth = 0;
   let complex = false;
   let tail = "";
   const append = (char: string) => {
     if (char === "(") {
       if (depth === 0 && /^\s*#\d+\s*=\s*$/.test(statement)) complex = true;
-      // The worker indexes complex part names too: worker/src/cad-import/step-assembly.ts.
-      else if (inData && complex && depth === 1 && /(?:^|[^A-Z0-9_])NEXT_ASSEMBLY_USAGE_OCCURRENCE\s*$/i.test(tail)) usage = true;
+      // The worker's readStructure indexes each complex part against its entity ID.
+      else if (inData && complex && depth === 1) {
+        const type = /(?:^|[^A-Z0-9_])([A-Z][A-Z0-9_]*)\s*$/i.exec(tail)?.[1];
+        if (type) statementTypes.add(type.toUpperCase());
+      }
       depth++;
     } else if (char === ")") {
       depth--;
@@ -88,10 +93,12 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
     else if (/^ENDSEC$/i.test(text)) inData = false;
     else if (inData) {
       const match = /^#\d+\s*=\s*([A-Z0-9_]+)\s*\(/i.exec(text);
-      const type = match?.[1].toUpperCase();
-      if (type === "PRODUCT" || type === "PRODUCT_DEFINITION") products++;
-      if (type === "NEXT_ASSEMBLY_USAGE_OCCURRENCE") usage = true;
+      if (match) statementTypes.add(match[1].toUpperCase());
+      if (statementTypes.has("PRODUCT")) products++;
+      if (statementTypes.has("PRODUCT_DEFINITION") || statementTypes.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS")) definitions++;
+      if (statementTypes.has("NEXT_ASSEMBLY_USAGE_OCCURRENCE")) usage = true;
     }
+    statementTypes = new Set();
   };
   for (let start = 0; start < file.size; start += SCAN_CHUNK_BYTES) {
     const chunk = await file.slice(start, Math.min(file.size, start + SCAN_CHUNK_BYTES)).text();
@@ -112,7 +119,7 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
         state = "normal";
       }
       if (char === "'") { state = "string"; append(" "); }
-      else if (char === ";") { finish(); if (products >= 2 || usage) return true; }
+      else if (char === ";") { finish(); if (products >= 2 || definitions >= 2 || usage) return true; }
       else append(char);
     }
   }
