@@ -50,3 +50,46 @@ export const WORKER_STEP_FIXTURE_ROUTES: Readonly<Record<string, "package" | "or
   "flat-multibody.step": "ordinary",
   "frame-assembly.step": "package",
 };
+
+/** A description longer than 512 characters, and whitespace padding, to push references deep into a statement. */
+const LONG_DESCRIPTION = "a long synthetic description, ".repeat(24);
+const PADDING = " \n\t".repeat(200);
+
+/**
+ * Pads every PRODUCT_DEFINITION and PRODUCT_DEFINITION_FORMATION so its formation or product
+ * reference sits more than 512 characters into the statement.
+ */
+export function withPaddedDefinitions(step: string): string {
+  const padded = step.replace(
+    /(PRODUCT_DEFINITION(?:_FORMATION)?\s*\(\s*'[^']*'\s*,)\s*'[^']*'\s*,\s*#/g,
+    `$1${PADDING}'${LONG_DESCRIPTION}'${PADDING},${PADDING}#`,
+  );
+  if (padded === step) throw new Error("STEP text has no product definition to pad");
+  return padded;
+}
+
+/** Adds a second, padded PRODUCT_DEFINITION of the first definition's formation: still the same product. */
+export function withPaddedDuplicateDefinition(step: string): string {
+  const match = /PRODUCT_DEFINITION\s*\([^;]*?,\s*#(\d+)\s*,\s*#(\d+)\s*\)\s*;/.exec(step);
+  const end = step.lastIndexOf("ENDSEC;");
+  if (!match || end < 0) throw new Error("STEP text has no product definition or ENDSEC;");
+  const duplicate = `#999998=PRODUCT_DEFINITION('duplicate',${PADDING}'${LONG_DESCRIPTION}',${PADDING}#${match[1]},#${match[2]});\n`;
+  return `${step.slice(0, end)}${duplicate}${step.slice(end)}`;
+}
+
+/** Worker fixtures with references pushed past 512 characters, and the route each must keep. */
+export const PADDED_STEP_CASES: readonly {
+  name: string;
+  fixture: keyof typeof WORKER_STEP_FIXTURE_ROUTES;
+  transform: (step: string) => string;
+  route: "package" | "ordinary";
+}[] = [
+  { name: "padded-single-part", fixture: "flat-multibody.step", transform: withPaddedDefinitions, route: "ordinary" },
+  {
+    name: "padded-duplicate-definition",
+    fixture: "flat-multibody.step",
+    transform: (step) => withPaddedDuplicateDefinition(withPaddedDefinitions(step)),
+    route: "ordinary",
+  },
+  { name: "padded-assembly", fixture: "frame-assembly.step", transform: withPaddedDefinitions, route: "package" },
+];

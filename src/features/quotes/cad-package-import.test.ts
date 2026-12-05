@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   lexingPackageCases,
+  PADDED_STEP_CASES,
   withUnreferencedProduct,
   WORKER_STEP_FIXTURE_ROUTES,
 } from "../../../shared/cad-import/step-classification-fixtures";
@@ -37,6 +38,38 @@ describe("CAD package selection", () => {
       #3=(OTHER(${padding}1) PRODUCT_DEFINITION('','',#2,#9));
       #4=(OTHER(${padding}1) PRODUCT_DEFINITION('','',#2,#9));ENDSEC;`);
     expect((await sortCadPackageFiles([step])).others).toEqual([step]);
+  });
+
+  it("resolves a definition whose formation reference sits past 512 characters", async () => {
+    const description = "x".repeat(600);
+    const padding = " \n".repeat(400);
+    const make = (secondProduct: boolean) => file("padded.step", `DATA;
+      #1=PRODUCT('a','A','',()); ${secondProduct ? "#4=PRODUCT('b','B','',());" : ""}
+      #2=PRODUCT_DEFINITION_FORMATION('','${description}',${padding}#1);
+      #5=PRODUCT_DEFINITION_FORMATION('',${padding}'${description}',${padding}#${secondProduct ? 4 : 1});
+      #3=PRODUCT_DEFINITION('design','${description}',${padding}#2,#9);
+      #6=(OTHER(${"1,".repeat(300)}1) PRODUCT_DEFINITION('design',${padding}'${description}',${padding}#5,#9));
+      ENDSEC;`);
+    const single = make(false);
+    const multiple = make(true);
+    expect((await sortCadPackageFiles([single])).others).toEqual([single]);
+    expect((await sortCadPackageFiles([multiple])).packages).toEqual([{ file: multiple, kind: "step_assembly" }]);
+  });
+
+  it("reads references across scan slices without truncating the statement", async () => {
+    const padding = " ".repeat(1024 * 1024);
+    const step = file("sliced.step", `DATA;#1=PRODUCT('a','A','',());#2=PRODUCT_DEFINITION_FORMATION('','',#1);
+      #3=PRODUCT_DEFINITION('design','',${padding}#2,#9);#4=PRODUCT_DEFINITION('design','',${padding}#2,#9);ENDSEC;`);
+    expect((await sortCadPackageFiles([step])).others).toEqual([step]);
+  });
+
+  // The worker asserts the same shared table in worker/src/cad-import/step-classification-fixtures.test.ts.
+  it("keeps each padded shared fixture's route", async () => {
+    for (const { name, fixture, transform, route } of PADDED_STEP_CASES) {
+      const contents = transform(readFileSync(`worker/src/cad-import/fixtures/${fixture}`, "utf8"));
+      const result = await sortCadPackageFiles([file(`${name}.step`, contents)]);
+      expect({ name, route: result.packages.length > 0 ? "package" : "ordinary" }).toEqual({ name, route });
+    }
   });
 
   it("never reads an oversized STEP", async () => {

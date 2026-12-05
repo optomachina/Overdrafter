@@ -58,74 +58,135 @@ async function hasZipSignature(file: Blob): Promise<boolean> {
 
 const SCAN_CHUNK_BYTES = 1024 * 1024;
 
-/** Scan Part 21 statements without retaining file contents or trusting quoted text. */
-export async function isMultiProductStep(file: Blob): Promise<boolean> {
-  let state: "normal" | "comment" | "string" | "quote" | "binary" | "resource" = "normal";
-  let pending = "";
-  let statement = "";
-  let inData = false;
+/** Longer than any entity type this scan cares about; longer words cannot be one of them. */
+const MAX_WORD_CHARS = 64;
+const DEFINITION_TYPE = /^PRODUCT_DEFINITION(?:_WITH_ASSOCIATED_DOCUMENTS)?$/;
+const FORMATION_TYPE = /^PRODUCT_DEFINITION_FORMATION(?:_WITH_SPECIFIED_SOURCE)?$/;
+const SECTION_KEYWORDS = new Set(["HEADER", "ANCHOR", "REFERENCE", "SIGNATURE"]);
+
+type StepToken =
+  | { kind: "ref" | "keyword"; value: string }
+  | { kind: "other" | "literal" | "(" | ")" | "," | "=" };
+
+/**
+ * Reads Part 21 statements token by token and keeps only what classification needs: the
+ * statement's entity id, which product-structure types it has, and the reference in the third
+ * argument of a definition or formation. No statement text is retained, so an argument of any
+ * length before that reference cannot hide it.
+ */
+function createStepStatementReader() {
   let section: "HEADER" | "ANCHOR" | "REFERENCE" | "SIGNATURE" | "DATA" | null = null;
   const definitions = new Map<string, string | null>();
   const formations = new Map<string, string>();
-  let usage = false;
-  let statementTypes = new Set<string>();
+
+  let count = 0;
+  let first: StepToken | null = null;
+  let second: StepToken | null = null;
+  let previous: StepToken | null = null;
+  let id: string | null = null;
+  let shape: "simple" | "complex" | null = null;
   let depth = 0;
-  let complex = false;
-  let tail = "";
-  let part = "";
-  let parts: string[] = [];
-  const append = (char: string) => {
-    if (part && part.length < 512) part += char;
-    if (char === "(") {
-      if (depth === 0 && /^\s*#\d+\s*=\s*$/.test(statement)) complex = true;
-      // The worker's readStructure indexes each complex part against its entity ID.
-      else if (inData && complex && depth === 1) {
-        const type = /(?:^|[\s()])([A-Z][A-Z0-9_]*)\s*$/i.exec(tail)?.[1];
-        if (type) {
-          statementTypes.add(type.toUpperCase());
-          if (/^PRODUCT_DEFINITION(?:_FORMATION)?(?:_WITH_(?:ASSOCIATED_DOCUMENTS|SPECIFIED_SOURCE))?$/i.test(type)) part = `${type}(`;
-        }
+  let isDefinition = false;
+  let isFormation = false;
+  let isUsage = false;
+  let definitionRef: string | null = null;
+  let formationRef: string | null = null;
+  // The simple entity, or the complex part, whose arguments are being read.
+  let entity: { type: string; argDepth: number; arg: number; argStart: boolean } | null = null;
+
+  const open = (type: string, argDepth: number) => {
+    entity = { type, argDepth, arg: 0, argStart: true };
+    if (DEFINITION_TYPE.test(type)) isDefinition = true;
+    if (FORMATION_TYPE.test(type)) isFormation = true;
+    if (type === "NEXT_ASSEMBLY_USAGE_OCCURRENCE") isUsage = true;
+  };
+
+  const token = (next: StepToken) => {
+    count++;
+    if (count === 1) first = next;
+    else if (count === 2) second = next;
+    else if (count === 3 && section === "DATA" && first?.kind === "ref" && second?.kind === "=") {
+      if (next.kind === "(") shape = "complex";
+      else if (next.kind === "keyword") shape = "simple";
+      if (shape) id = first.value;
+    }
+
+    if (next.kind === "(") {
+      // The worker indexes a simple entity by its type and each complex part at depth 1.
+      if (previous?.kind === "keyword") {
+        if (shape === "simple" && depth === 0 && count === 4) open(previous.value, 1);
+        else if (shape === "complex" && depth === 1) open(previous.value, 2);
       }
       depth++;
-    } else if (char === ")") {
+    } else if (next.kind === ")") {
       depth--;
-      if (complex && depth === 1 && part) { if (parts.length < 2) parts.push(part); part = ""; }
+      if (entity && depth < entity.argDepth) entity = null;
+    } else if (entity && depth === entity.argDepth) {
+      if (next.kind === ",") {
+        entity.arg++;
+        entity.argStart = true;
+      } else {
+        if (entity.arg === 2 && entity.argStart && next.kind === "ref") {
+          if (DEFINITION_TYPE.test(entity.type)) definitionRef ??= next.value;
+          else if (FORMATION_TYPE.test(entity.type)) formationRef ??= next.value;
+        }
+        entity.argStart = false;
+      }
     }
-    if (complex && depth === 1) tail = (tail + (/\s/.test(char) ? (tail.endsWith(" ") ? "" : " ") : char)).slice(-80);
-    else tail = "";
-    if (statement.length < 512) statement += char;
+    previous = next;
   };
-  const finish = () => {
-    const text = statement.trim();
-    statement = "";
-    depth = 0;
-    complex = false;
-    tail = "";
-    if (/^ENDSEC$/i.test(text)) { section = null; inData = false; }
-    else if (section === null && /^(HEADER|ANCHOR|REFERENCE|SIGNATURE)$/i.test(text)) {
-      section = text.toUpperCase() as "HEADER" | "ANCHOR" | "REFERENCE" | "SIGNATURE";
-    } else if (section === null && /^DATA\s*(?:\([^;]*\))?$/i.test(text)) {
+
+  /** Returns true when the finished statement is an assembly usage. */
+  const finish = (): boolean => {
+    const keyword = first?.kind === "keyword" ? first.value : null;
+    let usage = false;
+    if (count === 1 && keyword === "ENDSEC") section = null;
+    else if (section === null && count === 1 && keyword && SECTION_KEYWORDS.has(keyword)) {
+      section = keyword as "HEADER" | "ANCHOR" | "REFERENCE" | "SIGNATURE";
+    } else if (section === null && keyword === "DATA" && (count === 1 || second?.kind === "(")) {
       section = "DATA";
-      inData = true;
+    } else if (section === "DATA" && id !== null) {
+      if (isDefinition) definitions.set(id, definitionRef);
+      if (isFormation && formationRef !== null) formations.set(id, formationRef);
+      usage = isUsage;
     }
-    else if (inData) {
-      const match = /^#\d+\s*=\s*([A-Z0-9_]+)\s*\(/i.exec(text);
-      if (match) statementTypes.add(match[1].toUpperCase());
-      const id = /^#(\d+)\s*=/.exec(text)?.[1];
-      const thirdRef = (type: string) => new RegExp(`\\b${type}\\s*\\([^,]*,[^,]*,\\s*#(\\d+)`, "i").exec(`${text} ${parts.join(" ")}`)?.[1] ?? null;
-      if (id && (statementTypes.has("PRODUCT_DEFINITION") || statementTypes.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"))) {
-        definitions.set(id, thirdRef("PRODUCT_DEFINITION(?:_WITH_ASSOCIATED_DOCUMENTS)?"));
-      }
-      if (id && (statementTypes.has("PRODUCT_DEFINITION_FORMATION") || statementTypes.has("PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"))) {
-        const product = thirdRef("PRODUCT_DEFINITION_FORMATION(?:_WITH_SPECIFIED_SOURCE)?");
-        if (product) formations.set(id, product);
-      }
-      if (statementTypes.has("NEXT_ASSEMBLY_USAGE_OCCURRENCE")) usage = true;
-    }
-    statementTypes = new Set();
-    part = "";
-    parts = [];
+    count = 0;
+    first = second = previous = null;
+    id = shape = entity = null;
+    depth = 0;
+    isDefinition = isFormation = isUsage = false;
+    definitionRef = formationRef = null;
+    return usage;
   };
+
+  // Like the worker, parts come from product definitions: a PRODUCT no definition reaches is not a part.
+  const distinctParts = () =>
+    new Set([...definitions].map(([definition, formation]) => {
+      const product = formation ? formations.get(formation) : undefined;
+      return product ? `product:${product}` : `definition:${definition}`;
+    })).size;
+
+  return { token, finish, distinctParts };
+}
+
+/** Scan Part 21 statements without retaining file contents or trusting quoted text. */
+export async function isMultiProductStep(file: Blob): Promise<boolean> {
+  const reader = createStepStatementReader();
+  let state: "normal" | "comment" | "string" | "quote" | "binary" | "resource" = "normal";
+  let pending = "";
+  let word = "";
+  let wordOverflow = false;
+
+  const flushWord = () => {
+    if (!word) return;
+    if (!wordOverflow && /^#\d+$/.test(word)) reader.token({ kind: "ref", value: word.slice(1) });
+    else if (!wordOverflow && /^[A-Z][A-Z0-9_]*$/i.test(word)) reader.token({ kind: "keyword", value: word.toUpperCase() });
+    else reader.token({ kind: "other" });
+    word = "";
+    wordOverflow = false;
+  };
+  const literal = () => { flushWord(); reader.token({ kind: "literal" }); };
+
   for (let start = 0; start < file.size; start += SCAN_CHUNK_BYTES) {
     if (start > 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const chunk = await file.slice(start, Math.min(file.size, start + SCAN_CHUNK_BYTES)).text();
@@ -136,7 +197,7 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
       const char = text[i];
       if ((state === "normal" && char === "/") || (state === "comment" && char === "*")) {
         if (i + 1 === text.length) { pending = char; break; }
-        if (state === "normal" && text[i + 1] === "*") { state = "comment"; append(" "); i++; continue; }
+        if (state === "normal" && text[i + 1] === "*") { state = "comment"; flushWord(); i++; continue; }
         if (state === "comment" && text[i + 1] === "/") { state = "normal"; i++; continue; }
       }
       if (state === "comment") continue;
@@ -149,19 +210,19 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
         if (char === "'") { state = "string"; continue; }
         state = "normal";
       }
-      if (char === "<") { state = "resource"; append(" "); }
-      else if (char === '"') { state = "binary"; append(" "); }
-      else if (char === "'") { state = "string"; append(" "); }
-      else if (char === ";") { finish(); if (usage) return true; }
-      else append(char);
+      if (char === "<") { state = "resource"; literal(); }
+      else if (char === '"') { state = "binary"; literal(); }
+      else if (char === "'") { state = "string"; literal(); }
+      else if (char === ";") { flushWord(); if (reader.finish()) return true; }
+      else if (char === "(" || char === ")" || char === "," || char === "=") {
+        flushWord();
+        reader.token({ kind: char });
+      } else if (/\s/.test(char)) flushWord();
+      else if (word.length < MAX_WORD_CHARS) word += char;
+      else wordOverflow = true;
     }
   }
-  // Like the worker, parts come from product definitions: a PRODUCT no definition reaches is not a part.
-  const distinct = new Set([...definitions].map(([id, formation]) => {
-    const product = formation ? formations.get(formation) : undefined;
-    return product ? `product:${product}` : `definition:${id}`;
-  }));
-  return distinct.size >= 2;
+  return reader.distinctParts() >= 2;
 }
 
 export type SortedCadPackageFiles = {
