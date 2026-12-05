@@ -293,7 +293,7 @@ select ovd1007_fixture.new_job('one', 1);
 
 -- ---------------------------------------------------------------- B. no grant: quantity above 1 denied
 select is(private.xometry_beta_user_quantity_enabled(), false, 'the global switch stays off');
-select is(ovd1007_fixture.read('ten'), '{"schema": "quantity-scope.v1", "state": "single_only", "grant": null}'::jsonb,
+select is(ovd1007_fixture.read('ten'), '{"schema": "quantity-scope.v1", "state": "single_only", "grant": null, "grantedQuantity": null}'::jsonb,
   'no grant: the quantity-scope read says single_only with no grant');
 select is(
   (select pg_catalog.jsonb_build_object('jobId', r -> 'jobId', 'organizationId', r -> 'organizationId', 'actorUserId', r -> 'actorUserId')
@@ -348,9 +348,9 @@ select is(
   'the grant is in the audit log with its actor');
 
 -- ---------------------------------------------------------------- D. a grant admits only that request and fingerprint
-select is(ovd1007_fixture.read('ten'), '{"schema": "quantity-scope.v1", "state": "multiple_allowed", "grant": "request"}'::jsonb,
+select is(ovd1007_fixture.read('ten'), '{"schema": "quantity-scope.v1", "state": "multiple_allowed", "grant": "request", "grantedQuantity": 10}'::jsonb,
   'granted: the read says multiple_allowed through a request grant');
-select is(ovd1007_fixture.read('other'), '{"schema": "quantity-scope.v1", "state": "single_only", "grant": null}'::jsonb,
+select is(ovd1007_fixture.read('other'), '{"schema": "quantity-scope.v1", "state": "single_only", "grant": null, "grantedQuantity": null}'::jsonb,
   'granted: another job still reads single_only');
 select throws_ok($$select ovd1007_fixture.scope('other')$$, 'P0001', 'xometry_beta_quantity_one_required',
   'granted: another job at the same quantity is still denied');
@@ -384,7 +384,7 @@ select is(
   (select count(*)::integer from private.xometry_beta_quantity_grant_events
    where job_id = ovd1007_fixture.job('ten') and action = 'consume' and permit_id = (ovd1007_fixture.permit('ten')).id and revision = 2),
   1, 'the consumption is in the audit log');
-select is(ovd1007_fixture.read('ten'), '{"schema": "quantity-scope.v1", "state": "single_only", "grant": null}'::jsonb,
+select is(ovd1007_fixture.read('ten'), '{"schema": "quantity-scope.v1", "state": "single_only", "grant": null, "grantedQuantity": null}'::jsonb,
   'consumed: the read is single_only again');
 select is(ovd1007_fixture.request('ten', (select first_ref from ovd1007_refs), (ovd1007_fixture.grant_row('ten')).scope_fingerprint) ->> 'deduplicated',
   'true', 'consumed: the exact replay of the committed request is deduplicated');
