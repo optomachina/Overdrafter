@@ -1,4 +1,3 @@
-import { CAD_IMPORT_MAX_SOURCE_BYTES } from "../../../worker/src/cad-import/limits";
 import { getEmptyQuoteFileMessage } from "@/features/quotes/file-validation";
 
 /** The `source_kind` values `cad_import_request` accepts. */
@@ -7,8 +6,13 @@ export type CadPackageKind = "packgo_zip" | "step_assembly";
 /** A file that uploads to its own part and is then imported as one package. */
 export type CadPackageUpload = Readonly<{ file: File; kind: CadPackageKind }>;
 
-/** The worker's source cap (OVD-1212), shared so the browser refuses what the worker would. */
-export const CAD_PACKAGE_MAX_BYTES = CAD_IMPORT_MAX_SOURCE_BYTES;
+/**
+ * The worker's source cap (OVD-1212, `CAD_IMPORT_MAX_SOURCE_BYTES` in
+ * worker/src/cad-import/limits.ts), so the browser refuses what the worker would. The web client
+ * may not import worker modules and the worker image ships only worker/src, so the value is
+ * mirrored here and a test compares it with the worker's source text.
+ */
+export const CAD_PACKAGE_MAX_BYTES = 250 * 1024 * 1024;
 
 const CAD_PACKAGE_MAX_LABEL = `${CAD_PACKAGE_MAX_BYTES / (1024 * 1024)} MiB`;
 
@@ -61,7 +65,6 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
   let statement = "";
   let inData = false;
   let section: "HEADER" | "ANCHOR" | "REFERENCE" | "SIGNATURE" | "DATA" | null = null;
-  let products = 0;
   const definitions = new Map<string, string | null>();
   const formations = new Map<string, string>();
   let usage = false;
@@ -108,7 +111,6 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
     else if (inData) {
       const match = /^#\d+\s*=\s*([A-Z0-9_]+)\s*\(/i.exec(text);
       if (match) statementTypes.add(match[1].toUpperCase());
-      if (statementTypes.has("PRODUCT")) products++;
       const id = /^#(\d+)\s*=/.exec(text)?.[1];
       const thirdRef = (type: string) => new RegExp(`\\b${type}\\s*\\([^,]*,[^,]*,\\s*#(\\d+)`, "i").exec(`${text} ${parts.join(" ")}`)?.[1] ?? null;
       if (id && (statementTypes.has("PRODUCT_DEFINITION") || statementTypes.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"))) {
@@ -150,10 +152,11 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
       if (char === "<") { state = "resource"; append(" "); }
       else if (char === '"') { state = "binary"; append(" "); }
       else if (char === "'") { state = "string"; append(" "); }
-      else if (char === ";") { finish(); if (products >= 2 || usage) return true; }
+      else if (char === ";") { finish(); if (usage) return true; }
       else append(char);
     }
   }
+  // Like the worker, parts come from product definitions: a PRODUCT no definition reaches is not a part.
   const distinct = new Set([...definitions].map(([id, formation]) => {
     const product = formation ? formations.get(formation) : undefined;
     return product ? `product:${product}` : `definition:${id}`;
@@ -170,7 +173,7 @@ export type SortedCadPackageFiles = {
 
 /**
  * Splits a selection into package imports and plain part files. A `.zip` is a Pack and Go; a
- * STEP is a package with multiple products or an assembly usage, so a single-part STEP
+ * STEP is a package when its definitions reach two or more products, or it has an assembly usage, so a single-part STEP
  * keeps the normal part upload. Oversized packages, other archive types and a `.zip` that is not
  * a zip are refused here, before any upload.
  */

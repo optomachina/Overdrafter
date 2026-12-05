@@ -1,4 +1,4 @@
-import { HEADER_LITERALS, RESOURCE_SECTIONS } from "./step-part21-lexing-fixtures.js";
+import { HEADER_LITERALS, RESOURCE_SECTIONS } from "../../../shared/cad-import/step-classification-fixtures.js";
 import { describe, expect, it } from "vitest";
 import {
   canonicalEntityText,
