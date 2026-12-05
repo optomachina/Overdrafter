@@ -39,7 +39,7 @@ import { archiveJob } from "./archive-api";
 import { createClientDraft } from "./jobs-api";
 import { createProject, fetchJobsByProject, fetchProject, updateProject } from "./projects-api";
 import { reconcileJobParts, requestExtraction } from "./extraction-api";
-import { requestCadPackageImport } from "./cad-imports-api";
+import { findUploadedCadPackage, requestCadPackageImport } from "./cad-imports-api";
 import {
   assertCadPackagesWithinCap,
   type CadPackageKind,
@@ -112,10 +112,13 @@ const fileSha256Cache = new WeakMap<File, Promise<string>>();
 
 function computeFileSha256(file: File): Promise<string> {
   const cached = fileSha256Cache.get(file);
-  if (cached) return cached;
+  if (cached !== undefined) return cached;
   const digest = readFileSha256(file);
   fileSha256Cache.set(file, digest);
-  digest.catch(() => fileSha256Cache.delete(file));
+  // A failed read is not cached, so the next caller reads the file again.
+  digest.catch(() => {
+    if (fileSha256Cache.get(file) === digest) fileSha256Cache.delete(file);
+  });
   return digest;
 }
 
@@ -385,6 +388,44 @@ async function requestUploadedCadPackageImport(jobFileId: string | null, kind: C
   await requestCadPackageImport(jobFileId, kind);
 }
 
+export type CadPackageImportRetry = NonNullable<UploadGroupFailure["retryImport"]>;
+
+/** The finalize that timed out never stored the package, so there is nothing to import yet. */
+export class CadPackageNotStoredError extends Error {
+  constructor(fileName: string) {
+    super(`${fileName} was not stored, so it could not be imported. Upload it again to finish the import.`);
+    this.name = "CadPackageNotStoredError";
+  }
+}
+
+/**
+ * Finishes a package whose import was not confirmed. A stored file is only queued. A file whose
+ * finalize never committed throws CadPackageNotStoredError unless `reupload` is set; then the
+ * retained File goes through the ordinary upload path (export-control answer included) into the
+ * same draft, so no second part is created. If the first finalize committed after all, prepare
+ * reports it as already attached and the stored row is imported instead.
+ */
+export async function retryCadPackageImport(
+  retry: CadPackageImportRetry,
+  options: { reupload?: boolean } = {},
+): Promise<void> {
+  if (!("jobId" in retry)) {
+    await requestCadPackageImport(retry.jobFileId, retry.kind);
+    return;
+  }
+  let jobFileId = await findUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName);
+  if (jobFileId === null) {
+    if (!options.reupload) throw new CadPackageNotStoredError(retry.fileName);
+    const stored: { id: string | null } = { id: null };
+    await uploadFilesToJob(retry.jobId, [retry.file], {
+      onFileStored: (_fileName, id) => { stored.id = id; },
+    });
+    jobFileId = stored.id ?? await findUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName);
+    if (jobFileId === null) throw new CadPackageNotStoredError(retry.fileName);
+  }
+  await requestCadPackageImport(jobFileId, retry.kind);
+}
+
 /**
  * Two selections of the same package (for example, picked twice before the composer finished
  * checking them) would create two parts and two imports. Packages are hashed one at a time, so at
@@ -560,7 +601,10 @@ export async function createJobsFromUploadFiles(input: {
           succeededGroups.push(group);
           const retryImport = storedJobFileId
             ? { jobFileId: storedJobFileId, kind: packageKind }
-            : { jobFileId: null, jobId: draftId, contentSha256: packageHash!, fileName: fileNames[0], kind: packageKind };
+            : {
+                jobFileId: null, jobId: draftId, contentSha256: packageHash!, fileName: fileNames[0], kind: packageKind,
+                file: group.files[0],
+              };
           failed.push({ fileNames, reason: groupFailureReason(error), retryImport });
         } else {
           failed.push({ fileNames, reason: groupFailureReason(error) });

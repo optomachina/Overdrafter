@@ -52,7 +52,7 @@ const ZIP_SIGNATURES = ["PK\u0003\u0004", "PK\u0005\u0006"];
 
 async function hasZipSignature(file: Blob): Promise<boolean> {
   const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-  const text = String.fromCharCode(...head);
+  const text = String.fromCodePoint(...head);
   return ZIP_SIGNATURES.includes(text);
 }
 

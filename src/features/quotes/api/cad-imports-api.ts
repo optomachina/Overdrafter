@@ -22,12 +22,15 @@ const REQUEST_ERRORS: Record<string, string> = {
 
 const REQUEST_FALLBACK = "The assembly import could not be started. Retry the import from the upload result.";
 
-/** Resolve an uncertain finalize only by the original draft, content and name. */
-export async function resolveUploadedCadPackage(jobId: string, contentSha256: string, fileName: string): Promise<string> {
+/**
+ * Resolve an uncertain finalize only by the original draft, content and name. `null` means the
+ * finalize never stored the file; a failed lookup throws, because it says nothing either way.
+ */
+export async function findUploadedCadPackage(jobId: string, contentSha256: string, fileName: string): Promise<string | null> {
   const { data, error } = await supabase.from("job_files").select("id")
     .eq("job_id", jobId).eq("content_sha256", contentSha256).eq("original_name", fileName).maybeSingle();
-  if (error || !data?.id) throw new Error("The uploaded file could not be confirmed. Please retry.");
-  return data.id;
+  if (error) throw new Error("The uploaded file could not be confirmed. Please retry.");
+  return data?.id ?? null;
 }
 
 /** Queues the import of an uploaded job file and returns the import id. */

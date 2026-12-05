@@ -1,5 +1,10 @@
 import { useContext, useEffect, useState } from "react";
-import { requestCadPackageImport, resolveUploadedCadPackage } from "@/features/quotes/api/cad-imports-api";
+import {
+  CadPackageNotStoredError,
+  retryCadPackageImport,
+  type CadPackageImportRetry,
+} from "@/features/quotes/api/uploads-api";
+import { ExportControlUploadBlockedError } from "@/features/quotes/export-control";
 import { useNavigate } from "react-router-dom";
 import { QueryClientContext } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -10,6 +15,10 @@ import {
   formatUploadBatchMessage,
   useUploadBatchSnapshot,
 } from "@/features/quotes/upload-batch-store";
+
+function retryKey(retry: CadPackageImportRetry): string {
+  return "jobId" in retry ? retry.jobId : retry.jobFileId;
+}
 
 /**
  * The batch lives in a module store, so this strip survives a route change
@@ -23,6 +32,8 @@ export function UploadBatchOutcome() {
   const queryClient = useContext(QueryClientContext);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
+  // Retries whose lookup found no stored file: the next click uploads the retained file again.
+  const [notStored, setNotStored] = useState<ReadonlySet<string>>(() => new Set());
   const batchRunning = snapshot?.phase === "running";
 
   useEffect(() => {
@@ -42,6 +53,29 @@ export function UploadBatchOutcome() {
   if (!snapshot) {
     return null;
   }
+
+  const runRetry = async (retry: CadPackageImportRetry, reupload: boolean): Promise<void> => {
+    if (retrying !== null) return;
+    const key = retryKey(retry);
+    setRetrying(key);
+    setRetryError(null);
+    try {
+      await retryCadPackageImport(retry, { reupload });
+      void queryClient?.invalidateQueries({ queryKey: ["job-cad-imports"] });
+      completeImportRetry(snapshot, retry);
+    } catch (error) {
+      if (error instanceof CadPackageNotStoredError) {
+        setNotStored((current) => new Set(current).add(key));
+      } else {
+        // An export-control stop on the re-upload says why; anything else is retryable.
+        setRetryError(error instanceof ExportControlUploadBlockedError
+          ? error.message
+          : "The import could not be started. Please retry.");
+      }
+    } finally {
+      setRetrying(null);
+    }
+  };
 
   const projectId = snapshot.result.projectId;
   const canAdd =
@@ -73,30 +107,26 @@ export function UploadBatchOutcome() {
           </Button>
         ) : null}
       </div>
-      {snapshot.phase === "complete" ? snapshot.result.failed.map((failure) => failure.retryImport ? (
-        <div key={"jobId" in failure.retryImport ? failure.retryImport.jobId : failure.retryImport.jobFileId} className="mt-2 flex items-center gap-3">
-          <span>{failure.fileNames.join(", ")} upload or import could not be confirmed.</span>
-          <Button type="button" size="sm" variant="outline" disabled={retrying !== null} onClick={async () => {
-            const retry = failure.retryImport;
-            if (!retry || retrying !== null) return;
-            const retryKey = "jobId" in retry ? retry.jobId : retry.jobFileId;
-            setRetrying(retryKey);
-            setRetryError(null);
-            try {
-              const fileId = "jobId" in retry ? await resolveUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName) : retry.jobFileId;
-              await requestCadPackageImport(fileId, retry.kind);
-              void queryClient?.invalidateQueries({ queryKey: ["job-cad-imports"] });
-              completeImportRetry(snapshot, retry);
-            } catch {
-              setRetryError("The import could not be started. Please retry.");
-            } finally {
-              setRetrying(null);
-            }
-          }}>
-            {retrying === ("jobId" in failure.retryImport ? failure.retryImport.jobId : failure.retryImport.jobFileId) ? "Retrying…" : "Retry import"}
-          </Button>
-        </div>
-      ) : null) : null}
+      {snapshot.phase === "complete" ? snapshot.result.failed.map((failure) => {
+        const retry = failure.retryImport;
+        if (!retry) return null;
+        const key = retryKey(retry);
+        const reupload = notStored.has(key);
+        return (
+          <div key={key} className="mt-2 flex items-center gap-3">
+            <span>
+              {reupload
+                ? `${failure.fileNames.join(", ")} was not stored, so it could not be imported. Upload it again into the same part to finish.`
+                : `${failure.fileNames.join(", ")} upload or import could not be confirmed.`}
+            </span>
+            <Button type="button" size="sm" variant="outline" disabled={retrying !== null} onClick={() => {
+              void runRetry(retry, reupload);
+            }}>
+              {retrying === key ? "Retrying…" : reupload ? "Upload again" : "Retry import"}
+            </Button>
+          </div>
+        );
+      }) : null}
       {retryError ? <p role="alert">{retryError}</p> : null}
       {snapshot.result.warnings.length > 0 ? (
         <ul className="mt-2 space-y-1 text-muted-foreground">

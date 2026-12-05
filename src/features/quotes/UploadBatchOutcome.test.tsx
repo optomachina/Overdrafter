@@ -20,7 +20,7 @@ import {
 
 const requestImport = vi.hoisted(() => vi.fn());
 const resolveUpload = vi.hoisted(() => vi.fn());
-vi.mock("@/features/quotes/api/cad-imports-api", () => ({ requestCadPackageImport: requestImport, resolveUploadedCadPackage: resolveUpload }));
+vi.mock("@/features/quotes/api/cad-imports-api", () => ({ requestCadPackageImport: requestImport, findUploadedCadPackage: resolveUpload }));
 
 function LocationProbe() {
   const location = useLocation();
@@ -93,6 +93,7 @@ describe("UploadBatchOutcome", () => {
     act(() => completeUploadBatch({ jobIds: ["job-1"], projectId: null, warnings: [], failed: [{
       fileNames: ["assembly.zip"], reason: "timeout", retryImport: {
         jobFileId: null, jobId: "job-1", contentSha256: "hash", fileName: "assembly.zip", kind: "packgo_zip",
+        file: new File(["PK"], "assembly.zip"),
       },
     }] }));
     renderOutcome();

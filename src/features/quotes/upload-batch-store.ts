@@ -6,6 +6,8 @@ export type UploadGroupFailure = {
   reason: string;
   retryImport?: { jobFileId: string; kind: CadPackageKind } | {
     jobFileId: null; jobId: string; contentSha256: string; fileName: string; kind: CadPackageKind;
+    /** Kept in memory so a finalize that never stored the file can upload it again into the same draft. */
+    file: File;
   };
 };
 

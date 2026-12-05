@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcTimeoutError } from "./shared/rpc";
-import { createJobsFromUploadFiles } from "./uploads-api";
-import { requestCadPackageImport, resolveUploadedCadPackage } from "./cad-imports-api";
+import { CadPackageNotStoredError, createJobsFromUploadFiles, retryCadPackageImport } from "./uploads-api";
+import { requestCadPackageImport } from "./cad-imports-api";
+import { registerExportControlDeclarationPrompter } from "../export-control";
 import { classifyComposerFiles } from "../cad-package-import";
 import {
   getUploadBatchSnapshot,
@@ -181,7 +182,6 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
   it("recovers a committed finalize with a lost response without re-uploading", async () => {
     timeoutFinalizeForJobId = "job-1";
-    tableRows.job_files = [{ id: "stored-file" }];
     const result = await createJobsFromUploadFiles({
       files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
       exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
@@ -190,15 +190,88 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     expect(retry).toMatchObject({ jobFileId: null, jobId: "job-1", fileName: "assembly.zip", kind: "packgo_zip" });
     if (!retry || !("jobId" in retry)) throw new Error("expected unresolved retry");
     expect(retry.contentSha256).toEqual(rpcCalls("api_finalize_job_file_upload")[0].p_content_sha256);
-    const id = await resolveUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName);
+    // The finalize committed on the server; only its response was lost.
+    tableRows.job_files = [{ id: "stored-file" }];
+    await retryCadPackageImport(retry);
     expect(filters).toEqual(expect.arrayContaining([
       ["job_files", "job_id", "job-1"], ["job_files", "content_sha256", retry.contentSha256],
       ["job_files", "original_name", "assembly.zip"],
     ]));
-    await requestCadPackageImport(id, retry.kind);
     expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "stored-file", p_source_kind: "packgo_zip" }]);
     expect(storageUpload).toHaveBeenCalledTimes(1);
+    expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
     expect(rpcCalls("api_archive_job")).toHaveLength(0);
+  });
+
+  describe("a timed-out finalize that never stored the package", () => {
+    let unregister: (() => void) | null = null;
+    afterEach(() => {
+      unregister?.();
+      unregister = null;
+    });
+
+    async function uncommittedRetry() {
+      timeoutFinalizeForJobId = "job-1";
+      const result = await createJobsFromUploadFiles({
+        files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+      });
+      timeoutFinalizeForJobId = null;
+      const retry = result.failed[0].retryImport;
+      if (!retry || !("jobId" in retry)) throw new Error("expected unresolved retry");
+      return retry;
+    }
+
+    it("says the file was not stored instead of failing the lookup forever", async () => {
+      const retry = await uncommittedRetry();
+      await expect(retryCadPackageImport(retry)).rejects.toBeInstanceOf(CadPackageNotStoredError);
+      await expect(retryCadPackageImport(retry)).rejects.toThrow(
+        "assembly.zip was not stored, so it could not be imported. Upload it again to finish the import.",
+      );
+      expect(storageUpload).toHaveBeenCalledTimes(1);
+      expect(rpcCalls("cad_import_request")).toHaveLength(0);
+    });
+
+    it("uploads the retained file into the same draft and queues one import", async () => {
+      unregister = registerExportControlDeclarationPrompter(async () => "not_controlled");
+      const retry = await uncommittedRetry();
+      await retryCadPackageImport(retry, { reupload: true });
+      expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
+      expect(rpcCalls("api_declare_job_export_status").map((call) => call.p_job_id)).toEqual(["job-1", "job-1"]);
+      expect(rpcCalls("api_finalize_job_file_upload").map((call) => [call.p_job_id, call.p_content_sha256]))
+        .toEqual([["job-1", retry.contentSha256], ["job-1", retry.contentSha256]]);
+      expect(storageUpload).toHaveBeenCalledTimes(2);
+      expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "file-1", p_source_kind: "packgo_zip" }]);
+    });
+
+    it("imports the late-committed row when prepare reports the file already attached", async () => {
+      unregister = registerExportControlDeclarationPrompter(async () => "not_controlled");
+      const retry = await uncommittedRetry();
+      const base = rpcMock.getMockImplementation()!;
+      rpcMock.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+        if (name === "api_prepare_job_file_upload") {
+          // The first finalize committed between the lookup and the re-upload.
+          tableRows.job_files = [{ id: "late-file" }];
+          return { data: { status: "duplicate_in_job" }, error: null };
+        }
+        return base(name, args);
+      });
+      await retryCadPackageImport(retry, { reupload: true });
+      expect(storageUpload).toHaveBeenCalledTimes(1);
+      expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
+      expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "late-file", p_source_kind: "packgo_zip" }]);
+    });
+
+    it("keeps the export-control stop on the re-upload: a controlled answer stores and imports nothing", async () => {
+      unregister = registerExportControlDeclarationPrompter(async () => "controlled");
+      const retry = await uncommittedRetry();
+      await expect(retryCadPackageImport(retry, { reupload: true })).rejects.toMatchObject({
+        name: "ExportControlUploadBlockedError",
+      });
+      expect(rpcCalls("api_declare_job_export_status")).toHaveLength(1);
+      expect(storageUpload).toHaveBeenCalledTimes(1);
+      expect(rpcCalls("cad_import_request")).toHaveLength(0);
+    });
   });
 
   it.each([
