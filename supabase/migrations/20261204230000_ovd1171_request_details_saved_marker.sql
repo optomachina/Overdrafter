@@ -17,9 +17,8 @@ $ovd1171_guard$;
 
 alter table public.approved_part_requirements add column request_details_saved_at timestamptz;
 
--- Preserve the last known read time for existing rows before status updates can move it.
+-- Existing rows retain their timestamps; NULL falls back to the previous read time.
 alter table public.drawing_extractions add column content_read_at timestamptz;
-update public.drawing_extractions set content_read_at = updated_at;
 alter table public.drawing_extractions alter column content_read_at set default pg_catalog.clock_timestamp();
 
 create function private.ovd1171_stamp_extraction_content() returns trigger
