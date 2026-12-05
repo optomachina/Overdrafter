@@ -130,7 +130,7 @@ begin
   v_property_defaults   := public.seed_project_part_property_defaults(v_requirement, v_extraction.extraction, v_property_defaults);
 
   -- Missing inputs and old-client display placeholders leave existing values alone.
-  if v_description_override is not null and p_description <> 'Untitled part' then
+  if v_description_override is not null and lower(v_description_override) <> 'untitled part' then
     if v_description_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'description', '')), '') then
       v_property_overrides := v_property_overrides || jsonb_build_object('description', to_jsonb(v_description_override));
     else
@@ -144,7 +144,7 @@ begin
     v_property_overrides := v_property_overrides - 'partNumber';
   end if;
 
-  if v_material_override <> '' and p_material <> 'Unknown material' then
+  if v_material_override <> '' and lower(v_material_override) <> 'unknown material' then
     if v_material_override is distinct from coalesce(nullif(trim(coalesce(v_property_defaults ->> 'material', '')), ''), '') then
       v_property_overrides := v_property_overrides || jsonb_build_object('material', to_jsonb(v_material_override));
     else
@@ -179,10 +179,12 @@ begin
     v_property_overrides := v_property_overrides - 'revision';
   end if;
 
-  if v_process_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'process', '')), '') then
-    v_property_overrides := v_property_overrides || jsonb_build_object('process', to_jsonb(v_process_override));
-  else
-    v_property_overrides := v_property_overrides - 'process';
+  if v_process_override is not null then
+    if v_process_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'process', '')), '') then
+      v_property_overrides := v_property_overrides || jsonb_build_object('process', to_jsonb(v_process_override));
+    else
+      v_property_overrides := v_property_overrides - 'process';
+    end if;
   end if;
 
   select
