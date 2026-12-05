@@ -1,0 +1,2 @@
+# Temporary tsc builds from step-sandbox.test.ts; a killed run must not be committed.
+.step-sandbox-build-*/
