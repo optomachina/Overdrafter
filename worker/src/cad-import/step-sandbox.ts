@@ -118,7 +118,7 @@ export const STEP_READER_ERROR_EXIT_CODE = 70;
 export function stepSandboxPermissionFlags(entryDir: string, available: ReadonlySet<string> = process.allowedNodeEnvironmentFlags): string[] | null {
   const flag = available.has("--permission") ? "--permission" : available.has("--experimental-permission") ? "--experimental-permission" : null;
   if (!flag || !available.has("--allow-fs-read")) return null;
-  return [flag, `--allow-fs-read=${entryDir}`, "--no-addons"];
+  return [flag, `--allow-fs-read=${entryDir}`, "--no-addons", ...(available.has("--disable-sigusr1") ? ["--disable-sigusr1"] : [])];
 }
 
 let sourceEntry: Promise<string> | null = null;

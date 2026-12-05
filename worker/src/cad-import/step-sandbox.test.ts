@@ -256,37 +256,48 @@ describe("the sandbox's confinement", () => {
   }, 60_000);
 
   it("refuses reads outside the child's directory, writes, the network, processes and workers", async () => {
-    const result = await splitStepInSandbox(orders("probe"), { entry: hostile });
-    expect(result.status).toBe("unsupported");
-    const seen = JSON.parse(result.status === "unsupported" ? result.message : "{}") as Record<string, string>;
-    const denied = "ERR_STEP_READER_DENIED";
-    expect(seen).toEqual({
-      readOwn: "allowed",
-      readOutside: "ERR_ACCESS_DENIED",
-      write: "ERR_ACCESS_DENIED",
-      netConnect: denied,
-      namedConnect: denied,
-      socket: denied,
-      // Classes and functions reached without the module exports.
-      stdinConstructor: denied,
-      prototypeConnect: denied,
-      builtinModule: typeof process.getBuiltinModule === "function" ? denied : "unavailable",
-      legacyTls: denied,
-      legacyClient: denied,
-      globalAgent: denied,
-      legacyServer: denied,
-      pipeHandle: denied,
-      binding: denied,
-      linkedBinding: denied,
-      killParent: denied,
-      httpGet: denied,
-      fetch: denied,
-      udp: denied,
-      dns: denied,
-      spawn: denied,
-      worker: denied,
-    });
-    expect(connections).toBe(0);
+    let signals = 0;
+    const onSignal = () => { signals += 1; };
+    process.on("SIGUSR1", onSignal);
+    try {
+      const result = await splitStepInSandbox(orders("probe"), { entry: hostile });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(result.status).toBe("unsupported");
+      const seen = JSON.parse(result.status === "unsupported" ? result.message : "{}") as Record<string, string>;
+      const denied = "ERR_STEP_READER_DENIED";
+      expect(seen).toEqual({
+        readOwn: "allowed",
+        readOutside: "ERR_ACCESS_DENIED",
+        write: "ERR_ACCESS_DENIED",
+        netConnect: denied,
+        namedConnect: denied,
+        socket: denied,
+        // Classes and functions reached without the module exports.
+        stdinConstructor: denied,
+        prototypeConnect: denied,
+        builtinModule: typeof process.getBuiltinModule === "function" ? denied : "unavailable",
+        legacyTls: denied,
+        legacyClient: denied,
+        globalAgent: denied,
+        legacyServer: denied,
+        pipeHandle: denied,
+        binding: denied,
+        linkedBinding: denied,
+        dlopen: denied,
+        killParent: denied,
+        debugParent: denied,
+        httpGet: denied,
+        fetch: denied,
+        udp: denied,
+        dns: denied,
+        spawn: denied,
+        worker: denied,
+      });
+      expect(connections).toBe(0);
+      expect(signals).toBe(0);
+    } finally {
+      process.off("SIGUSR1", onSignal);
+    }
   }, 60_000);
 
   it("turns a refused read or connection, or a thrown error, into a clean unsupported result", async () => {
@@ -313,6 +324,8 @@ describe("the sandbox's confinement", () => {
       "--no-addons",
     ]);
     expect(stepSandboxPermissionFlags("/x", new Set(["--experimental-permission", "--allow-fs-read"]))?.[0]).toBe("--experimental-permission");
+    expect(stepSandboxPermissionFlags("/x", new Set(["--permission", "--allow-fs-read", "--disable-sigusr1"]))).toContain("--disable-sigusr1");
+    expect(stepSandboxPermissionFlags("/x", new Set(["--permission", "--allow-fs-read"]))).not.toContain("--disable-sigusr1");
     expect(stepSandboxPermissionFlags("/x", new Set())).toBeNull();
     const current = stepSandboxPermissionFlags("/x");
     expect(current).not.toBeNull();

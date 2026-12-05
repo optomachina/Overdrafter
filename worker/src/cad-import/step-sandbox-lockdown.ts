@@ -11,7 +11,7 @@
  *   net.Server#listen/_listen2, dgram.Socket#bind/connect/send, http(s).Agent#createConnection) and
  *   the native Pipe and UDP handle methods behind them, so classes reached without the module
  *   exports (`process.stdin.constructor`, an internal Agent) are refused too;
- * - removes the network globals and process.binding / _linkedBinding / dlopen;
+ * - removes the network globals and process.binding / _linkedBinding / dlopen / _debugProcess;
  * - lets the child signal only itself (the worker is its parent and shares its process group).
  * The child reads its input from the already-built stdin pipe and writes its answer with
  * fs.writeSync on fd 3, so it needs none of them.
@@ -144,7 +144,7 @@ for (const name of DENIED_MODULES) {
 for (const name of DENIED_GLOBALS) {
   Object.defineProperty(globalThis, name, { value: denied, writable: false, configurable: false, enumerable: false });
 }
-for (const name of ["binding", "_linkedBinding", "dlopen"] as const) {
+for (const name of ["binding", "_linkedBinding", "dlopen", "_debugProcess"] as const) {
   Object.defineProperty(process, name, { value: denied, writable: false, configurable: false });
 }
 // Named ESM imports of the builtins (import { connect } from "node:net") see the replacements too.
