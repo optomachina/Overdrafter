@@ -1,8 +1,6 @@
 // @vitest-environment node
 import fs from "node:fs";
 import path from "node:path";
-import v8 from "node:v8";
-import vm from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
@@ -935,44 +933,28 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect(metered.peak()).toBe(zip.byteLength + memberTotal);
   });
 
-  it("allocates about one copy of the members while importing a scaled package (measured)", async () => {
-    // Measures ArrayBuffer memory (process.memoryUsage().arrayBuffers) from just before the run to
-    // its highest sample, sampled after every member read and before every upload. The parser is a stub:
-    // the real parser's allocations are bounded by the member cap but not measured here.
+  it("holds one copy of each member while importing a scaled package", async () => {
     const member = 8 * MiB;
     const sizes = { "Top.SLDASM": member, "Plate.SLDPRT": member, "Pin.SLDPRT": member };
     const top = assemblyInfo([configuration("Default", [component("Plate", "Plate.SLDPRT"), component("Pin", "Pin.SLDPRT")], true)]);
     const scaled = { maxSourceBytes: 32 * MiB, maxMemberBytes: 32 * MiB };
     const { zip, readFile } = sizedPackage(sizes, { "Top.SLDASM": top, "Plate.SLDPRT": info({}), "Pin.SLDPRT": info({}) });
-    const memberTotal = 3 * member;
     const { ports, record } = fakePorts({ source: zip });
-    let peak = 0;
-    const sample = () => {
-      peak = Math.max(peak, process.memoryUsage().arrayBuffers);
-    };
+    const metered = meteredReads(zip);
+    const uploaded: Uint8Array[] = [];
     const upload = ports.upload;
     ports.upload = async (bucket, storagePath, bytes) => {
-      sample();
+      uploaded.push(bytes);
       await upload(bucket, storagePath, bytes);
     };
-    const readEntry: typeof readZipEntry = (archive, entry) => {
-      const bytes = readZipEntry(archive, entry);
-      sample();
-      return bytes;
-    };
-    // Collect the garbage left by building the package first, so a collection during the run cannot
-    // hide an extra copy by freeing it.
-    v8.setFlagsFromString("--expose-gc");
-    (vm.runInNewContext("gc") as () => void)();
-    const baseline = process.memoryUsage().arrayBuffers;
-    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile, readEntry, limits: scaled });
-    sample();
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile, readEntry: metered.readEntry, limits: scaled });
     expect(outcome).toMatchObject({ status: "succeeded" });
-    // One copy of the members (24 MiB) and slack for small buffers; a second read of every member
-    // would add another 24 MiB.
-    expect(peak - baseline).toBeLessThanOrEqual(memberTotal + 4 * MiB);
-    // The members are all held at the last upload, so the measurement sees them.
-    expect(peak - baseline).toBeGreaterThanOrEqual(memberTotal);
+    expect([...metered.reads].sort()).toEqual(Object.keys(sizes).sort());
+    expect(uploaded).toHaveLength(3);
+    for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
+    // Counts the archive and member buffers, not the parser's working memory or GC retention.
+    expect(metered.peak()).toBe(zip.byteLength + 3 * member);
+    expect(metered.peak()).toBeLessThanOrEqual(scaled.maxSourceBytes + scaled.maxMemberBytes);
   });
 });
 

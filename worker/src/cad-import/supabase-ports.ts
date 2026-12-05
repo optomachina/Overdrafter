@@ -56,6 +56,8 @@ export async function fetchCapped(
   url: string,
   maxBytes: number,
   sizeHint: number | null = null,
+  /** Test seam for observing the download's own buffer allocations. */
+  allocate: (size: number) => Uint8Array = (size) => new Uint8Array(size),
 ): Promise<Uint8Array> {
   const controller = new AbortController();
   let response: Response;
@@ -78,7 +80,7 @@ export async function fetchCapped(
   }
   const exact = declared !== null && (encoding === null || encoding.trim().toLowerCase() === "identity") ? declared : null;
   const hinted = sizeHint !== null && Number.isSafeInteger(sizeHint) && sizeHint > 0 ? Math.min(sizeHint, maxBytes) : null;
-  let buffer = new Uint8Array(exact ?? hinted ?? Math.min(UNKNOWN_LENGTH_FIRST_BYTES, maxBytes));
+  let buffer = allocate(exact ?? hinted ?? Math.min(UNKNOWN_LENGTH_FIRST_BYTES, maxBytes));
   const reader = response.body.getReader();
   const stop = async () => {
     controller.abort();
@@ -104,7 +106,7 @@ export async function fetchCapped(
         await stop();
         throw new Error(`The package download was longer than its declared ${exact} bytes.`);
       }
-      const grown = new Uint8Array(Math.min(maxBytes, Math.max(total, buffer.byteLength * 2)));
+      const grown = allocate(Math.min(maxBytes, Math.max(total, buffer.byteLength * 2)));
       grown.set(buffer.subarray(0, received));
       buffer = grown;
     }
