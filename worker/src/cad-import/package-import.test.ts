@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { stepSandboxEntry } from "../../test-support/stepSandboxEntry.js";
+import { stepSandboxEntry, stepSandboxHostileEntry } from "../../test-support/stepSandboxEntry.js";
 import { buildZip } from "../../test-support/zipBuilder.js";
 import {
   CadImportCleanupError,
@@ -30,7 +30,14 @@ import {
   type CadImportRecord,
   type StepSplitter,
 } from "./package-import.js";
-import { splitStep, splitStepInSandbox } from "./step-sandbox.js";
+import {
+  CAD_IMPORT_MAX_MEMBER_BYTES,
+  CAD_IMPORT_MAX_SOURCE_BYTES,
+  CAD_IMPORT_MEMORY_BUDGET_BYTES,
+  CadImportSourceTooLargeError,
+} from "./limits.js";
+import { readZipEntry } from "./package-zip.js";
+import { splitStep, splitStepInSandbox, StepSandboxStartError } from "./step-sandbox.js";
 import type { SolidWorksComponent, SolidWorksConfiguration, SolidWorksFileInfo, SolidWorksReadResult } from "./solidworks-reader.js";
 
 const REPO = path.resolve(__dirname, "../../..");
@@ -944,6 +951,283 @@ describe("runCadPackageImport fencing and failures", () => {
   });
 });
 
+describe("package size cap and member buffers (OVD-1212)", () => {
+  const MiB = 1024 * 1024;
+  /** Caps scaled down from the real 250 MiB ones, so a near-cap package stays cheap to build. */
+  const limits = { maxSourceBytes: 4 * MiB, maxMemberBytes: 4 * MiB };
+
+  /** A stored (uncompressed) Pack and Go of the given member sizes; the reader matches by file name. */
+  function sizedPackage(sizes: Record<string, number>, infos: Record<string, SolidWorksFileInfo>) {
+    const zip = buildZip(
+      Object.entries(sizes).map(([name, size], n) => ({ name, data: new Uint8Array(size).fill(n + 1), deflate: false })),
+    );
+    const readFile = (_bytes: Uint8Array, options: { fileName?: string } = {}): SolidWorksReadResult => {
+      const found = infos[options.fileName ?? ""];
+      return found ? { status: "ok", file: found } : { status: "unsupported", reason: "corrupt", message: "unreadable" };
+    };
+    return { zip, readFile };
+  }
+
+  /** Counts every member inflation and the bytes the import holds (archive plus members read). */
+  function meteredReads(zip: Uint8Array) {
+    const reads: string[] = [];
+    const buffers = new Set<Uint8Array>();
+    let held = zip.byteLength;
+    let peak = held;
+    const readEntry: typeof readZipEntry = (archive, entry) => {
+      const bytes = readZipEntry(archive, entry);
+      reads.push(entry.name);
+      buffers.add(bytes);
+      held += bytes.byteLength;
+      peak = Math.max(peak, held);
+      return bytes;
+    };
+    return { readEntry, reads, buffers, peak: () => peak };
+  }
+
+  it("keeps the shared caps at the worker's memory budget", () => {
+    expect(CAD_IMPORT_MAX_SOURCE_BYTES).toBe(250 * MiB);
+    expect(CAD_IMPORT_MAX_MEMBER_BYTES).toBe(250 * MiB);
+    expect(CAD_IMPORT_MEMORY_BUDGET_BYTES).toBe(500 * MiB);
+  });
+
+  it("refuses a source over the cap as a clean failed import before downloading it", async () => {
+    const { ports, calls, record, downloads } = fakePorts({
+      source: new Uint8Array(),
+      record: {
+        source: { id: "source-file", bucket: "job-files", path: "job/big.zip", originalName: "big.zip", sizeBytes: CAD_IMPORT_MAX_SOURCE_BYTES + 1 },
+      },
+    });
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 });
+    expect(outcome).toEqual({ status: "failed", importId: record.id, attempt: 1, error: "source_too_large", counts: {} });
+    expect(downloads()).toBe(0);
+    expect(fns(calls)).toEqual(["cad_import_finish"]);
+    const finish = finishOf(calls);
+    expect(finish).toMatchObject({ p_status: "failed", p_root_item_version_id: null });
+    expect(String(finish.p_error)).toMatch(/^source_too_large: /);
+    expect((finish.p_report as { errors: unknown[] }).errors).toEqual([
+      { code: "source_too_large", size_bytes: CAD_IMPORT_MAX_SOURCE_BYTES + 1, max_bytes: CAD_IMPORT_MAX_SOURCE_BYTES },
+    ]);
+  });
+
+  it("passes job_files.size_bytes to the download as its size hint", async () => {
+    const { ports, record } = fakePorts({
+      source: new Uint8Array(),
+      record: { source: { id: "source-file", bucket: "job-files", path: "job/p.zip", originalName: "p.zip", sizeBytes: 4321 } },
+    });
+    const asked: unknown[][] = [];
+    ports.download = async (...args) => {
+      asked.push(args);
+      throw new CadImportSourceTooLargeError(1, 0);
+    };
+    await runCadPackageImport(ports, { importId: record.id, attempt: 1 });
+    expect(asked).toEqual([["job-files", "job/p.zip", 4321]]);
+  });
+
+  it("refuses a download the storage port finds oversized, or bytes past the cap, as a clean failed import", async () => {
+    const refused = fakePorts({ source: new Uint8Array() });
+    refused.ports.download = async () => {
+      throw new CadImportSourceTooLargeError(CAD_IMPORT_MAX_SOURCE_BYTES + 5, CAD_IMPORT_MAX_SOURCE_BYTES);
+    };
+    expect(await runCadPackageImport(refused.ports, { importId: refused.record.id, attempt: 1 })).toMatchObject({
+      status: "failed",
+      error: "source_too_large",
+    });
+    expect(fns(refused.calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
+    expect((finishOf(refused.calls).p_report as { errors: unknown[] }).errors).toEqual([
+      { code: "source_too_large", size_bytes: CAD_IMPORT_MAX_SOURCE_BYTES + 5, max_bytes: CAD_IMPORT_MAX_SOURCE_BYTES },
+    ]);
+
+    // The port's own cap rejected it, not the runner's: the refusal reports the port's cap.
+    const portCap = 64 * MiB;
+    const portCapped = fakePorts({ source: new Uint8Array() });
+    portCapped.ports.download = async () => {
+      throw new CadImportSourceTooLargeError(portCap + 1, portCap);
+    };
+    await runCadPackageImport(portCapped.ports, { importId: portCapped.record.id, attempt: 1 });
+    const portFinish = finishOf(portCapped.calls);
+    expect((portFinish.p_report as { errors: unknown[] }).errors).toEqual([
+      { code: "source_too_large", size_bytes: portCap + 1, max_bytes: portCap },
+    ]);
+    expect(portFinish.p_error).toBe(`source_too_large: ${portCap + 1} bytes, at most ${portCap} allowed`);
+
+    // The size was unknown up front and the port let it through: the bytes are checked too.
+    const { zip, readFile } = sizedPackage({ "Plate.SLDPRT": limits.maxSourceBytes }, { "Plate.SLDPRT": info({}) });
+    const over = fakePorts({ source: zip });
+    const metered = meteredReads(zip);
+    const outcome = await runCadPackageImport(over.ports, { importId: over.record.id, attempt: 1 }, { readFile, readEntry: metered.readEntry, limits });
+    expect(outcome).toMatchObject({ status: "failed", error: "source_too_large" });
+    expect(metered.reads).toEqual([]);
+    expect(over.uploads.size).toBe(0);
+    expect(resolves(over.calls)).toEqual([]);
+  });
+
+  it("refuses a package whose members expand past the member cap before reading any of them", async () => {
+    // Stored entries (no compression ratio to trip) under a roomier source cap, so only the
+    // aggregate member check rejects: 4 MiB + 1 byte of members against a 4 MiB member cap.
+    const memberCapped = { maxSourceBytes: 8 * MiB, maxMemberBytes: 4 * MiB };
+    const { zip } = sizedPackage({ "A.SLDPRT": 2 * MiB, "B.SLDPRT": 2 * MiB + 1 }, {});
+    expect(zip.byteLength).toBeLessThan(memberCapped.maxSourceBytes);
+    const { ports, calls, record, uploads } = fakePorts({ source: zip });
+    const metered = meteredReads(zip);
+    const outcome = await runCadPackageImport(
+      ports,
+      { importId: record.id, attempt: 1 },
+      { readFile: sizedPackage({}, {}).readFile, readEntry: metered.readEntry, limits: memberCapped },
+    );
+    expect(outcome).toMatchObject({ status: "failed", error: "zip_limits_exceeded" });
+    expect(metered.reads).toEqual([]);
+    expect(uploads.size).toBe(0);
+    expect(finishOf(calls)).toMatchObject({ p_status: "failed" });
+  });
+
+  it("reads each near-cap package member once and reuses its buffer for upload", async () => {
+    const plate = component("Plate", "Plate.SLDPRT");
+    const top = assemblyInfo([
+      configuration(
+        "Default",
+        [
+          plate,
+          component("Bracket", "Bracket.SLDPRT"),
+          component("Bracket", "Bracket.SLDPRT", { instanceNumber: 2, configurationName: "Long" }),
+          component("Pin", "Pin.SLDPRT"),
+        ],
+        true,
+      ),
+    ]);
+    // 4 MiB less 4 KiB of members: the archive's headers keep it just under the 4 MiB source cap.
+    const sizes = { "Top.SLDASM": 64 * 1024, "Plate.SLDPRT": 2 * MiB, "Bracket.SLDPRT": MiB, "Pin.SLDPRT": MiB - 68 * 1024 };
+    const { zip, readFile } = sizedPackage(sizes, {
+      "Top.SLDASM": top,
+      "Plate.SLDPRT": info({}),
+      "Bracket.SLDPRT": info({ configurationNames: ["Default", "Long"] }),
+      "Pin.SLDPRT": info({}),
+    });
+    const memberTotal = Object.values(sizes).reduce((a, b) => a + b, 0);
+    expect(memberTotal).toBe(limits.maxMemberBytes - 4 * 1024);
+    expect(zip.byteLength).toBeGreaterThan(limits.maxSourceBytes - 4 * 1024);
+    expect(zip.byteLength).toBeLessThanOrEqual(limits.maxSourceBytes);
+
+    const { ports, calls, record } = fakePorts({ source: zip });
+    const uploaded: Uint8Array[] = [];
+    const upload = ports.upload;
+    ports.upload = async (bucket, storagePath, bytes) => {
+      uploaded.push(bytes);
+      await upload(bucket, storagePath, bytes);
+    };
+    const metered = meteredReads(zip);
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile, readEntry: metered.readEntry, limits });
+    expect(outcome).toMatchObject({ status: "succeeded" });
+
+    // One inflation per member, though Bracket.SLDPRT becomes two nodes (one per configuration).
+    expect([...metered.reads].sort()).toEqual(Object.keys(sizes).sort());
+    expect(resolves(calls).filter((args) => args.p_filename === "Bracket.SLDPRT")).toHaveLength(2);
+    // Every upload is a buffer planning read, never a fresh copy.
+    expect(uploaded).toHaveLength(4);
+    expect(uploaded.filter((bytes) => bytes.byteLength === sizes["Bracket.SLDPRT"])).toHaveLength(1);
+    for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
+    // Counted through the readEntry seam (the parser here is a stub, so its own allocations are not
+    // in this number): the archive and returned member buffers, excluding temporary allocations.
+    expect(metered.peak()).toBe(zip.byteLength + memberTotal);
+    expect(metered.peak()).toBeLessThanOrEqual(limits.maxSourceBytes + limits.maxMemberBytes);
+    expect(planPackAndGo(zip, { readFile, limits }).memberBytes).toBe(memberTotal);
+  });
+
+  it("dedupes uploads by the attempt-scoped path, fences each new path, and the closing sweep keeps them", async () => {
+    const top = assemblyInfo([
+      configuration(
+        "Default",
+        [component("Bracket", "Bracket.SLDPRT"), component("Bracket", "Bracket.SLDPRT", { instanceNumber: 2, configurationName: "Long" })],
+        true,
+      ),
+    ]);
+    const { zip, readFile } = sizedPackage(
+      { "Top.SLDASM": 1024, "Bracket.SLDPRT": 2048 },
+      { "Top.SLDASM": top, "Bracket.SLDPRT": info({ configurationNames: ["Default", "Long"] }) },
+    );
+    const { ports, calls, uploads, registered, record } = fakePorts({ source: zip, record: { attempt: 3 } });
+    const upload = ports.upload;
+    ports.upload = async (bucket, storagePath, bytes) => {
+      calls.push({ fn: "upload", args: { storagePath } });
+      await upload(bucket, storagePath, bytes);
+    };
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 3 }, { readFile, limits })).toMatchObject({ status: "succeeded" });
+
+    const uploadCalls = calls.filter((call) => call.fn === "upload");
+    const paths = uploadCalls.map((call) => String(call.args.storagePath));
+    // Bracket.SLDPRT is two nodes (one per configuration) but one attempt-scoped path, uploaded once.
+    expect(resolves(calls).filter((args) => args.p_filename === "Bracket.SLDPRT")).toHaveLength(2);
+    expect(paths).toHaveLength(2);
+    expect(new Set(paths).size).toBe(2);
+    for (const storagePath of paths) expect(storagePath).toMatch(new RegExp(`^${record.jobId}/cad-imports/${record.id}/[0-9a-f]{64}/a3-`));
+    // Each new path passed its own fence call right before its upload.
+    for (const call of uploadCalls) expect(calls[calls.indexOf(call) - 1]!.fn).toBe("cad_import_progress");
+    // Both registrations of the repeated path point at the one upload.
+    const members = calls.filter((call) => call.fn === "cad_import_add_member_file").map((call) => String(call.args.p_storage_path));
+    expect(members).toHaveLength(3);
+    expect(new Set(members)).toEqual(new Set(paths));
+    // The closing sweep covers this attempt, but registered objects are referenced and stay.
+    for (const storagePath of paths) {
+      expect(registered.has(storagePath)).toBe(true);
+      expect(uploads.has(storagePath)).toBe(true);
+    }
+  });
+
+  it("runs the real SOLIDWORKS parser on the synthetic fixtures and still reads each member once", async () => {
+    const members = {
+      "candidate/synthetic-assembly.SLDASM": read(path.join(SW, "synthetic-assembly.SLDASM")),
+      "candidate/parts/baseline-5mm.SLDPRT": read(path.join(SW, "parts/baseline-5mm.SLDPRT")),
+      "candidate/parts/candidate-8mm.SLDPRT": read(path.join(SW, "parts/candidate-8mm.SLDPRT")),
+    };
+    const zip = buildZip([
+      ...Object.entries(members).map(([name, data]) => ({ name, data })),
+      { name: "candidate/synthetic-assembly.SLDDRW", data: "drawing" },
+    ]);
+    const memberTotal = Object.values(members).reduce((total, bytes) => total + bytes.byteLength, 0);
+    const { ports, calls, record } = fakePorts({ source: zip });
+    const uploaded: Uint8Array[] = [];
+    const upload = ports.upload;
+    ports.upload = async (bucket, storagePath, bytes) => {
+      uploaded.push(bytes);
+      await upload(bucket, storagePath, bytes);
+    };
+    const metered = meteredReads(zip);
+    // No readFile option: the real reader parses every member.
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readEntry: metered.readEntry });
+    expect(outcome).toMatchObject({ status: "succeeded" });
+    expect(resolves(calls)).toHaveLength(3);
+    // The drawing is never inflated; each SOLIDWORKS member is inflated once.
+    expect([...metered.reads].sort()).toEqual(Object.keys(members).sort());
+    expect(uploaded).toHaveLength(3);
+    for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
+    expect(metered.peak()).toBe(zip.byteLength + memberTotal);
+  });
+
+  it("reads each scaled package member once and reuses its buffer for upload", async () => {
+    const member = 8 * MiB;
+    const sizes = { "Top.SLDASM": member, "Plate.SLDPRT": member, "Pin.SLDPRT": member };
+    const top = assemblyInfo([configuration("Default", [component("Plate", "Plate.SLDPRT"), component("Pin", "Pin.SLDPRT")], true)]);
+    const scaled = { maxSourceBytes: 32 * MiB, maxMemberBytes: 32 * MiB };
+    const { zip, readFile } = sizedPackage(sizes, { "Top.SLDASM": top, "Plate.SLDPRT": info({}), "Pin.SLDPRT": info({}) });
+    const { ports, record } = fakePorts({ source: zip });
+    const metered = meteredReads(zip);
+    const uploaded: Uint8Array[] = [];
+    const upload = ports.upload;
+    ports.upload = async (bucket, storagePath, bytes) => {
+      uploaded.push(bytes);
+      await upload(bucket, storagePath, bytes);
+    };
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile, readEntry: metered.readEntry, limits: scaled });
+    expect(outcome).toMatchObject({ status: "succeeded" });
+    expect([...metered.reads].sort()).toEqual(Object.keys(sizes).sort());
+    expect(uploaded).toHaveLength(3);
+    for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
+    // Counts the archive and member buffers, not decompression or parser working memory or GC retention.
+    expect(metered.peak()).toBe(zip.byteLength + 3 * member);
+    expect(metered.peak()).toBeLessThanOrEqual(scaled.maxSourceBytes + scaled.maxMemberBytes);
+  });
+});
+
 describe("assembly STEP import", () => {
   const stepRecord = {
     sourceKind: "step_assembly" as const,
@@ -1031,6 +1315,42 @@ describe("assembly STEP import", () => {
     expect(starved.nodes).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
     expect(starved.report.step_fallback).toMatchObject({ reason: "resource_limit" });
   }, 60_000);
+
+  it("keeps the file whole when a hijacked reader tries to read outside its directory or connect out", async () => {
+    const entry = await stepSandboxHostileEntry();
+    const outsideFile = fs.realpathSync(path.resolve(__dirname, "../../package.json"));
+    for (const mode of ["read", "connect", "throw"]) {
+      const plan = await planStepAssembly(read(path.join(STEP, "frame-assembly.step")), "frame-assembly.step", {
+        // The hostile stand-in takes its orders from the bytes it is given in place of the STEP file.
+        split: () => splitStepInSandbox(new TextEncoder().encode(JSON.stringify({ mode, outsideFile, port: 9 })), { entry }),
+      });
+      expect(plan.nodes, mode).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
+      expect(plan.report.step_fallback, mode).toMatchObject({ reason: "corrupt" });
+    }
+  }, 60_000);
+
+  it("keeps the file whole when the sandbox cannot start, and lets any other error through", async () => {
+    const bytes = read(path.join(STEP, "frame-assembly.step"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const plan = await planStepAssembly(bytes, "frame-assembly.step", {
+        split: () => Promise.reject(new StepSandboxStartError("The STEP reader is missing: /app/dist/cad-import/step-sandbox-child.js")),
+      });
+      expect(plan.nodes).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
+      expect(plan.report.step_fallback).toEqual({ reason: "reader_unavailable", message: "The STEP reader could not be started; the file was kept whole." });
+      // Never silent: every fallback to reader_unavailable is logged as an error with its cause.
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(logged.mock.calls[0]![0]))).toMatchObject({
+        level: "error",
+        source: "cad_import.step_sandbox_start",
+        fallback: "reader_unavailable",
+        message: expect.stringContaining("step-sandbox-child.js"),
+      });
+    } finally {
+      logged.mockRestore();
+    }
+    await expect(planStepAssembly(bytes, "frame-assembly.step", { split: () => Promise.reject(new Error("other")) })).rejects.toThrow("other");
+  });
 
   it("records an uncleared STEP marking for the job and file before stopping the import", async () => {
     const { ports, calls, uploads, record } = fakePorts({ source: MARKED_STEP, record: stepRecord });

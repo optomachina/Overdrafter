@@ -28,6 +28,7 @@
 import { createHash } from "node:crypto";
 
 import { detectExportControlMarkings, scanStepHeaderForExportMarkings } from "../exportControl.js";
+import { CadImportSourceTooLargeError, DEFAULT_CAD_IMPORT_LIMITS, type CadImportLimits } from "./limits.js";
 import { listZipEntries, readZipEntry, ZipFormatError, type ZipEntry } from "./package-zip.js";
 import {
   findSolidWorksProperty,
@@ -38,7 +39,7 @@ import {
 } from "./solidworks-reader.js";
 import { type StepPartInfo, type StepStructure } from "./step-assembly.js";
 import { StepFormatError } from "./step-part21.js";
-import { splitStepInSandbox, type StepSplitResult } from "./step-sandbox.js";
+import { splitStepInSandbox, StepSandboxStartError, type StepSplitResult } from "./step-sandbox.js";
 
 /** Reads and splits an assembly STEP; the default runs in a memory- and time-capped child process. */
 export type StepSplitter = (bytes: Uint8Array) => Promise<StepSplitResult>;
@@ -75,7 +76,8 @@ export type CadImportPorts = {
   checkExportControl(jobId: string): Promise<ExportControlVerdict>;
   /** Record positive STEP markings even if the import attempt was superseded. Throws on failure. */
   recordStepMarkings(input: { jobId: string; jobFileId: string; patterns: string[]; contentSha256: string }): Promise<{ resolved: boolean }>;
-  download(bucket: string, path: string): Promise<Uint8Array>;
+  /** `sizeHint` is job_files.size_bytes when recorded: the expected length, not a trusted one. */
+  download(bucket: string, path: string, sizeHint?: number | null): Promise<Uint8Array>;
   /** Content-addressed: uploading the same bytes to the same path again succeeds. */
   upload(bucket: string, path: string, bytes: Uint8Array): Promise<void>;
   /** Every object under a folder prefix (ending in "/"), at any depth, page by page. Throws when a listing fails. */
@@ -225,7 +227,10 @@ export function isTransientRpcError(error: unknown): boolean {
 // ---------------------------------------------------------------------------------------------
 // Plan
 
-export type PlanFile = { kind: "source" } | { kind: "bytes"; name: string; read: () => Uint8Array };
+export type PlanFile =
+  | { kind: "source" }
+  /** sha256: the content hash, when planning already computed it. */
+  | { kind: "bytes"; name: string; read: () => Uint8Array; sha256?: string };
 
 export type PlanNode = {
   key: string;
@@ -291,6 +296,8 @@ export type ImportPlan = {
   markings: ReportEntry[];
   /** Missing parts that are not purchased: the import is partial. */
   incomplete: boolean;
+  /** Pack and Go: the decompressed member bytes the plan holds (each member is read once). */
+  memberBytes?: number;
 };
 
 const REPORT_LIST_CAP = 500;
@@ -510,30 +517,46 @@ function capLines(
 // ---------------------------------------------------------------------------------------------
 // Pack and Go
 
-type ZipCadFile = { entry: ZipEntry; info: SolidWorksFileInfo | null; unreadable: string | null };
+/** A SOLIDWORKS member, read once: its bytes are parsed, hashed and later uploaded from this buffer. */
+type ZipCadFile = { entry: ZipEntry; bytes: Uint8Array; sha256: string; info: SolidWorksFileInfo | null; unreadable: string | null };
 
-export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof readSolidWorksFile } = {}): ImportPlan {
+export type PackAndGoOptions = {
+  readFile?: typeof readSolidWorksFile;
+  /** Test seam: counts how often members are inflated. */
+  readEntry?: typeof readZipEntry;
+  limits?: Partial<CadImportLimits>;
+};
+
+export function planPackAndGo(zip: Uint8Array, options: PackAndGoOptions = {}): ImportPlan {
   const read = options.readFile ?? readSolidWorksFile;
+  const readEntry = options.readEntry ?? readZipEntry;
+  const limits = { ...DEFAULT_CAD_IMPORT_LIMITS, ...options.limits };
   const report = emptyReport("packgo_zip");
   const markings: ReportEntry[] = [];
-  const entries = listZipEntries(zip);
+  const entries = listZipEntries(zip, { maxArchiveBytes: limits.maxSourceBytes });
   const files = entries.filter(
     (entry) =>
       !entry.isDirectory && !entry.name.startsWith("__MACOSX/") && !entry.baseName.startsWith("._") && entry.baseName !== ".DS_Store",
   );
+  const isCad = (entry: ZipEntry) => ["sldprt", "sldasm"].includes(extOf(entry.baseName));
+  // Every member read is kept until it is uploaded, so their declared sizes are checked before any is read.
+  const memberBytes = files.filter(isCad).reduce((total, entry) => total + entry.size, 0);
+  if (memberBytes > limits.maxMemberBytes) {
+    throw new ZipFormatError("limits_exceeded", `The SOLIDWORKS files in the archive expand past ${limits.maxMemberBytes} bytes.`);
+  }
   const byBase = new Map<string, ZipCadFile[]>();
   for (const entry of files) {
-    const ext = extOf(entry.baseName);
-    if (ext !== "sldprt" && ext !== "sldasm") {
+    if (!isCad(entry)) {
       pushCapped(report, "ignored_files", entry.name.slice(0, 300));
       continue;
     }
-    const bytes = readZipEntry(zip, entry);
+    const bytes = readEntry(zip, entry);
     const result = read(bytes, { fileName: entry.baseName });
+    const held = { entry, bytes, sha256: sha256(bytes) };
     const cad: ZipCadFile =
       result.status === "ok"
-        ? { entry, info: { ...result.file, preview: null, configurationPreviews: [] }, unreadable: null }
-        : { entry, info: null, unreadable: `${result.reason}: ${result.message}`.slice(0, 300) };
+        ? { ...held, info: { ...result.file, preview: null, configurationPreviews: [] }, unreadable: null }
+        : { ...held, info: null, unreadable: `${result.reason}: ${result.message}`.slice(0, 300) };
     if (cad.info) markings.push(...markingsIn(cad.info, entry.baseName));
     if (cad.unreadable) pushCapped(report, "warnings", `${entry.name.slice(0, 200)} could not be read (${cad.unreadable}).`);
     const key = entry.baseName.toLowerCase();
@@ -591,7 +614,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
       displayName: cad.entry.baseName.replace(/\.[^.]+$/, ""),
       fileName: cad.entry.baseName,
       partNumber,
-      file: { kind: "bytes", name: cad.entry.baseName, read: () => readZipEntry(zip, cad.entry) },
+      file: { kind: "bytes", name: cad.entry.baseName, read: () => cad.bytes, sha256: cad.sha256 },
       purchased: purchase.purchased,
       purchaseSource: purchase.source,
       configurationName: configuration,
@@ -785,7 +808,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
     else pushCapped(report, "warnings", `${cad.entry.name.slice(0, 200)} is not used by any assembly; it was imported on its own.`);
   }
 
-  return { nodes: order, rootKeys, configurationName, report, markings, incomplete };
+  return { nodes: order, rootKeys, configurationName, report, markings, incomplete, memberBytes };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -827,9 +850,29 @@ export async function planStepAssembly(
     return { nodes: [node], rootKeys: [node.key], configurationName: null, report, markings: [], incomplete: false };
   };
 
-  // The reader runs in the sandbox: a file that exhausts its memory or time, or crashes it, becomes
-  // an unsupported result (resource_limit), and the upload is kept as one part.
-  const analysis = await (options.split ?? sandboxSplitter)(bytes);
+  // The reader runs in the sandbox: a file that exhausts its memory or time becomes an unsupported
+  // result (resource_limit), one the reader fails on becomes corrupt, and the upload is kept as one
+  // part. A sandbox that cannot start at all is a deployment fault: it is logged, recorded as
+  // reader_unavailable, and the upload is kept as one part too.
+  let analysis: StepSplitResult;
+  try {
+    analysis = await (options.split ?? sandboxSplitter)(bytes);
+  } catch (error) {
+    if (!(error instanceof StepSandboxStartError)) throw error;
+    // Loud on purpose: while this repeats, no STEP assembly is split. It is a deployment fault to fix.
+    console.error(
+      JSON.stringify({
+        level: "error",
+        service: "overdrafter-cad-worker",
+        source: "cad_import.step_sandbox_start",
+        fallback: "reader_unavailable",
+        impact: "STEP assemblies are kept whole and not split until the STEP reader can start.",
+        message: error.message.slice(0, 500),
+      }),
+    );
+    report.step_fallback = { reason: "reader_unavailable", message: "The STEP reader could not be started; the file was kept whole." };
+    return wholeFile(null);
+  }
   if (analysis.status !== "ok") {
     report.step_fallback = { reason: analysis.reason, message: analysis.message.slice(0, 500) };
     return wholeFile(null);
@@ -1010,12 +1053,12 @@ export async function runCadPackageImport(
   payload: CadImportPayload,
   options: {
     progressEvery?: number;
-    readFile?: typeof readSolidWorksFile;
     split?: StepSplitter;
     /** The STEP header scan; tests stand in a slow one. It must write nothing. */
     scanHeader?: (bytes: Uint8Array) => Promise<{ patterns: string[] } | null> | { patterns: string[] } | null;
-  } = {},
+  } & PackAndGoOptions = {},
 ): Promise<CadImportOutcome> {
+  const limits = { ...DEFAULT_CAD_IMPORT_LIMITS, ...options.limits };
   const { importId, attempt } = payload;
   const record = await ports.loadImport(importId);
   if (!record) return { status: "missing", importId, attempt };
@@ -1068,8 +1111,27 @@ export async function runCadPackageImport(
       return closed({ status: "failed", importId, attempt, error: `export_control:${verdict.reasonCode}`, counts: {} });
     }
 
+    // An oversized source is refused before it is downloaded when its size is known, and after
+    // the download otherwise: a clean failure, never a retry.
+    // maxBytes is the limit that rejected the source: the runner's own, or the download port's.
+    const refuseTooLarge = async (sizeBytes: number, maxBytes = limits.maxSourceBytes) => {
+      const report = emptyReport(record.sourceKind);
+      report.errors.push({ code: "source_too_large", size_bytes: sizeBytes, max_bytes: maxBytes });
+      await finish("failed", null, null, report, `source_too_large: ${sizeBytes} bytes, at most ${maxBytes} allowed`);
+      return closed({ status: "failed" as const, importId, attempt, error: "source_too_large", counts: {} });
+    };
+    if (record.source.sizeBytes !== null && record.source.sizeBytes > limits.maxSourceBytes) {
+      return await refuseTooLarge(record.source.sizeBytes);
+    }
     await call("cad_import_progress", { p_parts_total: 0, p_parts_done: 0 });
-    const sourceBytes = await ports.download(record.source.bucket, record.source.path);
+    let sourceBytes: Uint8Array | null;
+    try {
+      sourceBytes = await ports.download(record.source.bucket, record.source.path, record.source.sizeBytes);
+    } catch (error) {
+      if (error instanceof CadImportSourceTooLargeError) return await refuseTooLarge(error.sizeBytes, error.maxBytes);
+      throw error;
+    }
+    if (sourceBytes.byteLength > limits.maxSourceBytes) return await refuseTooLarge(sourceBytes.byteLength);
     const sourceSha = sha256(sourceBytes);
 
     // 2. Plan (pure reading; no writes).
@@ -1092,7 +1154,8 @@ export async function runCadPackageImport(
         }
         plan = await planStepAssembly(sourceBytes, record.source.originalName, { split: options.split });
       } else {
-        plan = planPackAndGo(sourceBytes, { readFile: options.readFile });
+        // The plan keeps each member it read; nothing reads the archive again after this.
+        plan = planPackAndGo(sourceBytes, { readFile: options.readFile, readEntry: options.readEntry, limits });
       }
     } catch (error) {
       if (error instanceof ZipFormatError) {
@@ -1103,6 +1166,9 @@ export async function runCadPackageImport(
       }
       throw error;
     }
+    // Uploads use the plan's own buffers (a STEP's source node is the stored upload): let the
+    // archive go before the write phase.
+    sourceBytes = null;
     const report = plan.report;
     if (plan.markings.length > 0) {
       report.export_control = { reason_code: "export_marking", markings: plan.markings.slice(0, 100) };
@@ -1113,6 +1179,7 @@ export async function runCadPackageImport(
     // 3. Write: children before parents, progress after every item.
     const total = plan.nodes.length;
     await call("cad_import_progress", { p_parts_total: total, p_parts_done: 0 });
+    const uploadedPaths = new Set<string>();
     const resolved = new Map<string, ResolvedItem>();
     const failed = new Set<string>();
     /** Assemblies whose BOM was not written: a parent that holds one is not written either. */
@@ -1140,14 +1207,21 @@ export async function runCadPackageImport(
           contentSha = sourceSha;
         } else if (node.file?.kind === "bytes") {
           const bytes = node.file.read();
-          contentSha = sha256(bytes);
+          contentSha = node.file.sha256 ?? sha256(bytes);
           const storagePath = memberStoragePath(record, attempt, contentSha, node.file.name);
-          // Fence before the upload: a known-superseded attempt does not upload at all. The check is
-          // not a lock; the registration below checks the attempt in the same transaction as the
+          // Dedupe by the attempt-scoped path: within one run the attempt is fixed, so the path is
+          // still unique per content and name, and a repeat skips both the fence call and the upload
+          // (the first upload of this path already passed the fence in this run). Every new path is
+          // fenced before its upload, so a known-superseded attempt does not upload at all. The check
+          // is not a lock; the registration below checks the attempt in the same transaction as the
           // write. An object left unregistered (stale, lost response, failed registration) is found
-          // by listing storage once this attempt is dead, never from memory.
-          await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
-          await ports.upload(record.source.bucket, storagePath, bytes);
+          // by listing storage once this attempt is dead, never from memory; a registered one is
+          // referenced by job_files and the sweep keeps it.
+          if (!uploadedPaths.has(storagePath)) {
+            await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
+            await ports.upload(record.source.bucket, storagePath, bytes);
+            uploadedPaths.add(storagePath);
+          }
           jobFileId = (await call("cad_import_add_member_file", {
             p_storage_path: storagePath,
             p_original_name: safeOriginalName(node.file.name),
