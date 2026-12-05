@@ -1,12 +1,10 @@
 // @vitest-environment node
-import v8 from "node:v8";
-import vm from "node:vm";
 
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { CAD_IMPORT_MAX_SOURCE_BYTES, CadImportSourceTooLargeError } from "./limits.js";
-import { createSupabaseCadImportPorts } from "./supabase-ports.js";
+import { createSupabaseCadImportPorts, fetchCapped } from "./supabase-ports.js";
 
 /** Just the storage and query calls these ports use. */
 function fakeClient(options: {
@@ -205,59 +203,32 @@ describe("cad import Supabase ports", () => {
       expect(bytes[total - 1]).toBe(3);
     });
 
-    describe("memory held by the real download (measured)", () => {
-      const MiB = 1024 * KiB;
-      const body = 15 * MiB;
-      const bigChunk = 256 * KiB;
-
-      /**
-       * Runs a download with every Uint8Array construction (each chunk the fake stream makes and
-       * each buffer the download allocates) followed by a forced GC and a sample of
-       * process.memoryUsage().arrayBuffers, so the samples count only live buffers, including the
-       * moment a final buffer is allocated while earlier chunks are still held. Returns the
-       * highest sample above the starting level.
-       */
-      async function peakWhile(run: () => Promise<Uint8Array>) {
-        v8.setFlagsFromString("--expose-gc");
-        const gc = vm.runInNewContext("gc") as () => void;
-        gc();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        gc();
-        const baseline = process.memoryUsage().arrayBuffers;
-        let peak = baseline;
-        const Real = globalThis.Uint8Array;
-        globalThis.Uint8Array = new Proxy(Real, {
-          construct(target, args, newTarget) {
-            const made = Reflect.construct(target, args, newTarget) as Uint8Array;
-            gc();
-            peak = Math.max(peak, process.memoryUsage().arrayBuffers);
-            return made;
-          },
-        });
-        try {
-          const bytes = await run();
-          return { bytes, growth: peak - baseline };
-        } finally {
-          globalThis.Uint8Array = Real;
-        }
-      }
-
-      const download = (fetchImpl: typeof fetch, sizeHint?: number) =>
-        createSupabaseCadImportPorts(fakeClient({}).client, { maxSourceBytes: 16 * MiB, fetch: fetchImpl }).download(
-          "job-files",
-          "a/b.zip",
-          sizeHint,
-        );
-
-      it("holds one copy of a body with a Content-Length, plus the chunk in flight", async () => {
-        const { fetchImpl } = streamingFetch({ total: body, contentLength: body, chunkSize: bigChunk });
-        const { bytes, growth } = await peakWhile(() => download(fetchImpl));
-        expect(bytes.byteLength).toBe(body);
-        expect(growth).toBeGreaterThanOrEqual(body);
-        // Keeping the chunks and copying them into a final buffer would reach twice the body.
-        // The stream and async read can transiently retain prior chunks at a sampling point.
-        expect(growth).toBeLessThanOrEqual(body + 3 * bigChunk);
+    it("allocates one Content-Length buffer and copies each chunk before reading the next", async () => {
+      const body = 15 * 1024 * KiB;
+      const chunk = 256 * KiB;
+      const allocations: Uint8Array[] = [];
+      let pulled = 0;
+      const fetchImpl = (async () => new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          expect(allocations.map((buffer) => buffer.byteLength)).toEqual([body]);
+          if (pulled > 0) {
+            // The previous chunk is already in the destination before another is requested.
+            expect(allocations[0][(pulled - 1) * chunk]).toBe(pulled);
+            expect(allocations[0][pulled * chunk - 1]).toBe(pulled);
+          }
+          if (pulled === body / chunk) return controller.close();
+          pulled += 1;
+          controller.enqueue(new Uint8Array(chunk).fill(pulled));
+        },
+      }, { highWaterMark: 0 }), { headers: { "content-length": String(body) } })) as typeof fetch;
+      const bytes = await fetchCapped(fetchImpl, "https://storage.test/object", body, null, (size) => {
+        const buffer = new Uint8Array(size);
+        allocations.push(buffer);
+        return buffer;
       });
+      expect(allocations.map((buffer) => buffer.byteLength)).toEqual([body]);
+      expect(bytes).toBe(allocations[0]);
+      expect(pulled).toBe(body / chunk);
     });
 
     it("never puts the signed URL in a download error", async () => {
