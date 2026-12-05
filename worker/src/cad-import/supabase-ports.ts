@@ -32,16 +32,36 @@ type FileRow = { id: string; storage_bucket: string; storage_path: string; origi
 const SIGNED_URL_SECONDS = 60;
 
 /**
- * Fetches a signed URL and counts the bytes as they arrive: a declared Content-Length over the cap
- * is refused before the body is read, and the transfer is aborted as soon as the count passes the
- * cap, so at most the cap plus one chunk is ever held. The URL carries a token: it is never put in
- * an error message.
+ * The first buffer for a body of unknown length when job_files.size_bytes is missing too. It grows
+ * by doubling, up to the cap.
  */
-export async function fetchCapped(fetchImpl: typeof fetch, url: string, maxBytes: number): Promise<Uint8Array> {
+const UNKNOWN_LENGTH_FIRST_BYTES = 1024 * 1024;
+
+/**
+ * Fetches a signed URL into one buffer, copying each chunk in as it arrives and dropping it.
+ *
+ * - With a Content-Length (the case for Supabase Storage): a length over the cap is refused before
+ *   the body is read; otherwise exactly that many bytes are allocated, and a body longer or shorter
+ *   than declared is an error. The download holds the body once plus the chunk in flight.
+ * - Without one: the buffer starts at `sizeHint` (job_files.size_bytes) when given, else 1 MiB, and
+ *   doubles, never past the cap, when the body outgrows it. A body that matches the hint is held
+ *   once; one that outgrows its buffer briefly holds the old and the new buffer while copying, at
+ *   most twice the cap plus the chunk in flight.
+ *
+ * Either way the transfer is aborted as soon as the count passes the cap, and the result is a view
+ * of the filled bytes, not a copy. The URL carries a token: it is never put in an error message.
+ */
+export async function fetchCapped(
+  fetchImpl: typeof fetch,
+  url: string,
+  maxBytes: number,
+  sizeHint: number | null = null,
+): Promise<Uint8Array> {
   const controller = new AbortController();
   let response: Response;
   try {
-    response = await fetchImpl(url, { signal: controller.signal });
+    // identity: a compressed transfer's Content-Length would not be the length of the body read.
+    response = await fetchImpl(url, { signal: controller.signal, headers: { "accept-encoding": "identity" } });
   } catch (error) {
     throw new Error(`The package could not be downloaded (${(error as Error)?.name ?? "error"}).`);
   }
@@ -49,13 +69,21 @@ export async function fetchCapped(fetchImpl: typeof fetch, url: string, maxBytes
     controller.abort();
     throw new Error(`The package could not be downloaded (HTTP ${response.status}).`);
   }
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
+  const lengthHeader = response.headers.get("content-length");
+  const encoding = response.headers.get("content-encoding");
+  const declared = lengthHeader !== null && /^\d+$/.test(lengthHeader.trim()) ? Number(lengthHeader) : null;
+  if (declared !== null && declared > maxBytes) {
     controller.abort();
     throw new CadImportSourceTooLargeError(declared, maxBytes);
   }
+  const exact = declared !== null && (encoding === null || encoding.trim().toLowerCase() === "identity") ? declared : null;
+  const hinted = sizeHint !== null && Number.isSafeInteger(sizeHint) && sizeHint > 0 ? Math.min(sizeHint, maxBytes) : null;
+  let buffer = new Uint8Array(exact ?? hinted ?? Math.min(UNKNOWN_LENGTH_FIRST_BYTES, maxBytes));
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const stop = async () => {
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+  };
   let received = 0;
   for (;;) {
     let next: ReadableStreamReadResult<Uint8Array>;
@@ -65,21 +93,28 @@ export async function fetchCapped(fetchImpl: typeof fetch, url: string, maxBytes
       throw new Error(`The package download was interrupted (${(error as Error)?.name ?? "error"}).`);
     }
     if (next.done) break;
-    received += next.value.byteLength;
-    if (received > maxBytes) {
-      controller.abort();
-      await reader.cancel().catch(() => undefined);
-      throw new CadImportSourceTooLargeError(received, maxBytes);
+    const chunk = next.value;
+    const total = received + chunk.byteLength;
+    if (total > maxBytes) {
+      await stop();
+      throw new CadImportSourceTooLargeError(total, maxBytes);
     }
-    chunks.push(next.value);
+    if (total > buffer.byteLength) {
+      if (exact !== null) {
+        await stop();
+        throw new Error(`The package download was longer than its declared ${exact} bytes.`);
+      }
+      const grown = new Uint8Array(Math.min(maxBytes, Math.max(total, buffer.byteLength * 2)));
+      grown.set(buffer.subarray(0, received));
+      buffer = grown;
+    }
+    buffer.set(chunk, received);
+    received = total;
   }
-  const out = new Uint8Array(received);
-  let at = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, at);
-    at += chunk.byteLength;
+  if (exact !== null && received !== exact) {
+    throw new Error(`The package download ended after ${received} of its declared ${exact} bytes.`);
   }
-  return out;
+  return received === buffer.byteLength ? buffer : buffer.subarray(0, received);
 }
 
 export function createSupabaseCadImportPorts(
@@ -152,12 +187,12 @@ export function createSupabaseCadImportPorts(
       }
     },
 
-    async download(bucket, path) {
+    async download(bucket, path, sizeHint) {
       // Not storage.download(): the SDK buffers the whole object into a Blob before returning, so
       // an object larger than job_files.size_bytes claims would be held in full before any check.
       const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, SIGNED_URL_SECONDS);
       if (error || !data?.signedUrl) throw error ?? new Error("The package could not be downloaded.");
-      return await fetchCapped(fetchImpl, data.signedUrl, maxSourceBytes);
+      return await fetchCapped(fetchImpl, data.signedUrl, maxSourceBytes, sizeHint ?? null);
     },
 
     async upload(bucket, path, bytes) {

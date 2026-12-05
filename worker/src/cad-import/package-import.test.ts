@@ -802,6 +802,20 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     ]);
   });
 
+  it("passes job_files.size_bytes to the download as its size hint", async () => {
+    const { ports, record } = fakePorts({
+      source: new Uint8Array(),
+      record: { source: { id: "source-file", bucket: "job-files", path: "job/p.zip", originalName: "p.zip", sizeBytes: 4321 } },
+    });
+    const asked: unknown[][] = [];
+    ports.download = async (...args) => {
+      asked.push(args);
+      throw new CadImportSourceTooLargeError(1, 0);
+    };
+    await runCadPackageImport(ports, { importId: record.id, attempt: 1 });
+    expect(asked).toEqual([["job-files", "job/p.zip", 4321]]);
+  });
+
   it("refuses a download the storage port finds oversized, or bytes past the cap, as a clean failed import", async () => {
     const refused = fakePorts({ source: new Uint8Array() });
     refused.ports.download = async () => {

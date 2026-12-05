@@ -70,7 +70,8 @@ export type CadImportPorts = {
   checkExportControl(jobId: string): Promise<ExportControlVerdict>;
   /** Scans and records the source STEP header; returns the marking ids found (empty when clean). */
   scanStepHeader(input: { jobId: string; jobFileId: string; bytes: Uint8Array; contentSha256: string }): Promise<string[]>;
-  download(bucket: string, path: string): Promise<Uint8Array>;
+  /** `sizeHint` is job_files.size_bytes when recorded: the expected length, not a trusted one. */
+  download(bucket: string, path: string, sizeHint?: number | null): Promise<Uint8Array>;
   /** Content-addressed: uploading the same bytes to the same path again succeeds. */
   upload(bucket: string, path: string, bytes: Uint8Array): Promise<void>;
   /** Calls a database function; throws CadImportRpcError on a database error. */
@@ -966,7 +967,7 @@ export async function runCadPackageImport(
     await call("cad_import_progress", { p_parts_total: 0, p_parts_done: 0 });
     let sourceBytes: Uint8Array | null;
     try {
-      sourceBytes = await ports.download(record.source.bucket, record.source.path);
+      sourceBytes = await ports.download(record.source.bucket, record.source.path, record.source.sizeBytes);
     } catch (error) {
       if (error instanceof CadImportSourceTooLargeError) return await refuseTooLarge(error.sizeBytes);
       throw error;
