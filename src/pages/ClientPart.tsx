@@ -604,11 +604,11 @@ const ClientPart = () => {
           <>
             {resetRefreshRequired && !resetFieldMutation.isPending ? (
               <div role="alert">
-                <p>Request details could not be refreshed after reset. Reload this page before saving.</p>
+                <p>Request details could not be confirmed after reset. Try again or reload this page before saving.</p>
                 <Button type="button" variant="outline" size="sm" onClick={handleRetryResetRefresh} disabled={retryResetRefreshMutation.isPending}>
                   {retryResetRefreshMutation.isPending ? "Refreshing…" : "Try again"}
                 </Button>
-                {retryResetRefreshMutation.isError ? <p>Refresh failed. Please try again.</p> : null}
+                {retryResetRefreshMutation.isError ? <p>{retryResetRefreshMutation.error.message === "The reset hasn't been applied yet. Try again in a moment, or reload the page." ? retryResetRefreshMutation.error.message : "Refresh failed. Please try again."}</p> : null}
               </div>
             ) : null}
             {revisionOptions.length > 1 ? (

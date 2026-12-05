@@ -763,14 +763,19 @@ export function useClientPartController(
 
   const retryResetRefreshMutation = useMutation({
     mutationFn: async (input: ResetFieldMutationInput) => {
-      await resetClientPartPropertyOverrides({ jobId: input.jobId, fields: input.fields });
-      if (resetIdentityRef.current.jobId !== input.jobId || resetIdentityRef.current.routeJobId !== input.routeJobId) return;
       const refreshedDetail = await fetchPartDetailByJobId(input.jobId);
+      if (resetIdentityRef.current.jobId !== input.jobId || resetIdentityRef.current.routeJobId !== input.routeJobId) return;
       const refreshedDraft = refreshedDetail?.job.id === input.jobId
         ? buildRequestDraftFromPartDetail(refreshedDetail, input.jobId)
         : null;
       if (!refreshedDraft) throw new Error("Request details could not be refreshed.");
-      if (resetIdentityRef.current.jobId !== input.jobId || resetIdentityRef.current.routeJobId !== input.routeJobId) return;
+      const properties = refreshedDetail.part?.clientRequirement?.projectPartProperties;
+      const resetApplied = properties && input.fields.every((field) =>
+        Object.prototype.hasOwnProperty.call(properties.defaults, field) &&
+        !Object.prototype.hasOwnProperty.call(properties.overrides, field) &&
+        refreshedDraft[field] === properties.defaults[field],
+      );
+      if (!resetApplied) throw new Error("The reset hasn't been applied yet. Try again in a moment, or reload the page.");
 
       const currentPreservation = patchDraftPreservationRef.current;
       const draftToPreserve = currentPreservation?.draft ?? input.draftSnapshot;
