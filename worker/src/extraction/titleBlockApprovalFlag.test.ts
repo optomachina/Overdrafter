@@ -336,7 +336,9 @@ describe.skipIf(!hasTools)("round-18 P1 repros through real PDF extraction", () 
       expect(result.reviewFields).toContain(test.field);
     });
     // Known holes: PR #884 round-18 P1 findings 1, 15, 16, tracked in OVD-1034; repair before enabling approval.
-    it.fails(`${test.name} remains unsafe when approval is enabled`, () => {
+    // OVD-1175: a horizontal stroke through the value is now vetoed, so that case is fixed and asserted normally.
+    const approvalCase = test.name === "opaque stroke over the value" ? it : it.fails;
+    approvalCase(`${test.name} remains unsafe when approval is enabled`, () => {
       expect(infer(inputs.get(test.name)!, true)[test.field].reviewNeeded).toBe(true);
     });
   }
