@@ -232,7 +232,17 @@ export function createSupabaseCadImportPorts(
       try {
         await streamCapped(fetchImpl, data.signedUrl, bytes.byteLength, () => undefined, (chunk) => { hash.update(chunk); });
       } catch (error) {
-        if (error instanceof CadImportSourceTooLargeError) throw new Error(`A different file already exists at ${path}.`);
+        if (error instanceof CadImportSourceTooLargeError) {
+          // Sizes only: say why the object differs without putting the signed URL in the log.
+          // existingBytesAtLeast is the Content-Length when sent, else the bytes read before stopping.
+          console.warn(JSON.stringify({
+            service: "overdrafter-cad-worker",
+            source: "cad_import.upload_existing_size_differs",
+            existingBytesAtLeast: error.sizeBytes,
+            newBytes: bytes.byteLength,
+          }));
+          throw new Error(`A different file already exists at ${path}.`);
+        }
         throw error;
       }
       if (hash.digest("hex") !== want) throw new Error(`A different file already exists at ${path}.`);

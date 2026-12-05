@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { CAD_IMPORT_MAX_SOURCE_BYTES, CadImportSourceTooLargeError } from "./limits.js";
@@ -91,6 +91,28 @@ describe("cad import Supabase ports", () => {
     const ports = createSupabaseCadImportPorts(client, { fetch: fetchImpl });
     await expect(ports.upload("job-files", "a/b", new Uint8Array(8))).rejects.toThrow("A different file already exists at a/b.");
     expect(cancelled).toBe(true);
+  });
+
+  it("logs the sizes when an existing object is larger than the new bytes, then refuses it", async () => {
+    const { client, stored } = fakeClient({ stored: new Map([["a/b", new Uint8Array(12)]]) });
+    const fetchImpl = (async () => new Response(stored.get("a/b")!, { headers: { "content-length": "12" } })) as typeof fetch;
+    const ports = createSupabaseCadImportPorts(client, { fetch: fetchImpl });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await expect(ports.upload("job-files", "a/b", new Uint8Array(8))).rejects.toThrow("A different file already exists at a/b.");
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]![0]);
+      expect(JSON.parse(line)).toEqual({
+        service: "overdrafter-cad-worker",
+        source: "cad_import.upload_existing_size_differs",
+        existingBytesAtLeast: 12,
+        newBytes: 8,
+      });
+      expect(line).not.toContain("storage.test");
+      expect(line).not.toContain("token");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("asks for geometry matches in batches of 100 signatures", async () => {
