@@ -78,10 +78,12 @@ describe("cad import Supabase ports", () => {
   it("records STEP marking hits with the source file and hash, and rejects invalid RPC results", async () => {
     const { client, rpcCalls } = fakeClient({});
     const input = { jobId: "job", jobFileId: "file", patterns: ["itar"], contentSha256: "a".repeat(64) };
-    await createSupabaseCadImportPorts(client).recordStepMarkings(input);
+    await expect(createSupabaseCadImportPorts(client).recordStepMarkings(input)).resolves.toMatchObject({ resolved: false });
     expect(rpcCalls).toEqual([{ fn: "api_record_export_control_marking_hits", args: {
       p_job_id: "job", p_part_id: null, p_job_file_id: "file", p_source: "step_header", p_patterns: ["itar"], p_content_sha256: input.contentSha256,
     } }]);
+    const cleared = fakeClient({ rpcResponse: { data: { blockId: "block", resolved: true }, error: null } });
+    await expect(createSupabaseCadImportPorts(cleared.client).recordStepMarkings(input)).resolves.toMatchObject({ resolved: true });
     const invalid = fakeClient({ rpcResponse: { data: null, error: null } });
     await expect(createSupabaseCadImportPorts(invalid.client).recordStepMarkings(input)).rejects.toThrow("marking block could not be recorded");
   });

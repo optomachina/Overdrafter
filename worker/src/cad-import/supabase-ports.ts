@@ -76,7 +76,7 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
     },
 
     async recordStepMarkings({ jobId, jobFileId, patterns, contentSha256 }) {
-      await recordExportControlMarkings(supabase, {
+      return recordExportControlMarkings(supabase, {
         jobId, partId: null, jobFileId, scan: { source: "step_header", patterns }, contentSha256,
       });
     },

@@ -137,6 +137,7 @@ function fakePorts(options: {
   record?: Partial<CadImportRecord>;
   source: Uint8Array;
   exportControl?: "allowed" | "denied" | "lookup_failed";
+  markingResolved?: boolean;
   rpcError?: (call: Call) => string | null;
   /** Runs inside upload, after the bytes are stored (a long upload, or a supersede mid-upload). */
   duringUpload?: (path: string) => void | Promise<void>;
@@ -189,6 +190,7 @@ function fakePorts(options: {
       calls.push(call);
       const failure = options.rpcError?.(call);
       if (failure) throw new Error(failure);
+      return { resolved: options.markingResolved ?? false };
     },
     download: async () => {
       downloads += 1;
@@ -1023,7 +1025,7 @@ describe("assembly STEP import", () => {
     expect(starved.report.step_fallback).toMatchObject({ reason: "resource_limit" });
   }, 60_000);
 
-  it("records a STEP marking for the job and file before stopping the import", async () => {
+  it("records an uncleared STEP marking for the job and file before stopping the import", async () => {
     const { ports, calls, uploads, record } = fakePorts({ source: MARKED_STEP, record: stepRecord });
     expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({
       status: "failed",
@@ -1037,7 +1039,16 @@ describe("assembly STEP import", () => {
     expect(uploads.size).toBe(0);
   });
 
-  it("records a STEP marking even when superseded during the scan", async () => {
+  it("proceeds when the STEP marking is admin-cleared for the scanned bytes", async () => {
+    const { ports, calls, record } = fakePorts({ source: MARKED_STEP, record: stepRecord, markingResolved: true });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({ status: "succeeded" });
+    expect(calls.find((call) => call.fn === "recordStepMarkings")?.args).toEqual({
+      jobId: record.jobId, jobFileId: record.source.id, patterns: ["itar"], contentSha256: sha256Hex(MARKED_STEP),
+    });
+    expect(finishOf(calls)).toMatchObject({ p_status: "succeeded" });
+  });
+
+  it("records an uncleared STEP marking as a fail-closed job block even when superseded during the scan", async () => {
     let superseded = false;
     const { ports, calls, record } = fakePorts({
       source: MARKED_STEP,
@@ -1049,6 +1060,37 @@ describe("assembly STEP import", () => {
     })).toMatchObject({ status: "stale" });
     expect(fns(calls)).toEqual(["cad_import_progress", "recordStepMarkings", "cad_import_finish"]);
     expect(calls[1].args).toEqual({ jobId: record.jobId, jobFileId: record.source.id, patterns: ["itar"], contentSha256: sha256Hex(MARKED_STEP) });
+  });
+
+  it("stops a superseded attempt even when its STEP marking was cleared", async () => {
+    let superseded = false;
+    const { ports, calls, uploads, record } = fakePorts({
+      source: MARKED_STEP, record: stepRecord, markingResolved: true,
+      rpcError: (call) => superseded && call.fn === "cad_import_progress" ? "cad_import_stale_attempt" : null,
+    });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, {
+      scanHeader: () => { superseded = true; return { patterns: ["itar"] }; }, split: inProcess,
+    })).toMatchObject({ status: "stale" });
+    expect(fns(calls)).toContain("recordStepMarkings");
+    expect(uploads.size).toBe(0);
+  });
+
+  it("does not treat a long STEP scan in a current attempt as stale", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ports, record } = fakePorts({ source: MARKED_STEP, record: stepRecord, markingResolved: true });
+      const run = runCadPackageImport(ports, { importId: record.id, attempt: 1 }, {
+        scanHeader: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 3 * 60 * 60 * 1000));
+          return { patterns: ["itar"] };
+        },
+        split: inProcess,
+      });
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+      expect(await run).toMatchObject({ status: "succeeded" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not record a clean STEP scan", async () => {

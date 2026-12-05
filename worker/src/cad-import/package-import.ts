@@ -74,7 +74,7 @@ export type CadImportPorts = {
   /** Throws when the lookup itself fails (the task retries); a denial is a verdict. */
   checkExportControl(jobId: string): Promise<ExportControlVerdict>;
   /** Record positive STEP markings even if the import attempt was superseded. Throws on failure. */
-  recordStepMarkings(input: { jobId: string; jobFileId: string; patterns: string[]; contentSha256: string }): Promise<void>;
+  recordStepMarkings(input: { jobId: string; jobFileId: string; patterns: string[]; contentSha256: string }): Promise<{ resolved: boolean }>;
   download(bucket: string, path: string): Promise<Uint8Array>;
   /** Content-addressed: uploading the same bytes to the same path again succeeds. */
   upload(bucket: string, path: string, bytes: Uint8Array): Promise<void>;
@@ -1048,14 +1048,16 @@ export async function runCadPackageImport(
         // Positive evidence must block the whole job even if this attempt was superseded during the scan.
         const markings = (await (options.scanHeader ?? scanStepHeaderForExportMarkings)(sourceBytes))?.patterns ?? [];
         if (markings.length > 0) {
-          await ports.recordStepMarkings({ jobId: record.jobId, jobFileId: record.source.id, patterns: markings, contentSha256: sourceSha });
-          const report = emptyReport(record.sourceKind);
-          report.export_control = {
-            reason_code: "export_marking",
-            markings: [{ file: record.source.originalName.slice(0, 255), scope: "step_header", patterns: markings }],
-          };
-          await finish("failed", null, null, report, "export_control:export_marking");
-          return closed({ status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} });
+          const { resolved } = await ports.recordStepMarkings({ jobId: record.jobId, jobFileId: record.source.id, patterns: markings, contentSha256: sourceSha });
+          if (!resolved) {
+            const report = emptyReport(record.sourceKind);
+            report.export_control = {
+              reason_code: "export_marking",
+              markings: [{ file: record.source.originalName.slice(0, 255), scope: "step_header", patterns: markings }],
+            };
+            await finish("failed", null, null, report, "export_control:export_marking");
+            return closed({ status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} });
+          }
         }
         plan = await planStepAssembly(sourceBytes, record.source.originalName, { split: options.split });
       } else {
