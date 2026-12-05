@@ -260,7 +260,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     const result = await createJobsFromUploadFiles({
       files: [stepFile("bracket.SLDASM"), stepFile("bracket.STEP")],
       projectId: "project-existing",
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result.jobIds).toEqual([]);
