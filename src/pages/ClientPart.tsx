@@ -257,6 +257,8 @@ const ClientPart = () => {
     revisionOptions,
     resetFieldMutation,
     resetRefreshRequired,
+    retryResetRefreshMutation,
+    handleRetryResetRefresh,
     saveRequestMutation,
     singleQuantity,
     selectedQuoteOption,
@@ -601,7 +603,13 @@ const ClientPart = () => {
         statusContent={
           <>
             {resetRefreshRequired && !resetFieldMutation.isPending ? (
-              <p role="alert">Request details could not be refreshed after reset. Reload this page before saving.</p>
+              <div role="alert">
+                <p>Request details could not be confirmed after reset. Try again or reload this page before saving.</p>
+                <Button type="button" variant="outline" size="sm" onClick={handleRetryResetRefresh} disabled={retryResetRefreshMutation.isPending}>
+                  {retryResetRefreshMutation.isPending ? "Refreshing…" : "Try again"}
+                </Button>
+                {retryResetRefreshMutation.isError ? <p>{retryResetRefreshMutation.error.message.startsWith("The reset hasn't been applied yet.") ? retryResetRefreshMutation.error.message : "Refresh failed. Please try again."}</p> : null}
+              </div>
             ) : null}
             {revisionOptions.length > 1 ? (
               <section aria-label="Revision navigation" className="border-b border-border pb-4">

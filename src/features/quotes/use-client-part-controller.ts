@@ -314,7 +314,7 @@ export function useClientPartController(
   // undefined follows the request's own date; a value or null is the user's results filter (OVD-981).
   const [viewRequestedByDate, setViewRequestedByDate] = useState<string | null | undefined>(undefined);
   const [requestDraft, setRequestDraft] = useState<ClientPartRequestUpdateInput | null>(null);
-  const [resetRefreshRequiredJobs, setResetRefreshRequiredJobs] = useState<Set<string>>(() => new Set());
+  const [pendingResetRefreshes, setPendingResetRefreshes] = useState<Map<string, ResetFieldMutationInput>>(() => new Map());
   const preserveRemovedDateDraftRef = useRef(false);
   const serverDraftRef = useRef<ClientPartRequestUpdateInput | null>(null);
   const fullSavePendingRef = useRef<ClientPartRequestUpdateInput | null>(null);
@@ -440,7 +440,7 @@ export function useClientPartController(
   });
   const partDetail = partDetailQuery.data;
   const canonicalJobId = resolvedJobId ?? partDetail?.job?.id ?? routeJobId;
-  const resetRefreshRequired = resetRefreshRequiredJobs.has(canonicalJobId);
+  const resetRefreshRequired = pendingResetRefreshes.has(canonicalJobId);
   const resetIdentityRef = useRef({ jobId: canonicalJobId, routeJobId });
   resetIdentityRef.current = { jobId: canonicalJobId, routeJobId };
   const quoteAccessIdentity =
@@ -685,7 +685,7 @@ export function useClientPartController(
         const isCurrentPart = () => resetIdentityRef.current.jobId === input.jobId &&
           resetIdentityRef.current.routeJobId === input.routeJobId;
         if (!isCurrentPart()) return;
-        setResetRefreshRequiredJobs((current) => new Set(current).add(input.jobId));
+        setPendingResetRefreshes((current) => new Map(current).set(input.jobId, input));
         let resetSucceeded = false;
         try {
           await resetClientPartPropertyOverrides({
@@ -705,8 +705,8 @@ export function useClientPartController(
           );
           if (!refreshedDraft) throw new Error("Reset succeeded, but request details could not be refreshed. Reload this page before saving.");
           queryClient.setQueryData(workspaceQueryKeys.partDetail(input.jobId, workspaceAccessScope), refreshedDetail);
-          setResetRefreshRequiredJobs((current) => {
-            const next = new Set(current);
+          setPendingResetRefreshes((current) => {
+            const next = new Map(current);
             next.delete(input.jobId);
             return next;
           });
@@ -760,6 +760,76 @@ export function useClientPartController(
       }
     },
   });
+
+  const retryResetRefreshMutation = useMutation({
+    mutationFn: async (input: ResetFieldMutationInput) => {
+      const refreshedDetail = await fetchPartDetailByJobId(input.jobId);
+      if (resetIdentityRef.current.jobId !== input.jobId || resetIdentityRef.current.routeJobId !== input.routeJobId) return;
+      const refreshedDraft = refreshedDetail?.job.id === input.jobId
+        ? buildRequestDraftFromPartDetail(refreshedDetail, input.jobId)
+        : null;
+      if (!refreshedDraft) throw new Error("Request details could not be refreshed.");
+      const properties = refreshedDetail.part?.clientRequirement?.projectPartProperties;
+      const textDefault = (field: ClientPartPropertyOverrideField) => {
+        const value = properties?.defaults[field];
+        return typeof value === "string" ? value : null;
+      };
+      const defaultDraft = refreshedDetail.part?.clientRequirement && properties
+        ? buildRequestDraftFromPartDetail({
+          ...refreshedDetail,
+          part: {
+            ...refreshedDetail.part,
+            clientRequirement: {
+              ...refreshedDetail.part.clientRequirement,
+              description: textDefault("description"),
+              partNumber: textDefault("partNumber"),
+              revision: textDefault("revision"),
+              material: textDefault("material"),
+              finish: textDefault("finish"),
+              threads: textDefault("threads"),
+              process: textDefault("process"),
+              tightestToleranceInch: typeof properties.defaults.tightestToleranceInch === "number"
+                ? properties.defaults.tightestToleranceInch : null,
+            },
+          },
+        }, input.jobId)
+        : null;
+      const resetApplied = properties && input.fields.every((field) =>
+        Object.prototype.hasOwnProperty.call(properties.defaults, field) &&
+        (properties.defaults[field] === null || typeof properties.defaults[field] === (field === "tightestToleranceInch" ? "number" : "string")) &&
+        !Object.prototype.hasOwnProperty.call(properties.overrides, field) &&
+        defaultDraft && refreshedDraft[field] === defaultDraft[field],
+      );
+      if (!resetApplied) throw new Error("The reset hasn't been applied yet. If it still hasn't applied after a retry, reload the page to start over. Unsaved edits will be lost.");
+
+      const currentPreservation = patchDraftPreservationRef.current;
+      const draftToPreserve = currentPreservation?.draft ?? input.draftSnapshot;
+      const reconciledDraft = draftToPreserve
+        ? applyResetFields(draftToPreserve, refreshedDraft, input.fields)
+        : refreshedDraft;
+      patchDraftPreservationRef.current = {
+        requestId: currentPreservation?.requestId ?? input.requestId,
+        draft: reconciledDraft,
+      };
+      setRequestDraft(reconciledDraft);
+      queryClient.setQueryData(workspaceQueryKeys.partDetail(input.jobId, workspaceAccessScope), refreshedDetail);
+      setPendingResetRefreshes((current) => {
+        const next = new Map(current);
+        next.delete(input.jobId);
+        return next;
+      });
+    },
+  });
+
+  const handleRetryResetRefresh = () => {
+    const input = pendingResetRefreshes.get(canonicalJobId);
+    if (!input || resetFieldMutation.isPending || retryResetRefreshMutation.isPending) return;
+    const draftSnapshot = requestDraft ?? input.draftSnapshot;
+    if (!patchDraftPreservationRef.current && draftSnapshot) {
+      patchDraftPreservationRef.current = { requestId: input.requestId, draft: draftSnapshot };
+    }
+    retryResetRefreshMutation.mutate({ ...input, routeJobId, draftSnapshot });
+  };
 
   const handleResetField = (field: ClientPartPropertyOverrideField) => {
     if (resetFieldMutation.isPending || resetRefreshRequired) return;
@@ -2113,6 +2183,8 @@ export function useClientPartController(
     requestQuoteMutation,
     resetFieldMutation,
     resetRefreshRequired,
+    retryResetRefreshMutation,
+    handleRetryResetRefresh,
     cancelQuoteRequestMutation,
     requestSummaryQuantity,
     requestSummaryRequestedByDate,
