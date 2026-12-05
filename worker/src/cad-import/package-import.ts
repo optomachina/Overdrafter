@@ -1023,6 +1023,7 @@ export async function runCadPackageImport(
     // 3. Write: children before parents, progress after every item.
     const total = plan.nodes.length;
     await call("cad_import_progress", { p_parts_total: total, p_parts_done: 0 });
+    const uploadedPaths = new Set<string>();
     const resolved = new Map<string, ResolvedItem>();
     const failed = new Set<string>();
     /** Assemblies whose BOM was not written: a parent that holds one is not written either. */
@@ -1052,9 +1053,12 @@ export async function runCadPackageImport(
           const bytes = node.file.read();
           contentSha = node.file.sha256 ?? sha256(bytes);
           const storagePath = `${record.jobId}/cad-imports/${record.id}/${contentSha}/${safeStorageName(node.file.name)}`;
-          // Fence: a superseded attempt or a closed import never writes to storage.
-          await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
-          await ports.upload(record.source.bucket, storagePath, bytes);
+          if (!uploadedPaths.has(storagePath)) {
+            // Fence: a superseded attempt or a closed import never writes to storage.
+            await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
+            await ports.upload(record.source.bucket, storagePath, bytes);
+            uploadedPaths.add(storagePath);
+          }
           jobFileId = (await call("cad_import_add_member_file", {
             p_storage_path: storagePath,
             p_original_name: safeOriginalName(node.file.name),

@@ -19,7 +19,7 @@
  * - Kept member bytes: a Pack and Go's SOLIDWORKS members are inflated once and kept until upload.
  *   Their declared sizes must total at most CAD_IMPORT_MAX_MEMBER_BYTES, checked before any is read,
  *   and each read is checked against its declared size.
- * - Not bounded by a total: the SOLIDWORKS and STEP parsers' own working memory. It is limited per
+ * - Not bounded by a total: decompression and the SOLIDWORKS and STEP parsers' working memory. It is limited per
  *   member by the member's size and the readers' own limits, but no test measures it, so
  *   CAD_IMPORT_MEMORY_BUDGET_BYTES is the sum of the two caps above, not a measured peak.
  */
