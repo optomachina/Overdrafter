@@ -104,6 +104,6 @@ select is((select md5(prosrc) from pg_proc where oid = 'public.api_list_client_p
   '9127a3995b7bb5fc089ea4fa91525652', 'rollback restores the exact previous wrapper body');
 rollback to savepoint ovd1151_rollback;
 select is((select md5(prosrc) from pg_proc where oid = 'public.api_list_client_part_metadata(uuid[])'::regprocedure),
-  '86df392150b493cc38d7a9c61fd32bd3', 'rollback drill leaves the migration applied');
+  '93dda3476eeef582ebe6dbbdaf272bdf', 'rollback drill leaves the migration applied');
 select * from finish();
 rollback;

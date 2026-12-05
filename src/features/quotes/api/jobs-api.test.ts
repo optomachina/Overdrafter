@@ -47,14 +47,26 @@ describe("updateClientPartRequest finish handling", () => {
     vi.clearAllMocks();
   });
 
-  it("sends confirmation only when explicitly requested and does not fall back", async () => {
+  it("sends confirmation only when explicitly requested", async () => {
     callRpcMock.mockResolvedValue({ data: "job-1", error: null });
     await updateClientPartRequest(makeInput(null));
     expect(callRpcMock.mock.calls[0][1]).not.toHaveProperty("p_confirm_request_details");
     await updateClientPartRequest({ ...makeInput(null), confirmRequestDetails: true });
     expect(callRpcMock.mock.calls[1][1]).toHaveProperty("p_confirm_request_details", true);
-    callRpcMock.mockReset().mockResolvedValue({ data: null, error: { code: "PGRST202", message: "Could not find the function api_update_client_part_request" } });
-    await expect(updateClientPartRequest({ ...makeInput(null), confirmRequestDetails: true })).rejects.toBeDefined();
+  });
+
+  it("retries an explicit save without the marker after a missing signature error", async () => {
+    callRpcMock.mockReset().mockResolvedValueOnce({ data: null, error: { code: "PGRST202", message: "Could not find the function api_update_client_part_request" } }).mockResolvedValueOnce({ data: "job-1", error: null });
+    await expect(updateClientPartRequest({ ...makeInput(null), confirmRequestDetails: true, clearThreads: true, threads: "" })).resolves.toBe("job-1");
+    expect(callRpcMock).toHaveBeenCalledTimes(2);
+    expect(callRpcMock.mock.calls[0][1]).toHaveProperty("p_confirm_request_details", true);
+    expect(callRpcMock.mock.calls[1][1]).not.toHaveProperty("p_confirm_request_details");
+    expect(callRpcMock.mock.calls[1][1]).toMatchObject({ p_clear_threads: true, p_threads: "" });
+  });
+
+  it("does not retry an explicit save after a permission error", async () => {
+    callRpcMock.mockReset().mockResolvedValue({ data: null, error: { code: "P0001", message: "Permission denied" } });
+    await expect(updateClientPartRequest({ ...makeInput(null), confirmRequestDetails: true })).rejects.toMatchObject({ code: "P0001" });
     expect(callRpcMock).toHaveBeenCalledTimes(1);
   });
 
