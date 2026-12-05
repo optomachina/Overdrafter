@@ -19,7 +19,7 @@ const REQUEST_ERRORS: Record<string, string> = {
   cad_import_source_kind: "This file was already imported as a different kind of package.",
 };
 
-const REQUEST_FALLBACK = "The assembly import could not be started. Upload the file again to retry.";
+const REQUEST_FALLBACK = "The assembly import could not be started. Retry the import from the upload result.";
 
 /** Queues the import of an uploaded job file and returns the import id. */
 export async function requestCadPackageImport(jobFileId: string, kind: CadPackageKind): Promise<string> {

@@ -1,9 +1,12 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { requestCadPackageImport } from "@/features/quotes/api/cad-imports-api";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import {
   clearUploadBatch,
+  completeImportRetry,
   formatUploadBatchMessage,
   useUploadBatchSnapshot,
 } from "@/features/quotes/upload-batch-store";
@@ -15,6 +18,9 @@ import {
 export function UploadBatchOutcome() {
   const snapshot = useUploadBatchSnapshot();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const batchRunning = snapshot?.phase === "running";
 
   useEffect(() => {
@@ -37,7 +43,7 @@ export function UploadBatchOutcome() {
 
   const projectId = snapshot.result.projectId;
   const canAdd =
-    snapshot.phase === "complete" && snapshot.result.failed.length > 0 && Boolean(projectId);
+    snapshot.phase === "complete" && snapshot.result.failed.some((failure) => !failure.retryImport) && Boolean(projectId);
 
   return (
     <div
@@ -65,6 +71,29 @@ export function UploadBatchOutcome() {
           </Button>
         ) : null}
       </div>
+      {snapshot.phase === "complete" ? snapshot.result.failed.map((failure) => failure.retryImport ? (
+        <div key={failure.retryImport.jobFileId} className="mt-2 flex items-center gap-3">
+          <span>{failure.fileNames.join(", ")} was uploaded; its import could not be confirmed.</span>
+          <Button type="button" size="sm" variant="outline" disabled={retrying !== null} onClick={async () => {
+            const retry = failure.retryImport;
+            if (!retry || retrying !== null) return;
+            setRetrying(retry.jobFileId);
+            setRetryError(null);
+            try {
+              await requestCadPackageImport(retry.jobFileId, retry.kind);
+              void queryClient.invalidateQueries({ queryKey: ["job-cad-imports"] });
+              completeImportRetry(snapshot, retry.jobFileId);
+            } catch {
+              setRetryError("The import could not be started. Please retry.");
+            } finally {
+              setRetrying(null);
+            }
+          }}>
+            {retrying === failure.retryImport.jobFileId ? "Retrying…" : "Retry import"}
+          </Button>
+        </div>
+      ) : null) : null}
+      {retryError ? <p role="alert">{retryError}</p> : null}
       {snapshot.result.warnings.length > 0 ? (
         <ul className="mt-2 space-y-1 text-muted-foreground">
           {snapshot.result.warnings.map((warning) => (

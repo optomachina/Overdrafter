@@ -428,7 +428,7 @@ export async function createJobsFromUploadFiles(input: {
   const succeededGroups: UploadFileGroup[] = [];
 
   try {
-    for (const group of groups) {
+    for (const [groupIndex, group] of groups.entries()) {
       const fileNames = group.files.map((file) => file.name);
       const packageKind = packageKinds.get(group) ?? null;
       let draftId: string | null = null;
@@ -509,12 +509,18 @@ export async function createJobsFromUploadFiles(input: {
         if (draftId && storedCount === 0 && !finalizeMayHaveStoredFile(error)) {
           await discardUnfinishedDraft(draftId);
         }
-        failed.push({ fileNames, reason: groupFailureReason(error) });
+        if (draftId && packageKind && storedJobFileId) {
+          jobIds.push(draftId);
+          succeededGroups.push(group);
+          failed.push({ fileNames, reason: groupFailureReason(error), retryImport: { jobFileId: storedJobFileId, kind: packageKind } });
+        } else {
+          failed.push({ fileNames, reason: groupFailureReason(error) });
+        }
       }
 
       if (batchId !== null) {
         publishUploadBatchProgress(batchId, {
-          finishedGroups: jobIds.length + failed.length,
+          finishedGroups: groupIndex + 1,
           projectId: targetProjectId,
           jobIds,
           failed,

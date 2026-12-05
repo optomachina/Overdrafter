@@ -1,3 +1,4 @@
+import { HEADER_LITERALS, RESOURCE_SECTIONS } from "./step-part21-lexing-fixtures.js";
 import { describe, expect, it } from "vitest";
 import {
   canonicalEntityText,
@@ -93,10 +94,7 @@ describe("indexStep sections come from tokens, not text patterns", () => {
   const data = "DATA;\n#1=PRODUCT('a','b','',(#2));\n#2=PRODUCT_CONTEXT('',#9,'x');\nENDSEC;\nEND-ISO-10303-21;\n";
 
   it("ignores ENDSEC; and DATA; written inside a header comment or a header string", () => {
-    const header =
-      "/* ENDSEC; DATA; #7=PRODUCT('fake','fake','',()); ENDSEC; */\n" +
-      "FILE_DESCRIPTION(('it''s ENDSEC; DATA; #8=PRODUCT(''x'',''x'','''',()); ENDSEC;'),'2;1');\n" +
-      "FILE_SCHEMA(('AP214 ''ENDSEC;'''));";
+    const header = HEADER_LITERALS;
     const index = indexStep(withHeader(header, data), LIMITS);
     expect(index.order).toEqual([1, 2]);
     expect(index.schema).toBe("AP214 'ENDSEC;'");
@@ -163,7 +161,7 @@ describe("indexStep sections come from tokens, not text patterns", () => {
     const index = indexStep(
       withHeader(
         "FILE_SCHEMA(('AP242'));",
-        "ANCHOR;\n<https://example.com/*not-a-comment> = #1;\n<a'b\"c;ENDSEC;> = #1;\nENDSEC;\nREFERENCE;\n#100 = <http://x/*y*/z#ENDSEC;>;\nENDSEC;\nDATA;\n#1=PRODUCT('a','b','',());\nENDSEC;\nEND-ISO-10303-21;\n",
+        RESOURCE_SECTIONS + "DATA;\n#1=PRODUCT('a','b','',());\nENDSEC;\nEND-ISO-10303-21;\n",
       ),
       LIMITS,
     );

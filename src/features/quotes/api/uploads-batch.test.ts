@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcTimeoutError } from "./shared/rpc";
 import { createJobsFromUploadFiles } from "./uploads-api";
+import { requestCadPackageImport } from "./cad-imports-api";
 import { classifyComposerFiles } from "../cad-package-import";
 import {
   getUploadBatchSnapshot,
@@ -153,6 +154,27 @@ describe("createJobsFromUploadFiles batch isolation", () => {
   afterEach(() => {
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
+  });
+
+  it("keeps the stored job and retries the import without uploading again", async () => {
+    const base = rpcMock.getMockImplementation()!;
+    let calls = 0;
+    rpcMock.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+      if (name === "cad_import_request" && calls++ === 0) throw new RpcTimeoutError("cad_import_request", 30000);
+      return base(name, args);
+    });
+    const result = await createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+    expect(result.jobIds).toEqual(["job-1"]);
+    expect(result.failed[0].retryImport).toEqual({ jobFileId: "file-1", kind: "packgo_zip" });
+    await requestCadPackageImport(result.failed[0].retryImport!.jobFileId, result.failed[0].retryImport!.kind);
+    expect(rpcCalls("cad_import_request")).toEqual([
+      { p_job_file_id: "file-1", p_source_kind: "packgo_zip" },
+      { p_job_file_id: "file-1", p_source_kind: "packgo_zip" },
+    ]);
+    expect(storageUpload).toHaveBeenCalledTimes(1);
   });
 
   it.each([

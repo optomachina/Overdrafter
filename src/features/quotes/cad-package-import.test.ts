@@ -1,5 +1,7 @@
+import { HEADER_LITERALS, RESOURCE_SECTIONS } from "../../../worker/src/cad-import/step-part21-lexing-fixtures";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { indexStep } from "../../../worker/src/cad-import/step-part21";
 import { analyzeStepAssembly } from "../../../worker/src/cad-import/step-assembly";
 import { CAD_PACKAGE_MAX_BYTES, isCadPackageImportEnabled, sortCadPackageFiles } from "./cad-package-import";
 
@@ -124,11 +126,31 @@ describe("CAD package selection", () => {
     expect(result.others).toEqual([]);
   });
 
+  it("ignores entity-like text inside binary, enumerations, and signature sections", async () => {
+    const binary = file("binary.step", `DATA;#1=(OTHER(";#9=PRODUCT();/*") .PRODUCT());ENDSEC;SIGNATURE;DATA;#8=PRODUCT();#9=PRODUCT();ENDSEC;`);
+    expect((await sortCadPackageFiles([binary])).others).toEqual([binary]);
+  });
+
   it("handles comment and string delimiters across chunk boundaries", async () => {
     const prefix = "DATA;#1=PRODUCT('" + "a".repeat(1024 * 1024 - 17);
     const body = prefix + "'' #9=NEXT_ASSEMBLY_USAGE_OCCURRENCE()');ENDSEC;";
     const result = await sortCadPackageFiles([file("part.step", body)]);
     expect(result.packages).toHaveLength(0);
+  });
+
+  it("agrees with the worker on edition-3 and literal lexing across chunks", async () => {
+    const cases = [RESOURCE_SECTIONS, HEADER_LITERALS];
+    for (const prefix of cases) {
+      const header = prefix === RESOURCE_SECTIONS ? "" : prefix;
+      const sections = prefix === RESOURCE_SECTIONS ? prefix : "";
+      const text = `ISO-10303-21;HEADER;${header}ENDSEC;${sections}DATA('main',('AP242'));#1=PRODUCT('a;/*');#2=PRODUCT("0;/*",.X.);ENDSEC;END-ISO-10303-21;`;
+      expect([...indexStep(text, { maxChars: 2_000_000, maxEntities: 10 }).entities.values()].filter((e) => e.type === "PRODUCT")).toHaveLength(2);
+      expect((await sortCadPackageFiles([file("assembly.step", text)])).packages).toHaveLength(1);
+    }
+    const prefix = "ISO-10303-21;HEADER;ENDSEC;ANCHOR;<" + "x".repeat(1024 * 1024 - 41);
+    const text = prefix + "/*x;ENDSEC;> = #1;ENDSEC;DATA;#1=PRODUCT();#2=PRODUCT();ENDSEC;END-ISO-10303-21;";
+    expect(indexStep(text, { maxChars: 2_000_000, maxEntities: 10 }).entities.size).toBe(2);
+    expect((await sortCadPackageFiles([file("boundary.step", text)])).packages).toHaveLength(1);
   });
 
   it("defaults the entry point off", () => {

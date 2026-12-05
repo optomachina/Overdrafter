@@ -56,10 +56,11 @@ const SCAN_CHUNK_BYTES = 1024 * 1024;
 
 /** Scan Part 21 statements without retaining file contents or trusting quoted text. */
 export async function isMultiProductStep(file: Blob): Promise<boolean> {
-  let state: "normal" | "comment" | "string" | "quote" = "normal";
+  let state: "normal" | "comment" | "string" | "quote" | "binary" | "resource" = "normal";
   let pending = "";
   let statement = "";
   let inData = false;
+  let section: "HEADER" | "ANCHOR" | "REFERENCE" | "SIGNATURE" | "DATA" | null = null;
   let products = 0;
   let definitions = 0;
   let usage = false;
@@ -72,7 +73,7 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
       if (depth === 0 && /^\s*#\d+\s*=\s*$/.test(statement)) complex = true;
       // The worker's readStructure indexes each complex part against its entity ID.
       else if (inData && complex && depth === 1) {
-        const type = /(?:^|[^A-Z0-9_])([A-Z][A-Z0-9_]*)\s*$/i.exec(tail)?.[1];
+        const type = /(?:^|[\s()])([A-Z][A-Z0-9_]*)\s*$/i.exec(tail)?.[1];
         if (type) statementTypes.add(type.toUpperCase());
       }
       depth++;
@@ -89,8 +90,13 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
     depth = 0;
     complex = false;
     tail = "";
-    if (/^DATA\s*(?:\([^;]*\))?$/i.test(text)) inData = true;
-    else if (/^ENDSEC$/i.test(text)) inData = false;
+    if (/^ENDSEC$/i.test(text)) { section = null; inData = false; }
+    else if (section === null && /^(HEADER|ANCHOR|REFERENCE|SIGNATURE)$/i.test(text)) {
+      section = text.toUpperCase() as "HEADER" | "ANCHOR" | "REFERENCE" | "SIGNATURE";
+    } else if (section === null && /^DATA\s*(?:\([^;]*\))?$/i.test(text)) {
+      section = "DATA";
+      inData = true;
+    }
     else if (inData) {
       const match = /^#\d+\s*=\s*([A-Z0-9_]+)\s*\(/i.exec(text);
       if (match) statementTypes.add(match[1].toUpperCase());
@@ -113,12 +119,18 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
         if (state === "comment" && text[i + 1] === "/") { state = "normal"; i++; continue; }
       }
       if (state === "comment") continue;
+      // Like the worker lexer, resource identifiers and binary literals are whole
+      // tokens: their contents cannot open comments or terminate statements.
+      if (state === "resource") { if (char === ">") state = "normal"; continue; }
+      if (state === "binary") { if (char === '"') state = "normal"; continue; }
       if (state === "string") { if (char === "'") state = "quote"; continue; }
       if (state === "quote") {
         if (char === "'") { state = "string"; continue; }
         state = "normal";
       }
-      if (char === "'") { state = "string"; append(" "); }
+      if (char === "<") { state = "resource"; append(" "); }
+      else if (char === '"') { state = "binary"; append(" "); }
+      else if (char === "'") { state = "string"; append(" "); }
       else if (char === ";") { finish(); if (products >= 2 || definitions >= 2 || usage) return true; }
       else append(char);
     }

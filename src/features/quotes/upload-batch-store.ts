@@ -1,8 +1,10 @@
+import type { CadPackageKind } from "@/features/quotes/cad-package-import";
 import { useSyncExternalStore } from "react";
 
 export type UploadGroupFailure = {
   fileNames: string[];
   reason: string;
+  retryImport?: { jobFileId: string; kind: CadPackageKind };
 };
 
 export type UploadBatchResult = {
@@ -106,6 +108,7 @@ export function publishUploadBatchProgress(
       failed: input.failed.map((failure) => ({
         fileNames: [...failure.fileNames],
         reason: failure.reason,
+        ...(failure.retryImport ? { retryImport: { ...failure.retryImport } } : {}),
       })),
     },
   };
@@ -123,6 +126,15 @@ export function completeUploadBatch(result: UploadBatchResult, id?: number): voi
     finishedGroups: totalGroups,
     result,
   };
+  emit();
+}
+
+/** Remove a retry only from the same batch that initiated it. */
+export function completeImportRetry(batch: UploadBatchSnapshot, jobFileId: string): void {
+  if (snapshot !== batch) return;
+  snapshot = { ...batch, result: { ...batch.result, failed: batch.result.failed.filter(
+    (failure) => failure.retryImport?.jobFileId !== jobFileId,
+  ) } };
   emit();
 }
 

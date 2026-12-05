@@ -1,8 +1,9 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { UploadBatchOutcome } from "./UploadBatchOutcome";
 import {
   beginUploadBatch,
@@ -17,6 +18,9 @@ import {
   uploadLocationKey,
 } from "./upload-batch-store";
 
+const requestImport = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/api/cad-imports-api", () => ({ requestCadPackageImport: requestImport }));
+
 function LocationProbe() {
   const location = useLocation();
   return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;
@@ -24,10 +28,12 @@ function LocationProbe() {
 
 function renderOutcome() {
   return render(
-    <MemoryRouter>
-      <UploadBatchOutcome />
-      <LocationProbe />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <UploadBatchOutcome />
+        <LocationProbe />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -60,6 +66,24 @@ describe("UploadBatchOutcome", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add them to this project" }));
 
     expect(screen.getByTestId("location")).toHaveTextContent("/projects/project-9?addParts=1");
+  });
+
+  it("retries the stored import and retains the action if retry fails", async () => {
+    requestImport.mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("import-1");
+    act(() => {
+      const id = beginUploadBatch(readUploadBatchSeal(), { totalGroups: 1, projectId: null, warnings: [] });
+      completeUploadBatch({ jobIds: ["job-1"], projectId: null, warnings: [], failed: [
+        { fileNames: ["assembly.zip"], reason: "request failed", retryImport: { jobFileId: "file-1", kind: "packgo_zip" } },
+      ] }, id ?? 0);
+    });
+    renderOutcome();
+    fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Please retry");
+    fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry import" })).toBeNull());
+    expect(requestImport).toHaveBeenCalledTimes(2);
+    expect(requestImport).toHaveBeenLastCalledWith("file-1", "packgo_zip");
+    expect(getUploadBatchSnapshot()?.result.jobIds).toEqual(["job-1"]);
   });
 
   it("keeps a running batch visible and hides the add action until it finishes", () => {
