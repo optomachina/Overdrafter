@@ -9,8 +9,13 @@
  * (docs/step-assembly-splitter.md).
  *
  * What the caps bound, and what they do not:
- * - The source: the download is counted as it arrives and aborted past CAD_IMPORT_MAX_SOURCE_BYTES,
- *   so the worker never holds more than the cap plus one network chunk of it.
+ * - The source: the download is counted as it arrives and aborted past CAD_IMPORT_MAX_SOURCE_BYTES.
+ *   Each chunk is copied into one buffer and dropped. With a Content-Length (Supabase Storage sends
+ *   one), or a correct job_files.size_bytes, that buffer is allocated once at the body's size, so
+ *   the download holds the body plus the chunk in flight. Without either, the buffer doubles as the
+ *   body grows, and the copy into a larger buffer briefly holds both: at most twice the cap plus
+ *   the chunk in flight. These are reachable buffer bounds; garbage collection and stream internals
+ *   can retain additional allocations temporarily.
  * - Kept member bytes: a Pack and Go's SOLIDWORKS members are inflated once and kept until upload.
  *   Their declared sizes must total at most CAD_IMPORT_MAX_MEMBER_BYTES, checked before any is read,
  *   and each read is checked against its declared size.
