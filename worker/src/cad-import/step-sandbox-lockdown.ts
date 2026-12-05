@@ -4,10 +4,21 @@
  * The parent starts the child under Node's permission model, which denies file writes, reads outside
  * the child's own directory, child processes and workers. Node only governs the network under that
  * model from v25 (`--allow-net`); on 20 to 24 a socket can still be opened. As defence in depth on
- * every version, this module replaces the functions of every module that can reach the network,
- * start a process or a worker, or attach a debugger with one that throws, and removes the network
- * globals. The child reads its input from the stdin pipe and writes its answer with fs.writeSync on
- * fd 3, so it needs none of them.
+ * every version, this module, before any other code in the child runs:
+ * - replaces every exported function of the modules that can reach the network, start a process or
+ *   a worker, attach a debugger or change V8 flags, including the legacy `_http_*` / `_tls_*` aliases;
+ * - replaces the prototype methods that open a connection or a listener (net.Socket#connect,
+ *   net.Server#listen/_listen2, dgram.Socket#bind/connect/send, http(s).Agent#createConnection) and
+ *   the native Pipe and UDP handle methods behind them, so classes reached without the module
+ *   exports (`process.stdin.constructor`, an internal Agent) are refused too;
+ * - removes the network globals and process.binding / _linkedBinding / dlopen;
+ * - lets the child signal only itself (the worker is its parent and shares its process group).
+ * The child reads its input from the already-built stdin pipe and writes its answer with
+ * fs.writeSync on fd 3, so it needs none of them.
+ *
+ * This is a JavaScript-level guard: it stops a reader bug or hostile input that runs JavaScript in
+ * the child, not a memory-corruption exploit in Node or V8 itself. On Node 20 to 24 the network is
+ * guarded by this module alone; an independent container network policy is needed for a hard boundary.
  */
 
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -28,6 +39,16 @@ const DENIED_MODULES = [
   "cluster",
   "worker_threads",
   "inspector",
+  "v8",
+  // Deprecated public aliases of the internal HTTP and TLS modules: separate export objects.
+  "_http_agent",
+  "_http_client",
+  "_http_common",
+  "_http_incoming",
+  "_http_outgoing",
+  "_http_server",
+  "_tls_common",
+  "_tls_wrap",
 ] as const;
 
 const DENIED_GLOBALS = ["fetch", "WebSocket", "EventSource"] as const;
@@ -38,13 +59,70 @@ function denied(): never {
   });
 }
 
+function deny(target: object, key: string): void {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "function") return;
+  if (descriptor.configurable) Object.defineProperty(target, key, { ...descriptor, value: denied });
+  else if (descriptor.writable) (target as Record<string, unknown>)[key] = denied;
+}
+
 function denyFunctions(target: Record<string, unknown>): void {
-  for (const key of Object.getOwnPropertyNames(target)) {
-    const descriptor = Object.getOwnPropertyDescriptor(target, key);
-    if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "function") continue;
-    if (descriptor.configurable) Object.defineProperty(target, key, { ...descriptor, value: denied });
-    else if (descriptor.writable) target[key] = denied;
+  for (const key of Object.getOwnPropertyNames(target)) deny(target, key);
+}
+
+type Net = typeof import("node:net");
+type Dgram = typeof import("node:dgram");
+type Http = typeof import("node:http");
+
+/**
+ * Denies the methods that open a connection or a listener on the classes themselves, so an instance
+ * built from a class reached some other way than the module exports is refused as well. Runs before
+ * the exports are replaced, while the classes are still reachable.
+ */
+function denyPrototypes(): void {
+  const net = require("node:net") as Net;
+  const dgram = require("node:dgram") as Dgram;
+  deny(net.Socket.prototype, "connect");
+  for (const key of ["listen", "_listen2"]) deny(net.Server.prototype, key);
+  for (const key of ["bind", "bindSync", "connect", "connectSync", "send", "sendto"]) deny(dgram.Socket.prototype, key);
+  for (const name of ["node:http", "node:https"]) deny((require(name) as Http).Agent.prototype, "createConnection");
+
+  // The native handles: stdin is a Pipe handle whose class can connect to or listen on a socket path.
+  const stdinHandle = (process.stdin as unknown as { _handle?: object | null })._handle;
+  if (stdinHandle) {
+    const pipe = Object.getPrototypeOf(stdinHandle) as object;
+    for (const key of ["bind", "listen", "connect", "open", "fchmod"]) deny(pipe, key);
   }
+  try {
+    const socket = dgram.createSocket("udp4");
+    const state = Object.getOwnPropertySymbols(socket)
+      .map((symbol) => (socket as unknown as Record<symbol, unknown>)[symbol])
+      .find((value): value is { handle: object } => typeof value === "object" && value !== null && "handle" in value);
+    const handle = state?.handle;
+    socket.close();
+    if (handle) {
+      const udp = Object.getPrototypeOf(handle) as object;
+      for (const key of ["open", "bind", "bind6", "connect", "connect6", "send", "send6"]) deny(udp, key);
+    }
+  } catch {
+    // The permission model already refuses UDP sockets here.
+  }
+}
+
+/** The worker is the child's parent and in its process group: the child may signal only itself. */
+function denyForeignSignals(): void {
+  const target = process as unknown as { _kill?: (pid: number, signal: number) => number };
+  const rawKill = target._kill;
+  if (typeof rawKill !== "function") {
+    Object.defineProperty(process, "kill", { value: denied, writable: false, configurable: false });
+    return;
+  }
+  const ownPid = process.pid;
+  Object.defineProperty(process, "_kill", {
+    value: (pid: number, signal: number) => (pid === ownPid ? rawKill.call(process, pid, signal) : denied()),
+    writable: false,
+    configurable: false,
+  });
 }
 
 // The stdio streams are built lazily on first use, some of them on top of net.Socket: build them now.
@@ -52,6 +130,8 @@ void process.stdin;
 void process.stdout;
 void process.stderr;
 
+denyPrototypes();
+denyForeignSignals();
 for (const name of DENIED_MODULES) {
   let exported: unknown;
   try {

@@ -728,7 +728,17 @@ export async function planStepAssembly(
     analysis = await (options.split ?? sandboxSplitter)(bytes);
   } catch (error) {
     if (!(error instanceof StepSandboxStartError)) throw error;
-    console.error(JSON.stringify({ service: "overdrafter-cad-worker", source: "cad_import.step_sandbox_start", message: error.message.slice(0, 500) }));
+    // Loud on purpose: while this repeats, no STEP assembly is split. It is a deployment fault to fix.
+    console.error(
+      JSON.stringify({
+        level: "error",
+        service: "overdrafter-cad-worker",
+        source: "cad_import.step_sandbox_start",
+        fallback: "reader_unavailable",
+        impact: "STEP assemblies are kept whole and not split until the STEP reader can start.",
+        message: error.message.slice(0, 500),
+      }),
+    );
     report.step_fallback = { reason: "reader_unavailable", message: "The STEP reader could not be started; the file was kept whole." };
     return wholeFile(null);
   }

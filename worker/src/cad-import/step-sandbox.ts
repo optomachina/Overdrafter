@@ -8,9 +8,11 @@
  * Node 22.13): it may read only the directory that holds its own entry (the compiled reader), and it
  * may not write files, start processes or workers, load addons or use WASI. Node governs the network
  * under that model only from v25, so the child also imports step-sandbox-lockdown.ts first, which
- * disables every network, process and worker module and the network globals on every version. A Node
- * without the permission model, or a TypeScript entry (which would need a loader the sandbox cannot
- * allow), is refused with StepSandboxStartError instead of running the reader unconfined.
+ * disables the network, process and worker modules, the connecting methods of their classes and the
+ * network globals on every version (a JavaScript-level guard, see that file). A Node without the
+ * permission model, or a TypeScript entry (which would need a loader the sandbox cannot allow), is
+ * refused with StepSandboxStartError instead of running the reader unconfined. Run from source
+ * (`npm run dev`, `npm start` through tsx), the default child is bundled to plain JavaScript first.
  *
  * The child gets no environment variables, no IPC channel and no inherited Node flags. The file bytes
  * stream to it over stdin (no serialized copy in the parent), the read options go on its command line,
@@ -22,6 +24,7 @@
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -84,7 +87,10 @@ export type StepSandboxOptions = {
   timeoutMs?: number;
   /** The most bytes of answer the parent reads from the child; more fails the file with `resource_limit`. */
   maxResultBytes?: number;
-  /** The child entry; defaults to step-sandbox-child next to this module. Tests pass a bundled copy. */
+  /**
+   * The child entry, plain JavaScript. Defaults to step-sandbox-child.js next to this module in the
+   * build, or, run from source, to that child bundled once per process (stepSandboxSourceEntry).
+   */
   entry?: string | URL;
 };
 
@@ -115,9 +121,41 @@ export function stepSandboxPermissionFlags(entryDir: string, available: Readonly
   return [flag, `--allow-fs-read=${entryDir}`, "--no-addons"];
 }
 
-function defaultEntry(): URL {
+let sourceEntry: Promise<string> | null = null;
+
+/**
+ * The child run from source, as plain JavaScript: step-sandbox-child.ts and everything it imports,
+ * bundled with esbuild (the compiler tsx itself runs on) into one file alone in a new private
+ * temporary directory, which is all the child may read. Built once per process; a failed build is
+ * retried on the next call.
+ */
+export function stepSandboxSourceEntry(): Promise<string> {
+  sourceEntry ??= (async () => {
+    const { build } = await import("esbuild");
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "overdrafter-step-reader-"));
+    const outfile = path.join(outDir, "step-sandbox-child.mjs");
+    await build({
+      entryPoints: [fileURLToPath(new URL("./step-sandbox-child.ts", import.meta.url))],
+      outfile,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: `node${process.versions.node.split(".")[0]}`,
+      logLevel: "silent",
+    });
+    return outfile;
+  })().catch((error: unknown) => {
+    sourceEntry = null;
+    throw new StepSandboxStartError(`The STEP reader could not be built from source: ${(error as Error).message}`);
+  });
+  return sourceEntry;
+}
+
+/** step-sandbox-child.js next to this module in the build; the bundled child when run from source. */
+async function defaultEntry(): Promise<string> {
   const self = import.meta.url;
-  return new URL(self.endsWith(".ts") ? "./step-sandbox-child.ts" : "./step-sandbox-child.js", self);
+  if (TYPESCRIPT_ENTRY.test(self)) return stepSandboxSourceEntry();
+  return fileURLToPath(new URL("./step-sandbox-child.js", self));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -361,8 +399,8 @@ export type StepSandboxOutcome = "answer" | "answer_too_large" | "timeout" | "ki
 
 /**
  * Sorts the child's end into a resource limit or a reader error. The parent's own kills (timeout,
- * oversized answer) and any signal are resource limits: V8 aborts (SIGABRT) at the heap cap and the
- * kernel's OOM killer sends SIGKILL. Exit code 134 is an abort reported as a code. Any other non-zero
+ * oversized answer) and SIGKILL are resource limits. An abort is a resource limit only when V8
+ * reports heap exhaustion. Other signals and non-zero
  * exit, or a clean exit without an answer, is the reader failing on its own: an uncaught error, a
  * refused file, network or process access, or a parser bug.
  */
@@ -372,10 +410,12 @@ export function classifyStepSandboxExit(exit: {
   timedOut: boolean;
   overflow: boolean;
   received: number;
+  heapOutOfMemory?: boolean;
 }): StepSandboxOutcome {
   if (exit.overflow) return "answer_too_large";
   if (exit.timedOut) return "timeout";
-  if (exit.signal !== null || exit.code === 134) return "killed";
+  if (exit.signal === "SIGKILL" || ((exit.signal === "SIGABRT" || exit.code === 134) && exit.heapOutOfMemory)) return "killed";
+  if (exit.signal !== null) return "reader_error";
   if (exit.code !== 0 || exit.received === 0) return "reader_error";
   return "answer";
 }
@@ -387,35 +427,31 @@ function logChildEnd(outcome: StepSandboxOutcome, code: number | null, signal: N
 /** Rejects TypeScript sources: running them needs a loader (tsx) that writes caches and spawns esbuild. */
 const TYPESCRIPT_ENTRY = /\.[cm]?ts$/i;
 
-export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOptions = {}): Promise<StepSplitResult> {
+export async function splitStepInSandbox(input: Uint8Array, options: StepSandboxOptions = {}): Promise<StepSplitResult> {
   const limits = resolveStepReadLimits(options.limits);
-  if (input.length === 0) return Promise.resolve({ status: "unsupported", reason: "empty", message: "The file is empty." });
-  if (input.length > limits.maxChars) {
-    return Promise.resolve({ status: "unsupported", reason: "too_large", message: "The file is larger than the reader allows." });
-  }
+  if (input.length === 0) return { status: "unsupported", reason: "empty", message: "The file is empty." };
+  if (input.length > limits.maxChars) return { status: "unsupported", reason: "too_large", message: "The file is larger than the reader allows." };
   const memoryMb = Math.max(16, Math.floor(options.memoryMb ?? DEFAULT_STEP_SANDBOX_MEMORY_MB));
   // Node's timers hold at most 2^31 - 1 ms; a longer delay would fire after 1 ms.
   const timeoutMs = Math.min(MAX_TIMER_MS, Math.max(1, Math.floor(finiteOr(options.timeoutMs, DEFAULT_STEP_SANDBOX_TIMEOUT_MS))));
   const maxResultBytes = Math.max(1, Math.floor(finiteOr(options.maxResultBytes, DEFAULT_STEP_SANDBOX_MAX_RESULT_BYTES)));
   const extractParts = options.extractParts ?? false;
-  const entry = options.entry ?? defaultEntry();
+  const entry = options.entry ?? (await defaultEntry());
   const entryPath = entry instanceof URL ? fileURLToPath(entry) : entry;
   // A missing entry is a deployment fault, not the file's: say so instead of failing the file.
-  if (!fs.existsSync(entryPath)) return Promise.reject(new StepSandboxStartError(`The STEP reader is missing: ${entryPath}`));
+  if (!fs.existsSync(entryPath)) throw new StepSandboxStartError(`The STEP reader is missing: ${entryPath}`);
   if (TYPESCRIPT_ENTRY.test(entryPath)) {
-    return Promise.reject(new StepSandboxStartError(`The STEP reader runs only from the compiled build, not from ${path.basename(entryPath)}.`));
+    throw new StepSandboxStartError(`The STEP reader runs only as plain JavaScript, not from ${path.basename(entryPath)}.`);
   }
   // The permission model checks resolved paths (on macOS /tmp is /private/tmp), so grant the real one.
   let realEntry: string;
   try {
     realEntry = fs.realpathSync(entryPath);
   } catch (error) {
-    return Promise.reject(new StepSandboxStartError(`The STEP reader could not be resolved: ${(error as Error).message}`));
+    throw new StepSandboxStartError(`The STEP reader could not be resolved: ${(error as Error).message}`);
   }
   const permissionFlags = stepSandboxPermissionFlags(path.dirname(realEntry));
-  if (!permissionFlags) {
-    return Promise.reject(new StepSandboxStartError(`Node ${process.version} has no permission model; the STEP reader is not run unconfined.`));
-  }
+  if (!permissionFlags) throw new StepSandboxStartError(`Node ${process.version} has no permission model; the STEP reader is not run unconfined.`);
   const childOptions: StepSandboxChildOptions = { limits, extractParts, timestamp: options.timestamp };
 
   return new Promise<StepSplitResult>((resolve, reject) => {
@@ -438,8 +474,8 @@ export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOption
       {
         // No environment at all: the reader needs none, and nothing secret should reach it.
         env: {},
-        // stdin carries the file, fd 3 the answer; nothing else is connected.
-        stdio: ["pipe", "ignore", "ignore", "pipe"],
+        // stderr is drained solely to recognize V8 heap exhaustion; it is never logged.
+        stdio: ["pipe", "ignore", "pipe", "pipe"],
         windowsHide: true,
       },
     );
@@ -464,6 +500,13 @@ export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOption
       if (!started) finish(new StepSandboxStartError(`The STEP reader could not be started: ${error.message}`));
     });
 
+    let stderrTail = "";
+    let heapOutOfMemory = false;
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const text = stderrTail + chunk.toString("utf8");
+      if (/heap out of memory/i.test(text)) heapOutOfMemory = true;
+      stderrTail = text.slice(-64);
+    });
     const answer = child.stdio[3] as NodeJS.ReadableStream | null;
     answer?.on("data", (chunk: Buffer) => {
       if (overflow) return;
@@ -485,7 +528,7 @@ export function splitStepInSandbox(input: Uint8Array, options: StepSandboxOption
     // never judged before all of it has been read.
     child.on("close", (code, signal) => {
       if (!started) return;
-      const outcome = classifyStepSandboxExit({ code, signal, timedOut, overflow, received });
+      const outcome = classifyStepSandboxExit({ code, signal, timedOut, overflow, received, heapOutOfMemory });
       if (outcome !== "answer") logChildEnd(outcome, code, signal);
       const stopped = `exit code ${code ?? "none"}, signal ${signal ?? "none"}`;
       switch (outcome) {

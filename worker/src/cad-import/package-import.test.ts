@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { stepSandboxEntry, stepSandboxHostileEntry } from "../../test-support/stepSandboxEntry.js";
 import { buildZip } from "../../test-support/zipBuilder.js";
@@ -815,11 +815,24 @@ describe("assembly STEP import", () => {
 
   it("keeps the file whole when the sandbox cannot start, and lets any other error through", async () => {
     const bytes = read(path.join(STEP, "frame-assembly.step"));
-    const plan = await planStepAssembly(bytes, "frame-assembly.step", {
-      split: () => Promise.reject(new StepSandboxStartError("The STEP reader is missing: /app/dist/cad-import/step-sandbox-child.js")),
-    });
-    expect(plan.nodes).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
-    expect(plan.report.step_fallback).toEqual({ reason: "reader_unavailable", message: "The STEP reader could not be started; the file was kept whole." });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const plan = await planStepAssembly(bytes, "frame-assembly.step", {
+        split: () => Promise.reject(new StepSandboxStartError("The STEP reader is missing: /app/dist/cad-import/step-sandbox-child.js")),
+      });
+      expect(plan.nodes).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
+      expect(plan.report.step_fallback).toEqual({ reason: "reader_unavailable", message: "The STEP reader could not be started; the file was kept whole." });
+      // Never silent: every fallback to reader_unavailable is logged as an error with its cause.
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(logged.mock.calls[0]![0]))).toMatchObject({
+        level: "error",
+        source: "cad_import.step_sandbox_start",
+        fallback: "reader_unavailable",
+        message: expect.stringContaining("step-sandbox-child.js"),
+      });
+    } finally {
+      logged.mockRestore();
+    }
     await expect(planStepAssembly(bytes, "frame-assembly.step", { split: () => Promise.reject(new Error("other")) })).rejects.toThrow("other");
   });
 
