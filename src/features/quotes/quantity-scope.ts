@@ -89,9 +89,10 @@ export async function fetchQuantityScope(identity: QuantityScopeIdentity): Promi
 export function useQuantityScope(
   identity: QuantityScopeIdentity | null,
   enabled: boolean,
+  denialRevision?: string,
 ): { status: QuantityScopeStatus; scope?: QuantityScope } {
   const query = useQuery({
-    queryKey: ["quantity-scope", identity?.actorUserId, identity?.organizationId, identity?.jobId],
+    queryKey: ["quantity-scope", identity?.actorUserId, identity?.organizationId, identity?.jobId, denialRevision],
     queryFn: () => {
       if (!identity) throw new Error("Quantity scope identity is unavailable.");
       return fetchQuantityScope(identity);

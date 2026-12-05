@@ -134,6 +134,23 @@ describe("quantity scope hook", () => {
     await waitFor(() => expect(result.current.scope?.grantedQuantity).toBe(10));
   });
 
+  it("refetches for a subsequent denial and does not expose the stale grant", async () => {
+    let resolveNext: (value: unknown) => void = () => {};
+    rpc.mockResolvedValueOnce({ data: { ...multiple("request"), grantedQuantity: 10 }, error: null })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveNext = resolve; }));
+    const { result, rerender } = renderHook(
+      ({ revision }: { revision: string }) => useQuantityScope(identity, true, revision),
+      { initialProps: { revision: "denial-1" }, wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.scope?.grantedQuantity).toBe(10));
+    rerender({ revision: "denial-2" });
+    expect(result.current).toEqual({ status: "loading" });
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+    await act(async () => resolveNext({ data: single(), error: null }));
+    await waitFor(() => expect(result.current.status).toBe("single_only"));
+    expect(result.current.scope?.grantedQuantity).toBeUndefined();
+  });
+
   it.each([
     ["an RPC error", () => rpc.mockResolvedValue({ data: null, error: { message: "function does not exist" } })],
     ["a network failure", () => rpc.mockRejectedValue(new Error("offline"))],

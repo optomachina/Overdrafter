@@ -519,11 +519,12 @@ export function useClientPartController(
     retry: false,
   });
   const denialCode = getXometryBetaScopeDenialCode(xometryDispatchScopeQuery.error);
+  const quantityDenial = denialCode === "xometry_beta_quantity_one_required" ||
+    denialCode === "xometry_beta_single_quantity_required";
   const quantityScope = useQuantityScope(
     quoteAccessIdentity,
-    isVerifiedAuth === true && (singleQuantityFlagOn ||
-      denialCode === "xometry_beta_quantity_one_required" ||
-      denialCode === "xometry_beta_single_quantity_required"),
+    isVerifiedAuth === true && (singleQuantityFlagOn || quantityDenial),
+    quantityDenial ? `${denialCode}:${xometryDispatchScopeQuery.errorUpdatedAt}:${xometryDispatchScopeQuery.errorUpdateCount}` : undefined,
   );
   const singleQuantity = singleQuantityFlagOn
     ? {
@@ -1988,11 +1989,15 @@ export function useClientPartController(
   }
   // RPC failures arrive as plain PostgrestError records, not Error instances.
   const xometryDispatchScopeError = xometryDispatchScopeQuery.error
-    ? getXometryBetaScopeFailureMessage(xometryDispatchScopeQuery.error, dispatchProvider, {
-        drawingThreads: drawingHasThreads,
-        request: fallbackRequestDraft ?? undefined,
-        quantityScope: quantityScope.scope,
-      })
+    ? quantityDenial && quantityScope.status === "loading"
+      ? "Checking the approved quantity..."
+      : quantityDenial && quantityScope.status === "unavailable"
+        ? "This request has a specific approved quantity. Reload to see it."
+        : getXometryBetaScopeFailureMessage(xometryDispatchScopeQuery.error, dispatchProvider, {
+            drawingThreads: drawingHasThreads,
+            request: fallbackRequestDraft ?? undefined,
+            quantityScope: quantityScope.scope,
+          })
     : null;
   const xometryDispatchScopeDenialCode = xometryDispatchScopeQuery.error
     ? getXometryBetaScopeDenialCode(xometryDispatchScopeQuery.error)
