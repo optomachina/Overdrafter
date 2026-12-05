@@ -394,6 +394,7 @@ export async function createJobsFromUploadFiles(input: {
   const jobIds: string[] = [];
   const failed: UploadGroupFailure[] = [];
   const succeededGroups: UploadFileGroup[] = [];
+  const storedFileNames: string[] = [];
 
   try {
     for (const group of groups) {
@@ -446,8 +447,9 @@ export async function createJobsFromUploadFiles(input: {
         await uploadFilesToJob(draftId, group.files, {
           exportControlAnswer,
           exportControlAnsweredAs,
-          onFileStored: () => {
+          onFileStored: (fileName) => {
             storedCount += 1;
+            storedFileNames.push(fileName);
           },
         });
 
@@ -482,7 +484,16 @@ export async function createJobsFromUploadFiles(input: {
         });
       }
       if (targetProjectId) {
-        noteUploadResumeProgress(succeededGroups.flatMap((group) => group.files.map((file) => file.name)));
+        const doneNames = [
+          ...succeededGroups.flatMap((group) => group.files.map((file) => file.name)),
+          ...storedFileNames,
+        ];
+        const seen = new Set<string>();
+        noteUploadResumeProgress(doneNames.filter((name) => {
+          if (seen.has(name)) return false;
+          seen.add(name);
+          return true;
+        }));
       }
     }
 

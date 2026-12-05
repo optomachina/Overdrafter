@@ -18,10 +18,11 @@ function LocationProbe() {
   return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;
 }
 
-function renderBanner(projectId = "project-9") {
+function renderBanner(projectId = "project-9", appMode: "ios" | null = null) {
+  const search = appMode === "ios" ? "?app=ios" : "";
   return render(
-    <MemoryRouter initialEntries={[`/projects/${projectId}`]}>
-      <UploadResumeBanner projectId={projectId} />
+    <MemoryRouter initialEntries={[`/projects/${projectId}${search}`]}>
+      <UploadResumeBanner projectId={projectId} appMode={appMode} />
       <LocationProbe />
     </MemoryRouter>,
   );
@@ -52,6 +53,20 @@ describe("UploadResumeBanner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add them to this project" }));
 
     expect(screen.getByTestId("location")).toHaveTextContent("/projects/project-9?addParts=1");
+  });
+
+  it("keeps ios app mode on the add-parts link", () => {
+    act(() => {
+      beginUploadResume({
+        projectId: "project-9",
+        expectedNames: ["a.sldprt"],
+      });
+    });
+
+    renderBanner("project-9", "ios");
+    fireEvent.click(screen.getByRole("button", { name: "Add them to this project" }));
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/projects/project-9?addParts=1&app=ios");
   });
 
   it("stays hidden while that project's batch is still running", () => {
