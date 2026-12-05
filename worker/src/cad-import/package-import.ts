@@ -15,13 +15,19 @@
  *      version for the picker; suppressed and excluded components are listed in the report.
  *   4. A multi-body STEP part stays one part, with a "Split into N parts" suggestion.
  *
- * Fencing: every database call carries the attempt number. A stale attempt or an import that is
- * no longer open ends the task at once (CadImportStaleError): it never retries and never writes.
+ * Fencing: import database calls carry the attempt number. A stale attempt or an import that is
+ * no longer open ends the task (CadImportStaleError).
+ * Storage is not fenced by the database, so member files go to attempt-scoped paths and are only
+ * linked through cad_import_add_member_file, which checks the attempt in the same transaction.
+ * Cleanup lists storage instead of remembering uploads (OVD-1209): whenever a run learns its attempt
+ * is dead (stale) or closes the import, it deletes every unregistered object of attempts that can no
+ * longer register one, and a cleanup that fails makes the task retry. A positive STEP header scan
+ * records a job-wide marking block even if superseded; clean scans are not recorded here.
  * The export-control check runs before anything is downloaded or read.
  */
 import { createHash } from "node:crypto";
 
-import { detectExportControlMarkings } from "../exportControl.js";
+import { detectExportControlMarkings, scanStepHeaderForExportMarkings } from "../exportControl.js";
 import { CadImportSourceTooLargeError, DEFAULT_CAD_IMPORT_LIMITS, type CadImportLimits } from "./limits.js";
 import { listZipEntries, readZipEntry, ZipFormatError, type ZipEntry } from "./package-zip.js";
 import {
@@ -68,12 +74,20 @@ export type CadImportPorts = {
   loadImport(importId: string): Promise<CadImportRecord | null>;
   /** Throws when the lookup itself fails (the task retries); a denial is a verdict. */
   checkExportControl(jobId: string): Promise<ExportControlVerdict>;
-  /** Scans and records the source STEP header; returns the marking ids found (empty when clean). */
-  scanStepHeader(input: { jobId: string; jobFileId: string; bytes: Uint8Array; contentSha256: string }): Promise<string[]>;
+  /** Record positive STEP markings even if the import attempt was superseded. Throws on failure. */
+  recordStepMarkings(input: { jobId: string; jobFileId: string; patterns: string[]; contentSha256: string }): Promise<{ resolved: boolean }>;
   /** `sizeHint` is job_files.size_bytes when recorded: the expected length, not a trusted one. */
   download(bucket: string, path: string, sizeHint?: number | null): Promise<Uint8Array>;
   /** Content-addressed: uploading the same bytes to the same path again succeeds. */
   upload(bucket: string, path: string, bytes: Uint8Array): Promise<void>;
+  /** Every object under a folder prefix (ending in "/"), at any depth, page by page. Throws when a listing fails. */
+  listObjects(bucket: string, prefix: string): Promise<string[]>;
+  /**
+   * Deletes objects of attempts that can no longer register them. A path some job file references
+   * is kept: a run of that attempt registered it while the attempt was current. Throws when the
+   * lookup or the delete fails.
+   */
+  discardUploads(bucket: string, paths: string[]): Promise<{ removed: string[]; kept: string[] }>;
   /** Calls a database function; throws CadImportRpcError on a database error. */
   rpc(fn: string, args: Record<string, unknown>): Promise<unknown>;
   findGeometryMatches(
@@ -101,6 +115,100 @@ export class CadImportStaleError extends Error {
 }
 
 const STALE_CODES = /\b(cad_import_stale_attempt|cad_import_not_open)\b/;
+
+/**
+ * Objects of dead attempts could not be listed or deleted. The task retries on the normal schedule
+ * (each retry sweeps again); once the retries are spent it fails with this message. Carries the
+ * number of objects left, never their URLs.
+ */
+export class CadImportCleanupError extends Error {
+  constructor(
+    readonly leftover: number | null,
+    _cause: unknown,
+  ) {
+    super(
+      `cad_import_cleanup_failed: ${leftover === null ? "an unknown number of" : `up to ${leftover}`} unregistered upload(s) of dead attempts remain; cleanup could not be verified.`,
+    );
+    this.name = "CadImportCleanupError";
+  }
+}
+
+/** The attempt in a member path's file name (`.../<sha>/a<attempt>-<name>`). */
+const MEMBER_ATTEMPT = /\/a(\d+)-[^/]+$/;
+
+/** Full listings one sweep may take before it gives up and lets the task retry. */
+export const SWEEP_MAX_PASSES = 5;
+
+const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((path) => b.has(path));
+
+/**
+ * Deletes every object under the import's folder whose attempt is at most `upTo` and that no job
+ * file references. Call it only with attempts that can no longer register a path: superseded ones,
+ * this run's own once the database called it stale, or any once the import is closed. Listing, not
+ * memory, finds them, so an upload whose response was lost, or one left by a run that died, is
+ * found too.
+ *
+ * Storage lists by offset, so another worker adding or removing an object under the prefix while a
+ * listing runs can shift an entry past a page boundary and hide it. Each pass therefore lists the
+ * whole prefix first, then deletes in batches, then lists again. The sweep ends only on a listing
+ * that has no deletable object and matches the previous listing less what this sweep deleted: no
+ * one else changed the prefix in between, so nothing was hidden. Throws CadImportCleanupError when
+ * listing or deleting fails, or when SWEEP_MAX_PASSES listings never reach that state.
+ */
+export async function sweepUnregisteredUploads(
+  ports: CadImportPorts,
+  record: Pick<CadImportRecord, "jobId" | "id" | "source">,
+  upTo: number,
+): Promise<string[]> {
+  if (upTo < 1) return [];
+  const bucket = record.source.bucket;
+  const prefix = `${record.jobId}/cad-imports/${record.id}/`;
+  const removed: string[] = [];
+  const linked = new Set<string>();
+  let previous: Set<string> | null = null;
+  let deletable: string[] | null = null;
+  try {
+    for (let pass = 1; ; pass += 1) {
+      const listed = new Set(await ports.listObjects(bucket, prefix));
+      deletable = [...listed]
+        .filter((path) => {
+          const match = MEMBER_ATTEMPT.exec(path);
+          return match !== null && Number(match[1]) <= upTo && !linked.has(path);
+        })
+        .sort(byCodeUnit);
+      if (deletable.length === 0 && previous !== null && sameSet(listed, previous)) return removed;
+      if (pass >= SWEEP_MAX_PASSES) break;
+      if (deletable.length > 0) {
+        const result = await ports.discardUploads(bucket, deletable);
+        removed.push(...result.removed);
+        for (const path of result.kept) linked.add(path);
+        for (const path of result.removed) listed.delete(path);
+      }
+      previous = listed;
+    }
+  } catch (error) {
+    throw new CadImportCleanupError(deletable?.length ?? null, error);
+  }
+  // Out of passes: the prefix kept changing. Report what the last listing still showed, or an
+  // unknown count when it showed nothing deletable but could not be confirmed.
+  throw new CadImportCleanupError(deletable.length > 0 ? deletable.length : null, new Error("cleanup did not settle"));
+}
+
+const isOpen = (record: Pick<CadImportRecord, "status">) => record.status === "queued" || record.status === "running";
+
+/** The newest attempt that can no longer register an upload: every one when the import is closed. */
+const deadUpTo = (record: Pick<CadImportRecord, "attempt" | "status">) => (isOpen(record) ? record.attempt - 1 : record.attempt);
+
+/**
+ * Sweeps an import after the worker closed it outside the run (failCadImport). A missing import has
+ * nothing to sweep.
+ */
+export async function cleanupCadImportUploads(ports: CadImportPorts, payload: CadImportPayload): Promise<string[]> {
+  const record = await ports.loadImport(payload.importId);
+  return record ? sweepUnregisteredUploads(ports, record, deadUpTo(record)) : [];
+}
 
 /**
  * Errors that say nothing about the file: a lost connection, a timeout, a lock or serialization
@@ -905,8 +1013,22 @@ export async function planStepAssembly(
 // Runner
 
 export type CadImportOutcome =
-  | { status: "succeeded" | "partial" | "failed"; importId: string; attempt: number; error: string | null; counts: Record<string, number> }
-  | { status: "stale"; importId: string; attempt: number; reason: string }
+  | {
+      status: "succeeded" | "partial" | "failed";
+      importId: string;
+      attempt: number;
+      error: string | null;
+      counts: Record<string, number>;
+      discarded?: string[];
+    }
+  | {
+      status: "stale";
+      importId: string;
+      attempt: number;
+      reason: string;
+      /** Unregistered uploads of dead attempts that the sweep deleted. */
+      discarded?: string[];
+    }
   | { status: "missing"; importId: string; attempt: number };
 
 export type CadImportPayload = { importId: string; attempt: number };
@@ -929,16 +1051,32 @@ export function parseCadImportPayload(payload: Record<string, unknown>): CadImpo
 export async function runCadPackageImport(
   ports: CadImportPorts,
   payload: CadImportPayload,
-  options: { progressEvery?: number; split?: StepSplitter } & PackAndGoOptions = {},
+  options: {
+    progressEvery?: number;
+    split?: StepSplitter;
+    /** The STEP header scan; tests stand in a slow one. It must write nothing. */
+    scanHeader?: (bytes: Uint8Array) => Promise<{ patterns: string[] } | null> | { patterns: string[] } | null;
+  } & PackAndGoOptions = {},
 ): Promise<CadImportOutcome> {
   const limits = { ...DEFAULT_CAD_IMPORT_LIMITS, ...options.limits };
   const { importId, attempt } = payload;
   const record = await ports.loadImport(importId);
   if (!record) return { status: "missing", importId, attempt };
-  if (record.attempt !== attempt) return { status: "stale", importId, attempt, reason: `attempt ${record.attempt} is current` };
-  if (record.status !== "queued" && record.status !== "running") {
-    return { status: "stale", importId, attempt, reason: `import is ${record.status}` };
+  const sweep = async (upTo: number) => {
+    const discarded = await sweepUnregisteredUploads(ports, record, upTo);
+    return discarded.length > 0 ? { discarded } : {};
+  };
+  if (record.attempt !== attempt || !isOpen(record)) {
+    // A retry (or a late delivery) of a dead attempt: sweep what dead attempts left, whether this
+    // run's earlier try lost an upload response, failed to register, or died. Never the current
+    // attempt's objects while the import is open.
+    const reason = record.attempt !== attempt ? `attempt ${record.attempt} is current` : `import is ${record.status}`;
+    return { status: "stale", importId, attempt, reason, ...(await sweep(deadUpTo(record))) };
   }
+  // A retry of the current attempt also recovers objects left by older dead attempts.
+  await sweep(deadUpTo(record));
+  /** The run closed the import through cad_import_finish: no attempt up to this one can register anything now. */
+  const closed = async <T extends CadImportOutcome>(outcome: T): Promise<T> => ({ ...outcome, ...(await sweep(attempt)) });
 
   const call = async (fn: string, args: Record<string, unknown>) => {
     try {
@@ -970,7 +1108,7 @@ export async function runCadPackageImport(
       const report = emptyReport(record.sourceKind);
       report.export_control = { reason_code: verdict.reasonCode };
       await finish("failed", null, null, report, `export_control:${verdict.reasonCode}`);
-      return { status: "failed", importId, attempt, error: `export_control:${verdict.reasonCode}`, counts: {} };
+      return closed({ status: "failed", importId, attempt, error: `export_control:${verdict.reasonCode}`, counts: {} });
     }
 
     // An oversized source is refused before it is downloaded when its size is known, and after
@@ -980,7 +1118,7 @@ export async function runCadPackageImport(
       const report = emptyReport(record.sourceKind);
       report.errors.push({ code: "source_too_large", size_bytes: sizeBytes, max_bytes: maxBytes });
       await finish("failed", null, null, report, `source_too_large: ${sizeBytes} bytes, at most ${maxBytes} allowed`);
-      return { status: "failed" as const, importId, attempt, error: "source_too_large", counts: {} };
+      return closed({ status: "failed" as const, importId, attempt, error: "source_too_large", counts: {} });
     };
     if (record.source.sizeBytes !== null && record.source.sizeBytes > limits.maxSourceBytes) {
       return await refuseTooLarge(record.source.sizeBytes);
@@ -1000,22 +1138,19 @@ export async function runCadPackageImport(
     let plan: ImportPlan;
     try {
       if (record.sourceKind === "step_assembly") {
-        // Fence: the scan records the header on the job file, so it runs only for the current attempt.
-        await call("cad_import_progress", { p_parts_total: 0, p_parts_done: 0 });
-        const markings = await ports.scanStepHeader({
-          jobId: record.jobId,
-          jobFileId: record.source.id,
-          bytes: sourceBytes,
-          contentSha256: sourceSha,
-        });
+        // Positive evidence must block the whole job even if this attempt was superseded during the scan.
+        const markings = (await (options.scanHeader ?? scanStepHeaderForExportMarkings)(sourceBytes))?.patterns ?? [];
         if (markings.length > 0) {
-          const report = emptyReport(record.sourceKind);
-          report.export_control = {
-            reason_code: "export_marking",
-            markings: [{ file: record.source.originalName.slice(0, 255), scope: "step_header", patterns: markings }],
-          };
-          await finish("failed", null, null, report, "export_control:export_marking");
-          return { status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} };
+          const { resolved } = await ports.recordStepMarkings({ jobId: record.jobId, jobFileId: record.source.id, patterns: markings, contentSha256: sourceSha });
+          if (!resolved) {
+            const report = emptyReport(record.sourceKind);
+            report.export_control = {
+              reason_code: "export_marking",
+              markings: [{ file: record.source.originalName.slice(0, 255), scope: "step_header", patterns: markings }],
+            };
+            await finish("failed", null, null, report, "export_control:export_marking");
+            return closed({ status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} });
+          }
         }
         plan = await planStepAssembly(sourceBytes, record.source.originalName, { split: options.split });
       } else {
@@ -1027,7 +1162,7 @@ export async function runCadPackageImport(
         const report = emptyReport(record.sourceKind);
         report.errors.push({ code: `zip_${error.reason}`, detail: error.message.slice(0, 500) });
         await finish("failed", null, null, report, `zip_${error.reason}: ${error.message}`.slice(0, 2000));
-        return { status: "failed", importId, attempt, error: `zip_${error.reason}`, counts: {} };
+        return closed({ status: "failed", importId, attempt, error: `zip_${error.reason}`, counts: {} });
       }
       throw error;
     }
@@ -1038,7 +1173,7 @@ export async function runCadPackageImport(
     if (plan.markings.length > 0) {
       report.export_control = { reason_code: "export_marking", markings: plan.markings.slice(0, 100) };
       await finish("failed", null, null, report, "export_control:export_marking");
-      return { status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} };
+      return closed({ status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} });
     }
 
     // 3. Write: children before parents, progress after every item.
@@ -1073,11 +1208,16 @@ export async function runCadPackageImport(
         } else if (node.file?.kind === "bytes") {
           const bytes = node.file.read();
           contentSha = node.file.sha256 ?? sha256(bytes);
-          const storagePath = `${record.jobId}/cad-imports/${record.id}/${contentSha}/${safeStorageName(node.file.name)}`;
-          // A repeated content path skips both the fence call and the upload: the first upload of
-          // this path already passed the fence in this run.
+          const storagePath = memberStoragePath(record, attempt, contentSha, node.file.name);
+          // Dedupe by the attempt-scoped path: within one run the attempt is fixed, so the path is
+          // still unique per content and name, and a repeat skips both the fence call and the upload
+          // (the first upload of this path already passed the fence in this run). Every new path is
+          // fenced before its upload, so a known-superseded attempt does not upload at all. The check
+          // is not a lock; the registration below checks the attempt in the same transaction as the
+          // write. An object left unregistered (stale, lost response, failed registration) is found
+          // by listing storage once this attempt is dead, never from memory; a registered one is
+          // referenced by job_files and the sweep keeps it.
           if (!uploadedPaths.has(storagePath)) {
-            // Fence: a superseded attempt or a closed import never writes to storage.
             await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
             await ports.upload(record.source.bucket, storagePath, bytes);
             uploadedPaths.add(storagePath);
@@ -1244,11 +1384,24 @@ export async function runCadPackageImport(
     const roots = plan.rootKeys.map((key) => resolved.get(key)?.item_version_id).filter((id): id is string => Boolean(id));
     const status = failed.size > 0 || bomFailures > 0 || plan.incomplete || roots.length !== plan.rootKeys.length ? "partial" : "succeeded";
     await finish(status, roots.length === 1 ? roots[0] : null, plan.configurationName, report, null);
-    return { status, importId, attempt, error: null, counts };
+    return closed({ status, importId, attempt, error: null, counts });
   } catch (error) {
-    if (error instanceof CadImportStaleError) return { status: "stale", importId, attempt, reason: error.message };
+    if (error instanceof CadImportStaleError) {
+      // The database called this attempt dead, so none of its paths can be registered any more.
+      return { status: "stale", importId, attempt, reason: error.message, ...(await sweep(attempt)) };
+    }
     throw error;
   }
+}
+
+/**
+ * Where a member file goes: `<job>/cad-imports/<import>/<sha256>/a<attempt>-<name>`. The attempt
+ * keeps each attempt's objects apart, so a superseded attempt can delete its own uploads without
+ * touching an object the current attempt uploaded or linked. A retry of the same attempt gets the
+ * same path, so its upload is idempotent.
+ */
+export function memberStoragePath(record: Pick<CadImportRecord, "jobId" | "id">, attempt: number, contentSha256: string, name: string): string {
+  return `${record.jobId}/cad-imports/${record.id}/${contentSha256}/a${attempt}-${safeStorageName(name)}`;
 }
 
 function rpcCode(error: CadImportRpcError): string {
@@ -1302,10 +1455,22 @@ export class CadImportSettleError extends Error {
 }
 
 /**
- * Closes the import as failed after an unexpected error; true when it was closed, or when it is
- * already closed or superseded (nothing is left to settle).
+ * How closing an import as failed went: closed by this attempt, rejected by the attempt fence
+ * (`cad_import_finish` says the attempt is stale or the import is already closed, so a newer attempt
+ * or an earlier close owns the row), or not settled at all (any other error).
  */
-export async function failCadImport(ports: CadImportPorts, payload: CadImportPayload, message: string): Promise<boolean> {
+export type CadImportCloseResult = "closed" | "fenced" | "error";
+
+/**
+ * Closes the import as failed through the attempt-fenced `cad_import_finish`. `code` goes into the
+ * report and `message` into the row's error; both must be sanitized (no URLs, paths or secrets).
+ */
+export async function closeCadImportAsFailed(
+  ports: CadImportPorts,
+  payload: CadImportPayload,
+  code: string,
+  message: string,
+): Promise<CadImportCloseResult> {
   try {
     await ports.rpc("cad_import_finish", {
       p_import_id: payload.importId,
@@ -1313,11 +1478,19 @@ export async function failCadImport(ports: CadImportPorts, payload: CadImportPay
       p_status: "failed",
       p_root_item_version_id: null,
       p_configuration_name: null,
-      p_report: { ...emptyReport("unknown"), errors: [{ code: "worker_error", detail: message.slice(0, 500) }] },
+      p_report: { ...emptyReport("unknown"), errors: [{ code, detail: message.slice(0, 500) }] },
       p_error: message.slice(0, 2000),
     });
-    return true;
+    return "closed";
   } catch (error) {
-    return error instanceof CadImportRpcError && STALE_CODES.test(error.message);
+    return error instanceof CadImportRpcError && STALE_CODES.test(error.message) ? "fenced" : "error";
   }
+}
+
+/**
+ * Closes the import as failed after an unexpected error; true when it was closed, or when it is
+ * already closed or superseded (nothing is left to settle).
+ */
+export async function failCadImport(ports: CadImportPorts, payload: CadImportPayload, message: string): Promise<boolean> {
+  return (await closeCadImportAsFailed(ports, payload, "worker_error", message)) !== "error";
 }
