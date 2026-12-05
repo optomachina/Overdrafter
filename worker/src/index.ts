@@ -105,6 +105,7 @@ import {
   enforceAndRecordStepHeaderScan,
   ExportControlDrawingUnreadError,
   ExportControlLookupError,
+  ExportControlMarkingRecordError,
   exportControlModelAttemptGuard,
   exportScanOutcomesPayload,
   type ExportScanOutcomes,
@@ -2707,8 +2708,8 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
   try {
     outcome = { ...(await runCadPackageImport(ports, payload)) };
   } catch (error) {
-    // Cleanup failed; do not settle the import or complete the task. A retry sweeps again.
-    if (error instanceof CadImportCleanupError) throw error;
+    // Cleanup or marking recording failed; do not settle the import or complete the task.
+    if (error instanceof CadImportCleanupError || error instanceof ExportControlMarkingRecordError) throw error;
     // A failed export-control lookup or a transient database error (connection, timeout, lock or
     // serialization conflict) retries the same attempt while retries remain: every write is idempotent.
     if ((error instanceof ExportControlLookupError || isTransientRpcError(error)) && nextRetryAt(task.attempts) !== null) throw error;
@@ -2833,7 +2834,7 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
         (task.task_type === "cad_package_import" &&
-          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError ||
+          (error instanceof ExportControlLookupError || error instanceof ExportControlMarkingRecordError || error instanceof CadImportSettleError ||
             error instanceof CadImportCleanupError || isTransientRpcError(error))) ||
         (task.task_type === "run_vendor_quote" &&
           isRetryableVendorTaskError(error, providerMutationPhase));

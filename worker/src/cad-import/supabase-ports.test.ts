@@ -11,11 +11,17 @@ function fakeClient(options: {
   /** Storage paths job files reference. */
   linked?: string[];
   removeError?: Error;
+  rpcResponse?: { data: unknown; error: unknown };
 }) {
   const stored = options.stored ?? new Map<string, Uint8Array>();
   const batches: string[][] = [];
   const removes: string[][] = [];
+  const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
   const client = {
+    rpc: async (fn: string, args: Record<string, unknown>) => {
+      rpcCalls.push({ fn, args });
+      return options.rpcResponse ?? { data: { blockId: "block", resolved: false }, error: null };
+    },
     storage: {
       from: () => ({
         upload: async (path: string, bytes: Uint8Array) => {
@@ -65,10 +71,20 @@ function fakeClient(options: {
       return query;
     },
   };
-  return { client: client as unknown as SupabaseClient, stored, batches, removes };
+  return { client: client as unknown as SupabaseClient, stored, batches, removes, rpcCalls };
 }
 
 describe("cad import Supabase ports", () => {
+  it("records STEP marking hits with the source file and hash, and rejects invalid RPC results", async () => {
+    const { client, rpcCalls } = fakeClient({});
+    const input = { jobId: "job", jobFileId: "file", patterns: ["itar"], contentSha256: "a".repeat(64) };
+    await createSupabaseCadImportPorts(client).recordStepMarkings(input);
+    expect(rpcCalls).toEqual([{ fn: "api_record_export_control_marking_hits", args: {
+      p_job_id: "job", p_part_id: null, p_job_file_id: "file", p_source: "step_header", p_patterns: ["itar"], p_content_sha256: input.contentSha256,
+    } }]);
+    const invalid = fakeClient({ rpcResponse: { data: null, error: null } });
+    await expect(createSupabaseCadImportPorts(invalid.client).recordStepMarkings(input)).rejects.toThrow("marking block could not be recorded");
+  });
   it("lists every SHA folder and object across storage pages", async () => {
     const paths = Array.from({ length: 205 }, (_, i) => `job/cad-imports/imp/${String(i).padStart(64, "0")}/a1-part.step`);
     paths.push(...Array.from({ length: 105 }, (_, i) => `job/cad-imports/imp/shared/a2-${String(i).padStart(3, "0")}.step`));

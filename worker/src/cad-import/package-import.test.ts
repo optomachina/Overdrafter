@@ -184,6 +184,12 @@ function fakePorts(options: {
       if (options.exportControl === "lookup_failed") throw new Error("lookup failed");
       return options.exportControl === "denied" ? { allowed: false, reasonCode: "export_declaration_missing" } : { allowed: true };
     },
+    recordStepMarkings: async (input) => {
+      const call = { fn: "recordStepMarkings", args: input };
+      calls.push(call);
+      const failure = options.rpcError?.(call);
+      if (failure) throw new Error(failure);
+    },
     download: async () => {
       downloads += 1;
       options.duringDownload?.();
@@ -1017,34 +1023,45 @@ describe("assembly STEP import", () => {
     expect(starved.report.step_fallback).toMatchObject({ reason: "resource_limit" });
   }, 60_000);
 
-  it("stops before any write when the STEP header carries a marking, recording it only through the fenced finish", async () => {
+  it("records a STEP marking for the job and file before stopping the import", async () => {
     const { ports, calls, uploads, record } = fakePorts({ source: MARKED_STEP, record: stepRecord });
     expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({
       status: "failed",
       error: "export_control:export_marking",
     });
-    // The scan itself writes nothing: no export-control record call, only the attempt-checked finish.
-    expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
+    expect(fns(calls)).toEqual(["cad_import_progress", "recordStepMarkings", "cad_import_finish"]);
+    expect(calls[1].args).toEqual({ jobId: record.jobId, jobFileId: record.source.id, patterns: ["itar"], contentSha256: sha256Hex(MARKED_STEP) });
     expect(finishOf(calls).p_report).toMatchObject({
       export_control: { reason_code: "export_marking", markings: [{ scope: "step_header", patterns: ["itar"] }] },
     });
     expect(uploads.size).toBe(0);
   });
 
-  it("leaves no header-scan record when the attempt is superseded while the header is scanned", async () => {
+  it("records a STEP marking even when superseded during the scan", async () => {
     let superseded = false;
     const { ports, calls, record } = fakePorts({
       source: MARKED_STEP,
       record: stepRecord,
-      duringDownload: () => {
-        superseded = true;
-      },
-      rpcError: () => (superseded ? "cad_import_stale_attempt" : null),
+      rpcError: (call) => (superseded && call.fn === "cad_import_finish" ? "cad_import_stale_attempt" : null),
     });
-    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({ status: "stale" });
-    // The only call after the scan is the finish the database refused; nothing else could record it.
-    expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
-    expect(Object.keys(ports)).not.toContain("scanStepHeader");
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, {
+      scanHeader: () => { superseded = true; return { patterns: ["itar"] }; },
+    })).toMatchObject({ status: "stale" });
+    expect(fns(calls)).toEqual(["cad_import_progress", "recordStepMarkings", "cad_import_finish"]);
+    expect(calls[1].args).toEqual({ jobId: record.jobId, jobFileId: record.source.id, patterns: ["itar"], contentSha256: sha256Hex(MARKED_STEP) });
+  });
+
+  it("does not record a clean STEP scan", async () => {
+    const { ports, calls, record } = fakePorts({ source: read(path.join(STEP, "frame-assembly.step")), record: stepRecord });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({ status: "succeeded" });
+    expect(fns(calls)).not.toContain("recordStepMarkings");
+    expect(fns(calls)).not.toContain("api_record_export_control_clean_scan");
+  });
+
+  it("throws for retry when recording a STEP marking fails", async () => {
+    const { ports, calls, record } = fakePorts({ source: MARKED_STEP, record: stepRecord, rpcError: (call) => call.fn === "recordStepMarkings" ? "record failed" : null });
+    await expect(runCadPackageImport(ports, { importId: record.id, attempt: 1 })).rejects.toThrow("record failed");
+    expect(fns(calls)).toEqual(["cad_import_progress", "recordStepMarkings"]);
   });
 
   it("deletes an extracted part uploaded by an attempt superseded between the fence and the upload", async () => {

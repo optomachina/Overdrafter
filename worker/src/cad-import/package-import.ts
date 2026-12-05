@@ -15,14 +15,14 @@
  *      version for the picker; suppressed and excluded components are listed in the report.
  *   4. A multi-body STEP part stays one part, with a "Split into N parts" suggestion.
  *
- * Fencing: every database call carries the attempt number. A stale attempt or an import that is
- * no longer open ends the task at once (CadImportStaleError): it never retries and never writes.
+ * Fencing: import database calls carry the attempt number. A stale attempt or an import that is
+ * no longer open ends the task (CadImportStaleError).
  * Storage is not fenced by the database, so member files go to attempt-scoped paths and are only
  * linked through cad_import_add_member_file, which checks the attempt in the same transaction.
  * Cleanup lists storage instead of remembering uploads (OVD-1209): whenever a run learns its attempt
  * is dead (stale) or closes the import, it deletes every unregistered object of attempts that can no
- * longer register one, and a cleanup that fails makes the task retry. The STEP header scan is
- * computed in memory and reaches the database only through cad_import_finish.
+ * longer register one, and a cleanup that fails makes the task retry. A positive STEP header scan
+ * records a job-wide marking block even if superseded; clean scans are not recorded here.
  * The export-control check runs before anything is downloaded or read.
  */
 import { createHash } from "node:crypto";
@@ -73,6 +73,8 @@ export type CadImportPorts = {
   loadImport(importId: string): Promise<CadImportRecord | null>;
   /** Throws when the lookup itself fails (the task retries); a denial is a verdict. */
   checkExportControl(jobId: string): Promise<ExportControlVerdict>;
+  /** Record positive STEP markings even if the import attempt was superseded. Throws on failure. */
+  recordStepMarkings(input: { jobId: string; jobFileId: string; patterns: string[]; contentSha256: string }): Promise<void>;
   download(bucket: string, path: string): Promise<Uint8Array>;
   /** Content-addressed: uploading the same bytes to the same path again succeeds. */
   upload(bucket: string, path: string, bytes: Uint8Array): Promise<void>;
@@ -1043,10 +1045,10 @@ export async function runCadPackageImport(
     let plan: ImportPlan;
     try {
       if (record.sourceKind === "step_assembly") {
-        // The scan writes nothing: a hit reaches the database only through cad_import_finish, which
-        // checks the attempt, so a superseded attempt leaves no header-scan record.
+        // Positive evidence must block the whole job even if this attempt was superseded during the scan.
         const markings = (await (options.scanHeader ?? scanStepHeaderForExportMarkings)(sourceBytes))?.patterns ?? [];
         if (markings.length > 0) {
+          await ports.recordStepMarkings({ jobId: record.jobId, jobFileId: record.source.id, patterns: markings, contentSha256: sourceSha });
           const report = emptyReport(record.sourceKind);
           report.export_control = {
             reason_code: "export_marking",

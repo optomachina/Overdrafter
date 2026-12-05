@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { assertExportControlExtractionAllowed, ExportControlExtractionDeniedError } from "../exportControl.js";
+import { assertExportControlExtractionAllowed, ExportControlExtractionDeniedError, recordExportControlMarkings } from "../exportControl.js";
 import { CadImportRpcError, type CadImportPorts, type CadImportRecord } from "./package-import.js";
 
 type ImportRow = {
@@ -73,6 +73,12 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
         if (error instanceof ExportControlExtractionDeniedError) return { allowed: false, reasonCode: error.reasonCode };
         throw error;
       }
+    },
+
+    async recordStepMarkings({ jobId, jobFileId, patterns, contentSha256 }) {
+      await recordExportControlMarkings(supabase, {
+        jobId, partId: null, jobFileId, scan: { source: "step_header", patterns }, contentSha256,
+      });
     },
 
     async download(bucket, path) {
