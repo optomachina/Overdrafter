@@ -122,7 +122,7 @@ const JobCreate = () => {
         throw new Error("No account context is available yet.");
       }
       if (!(await requireBetaAccess())) {
-        throw new Error("Founding Beta new-part access is required.");
+        throw new Error("New-part access is required.");
       }
 
       // OVD-723: ask before the job exists so a blocked answer creates nothing.
