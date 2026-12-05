@@ -1254,9 +1254,14 @@ export async function updateClientPartRequest(input: ClientPartRequestUpdateInpu
     p_sourcing: input.sourcing,
     p_release: input.release,
   };
-  const { data, error } = await callRpc("api_update_client_part_request", currentArgs);
+  let { data, error } = await callRpc("api_update_client_part_request", currentArgs);
 
-  if (error && !input.clearThreads && !input.confirmRequestDetails && isMissingFunctionError(error, "api_update_client_part_request")) {
+  if (error && input.confirmRequestDetails && isMissingFunctionError(error, "api_update_client_part_request")) {
+    const { p_confirm_request_details: _confirmation, ...preMarkerArgs } = currentArgs;
+    ({ data, error } = await callRpc("api_update_client_part_request", preMarkerArgs));
+  }
+
+  if (error && !input.clearThreads && isMissingFunctionError(error, "api_update_client_part_request")) {
     const legacyArgs = {
       p_job_id: input.jobId,
       p_requested_service_kinds: input.requestedServiceKinds,

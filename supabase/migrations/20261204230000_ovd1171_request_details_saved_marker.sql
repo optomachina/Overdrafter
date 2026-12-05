@@ -972,9 +972,9 @@ begin
   join public.parts part on part.id = extraction.part_id
   where part.job_id = p_job_id
   order by extraction.part_id for no key update of extraction;
-  update public.drawing_extractions set status = 'needs_review'
+  update public.drawing_extractions set status = 'needs_review', content_read_at = coalesce(content_read_at, updated_at)
   where part_id = any(v_review_part_ids) and status is distinct from 'needs_review';
-  update public.drawing_extractions set status = 'approved'
+  update public.drawing_extractions set status = 'approved', content_read_at = coalesce(content_read_at, updated_at)
   where part_id = any(v_approved_part_ids) and status is distinct from 'approved';
 
   perform public.log_audit_event(

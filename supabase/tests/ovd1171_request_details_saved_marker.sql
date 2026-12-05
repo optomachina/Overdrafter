@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(18);
+select plan(21);
 savepoint rollback_drill;
 \ir fixtures/ovd1171_rollback.inc
 select hasnt_column('public','approved_part_requirements','request_details_saved_at','rollback removes marker');
@@ -53,20 +53,29 @@ select is((select request_details_saved_at from public.approved_part_requirement
 insert into public.parts (id,job_id,organization_id,name,normalized_key) values ('11710000-0000-4000-8000-000000000006','11710000-0000-4000-8000-000000000004','11710000-0000-4000-8000-000000000003','Part B','b');
 insert into public.drawing_extractions (part_id,organization_id,extractor_version,extraction) values ('11710000-0000-4000-8000-000000000006','11710000-0000-4000-8000-000000000003','synthetic','{"material":{"normalized":"6061"}}');
 select public.api_auto_approve_job_requirements('11710000-0000-4000-8000-000000000004');
-update public.drawing_extractions set status = 'needs_review' where part_id = '11710000-0000-4000-8000-000000000005';
-create temp table read_before as select content_read_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000005';
+-- Simulate a pre-migration row whose read time predates the explicit save.
+alter table public.drawing_extractions disable trigger touch_drawing_extractions_updated_at;
+update public.drawing_extractions set status = 'needs_review', content_read_at = null, updated_at = (select value - interval '1 day' from saved_marker) where part_id = '11710000-0000-4000-8000-000000000005';
+alter table public.drawing_extractions enable trigger touch_drawing_extractions_updated_at;
+create temp table legacy_read_before as select updated_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000005';
+create temp table part_b_read_before as select content_read_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000006';
 create temp table extraction_updates (part_id uuid);
 create function pg_temp.record_extraction_update() returns trigger language plpgsql as $$ begin insert into extraction_updates values (new.part_id); return new; end $$;
 create trigger ovd1171_track_updates after update on public.drawing_extractions for each row execute function pg_temp.record_extraction_update();
 update public.drawing_extractions set extraction = extraction || '{"revision":"B"}'::jsonb where part_id = '11710000-0000-4000-8000-000000000006';
 select public.api_auto_approve_job_requirements('11710000-0000-4000-8000-000000000004');
 select is((select status::text from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000005'),'approved','part B auto-approval transitions part A');
-select is((select content_read_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000005'),(select content_read_at from read_before),'status transition preserves part A read time');
+select is((select content_read_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000005'),(select updated_at from legacy_read_before),'status transition freezes legacy part A read time');
+select ok((select updated_at > (select updated_at from legacy_read_before) from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000005'),'status transition advances legacy row updated_at');
+select is((select count(*) from extraction_updates where part_id = '11710000-0000-4000-8000-000000000005'),1::bigint,'auto-approval updates part A once');
 select set_config('request.jwt.claims','{"sub":"11710000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}',true);
 set local role authenticated;
 select ok((select (item -> 'clientExtraction' ->> 'contentReadAt')::timestamptz < (item -> 'projectPartProperties' ->> 'requestDetailsSavedAt')::timestamptz from jsonb_array_elements(public.api_list_client_part_metadata(array['11710000-0000-4000-8000-000000000004'::uuid])) item where item ->> 'partId' = '11710000-0000-4000-8000-000000000005'),'part A remains confirmed in metadata after status transition');
 reset role;
-select ok((select content_read_at > (select content_read_at from read_before) from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000006'),'part B content write advances its read timestamp');
+select ok((select content_read_at > (select content_read_at from part_b_read_before) from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000006'),'part B content write advances its read timestamp');
 select is((select request_details_saved_at from public.approved_part_requirements where part_id = '11710000-0000-4000-8000-000000000005'),(select value from saved_marker),'part B extraction does not change part A marker');
+update public.drawing_extractions set status = 'needs_review' where part_id = '11710000-0000-4000-8000-000000000005';
+select public.api_auto_approve_job_requirements('11710000-0000-4000-8000-000000000004');
+select is((select content_read_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000005'),(select updated_at from legacy_read_before),'later status transitions preserve the frozen read time');
 select * from finish();
 rollback;
