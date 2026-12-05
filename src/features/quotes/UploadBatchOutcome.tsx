@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { requestCadPackageImport, resolveUploadedCadPackage } from "@/features/quotes/api/cad-imports-api";
 import { useNavigate } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import {
@@ -18,7 +18,9 @@ import {
 export function UploadBatchOutcome() {
   const snapshot = useUploadBatchSnapshot();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  // Rendered app-wide (DiagnosticsBootstrap), sometimes outside a QueryClientProvider: refresh the
+  // import cards when a client exists, and never require one.
+  const queryClient = useContext(QueryClientContext);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
   const batchRunning = snapshot?.phase === "running";
@@ -83,7 +85,7 @@ export function UploadBatchOutcome() {
             try {
               const fileId = "jobId" in retry ? await resolveUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName) : retry.jobFileId;
               await requestCadPackageImport(fileId, retry.kind);
-              void queryClient.invalidateQueries({ queryKey: ["job-cad-imports"] });
+              void queryClient?.invalidateQueries({ queryKey: ["job-cad-imports"] });
               completeImportRetry(snapshot, retry);
             } catch {
               setRetryError("The import could not be started. Please retry.");

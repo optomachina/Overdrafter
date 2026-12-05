@@ -102,6 +102,39 @@ describe("UploadBatchOutcome", () => {
     expect(requestImport).toHaveBeenCalledExactlyOnceWith("stored-file", "packgo_zip");
   });
 
+  it("renders and retries without a QueryClientProvider, as DiagnosticsBootstrap mounts it", async () => {
+    requestImport.mockReset().mockResolvedValue("import-1");
+    act(() => completeUploadBatch({ jobIds: ["job-1"], projectId: null, warnings: [], failed: [
+      { fileNames: ["assembly.zip"], reason: "request failed", retryImport: { jobFileId: "file-1", kind: "packgo_zip" } },
+    ] }));
+    render(
+      <MemoryRouter>
+        <UploadBatchOutcome />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry import" })).toBeNull());
+    expect(requestImport).toHaveBeenCalledExactlyOnceWith("file-1", "packgo_zip");
+  });
+
+  it("refreshes the import cards after a retry when a QueryClient exists", async () => {
+    requestImport.mockReset().mockResolvedValue("import-1");
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    act(() => completeUploadBatch({ jobIds: ["job-1"], projectId: null, warnings: [], failed: [
+      { fileNames: ["assembly.zip"], reason: "request failed", retryImport: { jobFileId: "file-1", kind: "packgo_zip" } },
+    ] }));
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <UploadBatchOutcome />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job-cad-imports"] }));
+  });
+
   it("keeps a running batch visible and hides the add action until it finishes", () => {
     act(() => {
       const batchId = beginUploadBatch(readUploadBatchSeal(), {
