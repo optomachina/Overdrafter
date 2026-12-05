@@ -122,8 +122,21 @@ vi.mock("@/components/chat/SearchPartsDialog", () => ({
   SearchPartsDialog: () => null,
 }));
 
-vi.mock("@/components/chat/WorkspaceSidebar", () => ({
-  WorkspaceSidebar: () => <div>Workspace sidebar</div>,
+vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
+  QuoteIntelligenceShell: ({
+    children,
+    uploadSlot,
+    accountSlot,
+  }: {
+    children?: React.ReactNode;
+    uploadSlot?: React.ReactNode;
+    accountSlot?: React.ReactNode;
+  }) => (
+    <div>
+      <div data-testid="shared-sidebar-slots">{uploadSlot}{accountSlot}</div>
+      <div>{children}</div>
+    </div>
+  ),
 }));
 
 vi.mock("@/components/chat/WorkspaceAccountMenu", () => ({

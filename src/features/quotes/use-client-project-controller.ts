@@ -602,7 +602,9 @@ export function useClientProjectController() {
   const projectSummary =
     accessibleProjectsQuery.data?.find((project) => project.project.id === projectId) ?? null;
   const projectPartCount = projectSummary?.partCount ?? projectJobs.length;
-  const canRenameProject = ["owner", "editor"].includes(projectSummary?.currentUserRole ?? "editor");
+  // No default: the rename control stays hidden until the role is known.
+  const canRenameProject =
+    projectSummary?.currentUserRole === "owner" || projectSummary?.currentUserRole === "editor";
   const canManageMembers = (projectSummary?.currentUserRole ?? "editor") === "owner";
   const canDissolveProject = canManageMembers;
   const focusedDraft = focusedJob ? requestDraftsByJobId[focusedJob.id] ?? null : null;
@@ -711,7 +713,9 @@ export function useClientProjectController() {
   }, [addPartsIntent, newJobFilePicker, projectOrganizationId, searchParams, setSearchParams]);
 
   const updateProjectMutation = useMutation({
-    mutationFn: (name: string) => updateProject({ projectId, name }),
+    // Resend the stored description so a rename never clears it.
+    mutationFn: (name: string) =>
+      updateProject({ projectId, name, description: projectQuery.data?.description ?? undefined }),
     onSuccess: async () => {
       toast.success("Project updated.");
       setShowRename(false);
@@ -733,11 +737,10 @@ export function useClientProjectController() {
           await invalidateClientWorkspaceQueries(queryClient, { projectId });
         },
       });
-      toast.success("Project archived. Press Ctrl+Z to undo.");
       navigate("/");
     },
     onError: (error: Error) => {
-      toast.error(error.message || "Failed to archive project.");
+      toast.error(error.message || "Failed to delete project.");
     },
   });
 
@@ -1126,7 +1129,9 @@ export function useClientProjectController() {
 
   const handleRenameProject = async (targetProjectId: string, name: string) => {
     try {
-      await updateProject({ projectId: targetProjectId, name });
+      const description = accessibleProjectsQuery.data?.find((entry) => entry.project.id === targetProjectId)?.project
+        .description;
+      await updateProject({ projectId: targetProjectId, name, description: description ?? undefined });
       if (targetProjectId === projectId) {
         setProjectName(name);
       }
@@ -1149,12 +1154,11 @@ export function useClientProjectController() {
           await invalidateClientWorkspaceQueries(queryClient, { jobId: targetJobId, projectId });
         },
       });
-      toast.success("Part archived. Press Ctrl+Z to undo.");
       if (targetJobId === focusedJobId) {
         setFocusedJobId(null);
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to archive part.");
+      toast.error(error instanceof Error ? error.message : "Failed to delete part.");
       throw error;
     }
   };
@@ -1170,12 +1174,11 @@ export function useClientProjectController() {
           await invalidateClientWorkspaceQueries(queryClient, { projectId: targetProjectId });
         },
       });
-      toast.success("Project archived. Press Ctrl+Z to undo.");
       if (targetProjectId === projectId) {
         navigate("/");
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to archive project.");
+      toast.error(error instanceof Error ? error.message : "Failed to delete project.");
       throw error;
     }
   };
@@ -1186,7 +1189,7 @@ export function useClientProjectController() {
       await invalidateClientWorkspaceQueries(queryClient, { jobId: targetJobId, projectId });
       toast.success("Part restored.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to unarchive part.");
+      toast.error(error instanceof Error ? error.message : "Failed to restore part.");
       throw error;
     }
   };
@@ -1195,7 +1198,7 @@ export function useClientProjectController() {
     const normalizedIds = [...new Set(jobIds)];
 
     if (normalizedIds.length === 0) {
-      toast.error("No archived parts selected.");
+      toast.error("No parts in Trash selected.");
       return;
     }
 
@@ -1209,8 +1212,8 @@ export function useClientProjectController() {
       if (result.failures.length === 0) {
         toast.success(
           result.deletedJobIds.length === 1
-            ? "Archived part deleted."
-            : `${result.deletedJobIds.length} archived parts deleted.`,
+            ? "Part deleted permanently."
+            : `${result.deletedJobIds.length} parts deleted permanently.`,
         );
         return;
       }
@@ -1223,11 +1226,11 @@ export function useClientProjectController() {
               ...failure.reporting,
               partIds: failure.reporting.partIds.length > 0 ? failure.reporting.partIds : normalizedIds,
             })
-          : new Error(failure?.message ?? "Failed to delete archived parts.");
+          : new Error(failure?.message ?? "Failed to permanently delete parts.");
       }
 
       toast.error(
-        `Deleted ${result.deletedJobIds.length} archived parts, but ${result.failures.length} could not be removed.`,
+        `Deleted ${result.deletedJobIds.length} parts permanently, but ${result.failures.length} could not be removed.`,
       );
     } catch (error) {
       const surfacedError = toArchivedDeleteError(error);

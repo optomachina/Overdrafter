@@ -17,8 +17,8 @@ vi.mock("@/features/quotes/api/workspace-access", () => api);
 vi.mock("@/hooks/use-app-session", () => ({
   useAppSession: () => ({ user: { id: "client" }, isAuthInitializing: false }),
 }));
-vi.mock("@/components/workspace/ClientWorkspaceShell", () => ({
-  ClientWorkspaceShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
+vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
+  QuoteIntelligenceShell: ({ children }: { children: ReactNode }) => <main>{children}</main>,
 }));
 
 beforeEach(() => {

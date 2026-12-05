@@ -5,7 +5,10 @@ import { CadModelThumbnail } from "@/components/CadModelThumbnail";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
+import { AssemblyReferencesPanel, type AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
+import { buildAssemblyReferenceReport, shouldShowReferenceReport } from "@/features/native-conversion/reference-report";
 import { useNativeConversion } from "@/features/native-conversion/use-native-conversion";
+import type { BomLine } from "@/features/assembly-viewer/assembly-tree";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import {
   createCadPreviewSourceFromJobFile,
@@ -292,31 +295,63 @@ export function ClientDrawingPreviewPanel({
 export function ClientCadPreviewPanel({
   cadFile,
   className,
+  referenceActions,
+  onAssemblyBom,
 }: {
   cadFile: JobFileRecord | null;
   className?: string;
+  /** Upload and reconvert controls for a native assembly's referenced files; omitted where the page is read-only. */
+  referenceActions?: AssemblyReferenceActions;
+  /** Instance counts from the 3D viewer's STEP parse, reported once the viewer has read the file, with that file's id. */
+  onAssemblyBom?: (bom: BomLine[], previewJobFileId: string) => void;
 }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   const isNative = Boolean(cadFile && /\.(sldasm|sldprt)$/i.test(cadFile.original_name));
+  const isAssembly = Boolean(cadFile && /\.sldasm$/i.test(cadFile.original_name));
   const conversion = useNativeConversion(cadFile?.id ?? null, isNative);
-  const conversionStatus = conversion.data?.conversion?.status;
-  const convertedFile = conversionStatus === "succeeded" ? conversion.data?.derivedFile ?? null : null;
+  const conversionRow = conversion.data?.conversion ?? null;
+  const conversionStatus = conversionRow?.status;
+  // A reconversion keeps the last output until the new run completes, so show it in any status.
+  const convertedFile = conversion.data?.derivedFile ?? null;
   const previewFile = isNative ? convertedFile : cadFile;
+  const exportedConfiguration = convertedFile ? conversionRow?.exportedConfiguration ?? null : null;
   const converting = conversion.isLoading || conversionStatus === "queued" || conversionStatus === "claimed";
+  // The latest run failed but an earlier one left a STEP: keep showing it, flagged as possibly out of date.
+  const staleAfterFailure = isNative && conversionStatus === "failed" && Boolean(convertedFile);
+  const referenceReport = useMemo(() => buildAssemblyReferenceReport(conversionRow), [conversionRow]);
+  const showReferences = Boolean(cadFile) && isAssembly && shouldShowReferenceReport(conversionStatus, referenceReport);
+  const referencesPanel = (actions?: AssemblyReferenceActions, panelClassName?: string) => showReferences && cadFile ? (
+    <AssemblyReferencesPanel
+      sourceJobFileId={cadFile.id}
+      status={conversionStatus ?? null}
+      report={referenceReport}
+      exportedConfiguration={conversionRow?.exportedConfiguration ?? null}
+      actions={actions}
+      className={panelClassName}
+    />
+  ) : null;
   const previewSource = useMemo(
     () => (previewFile ? createCadPreviewSourceFromJobFile(previewFile) : null),
     [previewFile],
   );
   const previewable = previewFile ? isStepPreviewableFile(previewFile.original_name) : false;
+  // The viewer reports counts for the source it parsed; tag them with that file so a reconversion's new STEP is never mixed in.
+  const previewFileId = previewFile?.id ?? null;
+  const handleBom = useMemo(
+    () => (onAssemblyBom && previewFileId ? (bom: BomLine[]) => onAssemblyBom(bom, previewFileId) : undefined),
+    [onAssemblyBom, previewFileId],
+  );
 
   return (
     <section className={cn("rounded-[26px] border border-border bg-ws-card p-5", className)}>
       <div className="flex items-center gap-3">
         <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
       </div>
-      {isNative && previewable && previewSource && <p className="mt-2 text-xs text-muted-foreground">Converted by SOLIDWORKS</p>}
+      {isNative && previewable && previewSource && !staleAfterFailure && <p className="mt-2 text-xs text-muted-foreground">{converting ? "Converted by SOLIDWORKS · converting again…" : "Converted by SOLIDWORKS"}{exportedConfiguration && <> · Configuration: {exportedConfiguration}</>}</p>}
+      {/* Advisory, so no alert role: Playwright journeys assert that a page has no alert. */}
+      {staleAfterFailure && <p className="mt-2 rounded-[8px] border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-950 dark:text-amber-100">Couldn't convert this file again. Showing the previous conversion, which may be out of date. Upload a STEP export to see the latest version in 3D.</p>}
       {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
-      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} /></Suspense>}</DialogContent></Dialog>
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} onBom={handleBom} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
       <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
         {!cadFile ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
@@ -358,6 +393,7 @@ export function ClientCadPreviewPanel({
           </div>
         )}
       </div>
+      {referencesPanel(referenceActions, "mt-4")}
     </section>
   );
 }

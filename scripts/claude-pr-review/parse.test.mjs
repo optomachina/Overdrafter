@@ -1,0 +1,180 @@
+import { describe, expect, it } from "vitest";
+import {
+  QA_ID,
+  VERIFIER_LOGIN,
+  alreadyPosted,
+  coerceSeat,
+  composeComment,
+  emptyPayloadsResult,
+  findingsFromSeat,
+  formatArchitectHeader,
+  modelForSensitive,
+  normalizeSeatVerdict,
+  reviewerIdFor,
+  shouldRunQa,
+  shouldSkip,
+  summarizeRequiredChecks,
+} from "./parse.mjs";
+
+const SHA = "a".repeat(40);
+const BASE = "b".repeat(40);
+
+describe("model and QA policy", () => {
+  it("uses Opus when any sensitive path matches, Sonnet otherwise", () => {
+    expect(modelForSensitive(true)).toBe("opus");
+    expect(modelForSensitive(false)).toBe("sonnet");
+    expect(reviewerIdFor("opus")).toBe("opus-reviewer");
+    expect(reviewerIdFor("sonnet")).toBe("sonnet-reviewer");
+  });
+
+  it("always runs QA because the merge gate requires it at every tier", () => {
+    expect(shouldRunQa()).toBe(true);
+  });
+});
+
+describe("normalizeSeatVerdict", () => {
+  it("maps INFRA to no verdict", () => {
+    expect(normalizeSeatVerdict("INFRA", "verifier")).toEqual({ verdict: null, infra: true });
+  });
+
+  it("maps FAIL to CHANGES_REQUIRED for reviewers and FAIL for QA", () => {
+    expect(normalizeSeatVerdict("FAIL", "reviewer").verdict).toBe("CHANGES_REQUIRED");
+    expect(normalizeSeatVerdict("FAIL", "verifier").verdict).toBe("FAIL");
+    expect(normalizeSeatVerdict("CHANGES_REQUIRED", "verifier").verdict).toBe("FAIL");
+  });
+});
+
+describe("findingsFromSeat", () => {
+  it("drops pathless or unsafe paths and keeps repo-relative files", () => {
+    const findings = findingsFromSeat({
+      findings: [
+        { severity: "high", file: "scripts/foo.mjs", line: 3, message: "bug" },
+        { severity: "low", file: "../etc/passwd", line: 1, message: "no" },
+        { severity: "low", file: "/tmp/x", message: "no" },
+        { severity: "low", file: "n/a", message: "skip" },
+      ],
+    }, "claude");
+    expect(findings).toEqual([
+      { severity: "high", file: "scripts/foo.mjs", line: 3, model: "claude", message: "bug" },
+    ]);
+  });
+});
+
+describe("Architect header", () => {
+  it("matches the gate's exact first lines", () => {
+    const header = formatArchitectHeader({ model: "sonnet", sha: SHA, verdict: "PASS" });
+    expect(header).toBe(`Architect review (sonnet) @ ${SHA}\nVERDICT: PASS\n`);
+    expect(header.startsWith("Architect review")).toBe(true);
+  });
+
+  it("adds Context and Reviewer-Run for a fresh same-family Opus review", () => {
+    const header = formatArchitectHeader({
+      model: "opus",
+      sha: SHA,
+      verdict: "PASS",
+      fresh: true,
+      runId: "gha-1234567890",
+    });
+    expect(header).toBe(
+      `Architect review (opus) @ ${SHA}\nVERDICT: PASS\nContext: fresh-session; no-build-context\nReviewer-Run: gha-1234567890\n`,
+    );
+  });
+
+  it("fails closed on a fresh review without a run id", () => {
+    expect(() => formatArchitectHeader({ model: "opus", sha: SHA, verdict: "PASS", fresh: true })).toThrow(/Reviewer-Run/);
+  });
+});
+
+describe("composeComment and alreadyPosted", () => {
+  it("puts the Architect header above the emit-verdict body", () => {
+    const body = composeComment(
+      formatArchitectHeader({ model: "sonnet", sha: SHA, verdict: "PASS" }),
+      `**OverDrafter verdict: PASS** for \`${SHA}\`\n\n\`\`\`overdrafter-verdict\n{}\n\`\`\`\n`,
+    );
+    expect(body.startsWith(`Architect review (sonnet) @ ${SHA}\n`)).toBe(true);
+    expect(body).toContain("```overdrafter-verdict");
+  });
+
+  it("detects a prior bot comment for the same head, role and id", () => {
+    const comments = [
+      {
+        user: { login: VERIFIER_LOGIN },
+        body: `x\n\`\`\`overdrafter-verdict\n{"sha": "${SHA}", "role": "verifier", "id": "${QA_ID}"}\n\`\`\``,
+      },
+    ];
+    expect(alreadyPosted(comments, { sha: SHA, role: "verifier", verifierId: QA_ID })).toBe(true);
+    expect(alreadyPosted(comments, { sha: SHA, role: "reviewer", verifierId: "sonnet-reviewer" })).toBe(false);
+    expect(alreadyPosted(comments, { sha: BASE, role: "verifier", verifierId: QA_ID })).toBe(false);
+    expect(alreadyPosted([{ user: { login: "github-actions[bot]" }, body: comments[0].body }], { sha: SHA, role: "verifier", verifierId: QA_ID })).toBe(false);
+  });
+});
+
+describe("summarizeRequiredChecks", () => {
+  const run = (name, id, extra = {}) => ({
+    name,
+    id,
+    head_sha: SHA,
+    app: { id: 15368 },
+    status: "completed",
+    conclusion: "success",
+    html_url: name === "ci" ? "https://github.com/optomachina/Overdrafter/actions/runs/99/job/1" : "",
+    ...extra,
+  });
+
+  it("is green when ci, provider-go-live and secret-scan succeeded at the head", () => {
+    const summary = summarizeRequiredChecks([
+      run("ci", 3),
+      run("provider-go-live", 2),
+      run("secret-scan", 1),
+      run("ovd-merge-gate", 9, { conclusion: "failure" }),
+    ], { headSha: SHA });
+    expect(summary.checks).toBe("green");
+    expect(summary.ciRunUrl).toBe("https://github.com/optomachina/Overdrafter/actions/runs/99");
+  });
+
+  it("is pending when a required check has not finished, red when one failed", () => {
+    expect(summarizeRequiredChecks([run("ci", 1, { status: "in_progress", conclusion: null })], { headSha: SHA }).checks).toBe("pending");
+    expect(summarizeRequiredChecks([
+      run("ci", 3, { conclusion: "failure" }),
+      run("provider-go-live", 2),
+      run("secret-scan", 1),
+    ], { headSha: SHA }).checks).toBe("red");
+  });
+});
+
+describe("shouldSkip", () => {
+  const ready = { sameRepo: true, isDraft: false, hasOauth: true, hasAppKey: true, checks: "green", eventName: "workflow_run" };
+
+  it("skips forks, drafts, missing secrets, cancelled CI, and PR events still waiting on CI", () => {
+    expect(shouldSkip({ ...ready, sameRepo: false }).skip).toBe(true);
+    expect(shouldSkip({ ...ready, isDraft: true }).skip).toBe(true);
+    expect(shouldSkip({ ...ready, hasOauth: false }).reason).toMatch(/CLAUDE_CODE_OAUTH_TOKEN/);
+    expect(shouldSkip({ ...ready, hasAppKey: false }).reason).toMatch(/OVERDRAFTER_VERIFIER_APP_KEY/);
+    expect(shouldSkip({ ...ready, workflowConclusion: "cancelled" }).skip).toBe(true);
+    expect(shouldSkip({ ...ready, eventName: "pull_request_target", checks: "pending" }).reason).toMatch(/waiting for required CI/);
+  });
+
+  it("runs on a finished CI workflow_run or a dispatch even if checks were red", () => {
+    expect(shouldSkip({ ...ready, checks: "red" }).skip).toBe(false);
+    expect(shouldSkip({ ...ready, eventName: "workflow_dispatch", checks: "pending" }).skip).toBe(false);
+    expect(shouldSkip({ ...ready, eventName: "pull_request_target", checks: "green" }).skip).toBe(false);
+  });
+});
+
+describe("coerceSeat", () => {
+  it("parses structured JSON and keeps INFRA from posting", () => {
+    const seat = coerceSeat(JSON.stringify({ verdict: "INFRA", notes: ["rate limited"], findings: [] }), "verifier");
+    expect(seat.infra).toBe(true);
+    expect(seat.verdict).toBeNull();
+  });
+});
+
+describe("emptyPayloadsResult", () => {
+  it("skips when a seat reported INFRA, and fails closed on empty seats", () => {
+    expect(emptyPayloadsResult(coerceSeat({ verdict: "INFRA", notes: [], findings: [] }, "verifier"), null)).toEqual({
+      posted: [],
+      skipped: "QA reported INFRA; not posting a verdict",
+    });
+    expect(() => emptyPayloadsResult(coerceSeat({}, "verifier"), coerceSeat({}, "reviewer"))).toThrow(/no structured output/);
+  });
+});

@@ -1,8 +1,18 @@
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Box,
-  FileText,
+  FolderOpen,
+  Layers,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -24,12 +34,16 @@ import {
 } from "@/components/ui/tooltip";
 import { ClientShellSection } from "@/components/quote-intelligence/ClientShellPrimitives";
 import { FoundingBetaAccessNotice } from "@/components/quotes/FoundingBetaAccessNotice";
+import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
+import { buildAppAwareHref } from "@/features/quotes/quote-intelligence-view-model";
 import { cn } from "@/lib/utils";
 
 const jarvisDoorEnabled = import.meta.env.DEV || import.meta.env.JARVIS_PWA_ENABLED === "1";
 
 type QuoteIntelligenceShellProps = {
   readonly title: string;
+  /** List pages use the chrome title as the page h1. Detail pages pass false and keep their own in-page h1. */
+  readonly titleAsHeading?: boolean;
   readonly eyebrow?: string;
   readonly description?: string;
   readonly uploadSlot?: ReactNode;
@@ -43,10 +57,11 @@ type QuoteIntelligenceShellProps = {
   };
 };
 
+// Quotes live on the part, assembly and project they belong to; search is the box above these.
 const DESTINATIONS = [
+  { href: "/projects", label: "Projects", icon: FolderOpen },
+  { href: "/assemblies", label: "Assemblies", icon: Layers },
   { href: "/parts", label: "Parts", icon: Box },
-  { href: "/quotes", label: "Quotes", icon: FileText },
-  { href: "/search", label: "Search", icon: Search },
 ] as const;
 
 const DESKTOP_SIDEBAR_COLLAPSED_STORAGE_KEY = "workspace-shell.desktop-collapsed-v1";
@@ -120,6 +135,85 @@ function useSidebarCollapseState() {
   return [collapsed, setCollapsedFromUser] as const;
 }
 
+type AppMode = "ios" | null;
+
+function workspaceHref(href: string, appMode: AppMode, search: string) {
+  return withLocalFixtureContext(buildAppAwareHref(href, appMode), search);
+}
+
+function searchHref(text: string, appMode: AppMode, search: string) {
+  const query = text.trim();
+  return workspaceHref(query ? `/search?q=${encodeURIComponent(query)}` : "/search", appMode, search);
+}
+
+function isDestinationActive(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+type SidebarSearchProps = Readonly<{
+  collapsed: boolean;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  onExpand?: () => void;
+  onNavigate?: () => void;
+}>;
+
+function SidebarSearch({ collapsed, inputRef, onExpand, onNavigate }: SidebarSearchProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const inputId = useId();
+  const appMode = searchParams.get("app") === "ios" ? "ios" : null;
+  const routeQuery = location.pathname === "/search" ? (searchParams.get("q") ?? "") : "";
+  const [text, setText] = useState(routeQuery);
+
+  useEffect(() => {
+    setText(routeQuery);
+  }, [routeQuery]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    navigate(searchHref(text, appMode, location.search));
+    onNavigate?.();
+  };
+
+  return (
+    <div className="flex h-[60px] items-center px-2">
+      {collapsed ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="Open search"
+              onClick={onExpand}
+              className="grid h-9 w-9 place-items-center rounded-[2px] text-paper-muted transition-colors hover:bg-paper-inset hover:text-paper-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red"
+            >
+              <Search className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={8} className={SHELL_TOOLTIP_CLASS_NAME}>
+            Search
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <form role="search" onSubmit={handleSubmit} className="w-full">
+          <label htmlFor={inputId} className="sr-only">
+            Search
+          </label>
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="search"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Search"
+            className="h-9 w-full rounded-[2px] border border-paper-hairline bg-paper-surface px-2.5 text-[13px] text-paper-ink outline-none transition-colors placeholder:text-paper-muted focus:border-paper-red focus:ring-1 focus:ring-paper-red"
+          />
+        </form>
+      )}
+    </div>
+  );
+}
+
 type DestinationNavigationProps = Readonly<{
   collapsed: boolean;
   onNavigate?: () => void;
@@ -131,10 +225,10 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
   return (
     <nav aria-label="Primary" className="flex flex-col gap-1 px-2 pb-2 pt-0">
       {DESTINATIONS.map(({ href, label, icon: Icon }) => {
-        const active = location.pathname === href || location.pathname.startsWith(`${href}/`);
+        const active = isDestinationActive(location.pathname, href);
         const link = (
           <NavLink
-            to={href}
+            to={workspaceHref(href, null, location.search)}
             aria-current={active ? "page" : undefined}
             onClick={onNavigate}
             className={cn(
@@ -172,6 +266,35 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
   );
 }
 
+// The native iOS tabs predate Projects and Assemblies, so the web shell carries the collections.
+function IosCollectionNavigation() {
+  const location = useLocation();
+
+  return (
+    <nav
+      aria-label="Collections"
+      className="grid shrink-0 grid-cols-3 gap-1 border-b border-paper-hairline bg-paper px-3 py-1 sm:px-4"
+    >
+      {DESTINATIONS.map(({ href, label }) => {
+        const active = isDestinationActive(location.pathname, href);
+        return (
+          <NavLink
+            key={href}
+            to={workspaceHref(href, "ios", location.search)}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "grid min-h-11 place-items-center rounded-[2px] font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-muted transition-colors hover:bg-paper-inset hover:text-paper-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red",
+              active && "bg-paper-inset text-paper-ink",
+            )}
+          >
+            {label}
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+}
+
 type DesktopSidebarProps = Readonly<{
   collapsed: boolean;
   onCollapse: () => void;
@@ -180,6 +303,21 @@ type DesktopSidebarProps = Readonly<{
 }>;
 
 function DesktopSidebar({ collapsed, onCollapse, onExpand, onGoHome }: DesktopSidebarProps) {
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnExpandRef = useRef(false);
+
+  useEffect(() => {
+    if (!collapsed && focusSearchOnExpandRef.current) {
+      focusSearchOnExpandRef.current = false;
+      searchInputRef.current?.focus();
+    }
+  }, [collapsed]);
+
+  const handleSearchExpand = () => {
+    focusSearchOnExpandRef.current = true;
+    onExpand();
+  };
+
   const handleBrandClick = () => {
     if (collapsed) {
       onExpand();
@@ -242,6 +380,7 @@ function DesktopSidebar({ collapsed, onCollapse, onExpand, onGoHome }: DesktopSi
           <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} />
         </button>
       </div>
+      <SidebarSearch collapsed={collapsed} inputRef={searchInputRef} onExpand={handleSearchExpand} />
       <DestinationNavigation collapsed={collapsed} />
     </aside>
   );
@@ -280,6 +419,7 @@ function MobileNavigation({ open, onOpenChange }: MobileNavigationProps) {
             OverDrafter
           </SheetTitle>
         </SheetHeader>
+        <SidebarSearch collapsed={false} onNavigate={() => onOpenChange(false)} />
         <DestinationNavigation collapsed={false} onNavigate={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>
@@ -293,6 +433,7 @@ type WorkspaceHeaderProps = Readonly<{
   mobileNavigationTriggerRef: RefObject<HTMLButtonElement | null>;
   onOpenMobileNavigation: () => void;
   title: string;
+  titleAsHeading: boolean;
   uploadSlot?: ReactNode;
 }>;
 
@@ -303,6 +444,7 @@ function WorkspaceHeader({
   mobileNavigationTriggerRef,
   onOpenMobileNavigation,
   title,
+  titleAsHeading,
   uploadSlot,
 }: WorkspaceHeaderProps) {
   return (
@@ -329,9 +471,18 @@ function WorkspaceHeader({
         </NavLink>
       )}
 
-      <h1 className="min-w-0 truncate font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-ink">
-        {title}
-      </h1>
+      {titleAsHeading ? (
+        <h1 className="min-w-0 truncate font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-ink">
+          {title}
+        </h1>
+      ) : (
+        <p
+          aria-hidden="true"
+          className="min-w-0 truncate font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-ink"
+        >
+          {title}
+        </p>
+      )}
 
       <div className="ml-auto flex min-w-0 items-center gap-2">
         {jarvisDoorEnabled ? (
@@ -353,6 +504,7 @@ function WorkspaceHeader({
 
 export function QuoteIntelligenceShell({
   title,
+  titleAsHeading = true,
   eyebrow,
   description,
   uploadSlot,
@@ -419,8 +571,10 @@ export function QuoteIntelligenceShell({
             mobileNavigationTriggerRef={mobileNavigationTriggerRef}
             onOpenMobileNavigation={() => setMobileNavigationOpen(true)}
             title={title}
+            titleAsHeading={titleAsHeading}
             uploadSlot={uploadSlot}
           />
+          {isIosApp ? <IosCollectionNavigation /> : null}
           <FixturePanel />
           <FoundingBetaAccessNotice
             organizationId={foundingBetaAccess?.organizationId}

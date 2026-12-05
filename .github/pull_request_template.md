@@ -1,5 +1,11 @@
 Remove the prompt text once each section is filled. Keep the PR description concrete and aligned with the actual diff.
 
+## Contributor License Agreement
+
+External contributors must agree to the [Individual Contributor License Agreement](https://github.com/optomachina/Overdrafter/blob/main/CLA.md) before a contribution can be merged. The repository owner and bot authors are exempt.
+
+- [ ] I have read and agree to the Individual Contributor License Agreement.
+
 ## Linear issue ID
 
 - Issue: <!-- e.g. OD-123 -->

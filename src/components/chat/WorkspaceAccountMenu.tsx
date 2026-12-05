@@ -5,7 +5,6 @@ import { useTheme } from "next-themes";
 import type { User } from "@supabase/supabase-js";
 import type { LucideIcon } from "lucide-react";
 import {
-  Archive,
   ArrowUpRight,
   Bell,
   Box,
@@ -27,7 +26,9 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { LogoutConfirmDialog } from "@/components/auth/LogoutConfirmDialog";
+import { TRASH_RETENTION_DAYS } from "@/features/trash/trash-constants";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   AlertDialog,
@@ -61,7 +62,12 @@ import type {
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { AppMembership, ArchivedJobSummary, ArchivedProjectSummary, OrganizationDetails } from "@/features/quotes/types";
 import { confirmSourcingDestination, fetchOrganizationDetails, fetchSourcingDestination, isSourcingAddressComplete, missingSourcingAddressFields, updateOrganizationAddresses, updateOrganizationDetails, type SourcingDestination } from "@/features/quotes/api/organizations-api";
-import { ACCOUNT_SETTINGS_REQUEST_EVENT } from "@/components/chat/account-settings-request";
+import {
+  ACCOUNT_SETTINGS_REQUEST_EVENT,
+  type AccountSettingsRequestDetail,
+  type AccountSettingsSection,
+} from "@/components/chat/account-settings-request";
+import { ExportControlPreferenceCard } from "@/components/chat/ExportControlPreferenceCard";
 import { Input } from "@/components/ui/input";
 import { getAccountDisplayProfile } from "@/lib/account-profile";
 import { setDiagnosticsEnabled, setDiagnosticsPanelOpen, useDiagnosticsSnapshot } from "@/lib/diagnostics";
@@ -362,14 +368,33 @@ function ShortcutKeys({ keys }: { keys: string[] }) {
 
 function formatArchivedAt(value: string | null) {
   if (!value) {
-    return "Archived recently";
+    return "Deleted recently";
   }
 
-  return `Archived ${new Intl.DateTimeFormat("en-US", {
+  return `Deleted ${new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
   }).format(new Date(value))}`;
+}
+
+/** The full Trash page has search, projects and bulk actions; this panel is the quick view. */
+function OpenTrashLink() {
+  const inRouter = useInRouterContext();
+  const className = "inline-flex text-sm font-medium text-foreground underline underline-offset-4";
+  return (
+    <p>
+      {inRouter ? (
+        <Link to="/trash" className={className}>
+          Open Trash
+        </Link>
+      ) : (
+        <a href="/trash" className={className}>
+          Open Trash
+        </a>
+      )}
+    </p>
+  );
 }
 
 function formatNotificationTimestamp(value: string) {
@@ -501,6 +526,7 @@ export function WorkspaceAccountMenu({
   const [activePanel, setActivePanel] = useState<AccountPanelId | null>(() =>
     billingReturnState ? "settings" : null
   );
+  const [highlightedSection, setHighlightedSection] = useState<AccountSettingsSection | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutDialogOpen, setSignOutDialogOpen] = useState(false);
   const [pendingUnarchiveJobIds, setPendingUnarchiveJobIds] = useState<string[]>([]);
@@ -786,17 +812,32 @@ export function WorkspaceAccountMenu({
   const openPanel = (panelId: AccountPanelId) => {
     setMenuOpen(false);
     setActivePanel(panelId);
+    setHighlightedSection(null);
 
     if (panelId === "notifications") {
       notifications?.markAllSeen();
     }
   };
 
+  // The outline on a section opened from a link fades after a few seconds, and never outlives the panel.
+  useEffect(() => {
+    if (!highlightedSection) return;
+    if (activePanel !== "settings") {
+      setHighlightedSection(null);
+      return;
+    }
+    const timer = setTimeout(() => setHighlightedSection(null), 4_000);
+    return () => clearTimeout(timer);
+  }, [activePanel, highlightedSection]);
+
   // Other surfaces (e.g. the Xometry dispatch dialog) can ask for Settings.
   useEffect(() => {
-    const handleSettingsRequest = () => {
+    const handleSettingsRequest = (event: Event) => {
+      const detail = (event as CustomEvent<AccountSettingsRequestDetail | undefined>).detail;
       setMenuOpen(false);
       setActivePanel("settings");
+      setHighlightedSection(detail?.section ?? null);
+      detail?.markHandled?.();
     };
     window.addEventListener(ACCOUNT_SETTINGS_REQUEST_EVENT, handleSettingsRequest);
     return () => window.removeEventListener(ACCOUNT_SETTINGS_REQUEST_EVENT, handleSettingsRequest);
@@ -1067,6 +1108,8 @@ export function WorkspaceAccountMenu({
               </dl>
             </div>
 
+            <ExportControlPreferenceCard highlight={highlightedSection === "export-control"} />
+
             <div className={PANEL_CARD_CLASS}>
               <div className="flex items-center gap-2">
                 <PanelSectionTitle>Automatic quote access</PanelSectionTitle>
@@ -1301,21 +1344,22 @@ export function WorkspaceAccountMenu({
           <div className="space-y-3">
             {isArchiveLoading ? (
               <div className={PANEL_CARD_CLASS}>
-                <p className="text-sm leading-6 text-foreground">Loading archived items...</p>
+                <p className="text-sm leading-6 text-foreground">Loading Trash...</p>
               </div>
             ) : archiveItems.length === 0 ? (
               <div className={PANEL_CARD_CLASS}>
-                <p className="text-sm leading-6 text-foreground">No archived items yet.</p>
+                <p className="text-sm leading-6 text-foreground">Trash is empty.</p>
               </div>
             ) : (
               <>
+                <OpenTrashLink />
                 {onDeleteArchivedParts && archivedPartCount > 0 ? (
                   <div className={PANEL_CARD_CLASS}>
                     <h3 className="text-[17px] font-medium text-foreground">
-                      {archivedPartCount} archived {archivedPartCount === 1 ? "part" : "parts"}
+                      {archivedPartCount} {archivedPartCount === 1 ? "part" : "parts"} in Trash
                     </h3>
                     <p className="mt-1 text-sm text-foreground">
-                      Permanently remove archived parts and their related files from this workspace.
+                      Delete them permanently, with their related files, or let Trash remove them after {TRASH_RETENTION_DAYS} days.
                     </p>
                   </div>
                 ) : null}
@@ -1385,7 +1429,7 @@ export function WorkspaceAccountMenu({
                               ) : (
                                 <>
                                   <Undo2 className="mr-2 h-4 w-4" />
-                                  Unarchive
+                                  Restore
                                 </>
                               )}
                             </Button>
@@ -1405,7 +1449,7 @@ export function WorkspaceAccountMenu({
                               ) : (
                                 <>
                                   <Trash2 className="mr-2 h-4 w-4" />
-                                  Delete
+                                  Delete permanently
                                 </>
                               )}
                             </Button>
@@ -1526,7 +1570,7 @@ export function WorkspaceAccountMenu({
       : activePanel === "settings"
       ? "Settings"
       : activePanel === "archive"
-        ? "Archive"
+        ? "Trash"
       : activePanel === "help-center"
         ? "Help center"
         : activePanel === "release-notes"
@@ -1545,7 +1589,7 @@ export function WorkspaceAccountMenu({
       : activePanel === "settings"
       ? "Account details and support entry points for the current workspace."
       : activePanel === "archive"
-        ? "Archived projects and parts are listed here for reference."
+        ? `Deleted projects and parts stay in Trash for ${TRASH_RETENTION_DAYS} days, then they are deleted for good.`
       : activePanel === "help-center"
         ? "Browse support sections available from the account menu."
         : activePanel === "release-notes"
@@ -1653,8 +1697,8 @@ export function WorkspaceAccountMenu({
           </DropdownMenuItem>
 
           <DropdownMenuItem className={menuItemClass} onSelect={() => openPanel("archive")}>
-            <Archive className={MENU_ICON_CLASS} strokeWidth={1.85} />
-            <span>Archive</span>
+            <Trash2 className={MENU_ICON_CLASS} strokeWidth={1.85} />
+            <span>Trash</span>
           </DropdownMenuItem>
 
           <DropdownMenuSub>
@@ -2047,14 +2091,14 @@ export function WorkspaceAccountMenu({
         <AlertDialogContent className="workspace-shell border-border bg-ws-raised text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {deleteConfirmation?.kind === "bulk" ? "Delete all archived parts?" : "Delete archived part?"}
+              {deleteConfirmation?.kind === "bulk" ? "Delete all parts in Trash permanently?" : "Delete permanently?"}
             </AlertDialogTitle>
             <AlertDialogDescription className="text-muted-foreground">
               {deleteConfirmation?.kind === "bulk"
-                ? `Delete ${deleteConfirmation.jobs.length} archived parts permanently, including their related files. This cannot be undone.`
+                ? `Delete ${deleteConfirmation.jobs.length} parts in Trash permanently, including their related files. This cannot be undone.`
                 : deleteConfirmation
                   ? `Delete ${getClientItemPresentation(deleteConfirmation.job.job, deleteConfirmation.job.summary ?? undefined).title} permanently. This cannot be undone.`
-                  : "Delete this archived part permanently. This cannot be undone."}
+                  : "Delete this part permanently. This cannot be undone."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

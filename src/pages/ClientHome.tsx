@@ -1,8 +1,9 @@
-import { PlusSquare, Search, Upload, UploadCloud } from "lucide-react";
+import { Search, Upload, UploadCloud } from "lucide-react";
 import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
 import { ClientWorkspaceShell } from "@/components/workspace/ClientWorkspaceShell";
-import { SearchPartsDialog } from "@/components/chat/SearchPartsDialog";
-import { WorkspaceSidebar } from "@/components/chat/WorkspaceSidebar";
+import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
+import { WorkspaceUploadControl } from "@/components/quote-intelligence/WorkspaceUploadControl";
+import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import { AnonymousHomeLanding } from "@/components/quote-intelligence/AnonymousHomeLanding";
 import { SignInDialog } from "@/components/SignInDialog";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
@@ -30,34 +31,17 @@ const ClientHome = () => {
     archivedJobsQuery,
     archivedProjectsQuery,
     authDialogMode,
-    handleAssignPartToProject,
-    handleArchivePart,
-    handleArchiveProject,
-    handleCreateProjectFromSelection,
     handleDeleteArchivedParts,
-    handleDissolveProject,
-    handlePinPart,
-    handlePinProject,
-    handleRemovePartFromProject,
-    handleRenameProject,
     handleUnarchivePart,
-    handleUnpinPart,
-    handleUnpinProject,
     isAuthDialogOpen,
     isAuthInitializing,
     isPlatformAdmin,
     isVerifiedAuth,
-    isSearchOpen,
     navigate,
     newJobFilePicker,
     openAuth,
-    prefetchPart,
-    prefetchProject,
-    projectCollaborationUnavailable,
     resolveSidebarProjectIdsForJob,
     setIsAuthDialogOpen,
-    setIsSearchOpen,
-    sidebarPinsQuery,
     sidebarProjects,
     signOut,
     summariesByJobId,
@@ -135,9 +119,9 @@ const ClientHome = () => {
   const renderOnboardContent = () => {
     return (
       <div className="mx-auto flex w-full max-w-[620px] flex-1 flex-col px-6 py-10">
-        <h1 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground mb-2.5">
+        <h2 className="text-[28px] font-semibold tracking-[-0.02em] text-foreground mb-2.5">
           Upload your first part package to get started.
-        </h1>
+        </h2>
 
         <p className="text-[15px] leading-[1.65] text-muted-foreground mb-7">
           Drop your STEP files and PDF drawings together. OverDrafter will extract specs from your drawings, match files
@@ -241,9 +225,9 @@ const ClientHome = () => {
             <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
               <div className="min-w-0">
                 <p className="ws-section-label">Workspace</p>
-                <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
+                <h2 className="mt-2 text-3xl font-semibold tracking-tight text-foreground">
                   Keep projects moving with the next highest-impact action.
-                </h1>
+                </h2>
                 <p className="mt-2 text-sm text-muted-foreground">
                   Prioritize parts awaiting selection, jump into active projects, or upload new files when new work arrives.
                 </p>
@@ -262,7 +246,7 @@ const ClientHome = () => {
                   type="button"
                   variant="outline"
                   className="w-full justify-start rounded border-border bg-transparent text-foreground hover:bg-accent"
-                  onClick={() => setIsSearchOpen(true)}
+                  onClick={() => navigate(withLocalFixtureContext("/search"))}
                 >
                   <Search className="mr-2 h-4 w-4" />
                   Search projects and parts
@@ -423,52 +407,27 @@ const ClientHome = () => {
 
   return (
     <>
-      <ClientWorkspaceShell
+      <QuoteIntelligenceShell
+        title="Projects"
         foundingBetaAccess={{
           organizationId: activeMembership?.organizationId,
           userId: user.id,
           enabled: isVerifiedAuth,
         }}
-        showSidebar
-        onLogoClick={() => navigate("/")}
-        sidebarRailActions={[
-          { label: "New Job", icon: PlusSquare, onClick: newJobFilePicker.openFilePicker },
-          { label: "Search", icon: Search, onClick: () => setIsSearchOpen(true) },
-        ]}
-        sidebarContent={
-          <WorkspaceSidebar
-            projects={sidebarProjects}
-            jobs={accessibleJobs}
-            summariesByJobId={summariesByJobId}
-            onCreateJob={newJobFilePicker.openFilePicker}
-            onCreateProject={projectCollaborationUnavailable ? undefined : newJobFilePicker.openFilePicker}
-            onSearch={() => setIsSearchOpen(true)}
-            storageScopeKey={user.id}
-            pinnedProjectIds={sidebarPinsQuery.data?.projectIds ?? []}
-            pinnedJobIds={sidebarPinsQuery.data?.jobIds ?? []}
-            onPinProject={handlePinProject}
-            onUnpinProject={handleUnpinProject}
-            onPinPart={handlePinPart}
-            onUnpinPart={handleUnpinPart}
-            onAssignPartToProject={handleAssignPartToProject}
-            onRemovePartFromProject={handleRemovePartFromProject}
-            onCreateProjectFromSelection={projectCollaborationUnavailable ? undefined : handleCreateProjectFromSelection}
-            onRenameProject={handleRenameProject}
-            onArchivePart={handleArchivePart}
-            onArchiveProject={handleArchiveProject}
-            onDissolveProject={handleDissolveProject}
-            onSelectProject={(projectId) => navigate(`/projects/${projectId}`)}
-            onSelectPart={navigateToPartDestination}
-            onPrefetchProject={prefetchProject}
-            onPrefetchPart={prefetchPart}
-            resolveProjectIdsForJob={resolveSidebarProjectIdsForJob}
+        uploadSlot={
+          <WorkspaceUploadControl
+            inputRef={newJobFilePicker.inputRef}
+            accept={newJobFilePicker.accept}
+            onChange={newJobFilePicker.handleFileInputChange}
+            onOpen={newJobFilePicker.openFilePicker}
           />
         }
-        sidebarFooter={
+        accountSlot={
           <WorkspaceAccountMenu
-            user={user}
-            activeMembership={activeMembership}
             notificationCenter={notificationCenter}
+            user={user}
+            compact
+            activeMembership={activeMembership}
             onSignOut={signOut}
             onSignedOut={() => navigate("/", { replace: true })}
             archivedProjects={archivedProjectsQuery.data}
@@ -484,29 +443,7 @@ const ClientHome = () => {
         sidebarProjects.length === 0
           ? renderOnboardContent()
           : renderSignedInContent()}
-      </ClientWorkspaceShell>
-
-      <input
-        ref={newJobFilePicker.inputRef}
-        type="file"
-        multiple
-        accept={newJobFilePicker.accept}
-        onChange={(event) => {
-          void newJobFilePicker.handleFileInputChange(event);
-        }}
-        className="hidden"
-        aria-label="Create new job from files"
-      />
-
-      <SearchPartsDialog
-        open={isSearchOpen}
-        onOpenChange={setIsSearchOpen}
-        projects={sidebarProjects}
-        jobs={accessibleJobs}
-        summariesByJobId={summariesByJobId}
-        onSelectProject={(projectId) => navigate(`/projects/${projectId}`)}
-        onSelectPart={navigateToPartDestination}
-      />
+      </QuoteIntelligenceShell>
 
       <SignInDialog
         open={isAuthDialogOpen}

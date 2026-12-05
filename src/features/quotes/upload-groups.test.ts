@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAutoProjectName,
+  buildRefreshedAutoProjectName,
   findSameStemCadCollisions,
   findUnpairedUploadFiles,
   groupUploadFiles,
@@ -9,6 +10,7 @@ import {
   isDrawingUploadFile,
   normalizeUploadStem,
   orderUploadBatch,
+  parseAutoProjectName,
   sameStemCadCollisionWarning,
 } from "./upload-groups";
 import stemFixtures from "./upload-stem-fixtures.json";
@@ -412,6 +414,40 @@ describe("upload-groups", () => {
     ]);
 
     expect(buildAutoProjectName("", groups)).toBe("widget-a + 2 parts");
+  });
+});
+
+describe("auto project name refresh", () => {
+  it("parses the auto name form and nothing else", () => {
+    expect(parseAutoProjectName("Dolly Configs r6g + 2 parts")).toEqual({ lead: "Dolly Configs r6g", count: 2 });
+    expect(parseAutoProjectName("a + 1 parts")).toEqual({ lead: "a", count: 1 });
+    expect(parseAutoProjectName("a + 1 part")).toEqual({ lead: "a", count: 1 });
+    expect(parseAutoProjectName("Frame build")).toBeNull();
+  });
+
+  it("recounts a stale auto name from the project's parts", () => {
+    expect(buildRefreshedAutoProjectName("Dolly Configs r6g + 2 parts", "Dolly Configs r6g", 17)).toBe(
+      "Dolly Configs r6g + 16 parts",
+    );
+  });
+
+  it("returns the lead alone when one part is left", () => {
+    expect(buildRefreshedAutoProjectName("a + 2 parts", "a", 1)).toBe("a");
+  });
+
+  it("leaves the name alone when the lead is only a later part", () => {
+    expect(buildRefreshedAutoProjectName("b + 2 parts", "a", 4)).toBeNull();
+    expect(buildRefreshedAutoProjectName("a + 2 parts", null, 4)).toBeNull();
+  });
+
+  it("never touches a name a person set", () => {
+    expect(buildRefreshedAutoProjectName("Frame build", "Frame build", 2)).toBeNull();
+    expect(buildRefreshedAutoProjectName("Dolly + 3 parts", "dolly", 2)).toBeNull();
+  });
+
+  it("returns null when the count is already right", () => {
+    expect(buildRefreshedAutoProjectName("a + 2 parts", "a", 3)).toBeNull();
+    expect(buildRefreshedAutoProjectName("a + 2 parts", "a", 0)).toBeNull();
   });
 });
 

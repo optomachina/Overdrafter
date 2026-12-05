@@ -16,7 +16,7 @@ export function withLocalFixtureContext(target: string, search = window.location
   if (
     !scenario ||
     destination.origin !== window.location.origin ||
-    !/^\/(parts|projects|quotes)(\/|$)/.test(destination.pathname)
+    !/^\/(parts|assemblies|projects|quotes|search)(\/|$)/.test(destination.pathname)
   ) {
     return target;
   }
