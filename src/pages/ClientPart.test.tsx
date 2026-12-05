@@ -5037,7 +5037,22 @@ describe("ClientPart", () => {
     act(() => result.current.handleSaveRequest());
     await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(expect.objectContaining({
       description: null, material: "", process: null, notes: "Deburr edges",
+      untouchedFields: ["description", "material", "process"],
       quantity: 10, requestedQuoteQuantities: [10],
+    })));
+  });
+
+  it("preserves an untouched default process rather than sending it as an override (OVD-1158)", async () => {
+    const base = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      job: { ...base.job, requested_service_kinds: ["manufacturing_quote"], primary_service_kind: "manufacturing_quote" },
+    }));
+    const { result } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.process).toBe("CNC Machining"));
+    act(() => result.current.handleDraftChange({ notes: "Deburr" }));
+    act(() => result.current.handleSaveRequest());
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(expect.objectContaining({
+      process: "CNC Machining", untouchedFields: expect.arrayContaining(["process"]),
     })));
   });
 
@@ -5058,7 +5073,7 @@ describe("ClientPart", () => {
     act(() => result.current.handleDraftChange({ description: "Machined bracket", material: "6061-T6", process: "CNC Machining" }));
     act(() => result.current.handleSaveRequest());
     await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(expect.objectContaining({
-      description: "Machined bracket", material: "6061-T6", process: "CNC Machining",
+      description: "Machined bracket", material: "6061-T6", process: "CNC Machining", untouchedFields: [],
     })));
   });
 

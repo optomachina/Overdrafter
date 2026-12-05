@@ -870,6 +870,7 @@ export type ClientPartRequestUpdateInput = {
   jobId: string;
   clearThreads?: boolean;
   confirmRequestDetails?: boolean;
+  untouchedFields?: ("description" | "material" | "process")[];
 } & ClientPartRequestEditableFields &
   RfqLineItemExtendedMetadata;
 

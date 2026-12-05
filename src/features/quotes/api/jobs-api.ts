@@ -1235,16 +1235,17 @@ export async function updateClientPartRequest(input: ClientPartRequestUpdateInpu
     p_requested_service_kinds: input.requestedServiceKinds,
     p_primary_service_kind: input.primaryServiceKind ?? null,
     p_service_notes: input.serviceNotes ?? null,
-    p_description: input.description ?? null,
+    ...(!input.untouchedFields?.includes("description") ? { p_description: input.description ?? null } : {}),
     p_part_number: input.partNumber ?? null,
     p_revision: input.revision ?? null,
-    p_material: input.material,
+    ...(!input.untouchedFields?.includes("material") ? { p_material: input.material } : {}),
     p_finish: typeof input.finish === "string" ? input.finish : null,
     p_threads: input.threads ?? null,
     ...(input.clearThreads ? { p_clear_threads: true } : {}),
     ...(input.confirmRequestDetails ? { p_confirm_request_details: true } : {}),
+    ...(input.untouchedFields?.length ? { p_untouched_fields: input.untouchedFields } : {}),
     p_tightest_tolerance_inch: input.tightestToleranceInch ?? null,
-    p_process: input.process ?? null,
+    ...(!input.untouchedFields?.includes("process") ? { p_process: input.process ?? null } : {}),
     p_notes: input.notes ?? null,
     p_quantity: input.quantity,
     p_requested_quote_quantities: input.requestedQuoteQuantities,
@@ -1256,12 +1257,12 @@ export async function updateClientPartRequest(input: ClientPartRequestUpdateInpu
   };
   let { data, error } = await callRpc("api_update_client_part_request", currentArgs);
 
-  if (error && input.confirmRequestDetails && isMissingFunctionError(error, "api_update_client_part_request")) {
+  if (error && !input.untouchedFields?.length && input.confirmRequestDetails && isMissingFunctionError(error, "api_update_client_part_request")) {
     const { p_confirm_request_details: _confirmation, ...preMarkerArgs } = currentArgs;
     ({ data, error } = await callRpc("api_update_client_part_request", preMarkerArgs));
   }
 
-  if (error && !input.clearThreads && isMissingFunctionError(error, "api_update_client_part_request")) {
+  if (error && !input.untouchedFields?.length && !input.clearThreads && isMissingFunctionError(error, "api_update_client_part_request")) {
     const legacyArgs = {
       p_job_id: input.jobId,
       p_requested_service_kinds: input.requestedServiceKinds,

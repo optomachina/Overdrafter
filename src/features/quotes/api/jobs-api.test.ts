@@ -47,6 +47,16 @@ describe("updateClientPartRequest finish handling", () => {
     vi.clearAllMocks();
   });
 
+  it("sends untouched fields and never retries without the preservation signal", async () => {
+    callRpcMock.mockReset().mockResolvedValue({ data: null, error: { code: "PGRST202", message: "Could not find the function api_update_client_part_request" } });
+    await expect(updateClientPartRequest({ ...makeInput(null), untouchedFields: ["description", "material", "process"] })).rejects.toBeTruthy();
+    expect(callRpcMock).toHaveBeenCalledTimes(1);
+    expect(callRpcMock.mock.calls[0][1]).toHaveProperty("p_untouched_fields", ["description", "material", "process"]);
+    expect(callRpcMock.mock.calls[0][1]).not.toHaveProperty("p_description");
+    expect(callRpcMock.mock.calls[0][1]).not.toHaveProperty("p_material");
+    expect(callRpcMock.mock.calls[0][1]).not.toHaveProperty("p_process");
+  });
+
   it("sends confirmation only when explicitly requested", async () => {
     callRpcMock.mockResolvedValue({ data: "job-1", error: null });
     await updateClientPartRequest(makeInput(null));

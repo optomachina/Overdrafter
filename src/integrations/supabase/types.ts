@@ -5623,6 +5623,7 @@ export type Database = {
       api_update_client_part_request: {
         Args: {
           p_confirm_request_details?: boolean
+          p_untouched_fields?: string[]
           p_certifications?: Json
           p_description?: string
           p_finish?: string

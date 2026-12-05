@@ -9,6 +9,8 @@ begin
 end;
 $ovd1158_guard$;
 
+drop function public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean);
+
 create or replace function public.api_update_client_part_request(
   p_job_id uuid,
   p_requested_service_kinds text[] default null,
@@ -31,7 +33,8 @@ create or replace function public.api_update_client_part_request(
   p_sourcing jsonb default '{}'::jsonb,
   p_release jsonb default '{}'::jsonb,
   p_clear_threads boolean default false,
-  p_confirm_request_details boolean default false
+  p_confirm_request_details boolean default false,
+  p_untouched_fields text[] default '{}'::text[]
 )
 returns uuid
 language plpgsql
@@ -129,8 +132,9 @@ begin
   v_property_created_at := nullif(trim(coalesce(v_property_state ->> 'createdAt', '')), '');
   v_property_defaults   := public.seed_project_part_property_defaults(v_requirement, v_extraction.extraction, v_property_defaults);
 
-  -- Missing inputs and old-client display placeholders leave existing values alone.
-  if v_description_override is not null and lower(v_description_override) <> 'untitled part' then
+  -- Explicitly untouched fields and old-client display placeholders leave existing values alone.
+  if not ('description' = any(coalesce(p_untouched_fields, '{}'::text[])))
+    and coalesce(lower(v_description_override), '') <> 'untitled part' then
     if v_description_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'description', '')), '') then
       v_property_overrides := v_property_overrides || jsonb_build_object('description', to_jsonb(v_description_override));
     else
@@ -144,7 +148,8 @@ begin
     v_property_overrides := v_property_overrides - 'partNumber';
   end if;
 
-  if v_material_override <> '' and lower(v_material_override) <> 'unknown material' then
+  if not ('material' = any(coalesce(p_untouched_fields, '{}'::text[])))
+    and lower(v_material_override) <> 'unknown material' then
     if v_material_override is distinct from coalesce(nullif(trim(coalesce(v_property_defaults ->> 'material', '')), ''), '') then
       v_property_overrides := v_property_overrides || jsonb_build_object('material', to_jsonb(v_material_override));
     else
@@ -179,7 +184,7 @@ begin
     v_property_overrides := v_property_overrides - 'revision';
   end if;
 
-  if v_process_override is not null then
+  if not ('process' = any(coalesce(p_untouched_fields, '{}'::text[]))) then
     if v_process_override is distinct from nullif(trim(coalesce(v_property_defaults ->> 'process', '')), '') then
       v_property_overrides := v_property_overrides || jsonb_build_object('process', to_jsonb(v_process_override));
     else
@@ -323,5 +328,5 @@ begin
 end;
 $$;
 
-revoke all on function public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean) from public, anon;
-grant execute on function public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean) to authenticated, service_role;
+revoke all on function public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean,text[]) from public, anon;
+grant execute on function public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean,text[]) to authenticated, service_role;
