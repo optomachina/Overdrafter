@@ -47,7 +47,7 @@ select is(jsonb_array_length(public.api_list_client_part_metadata(array[:'job']:
   'member sees both seeded parts');
 select is((select item -> 'projectPartProperties' from jsonb_array_elements(
   public.api_list_client_part_metadata(array[:'job']::uuid[])) item where item ->> 'partId' = :'part'),
-  :'state'::jsonb, 'property state has exactly the client defaults, overrides and timestamps');
+  (:'state'::jsonb || '{"requestDetailsSavedAt":null}'::jsonb), 'property state has exactly the client defaults, overrides and timestamps');
 select is((select item #>> '{projectPartProperties,defaults,material}' from jsonb_array_elements(
   public.api_list_client_part_metadata(array[:'job']::uuid[])) item where item ->> 'partId' = :'part'),
   '6061', 'extracted default is distinct from the current overridden material');

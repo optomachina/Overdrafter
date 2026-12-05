@@ -18,7 +18,7 @@ insert into public.jobs (id,organization_id,created_by,title,status) values ('11
 insert into public.parts (id,job_id,organization_id,name,normalized_key) values ('11710000-0000-4000-8000-000000000014','11710000-0000-4000-8000-000000000013','11710000-0000-4000-8000-000000000012','Legacy part','legacy');
 insert into public.drawing_extractions (part_id,organization_id,extractor_version,extraction,updated_at) values ('11710000-0000-4000-8000-000000000014','11710000-0000-4000-8000-000000000012','synthetic','{}','2020-01-01 00:00:00+00');
 create temp table legacy_extraction_before as select updated_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000014';
-\ir ../migrations/20261204230000_ovd1171_request_details_saved_marker.sql
+\ir fixtures/ovd1171_apply.inc
 select is((select updated_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000014'),(select updated_at from legacy_extraction_before),'migration preserves existing extraction updated_at');
 select is((select content_read_at from public.drawing_extractions where part_id = '11710000-0000-4000-8000-000000000014'),null::timestamptz,'migration leaves existing content read time null');
 rollback to savepoint rollback_drill;
