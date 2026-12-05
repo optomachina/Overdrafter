@@ -29,6 +29,17 @@ function fakeClient(options: {
           for (const path of paths) stored.delete(path);
           return { data: [], error: null };
         },
+        list: async (folder: string, page: { offset: number; limit: number }) => {
+          const prefix = `${folder}/`;
+          const entries = new Map<string, { name: string; id: string | null }>();
+          for (const path of stored.keys()) {
+            if (!path.startsWith(prefix)) continue;
+            const parts = path.slice(prefix.length).split("/");
+            const name = parts[0]!;
+            entries.set(name, { name, id: parts.length === 1 ? name : null });
+          }
+          return { data: [...entries.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(page.offset, page.offset + page.limit), error: null };
+        },
         download: async (path: string) => {
           const bytes = stored.get(path);
           return bytes ? { data: new Blob([bytes]), error: null } : { data: null, error: new Error("not found") };
@@ -58,6 +69,13 @@ function fakeClient(options: {
 }
 
 describe("cad import Supabase ports", () => {
+  it("lists every SHA folder and object across storage pages", async () => {
+    const paths = Array.from({ length: 205 }, (_, i) => `job/cad-imports/imp/${String(i).padStart(64, "0")}/a1-part.step`);
+    paths.push(...Array.from({ length: 105 }, (_, i) => `job/cad-imports/imp/shared/a2-${String(i).padStart(3, "0")}.step`));
+    const { client } = fakeClient({ stored: new Map(paths.map((p) => [p, new Uint8Array([1])])) });
+    const found = await createSupabaseCadImportPorts(client).listObjects("job-files", "job/cad-imports/imp/");
+    expect(found.sort()).toEqual(paths.sort());
+  });
   it("accepts an existing upload only when it holds the same bytes", async () => {
     const { client, stored } = fakeClient({});
     const ports = createSupabaseCadImportPorts(client);

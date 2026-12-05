@@ -20,6 +20,9 @@ type ImportRow = {
 const GEOMETRY_BATCH = 100;
 /** Storage paths are about 160 characters; 25 keep a job_files lookup's URL near 4 KB. */
 const DISCARD_BATCH = 25;
+/** Storage list page size, and how deep the sweep walks (`<sha>/<file>` is two levels). */
+const LIST_PAGE = 100;
+const LIST_DEPTH = 3;
 
 type FileRow = { id: string; storage_bucket: string; storage_path: string; original_name: string; size_bytes: number | null };
 
@@ -96,9 +99,33 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
       if (have !== want) throw new Error(`A different file already exists at ${path}.`);
     },
 
+    async listObjects(bucket, prefix) {
+      // Storage lists one folder level per call; a folder entry has no id. Walk the folders, a page
+      // at a time, so every sha folder under the import is seen.
+      const found: string[] = [];
+      const walk = async (folder: string, depth: number): Promise<void> => {
+        for (let offset = 0; ; offset += LIST_PAGE) {
+          const { data, error } = await supabase.storage
+            .from(bucket)
+            .list(folder.replace(/\/$/, ""), { limit: LIST_PAGE, offset, sortBy: { column: "name", order: "asc" } });
+          if (error) throw error;
+          const page = data ?? [];
+          for (const entry of page) {
+            const path = `${folder}${entry.name}`;
+            if (entry.id) found.push(path);
+            else if (depth < LIST_DEPTH) await walk(`${path}/`, depth + 1);
+          }
+          if (page.length < LIST_PAGE) return;
+        }
+      };
+      await walk(prefix.endsWith("/") ? prefix : `${prefix}/`, 1);
+      return found;
+    },
+
     async discardUploads(bucket, paths) {
-      // Called once the attempt is superseded, so no call for it can register a path any more: a
-      // path with no job file now never gets one, and deleting it cannot race a registration.
+      // Called only for attempts that can no longer register a path (superseded, called stale, or
+      // the import closed): a path with no job file now never gets one, so deleting it cannot race
+      // a registration.
       const removed: string[] = [];
       const kept: string[] = [];
       for (let at = 0; at < paths.length; at += DISCARD_BATCH) {

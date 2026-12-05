@@ -8,8 +8,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { stepSandboxEntry } from "../../test-support/stepSandboxEntry.js";
 import { buildZip } from "../../test-support/zipBuilder.js";
 import {
+  CadImportCleanupError,
   CadImportRpcError,
   CadImportSettleError,
+  cleanupCadImportUploads,
   EXTRACTED_STEP_TIMESTAMP,
   failCadImport,
   classifyPurchase,
@@ -141,6 +143,11 @@ function fakePorts(options: {
   /** Runs inside download (a supersede while the source is read and scanned). */
   duringDownload?: () => void;
   discardError?: Error;
+  /** How many discardUploads calls fail with discardError (all of them by default). */
+  discardFailures?: number;
+  listError?: Error;
+  /** Objects already in storage, as if left by an earlier run. */
+  stored?: string[];
   geometry?: Array<{ signature: string; itemId: string; itemVersionId: string }>;
   bomOutcome?: (call: Call) => string;
   /** The version id write_bom answers with; defaults to the assembly's, or a new id for new_version. */
@@ -152,7 +159,9 @@ function fakePorts(options: {
   geometryError?: Error;
 }) {
   const calls: Call[] = [];
-  const uploads = new Map<string, Uint8Array>();
+  const uploads = new Map<string, Uint8Array>((options.stored ?? []).map((p) => [p, new Uint8Array([1])]));
+  let discardFailures = options.discardFailures ?? Infinity;
+  const lists: string[] = [];
   /** Paths a job file references (registered by cad_import_add_member_file). */
   const registered = new Set<string>();
   const discards: string[][] = [];
@@ -184,9 +193,17 @@ function fakePorts(options: {
       uploads.set(storagePath, bytes);
       await options.duringUpload?.(storagePath);
     },
+    listObjects: async (_bucket, prefix) => {
+      lists.push(prefix);
+      if (options.listError) throw options.listError;
+      return [...uploads.keys()].filter((p) => p.startsWith(prefix));
+    },
     discardUploads: async (_bucket, paths) => {
       discards.push(paths);
-      if (options.discardError) throw options.discardError;
+      if (options.discardError && discardFailures > 0) {
+        discardFailures -= 1;
+        throw options.discardError;
+      }
       const kept = paths.filter((p) => registered.has(p));
       const removed = paths.filter((p) => !registered.has(p));
       for (const p of removed) uploads.delete(p);
@@ -224,7 +241,7 @@ function fakePorts(options: {
       return options.geometry ?? [];
     },
   };
-  return { ports, calls, uploads, registered, discards, record, downloads: () => downloads };
+  return { ports, calls, uploads, registered, discards, lists, record, downloads: () => downloads };
 }
 
 const fns = (calls: Call[]) => calls.map((call) => call.fn);
@@ -760,10 +777,10 @@ describe("runCadPackageImport fencing and failures", () => {
     // The member was registered while the attempt was current, so it is a job file's object and stays.
     expect(registered.size).toBe(1);
     expect([...uploads.keys()]).toEqual([...registered]);
-    expect(discards).toEqual([]);
+    expect(discards.flat().every((p) => registered.has(p))).toBe(true);
   });
 
-  it("reports uploads it could not delete instead of failing the stale outcome", async () => {
+  it("retries failed cleanup and removes leftovers on the stale retry", async () => {
     const { zip, readFile } = simpleZip();
     let superseded = false;
     const { ports, uploads, record } = fakePorts({
@@ -773,9 +790,64 @@ describe("runCadPackageImport fencing and failures", () => {
       },
       rpcError: () => (superseded ? "cad_import_stale_attempt" : null),
       discardError: new Error("storage unavailable"),
+      discardFailures: 1,
     });
-    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile });
-    expect(outcome).toMatchObject({ status: "stale", leftover: [...uploads.keys()], cleanupError: "storage unavailable" });
+    await expect(runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).rejects.toThrow(/up to 1 unregistered/);
+    expect(uploads.size).toBe(1);
+    record.attempt = 2;
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 })).toMatchObject({ status: "stale" });
+    expect(uploads.size).toBe(0);
+  });
+
+  it("fails closed without exposing storage errors when listing fails", async () => {
+    const { ports, record } = fakePorts({ source: new Uint8Array(), record: { attempt: 2 },
+      listError: new Error("secret https://example.invalid/signed?token=secret") });
+    const error = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CadImportCleanupError);
+    expect(String(error)).toContain("unknown number");
+    expect(String(error)).not.toContain("secret");
+  });
+
+  it("sweeps unregistered uploads after an import is closed", async () => {
+    const old = "22222222-2222-4222-8222-222222222222/cad-imports/11111111-1111-4111-8111-111111111111/sha/a1-part.step";
+    const { ports, uploads, record } = fakePorts({ source: new Uint8Array(), record: { status: "failed" }, stored: [old] });
+    expect(await cleanupCadImportUploads(ports, { importId: record.id, attempt: 1 })).toEqual([old]);
+    expect(uploads.size).toBe(0);
+  });
+
+  it("recovers a lost upload response after the attempt is superseded", async () => {
+    const { zip, readFile } = simpleZip();
+    const { ports, uploads, record } = fakePorts({ source: zip, duringUpload: () => { throw new Error("response lost"); } });
+    await expect(runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).rejects.toThrow("response lost");
+    expect(uploads.size).toBe(1);
+    record.attempt = 2;
+    await runCadPackageImport(ports, { importId: record.id, attempt: 1 });
+    expect(uploads.size).toBe(0);
+  });
+
+  it("recovers a transient registration failure on a superseded retry", async () => {
+    const { zip, readFile } = simpleZip();
+    const { ports, uploads, record } = fakePorts({ source: zip, rpcCode: "08006",
+      rpcError: (call) => call.fn === "cad_import_add_member_file" ? "connection reset" : null });
+    await expect(runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).rejects.toBeInstanceOf(CadImportRpcError);
+    expect(uploads.size).toBe(1);
+    record.attempt = 2;
+    await runCadPackageImport(ports, { importId: record.id, attempt: 1 });
+    expect(uploads.size).toBe(0);
+  });
+
+  it("sweeps old attempts on a current retry, retaining referenced and current objects", async () => {
+    const { zip, readFile } = simpleZip();
+    const prefix = "22222222-2222-4222-8222-222222222222/cad-imports/11111111-1111-4111-8111-111111111111/sha/";
+    const old = `${prefix}a1-old.step`;
+    const linked = `${prefix}a1-linked.step`;
+    const current = `${prefix}a2-current.step`;
+    const { ports, uploads, registered, record } = fakePorts({ source: zip, record: { attempt: 2 }, stored: [old, linked, current] });
+    registered.add(linked);
+    await runCadPackageImport(ports, { importId: record.id, attempt: 2 }, { readFile });
+    expect(uploads.has(old)).toBe(false);
+    expect(uploads.has(linked)).toBe(true);
+    expect(uploads.has(current)).toBe(false); // closed import sweeps unregistered current objects too
   });
 
   describe("a long upload in a current attempt", () => {
@@ -800,7 +872,7 @@ describe("runCadPackageImport fencing and failures", () => {
       for (let hours = 0; !settled && hours < 24; hours += 1) await vi.advanceTimersByTimeAsync(hour);
       expect(await run).toMatchObject({ status: "succeeded" });
       expect(uploads.size).toBe(2);
-      expect(discards).toEqual([]);
+      expect(discards.flat().every((p) => registered.has(p))).toBe(true);
       expect([...uploads.keys()]).toEqual([...registered]);
       expect(finishOf(calls)).toMatchObject({ p_status: "succeeded" });
     });
@@ -879,6 +951,28 @@ describe("assembly STEP import", () => {
     // The top-level assembly is resolved last, under the uploaded file's name.
     expect(resolved[resolved.length - 1]).toMatchObject({ p_kind: "assembly", p_filename: "frame-assembly.step" });
     expect(boms(calls).length).toBe(assemblies.length);
+  });
+
+  it("finishes a current attempt after hours spent scanning and splitting", async () => {
+    vi.useFakeTimers();
+    try {
+      const bytes = read(path.join(STEP, "frame-assembly.step"));
+      const { ports, calls, uploads, registered, discards, record } = fakePorts({ source: bytes, record: stepRecord });
+      const hour = 60 * 60 * 1000;
+      const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 3 * hour));
+      const run = runCadPackageImport(ports, { importId: record.id, attempt: 1 }, {
+        scanHeader: async () => { await delay(); return null; },
+        split: async (input) => { await delay(); return inProcess(input); },
+      });
+      await vi.advanceTimersByTimeAsync(7 * hour);
+      expect(await run).toMatchObject({ status: "succeeded" });
+      expect(uploads.size).toBeGreaterThan(0);
+      expect([...uploads.keys()]).toEqual([...registered]);
+      expect(discards.flat().every((p) => registered.has(p))).toBe(true);
+      expect(finishOf(calls)).toMatchObject({ p_status: "succeeded" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("writes the same part files every time the same STEP is imported", async () => {

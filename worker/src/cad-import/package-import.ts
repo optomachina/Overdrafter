@@ -18,9 +18,11 @@
  * Fencing: every database call carries the attempt number. A stale attempt or an import that is
  * no longer open ends the task at once (CadImportStaleError): it never retries and never writes.
  * Storage is not fenced by the database, so member files go to attempt-scoped paths and are only
- * linked through cad_import_add_member_file, which checks the attempt in the same transaction; an
- * attempt that learns it was superseded deletes the uploads it never registered (OVD-1209). The
- * STEP header scan is computed in memory and reaches the database only through cad_import_finish.
+ * linked through cad_import_add_member_file, which checks the attempt in the same transaction.
+ * Cleanup lists storage instead of remembering uploads (OVD-1209): whenever a run learns its attempt
+ * is dead (stale) or closes the import, it deletes every unregistered object of attempts that can no
+ * longer register one, and a cleanup that fails makes the task retry. The STEP header scan is
+ * computed in memory and reaches the database only through cad_import_finish.
  * The export-control check runs before anything is downloaded or read.
  */
 import { createHash } from "node:crypto";
@@ -74,10 +76,12 @@ export type CadImportPorts = {
   download(bucket: string, path: string): Promise<Uint8Array>;
   /** Content-addressed: uploading the same bytes to the same path again succeeds. */
   upload(bucket: string, path: string, bytes: Uint8Array): Promise<void>;
+  /** Every object under a folder prefix (ending in "/"), at any depth, page by page. Throws when a listing fails. */
+  listObjects(bucket: string, prefix: string): Promise<string[]>;
   /**
-   * Deletes objects a superseded attempt uploaded and never registered. A path some job file
-   * references is kept: a run of the same attempt registered it while the attempt was current.
-   * Throws when the lookup or the delete fails.
+   * Deletes objects of attempts that can no longer register them. A path some job file references
+   * is kept: a run of that attempt registered it while the attempt was current. Throws when the
+   * lookup or the delete fails.
    */
   discardUploads(bucket: string, paths: string[]): Promise<{ removed: string[]; kept: string[] }>;
   /** Calls a database function; throws CadImportRpcError on a database error. */
@@ -107,6 +111,69 @@ export class CadImportStaleError extends Error {
 }
 
 const STALE_CODES = /\b(cad_import_stale_attempt|cad_import_not_open)\b/;
+
+/**
+ * Objects of dead attempts could not be listed or deleted. The task retries on the normal schedule
+ * (each retry sweeps again); once the retries are spent it fails with this message. Carries the
+ * number of objects left, never their URLs.
+ */
+export class CadImportCleanupError extends Error {
+  constructor(
+    readonly leftover: number | null,
+    _cause: unknown,
+  ) {
+    super(
+      `cad_import_cleanup_failed: ${leftover === null ? "an unknown number of" : `up to ${leftover}`} unregistered upload(s) of dead attempts remain; cleanup could not be verified.`,
+    );
+    this.name = "CadImportCleanupError";
+  }
+}
+
+/** The attempt in a member path's file name (`.../<sha>/a<attempt>-<name>`). */
+const MEMBER_ATTEMPT = /\/a(\d+)-[^/]+$/;
+
+/**
+ * Deletes every object under the import's folder whose attempt is at most `upTo` and that no job
+ * file references. Call it only with attempts that can no longer register a path: superseded ones,
+ * this run's own once the database called it stale, or any once the import is closed. Listing, not
+ * memory, finds them, so an upload whose response was lost, or one left by a run that died, is
+ * found too. Throws CadImportCleanupError when listing or deleting fails.
+ */
+export async function sweepUnregisteredUploads(
+  ports: CadImportPorts,
+  record: Pick<CadImportRecord, "jobId" | "id" | "source">,
+  upTo: number,
+): Promise<string[]> {
+  if (upTo < 1) return [];
+  let candidates: string[] | null = null;
+  try {
+    const objects = await ports.listObjects(record.source.bucket, `${record.jobId}/cad-imports/${record.id}/`);
+    candidates = objects
+      .filter((path) => {
+        const match = MEMBER_ATTEMPT.exec(path);
+        return match !== null && Number(match[1]) <= upTo;
+      })
+      .sort();
+    if (candidates.length === 0) return [];
+    return (await ports.discardUploads(record.source.bucket, candidates)).removed;
+  } catch (error) {
+    throw new CadImportCleanupError(candidates?.length ?? null, error);
+  }
+}
+
+const isOpen = (record: Pick<CadImportRecord, "status">) => record.status === "queued" || record.status === "running";
+
+/** The newest attempt that can no longer register an upload: every one when the import is closed. */
+const deadUpTo = (record: Pick<CadImportRecord, "attempt" | "status">) => (isOpen(record) ? record.attempt - 1 : record.attempt);
+
+/**
+ * Sweeps an import after the worker closed it outside the run (failCadImport). A missing import has
+ * nothing to sweep.
+ */
+export async function cleanupCadImportUploads(ports: CadImportPorts, payload: CadImportPayload): Promise<string[]> {
+  const record = await ports.loadImport(payload.importId);
+  return record ? sweepUnregisteredUploads(ports, record, deadUpTo(record)) : [];
+}
 
 /**
  * Errors that say nothing about the file: a lost connection, a timeout, a lock or serialization
@@ -870,16 +937,21 @@ export async function planStepAssembly(
 // Runner
 
 export type CadImportOutcome =
-  | { status: "succeeded" | "partial" | "failed"; importId: string; attempt: number; error: string | null; counts: Record<string, number> }
+  | {
+      status: "succeeded" | "partial" | "failed";
+      importId: string;
+      attempt: number;
+      error: string | null;
+      counts: Record<string, number>;
+      discarded?: string[];
+    }
   | {
       status: "stale";
       importId: string;
       attempt: number;
       reason: string;
-      /** Unregistered uploads of this attempt that were deleted, and any the cleanup could not delete. */
+      /** Unregistered uploads of dead attempts that the sweep deleted. */
       discarded?: string[];
-      leftover?: string[];
-      cleanupError?: string;
     }
   | { status: "missing"; importId: string; attempt: number };
 
@@ -903,28 +975,32 @@ export function parseCadImportPayload(payload: Record<string, unknown>): CadImpo
 export async function runCadPackageImport(
   ports: CadImportPorts,
   payload: CadImportPayload,
-  options: { progressEvery?: number; readFile?: typeof readSolidWorksFile; split?: StepSplitter } = {},
+  options: {
+    progressEvery?: number;
+    readFile?: typeof readSolidWorksFile;
+    split?: StepSplitter;
+    /** The STEP header scan; tests stand in a slow one. It must write nothing. */
+    scanHeader?: (bytes: Uint8Array) => Promise<{ patterns: string[] } | null> | { patterns: string[] } | null;
+  } = {},
 ): Promise<CadImportOutcome> {
   const { importId, attempt } = payload;
   const record = await ports.loadImport(importId);
   if (!record) return { status: "missing", importId, attempt };
-  if (record.attempt !== attempt) return { status: "stale", importId, attempt, reason: `attempt ${record.attempt} is current` };
-  if (record.status !== "queued" && record.status !== "running") {
-    return { status: "stale", importId, attempt, reason: `import is ${record.status}` };
-  }
-
-  /** Objects this run uploaded that no cad_import_add_member_file call has registered yet. */
-  const unregistered = new Set<string>();
-  const discardUnregistered = async (): Promise<{ discarded?: string[]; leftover?: string[]; cleanupError?: string }> => {
-    if (unregistered.size === 0) return {};
-    const paths = [...unregistered].sort();
-    try {
-      const { removed } = await ports.discardUploads(record.source.bucket, paths);
-      return { discarded: removed };
-    } catch (error) {
-      return { leftover: paths, cleanupError: String((error as Error).message ?? error).slice(0, 500) };
-    }
+  const sweep = async (upTo: number) => {
+    const discarded = await sweepUnregisteredUploads(ports, record, upTo);
+    return discarded.length > 0 ? { discarded } : {};
   };
+  if (record.attempt !== attempt || !isOpen(record)) {
+    // A retry (or a late delivery) of a dead attempt: sweep what dead attempts left, whether this
+    // run's earlier try lost an upload response, failed to register, or died. Never the current
+    // attempt's objects while the import is open.
+    const reason = record.attempt !== attempt ? `attempt ${record.attempt} is current` : `import is ${record.status}`;
+    return { status: "stale", importId, attempt, reason, ...(await sweep(deadUpTo(record))) };
+  }
+  // A retry of the current attempt also recovers objects left by older dead attempts.
+  await sweep(deadUpTo(record));
+  /** The run closed the import through cad_import_finish: no attempt up to this one can register anything now. */
+  const closed = async <T extends CadImportOutcome>(outcome: T): Promise<T> => ({ ...outcome, ...(await sweep(attempt)) });
 
   const call = async (fn: string, args: Record<string, unknown>) => {
     try {
@@ -956,7 +1032,7 @@ export async function runCadPackageImport(
       const report = emptyReport(record.sourceKind);
       report.export_control = { reason_code: verdict.reasonCode };
       await finish("failed", null, null, report, `export_control:${verdict.reasonCode}`);
-      return { status: "failed", importId, attempt, error: `export_control:${verdict.reasonCode}`, counts: {} };
+      return closed({ status: "failed", importId, attempt, error: `export_control:${verdict.reasonCode}`, counts: {} });
     }
 
     await call("cad_import_progress", { p_parts_total: 0, p_parts_done: 0 });
@@ -969,7 +1045,7 @@ export async function runCadPackageImport(
       if (record.sourceKind === "step_assembly") {
         // The scan writes nothing: a hit reaches the database only through cad_import_finish, which
         // checks the attempt, so a superseded attempt leaves no header-scan record.
-        const markings = scanStepHeaderForExportMarkings(sourceBytes)?.patterns ?? [];
+        const markings = (await (options.scanHeader ?? scanStepHeaderForExportMarkings)(sourceBytes))?.patterns ?? [];
         if (markings.length > 0) {
           const report = emptyReport(record.sourceKind);
           report.export_control = {
@@ -977,7 +1053,7 @@ export async function runCadPackageImport(
             markings: [{ file: record.source.originalName.slice(0, 255), scope: "step_header", patterns: markings }],
           };
           await finish("failed", null, null, report, "export_control:export_marking");
-          return { status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} };
+          return closed({ status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} });
         }
         plan = await planStepAssembly(sourceBytes, record.source.originalName, { split: options.split });
       } else {
@@ -988,7 +1064,7 @@ export async function runCadPackageImport(
         const report = emptyReport(record.sourceKind);
         report.errors.push({ code: `zip_${error.reason}`, detail: error.message.slice(0, 500) });
         await finish("failed", null, null, report, `zip_${error.reason}: ${error.message}`.slice(0, 2000));
-        return { status: "failed", importId, attempt, error: `zip_${error.reason}`, counts: {} };
+        return closed({ status: "failed", importId, attempt, error: `zip_${error.reason}`, counts: {} });
       }
       throw error;
     }
@@ -996,7 +1072,7 @@ export async function runCadPackageImport(
     if (plan.markings.length > 0) {
       report.export_control = { reason_code: "export_marking", markings: plan.markings.slice(0, 100) };
       await finish("failed", null, null, report, "export_control:export_marking");
-      return { status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} };
+      return closed({ status: "failed", importId, attempt, error: "export_control:export_marking", counts: {} });
     }
 
     // 3. Write: children before parents, progress after every item.
@@ -1032,11 +1108,10 @@ export async function runCadPackageImport(
           contentSha = sha256(bytes);
           const storagePath = memberStoragePath(record, attempt, contentSha, node.file.name);
           // Fence before the upload: a known-superseded attempt does not upload at all. The check is
-          // not a lock, so the upload is tracked until the registration below, which checks the
-          // attempt in the same transaction as the write. If that (or any later call) says the
-          // attempt is stale, the run deletes what it uploaded and never registered.
+          // not a lock; the registration below checks the attempt in the same transaction as the
+          // write. An object left unregistered (stale, lost response, failed registration) is found
+          // by listing storage once this attempt is dead, never from memory.
           await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
-          unregistered.add(storagePath);
           await ports.upload(record.source.bucket, storagePath, bytes);
           jobFileId = (await call("cad_import_add_member_file", {
             p_storage_path: storagePath,
@@ -1044,7 +1119,6 @@ export async function runCadPackageImport(
             p_content_sha256: contentSha,
             p_size_bytes: bytes.byteLength,
           })) as string;
-          unregistered.delete(storagePath);
         }
         const missingChildren = node.lines.filter((line) => failed.has(line.childKey) || !resolved.has(line.childKey));
         const staleChildren = node.lines.filter((line) => resolved.has(line.childKey) && bomNotWritten.has(line.childKey));
@@ -1201,10 +1275,11 @@ export async function runCadPackageImport(
     const roots = plan.rootKeys.map((key) => resolved.get(key)?.item_version_id).filter((id): id is string => Boolean(id));
     const status = failed.size > 0 || bomFailures > 0 || plan.incomplete || roots.length !== plan.rootKeys.length ? "partial" : "succeeded";
     await finish(status, roots.length === 1 ? roots[0] : null, plan.configurationName, report, null);
-    return { status, importId, attempt, error: null, counts };
+    return closed({ status, importId, attempt, error: null, counts });
   } catch (error) {
     if (error instanceof CadImportStaleError) {
-      return { status: "stale", importId, attempt, reason: error.message, ...(await discardUnregistered()) };
+      // The database called this attempt dead, so none of its paths can be registered any more.
+      return { status: "stale", importId, attempt, reason: error.message, ...(await sweep(attempt)) };
     }
     throw error;
   }

@@ -81,7 +81,9 @@ import {
   retryCountForAttempts,
 } from "./vendorTaskRetry.js";
 import {
+  CadImportCleanupError,
   CadImportSettleError,
+  cleanupCadImportUploads,
   failCadImport,
   isTransientRpcError,
   parseCadImportPayload,
@@ -2688,8 +2690,10 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
 
 /**
  * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
- * A stale or closed attempt completes the task without writing; uploads it made and never registered
- * are deleted and listed in the outcome (OVD-1209). A failed export-control lookup
+ * A stale or closed attempt completes the task without writing. Whenever an attempt is dead or the
+ * import closes, unregistered uploads of dead attempts are found by listing storage and deleted
+ * (OVD-1209); when that cleanup fails the task retries (CadImportCleanupError), and once retries
+ * are spent it fails with the candidate count (or an unknown count if listing failed). A failed export-control lookup
  * retries while retries remain (the import stays queued) and then closes the import as failed,
  * and so does a transient database error (the same attempt picks the import up again);
  * any other error closes the import as failed. When closing it fails too, the task retries while
@@ -2703,6 +2707,8 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
   try {
     outcome = { ...(await runCadPackageImport(ports, payload)) };
   } catch (error) {
+    // Cleanup failed; do not settle the import or complete the task. A retry sweeps again.
+    if (error instanceof CadImportCleanupError) throw error;
     // A failed export-control lookup or a transient database error (connection, timeout, lock or
     // serialization conflict) retries the same attempt while retries remain: every write is idempotent.
     if ((error instanceof ExportControlLookupError || isTransientRpcError(error)) && nextRetryAt(task.attempts) !== null) throw error;
@@ -2713,6 +2719,9 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
       throw new CadImportSettleError(`The import could not be closed after: ${message}`.slice(0, 2000));
     }
     outcome = { status: "failed", importId: payload.importId, attempt: payload.attempt, error: message.slice(0, 500) };
+    // The import is closed now, so this attempt's unregistered uploads (a lost upload response, say) can go.
+    const discarded = await cleanupCadImportUploads(ports, payload);
+    if (discarded.length > 0) outcome.discarded = discarded;
   }
   await markTaskCompleted(supabase, task, { cadImport: outcome });
 }
@@ -2824,7 +2833,8 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
         (task.task_type === "cad_package_import" &&
-          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError || isTransientRpcError(error))) ||
+          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError ||
+            error instanceof CadImportCleanupError || isTransientRpcError(error))) ||
         (task.task_type === "run_vendor_quote" &&
           isRetryableVendorTaskError(error, providerMutationPhase));
       if (shouldRetry) {
