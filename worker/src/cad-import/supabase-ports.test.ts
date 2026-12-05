@@ -5,9 +5,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseCadImportPorts } from "./supabase-ports.js";
 
 /** Just the storage and query calls these ports use. */
-function fakeClient(options: { stored?: Map<string, Uint8Array>; rows?: Array<{ id: string; item_id: string; geometry_signature: string }> }) {
+function fakeClient(options: {
+  stored?: Map<string, Uint8Array>;
+  rows?: Array<{ id: string; item_id: string; geometry_signature: string }>;
+  /** Storage paths job files reference. */
+  linked?: string[];
+  removeError?: Error;
+}) {
   const stored = options.stored ?? new Map<string, Uint8Array>();
   const batches: string[][] = [];
+  const removes: string[][] = [];
   const client = {
     storage: {
       from: () => ({
@@ -15,6 +22,12 @@ function fakeClient(options: { stored?: Map<string, Uint8Array>; rows?: Array<{ 
           if (stored.has(path)) return { error: { message: "The resource already exists", statusCode: "409" } };
           stored.set(path, bytes);
           return { error: null };
+        },
+        remove: async (paths: string[]) => {
+          removes.push(paths);
+          if (options.removeError) return { data: null, error: options.removeError };
+          for (const path of paths) stored.delete(path);
+          return { data: [], error: null };
         },
         download: async (path: string) => {
           const bytes = stored.get(path);
@@ -31,11 +44,17 @@ function fakeClient(options: { stored?: Map<string, Uint8Array>; rows?: Array<{ 
           return query;
         },
         limit: async () => ({ data: (options.rows ?? []).filter((row) => batches.at(-1)!.includes(row.geometry_signature)), error: null }),
+        // The job_files lookup is awaited straight after .in().
+        then: (resolve: (value: unknown) => void) =>
+          resolve({
+            data: (options.linked ?? []).filter((path) => batches.at(-1)!.includes(path)).map((storage_path) => ({ storage_path })),
+            error: null,
+          }),
       };
       return query;
     },
   };
-  return { client: client as unknown as SupabaseClient, stored, batches };
+  return { client: client as unknown as SupabaseClient, stored, batches, removes };
 }
 
 describe("cad import Supabase ports", () => {
@@ -54,5 +73,22 @@ describe("cad import Supabase ports", () => {
     const matches = await createSupabaseCadImportPorts(client).findGeometryMatches("org", signatures);
     expect(batches.map((batch) => batch.length)).toEqual([100, 100, 50]);
     expect(matches).toEqual([{ signature: signatures[240], itemId: "i", itemVersionId: "v" }]);
+  });
+
+  it("discards a superseded attempt's unregistered uploads, keeps any a job file references, in batches", async () => {
+    const paths = Array.from({ length: 30 }, (_, i) => `job/cad-imports/imp/${String(i).padStart(64, "0")}/a1-p${i}.step`);
+    const stored = new Map(paths.map((path) => [path, new Uint8Array([1])]));
+    const { client, batches, removes } = fakeClient({ stored, linked: [paths[3]!, paths[27]!] });
+    const result = await createSupabaseCadImportPorts(client).discardUploads("job-files", paths);
+    expect(batches.map((batch) => batch.length)).toEqual([25, 5]);
+    expect(result.kept).toEqual([paths[3], paths[27]]);
+    expect(result.removed).toEqual(paths.filter((_, i) => i !== 3 && i !== 27));
+    expect(removes.flat()).toEqual(result.removed);
+    expect([...stored.keys()]).toEqual([paths[3], paths[27]]);
+  });
+
+  it("throws when the delete fails, so the caller reports the leftovers", async () => {
+    const { client } = fakeClient({ removeError: new Error("storage down") });
+    await expect(createSupabaseCadImportPorts(client).discardUploads("job-files", ["a/b"])).rejects.toThrow("storage down");
   });
 });

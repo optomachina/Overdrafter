@@ -17,11 +17,15 @@
  *
  * Fencing: every database call carries the attempt number. A stale attempt or an import that is
  * no longer open ends the task at once (CadImportStaleError): it never retries and never writes.
+ * Storage is not fenced by the database, so member files go to attempt-scoped paths and are only
+ * linked through cad_import_add_member_file, which checks the attempt in the same transaction; an
+ * attempt that learns it was superseded deletes the uploads it never registered (OVD-1209). The
+ * STEP header scan is computed in memory and reaches the database only through cad_import_finish.
  * The export-control check runs before anything is downloaded or read.
  */
 import { createHash } from "node:crypto";
 
-import { detectExportControlMarkings } from "../exportControl.js";
+import { detectExportControlMarkings, scanStepHeaderForExportMarkings } from "../exportControl.js";
 import { listZipEntries, readZipEntry, ZipFormatError, type ZipEntry } from "./package-zip.js";
 import {
   findSolidWorksProperty,
@@ -67,11 +71,15 @@ export type CadImportPorts = {
   loadImport(importId: string): Promise<CadImportRecord | null>;
   /** Throws when the lookup itself fails (the task retries); a denial is a verdict. */
   checkExportControl(jobId: string): Promise<ExportControlVerdict>;
-  /** Scans and records the source STEP header; returns the marking ids found (empty when clean). */
-  scanStepHeader(input: { jobId: string; jobFileId: string; bytes: Uint8Array; contentSha256: string }): Promise<string[]>;
   download(bucket: string, path: string): Promise<Uint8Array>;
   /** Content-addressed: uploading the same bytes to the same path again succeeds. */
   upload(bucket: string, path: string, bytes: Uint8Array): Promise<void>;
+  /**
+   * Deletes objects a superseded attempt uploaded and never registered. A path some job file
+   * references is kept: a run of the same attempt registered it while the attempt was current.
+   * Throws when the lookup or the delete fails.
+   */
+  discardUploads(bucket: string, paths: string[]): Promise<{ removed: string[]; kept: string[] }>;
   /** Calls a database function; throws CadImportRpcError on a database error. */
   rpc(fn: string, args: Record<string, unknown>): Promise<unknown>;
   findGeometryMatches(
@@ -863,7 +871,16 @@ export async function planStepAssembly(
 
 export type CadImportOutcome =
   | { status: "succeeded" | "partial" | "failed"; importId: string; attempt: number; error: string | null; counts: Record<string, number> }
-  | { status: "stale"; importId: string; attempt: number; reason: string }
+  | {
+      status: "stale";
+      importId: string;
+      attempt: number;
+      reason: string;
+      /** Unregistered uploads of this attempt that were deleted, and any the cleanup could not delete. */
+      discarded?: string[];
+      leftover?: string[];
+      cleanupError?: string;
+    }
   | { status: "missing"; importId: string; attempt: number };
 
 export type CadImportPayload = { importId: string; attempt: number };
@@ -895,6 +912,19 @@ export async function runCadPackageImport(
   if (record.status !== "queued" && record.status !== "running") {
     return { status: "stale", importId, attempt, reason: `import is ${record.status}` };
   }
+
+  /** Objects this run uploaded that no cad_import_add_member_file call has registered yet. */
+  const unregistered = new Set<string>();
+  const discardUnregistered = async (): Promise<{ discarded?: string[]; leftover?: string[]; cleanupError?: string }> => {
+    if (unregistered.size === 0) return {};
+    const paths = [...unregistered].sort();
+    try {
+      const { removed } = await ports.discardUploads(record.source.bucket, paths);
+      return { discarded: removed };
+    } catch (error) {
+      return { leftover: paths, cleanupError: String((error as Error).message ?? error).slice(0, 500) };
+    }
+  };
 
   const call = async (fn: string, args: Record<string, unknown>) => {
     try {
@@ -937,14 +967,9 @@ export async function runCadPackageImport(
     let plan: ImportPlan;
     try {
       if (record.sourceKind === "step_assembly") {
-        // Fence: the scan records the header on the job file, so it runs only for the current attempt.
-        await call("cad_import_progress", { p_parts_total: 0, p_parts_done: 0 });
-        const markings = await ports.scanStepHeader({
-          jobId: record.jobId,
-          jobFileId: record.source.id,
-          bytes: sourceBytes,
-          contentSha256: sourceSha,
-        });
+        // The scan writes nothing: a hit reaches the database only through cad_import_finish, which
+        // checks the attempt, so a superseded attempt leaves no header-scan record.
+        const markings = scanStepHeaderForExportMarkings(sourceBytes)?.patterns ?? [];
         if (markings.length > 0) {
           const report = emptyReport(record.sourceKind);
           report.export_control = {
@@ -1005,9 +1030,13 @@ export async function runCadPackageImport(
         } else if (node.file?.kind === "bytes") {
           const bytes = node.file.read();
           contentSha = sha256(bytes);
-          const storagePath = `${record.jobId}/cad-imports/${record.id}/${contentSha}/${safeStorageName(node.file.name)}`;
-          // Fence: a superseded attempt or a closed import never writes to storage.
+          const storagePath = memberStoragePath(record, attempt, contentSha, node.file.name);
+          // Fence before the upload: a known-superseded attempt does not upload at all. The check is
+          // not a lock, so the upload is tracked until the registration below, which checks the
+          // attempt in the same transaction as the write. If that (or any later call) says the
+          // attempt is stale, the run deletes what it uploaded and never registered.
           await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
+          unregistered.add(storagePath);
           await ports.upload(record.source.bucket, storagePath, bytes);
           jobFileId = (await call("cad_import_add_member_file", {
             p_storage_path: storagePath,
@@ -1015,6 +1044,7 @@ export async function runCadPackageImport(
             p_content_sha256: contentSha,
             p_size_bytes: bytes.byteLength,
           })) as string;
+          unregistered.delete(storagePath);
         }
         const missingChildren = node.lines.filter((line) => failed.has(line.childKey) || !resolved.has(line.childKey));
         const staleChildren = node.lines.filter((line) => resolved.has(line.childKey) && bomNotWritten.has(line.childKey));
@@ -1173,9 +1203,21 @@ export async function runCadPackageImport(
     await finish(status, roots.length === 1 ? roots[0] : null, plan.configurationName, report, null);
     return { status, importId, attempt, error: null, counts };
   } catch (error) {
-    if (error instanceof CadImportStaleError) return { status: "stale", importId, attempt, reason: error.message };
+    if (error instanceof CadImportStaleError) {
+      return { status: "stale", importId, attempt, reason: error.message, ...(await discardUnregistered()) };
+    }
     throw error;
   }
+}
+
+/**
+ * Where a member file goes: `<job>/cad-imports/<import>/<sha256>/a<attempt>-<name>`. The attempt
+ * keeps each attempt's objects apart, so a superseded attempt can delete its own uploads without
+ * touching an object the current attempt uploaded or linked. A retry of the same attempt gets the
+ * same path, so its upload is idempotent.
+ */
+export function memberStoragePath(record: Pick<CadImportRecord, "jobId" | "id">, attempt: number, contentSha256: string, name: string): string {
+  return `${record.jobId}/cad-imports/${record.id}/${contentSha256}/a${attempt}-${safeStorageName(name)}`;
 }
 
 function rpcCode(error: CadImportRpcError): string {

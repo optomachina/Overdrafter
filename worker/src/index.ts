@@ -2688,7 +2688,8 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
 
 /**
  * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
- * A stale or closed attempt completes the task without writing. A failed export-control lookup
+ * A stale or closed attempt completes the task without writing; uploads it made and never registered
+ * are deleted and listed in the outcome (OVD-1209). A failed export-control lookup
  * retries while retries remain (the import stays queued) and then closes the import as failed,
  * and so does a transient database error (the same attempt picks the import up again);
  * any other error closes the import as failed. When closing it fails too, the task retries while

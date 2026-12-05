@@ -3,13 +3,7 @@ import { createHash } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import {
-  assertExportControlExtractionAllowed,
-  enforceAndRecordStepHeaderScan,
-  ExportControlExtractionDeniedError,
-  ExportControlMarkingBlockedError,
-  STEP_HEADER_SCAN_BYTES,
-} from "../exportControl.js";
+import { assertExportControlExtractionAllowed, ExportControlExtractionDeniedError } from "../exportControl.js";
 import { CadImportRpcError, type CadImportPorts, type CadImportRecord } from "./package-import.js";
 
 type ImportRow = {
@@ -24,6 +18,8 @@ type ImportRow = {
 };
 
 const GEOMETRY_BATCH = 100;
+/** Storage paths are about 160 characters; 25 keep a job_files lookup's URL near 4 KB. */
+const DISCARD_BATCH = 25;
 
 type FileRow = { id: string; storage_bucket: string; storage_path: string; original_name: string; size_bytes: number | null };
 
@@ -76,23 +72,6 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
       }
     },
 
-    async scanStepHeader({ jobId, jobFileId, bytes, contentSha256 }) {
-      try {
-        await enforceAndRecordStepHeaderScan(supabase, {
-          jobId,
-          partId: null,
-          jobFileId,
-          localPath: "(in memory)",
-          contentSha256,
-          readPrefix: async () => bytes.subarray(0, STEP_HEADER_SCAN_BYTES),
-        });
-        return [];
-      } catch (error) {
-        if (error instanceof ExportControlMarkingBlockedError) return [...error.patterns];
-        throw error;
-      }
-    },
-
     async download(bucket, path) {
       const { data, error } = await supabase.storage.from(bucket).download(path);
       if (error || !data) throw error ?? new Error("The package could not be downloaded.");
@@ -115,6 +94,31 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
       const want = createHash("sha256").update(bytes).digest("hex");
       const have = createHash("sha256").update(new Uint8Array(await existing.arrayBuffer())).digest("hex");
       if (have !== want) throw new Error(`A different file already exists at ${path}.`);
+    },
+
+    async discardUploads(bucket, paths) {
+      // Called once the attempt is superseded, so no call for it can register a path any more: a
+      // path with no job file now never gets one, and deleting it cannot race a registration.
+      const removed: string[] = [];
+      const kept: string[] = [];
+      for (let at = 0; at < paths.length; at += DISCARD_BATCH) {
+        const batch = paths.slice(at, at + DISCARD_BATCH);
+        const { data, error } = await supabase
+          .from("job_files")
+          .select("storage_path")
+          .eq("storage_bucket", bucket)
+          .in("storage_path", batch);
+        if (error) throw new CadImportRpcError(error.message, error.code ?? null);
+        const linked = new Set(((data ?? []) as Array<{ storage_path: string }>).map((row) => row.storage_path));
+        const doomed = batch.filter((path) => !linked.has(path));
+        kept.push(...batch.filter((path) => linked.has(path)));
+        if (doomed.length === 0) continue;
+        // Removing a path that does not exist (the upload never landed) is not an error.
+        const { error: removeError } = await supabase.storage.from(bucket).remove(doomed);
+        if (removeError) throw removeError;
+        removed.push(...doomed);
+      }
+      return { removed, kept };
     },
 
     async rpc(fn, args) {

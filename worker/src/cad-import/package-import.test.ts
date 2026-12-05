@@ -1,8 +1,9 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { stepSandboxEntry } from "../../test-support/stepSandboxEntry.js";
 import { buildZip } from "../../test-support/zipBuilder.js";
@@ -14,6 +15,7 @@ import {
   classifyPurchase,
   duplicateIdentities,
   isTransientRpcError,
+  memberStoragePath,
   normalizeFileBasename,
   parseCadImportPayload,
   planPackAndGo,
@@ -116,6 +118,14 @@ function fakeZip(infos: Record<string, SolidWorksFileInfo | null>, extra: string
   return { zip, readFile };
 }
 
+const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+/** The bytes fakeZip stores for an entry. */
+const fileBytes = (_zip: Uint8Array, name: string) => new TextEncoder().encode(`bytes of ${name}`);
+/** A synthetic assembly STEP whose header carries an ITAR marking. */
+const MARKED_STEP = new TextEncoder().encode(
+  "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ITAR controlled'),'2;1');\nFILE_NAME('x.step','2000-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AP214'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n",
+);
+
 // ---------------------------------------------------------------------------------------------
 // Fake ports
 
@@ -125,8 +135,12 @@ function fakePorts(options: {
   record?: Partial<CadImportRecord>;
   source: Uint8Array;
   exportControl?: "allowed" | "denied" | "lookup_failed";
-  stepMarkings?: string[];
   rpcError?: (call: Call) => string | null;
+  /** Runs inside upload, after the bytes are stored (a long upload, or a supersede mid-upload). */
+  duringUpload?: (path: string) => void | Promise<void>;
+  /** Runs inside download (a supersede while the source is read and scanned). */
+  duringDownload?: () => void;
+  discardError?: Error;
   geometry?: Array<{ signature: string; itemId: string; itemVersionId: string }>;
   bomOutcome?: (call: Call) => string;
   /** The version id write_bom answers with; defaults to the assembly's, or a new id for new_version. */
@@ -139,6 +153,9 @@ function fakePorts(options: {
 }) {
   const calls: Call[] = [];
   const uploads = new Map<string, Uint8Array>();
+  /** Paths a job file references (registered by cad_import_add_member_file). */
+  const registered = new Set<string>();
+  const discards: string[][] = [];
   let downloads = 0;
   let next = 0;
   const record: CadImportRecord = {
@@ -158,20 +175,32 @@ function fakePorts(options: {
       if (options.exportControl === "lookup_failed") throw new Error("lookup failed");
       return options.exportControl === "denied" ? { allowed: false, reasonCode: "export_declaration_missing" } : { allowed: true };
     },
-    scanStepHeader: async () => options.stepMarkings ?? [],
     download: async () => {
       downloads += 1;
+      options.duringDownload?.();
       return options.source;
     },
     upload: async (_bucket, storagePath, bytes) => {
       uploads.set(storagePath, bytes);
+      await options.duringUpload?.(storagePath);
+    },
+    discardUploads: async (_bucket, paths) => {
+      discards.push(paths);
+      if (options.discardError) throw options.discardError;
+      const kept = paths.filter((p) => registered.has(p));
+      const removed = paths.filter((p) => !registered.has(p));
+      for (const p of removed) uploads.delete(p);
+      return { removed, kept };
     },
     rpc: async (fn, args) => {
       const call = { fn, args };
       calls.push(call);
       const failure = options.rpcError?.(call);
       if (failure) throw new CadImportRpcError(failure, options.rpcCode === undefined ? "P0001" : options.rpcCode);
-      if (fn === "cad_import_add_member_file") return `file-${String(args.p_original_name)}`;
+      if (fn === "cad_import_add_member_file") {
+        registered.add(String(args.p_storage_path));
+        return `file-${String(args.p_original_name)}`;
+      }
       if (fn === "cad_import_resolve_item") {
         next += 1;
         return [
@@ -195,7 +224,7 @@ function fakePorts(options: {
       return options.geometry ?? [];
     },
   };
-  return { ports, calls, uploads, record, downloads: () => downloads };
+  return { ports, calls, uploads, registered, discards, record, downloads: () => downloads };
 }
 
 const fns = (calls: Call[]) => calls.map((call) => call.fn);
@@ -698,6 +727,100 @@ describe("runCadPackageImport fencing and failures", () => {
     expect(fns(calls)).not.toContain("cad_import_add_member_file");
   });
 
+  it("deletes the upload of an attempt superseded between the fence and the upload, and stops", async () => {
+    const { zip, readFile } = simpleZip();
+    let superseded = false;
+    const { ports, calls, uploads, registered, discards, record } = fakePorts({
+      source: zip,
+      record: { attempt: 3 },
+      duringUpload: () => {
+        superseded = true;
+      },
+      rpcError: () => (superseded ? "cad_import_stale_attempt" : null),
+    });
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 3 }, { readFile });
+    const plate = memberStoragePath(record, 3, sha256Hex(fileBytes(zip, "Plate.SLDPRT")), "Plate.SLDPRT");
+    expect(outcome).toMatchObject({ status: "stale", discarded: [plate] });
+    expect(plate).toMatch(/\/a3-Plate\.SLDPRT$/);
+    expect(uploads.size).toBe(0);
+    expect(registered.size).toBe(0);
+    expect(discards).toEqual([[plate]]);
+    // Stopped at the refused registration: no further upload, resolve or finish.
+    expect(fns(calls).slice(-1)).toEqual(["cad_import_add_member_file"]);
+    expect(fns(calls)).not.toContain("cad_import_finish");
+  });
+
+  it("deletes only unregistered uploads when a later call finds the attempt superseded", async () => {
+    const { zip, readFile } = simpleZip();
+    const { ports, uploads, registered, discards, record } = fakePorts({
+      source: zip,
+      rpcError: (call) => (call.fn === "cad_import_resolve_item" ? "cad_import_stale_attempt" : null),
+    });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "stale" });
+    // The member was registered while the attempt was current, so it is a job file's object and stays.
+    expect(registered.size).toBe(1);
+    expect([...uploads.keys()]).toEqual([...registered]);
+    expect(discards).toEqual([]);
+  });
+
+  it("reports uploads it could not delete instead of failing the stale outcome", async () => {
+    const { zip, readFile } = simpleZip();
+    let superseded = false;
+    const { ports, uploads, record } = fakePorts({
+      source: zip,
+      duringUpload: () => {
+        superseded = true;
+      },
+      rpcError: () => (superseded ? "cad_import_stale_attempt" : null),
+      discardError: new Error("storage unavailable"),
+    });
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile });
+    expect(outcome).toMatchObject({ status: "stale", leftover: [...uploads.keys()], cleanupError: "storage unavailable" });
+  });
+
+  describe("a long upload in a current attempt", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("is never treated as stale: no time limit, the attempt fence alone decides", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+      const { zip, readFile } = simpleZip();
+      const hour = 60 * 60 * 1000;
+      const { ports, calls, uploads, registered, discards, record } = fakePorts({
+        source: zip,
+        // Each upload takes far past the one-hour window after which cad_import_request may
+        // supersede an attempt.
+        duringUpload: () => new Promise((resolve) => setTimeout(resolve, 3 * hour)),
+      });
+      let settled = false;
+      const run = runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile }).finally(() => {
+        settled = true;
+      });
+      for (let hours = 0; !settled && hours < 24; hours += 1) await vi.advanceTimersByTimeAsync(hour);
+      expect(await run).toMatchObject({ status: "succeeded" });
+      expect(uploads.size).toBe(2);
+      expect(discards).toEqual([]);
+      expect([...uploads.keys()]).toEqual([...registered]);
+      expect(finishOf(calls)).toMatchObject({ p_status: "succeeded" });
+    });
+  });
+
+  it("puts the attempt in every member path, in the shape cad_import_add_member_file accepts", () => {
+    // The path check in supabase/migrations/20261203062130_cad_package_imports.sql.
+    const accepted = /^[0-9a-f-]{36}\/cad-imports\/[0-9a-f-]{36}\/[0-9a-f]{64}\/[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+    const record = { jobId: "22222222-2222-4222-8222-222222222222", id: "11111111-1111-4111-8111-111111111111" };
+    const sha = "a".repeat(64);
+    for (const name of ["Plate.SLDPRT", "-x".repeat(300), "___", "Ünïcødé part #2.step"]) {
+      for (const attempt of [1, 2, 2147483647]) {
+        const storagePath = memberStoragePath(record, attempt, sha, name);
+        expect(storagePath).toMatch(accepted);
+        expect(storagePath.split("/")[4]!.startsWith(`a${attempt}-`)).toBe(true);
+      }
+    }
+    expect(memberStoragePath(record, 1, sha, "p.step")).not.toBe(memberStoragePath(record, 2, sha, "p.step"));
+  });
+
   it("settles a failed import, treats an already-closed one as settled, and reports a failed close", async () => {
     const payload = { importId: "11111111-1111-4111-8111-111111111111", attempt: 1 };
     const closes = (error: string | null) =>
@@ -800,18 +923,51 @@ describe("assembly STEP import", () => {
     expect(starved.report.step_fallback).toMatchObject({ reason: "resource_limit" });
   }, 60_000);
 
-  it("stops before any write when the STEP header carries a marking", async () => {
-    const { ports, calls, record } = fakePorts({
-      source: read(path.join(STEP, "frame-assembly.step")),
-      record: stepRecord,
-      stepMarkings: ["itar"],
-    });
+  it("stops before any write when the STEP header carries a marking, recording it only through the fenced finish", async () => {
+    const { ports, calls, uploads, record } = fakePorts({ source: MARKED_STEP, record: stepRecord });
     expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({
       status: "failed",
       error: "export_control:export_marking",
     });
-    // The second progress call fences the header scan.
-    expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_progress", "cad_import_finish"]);
+    // The scan itself writes nothing: no export-control record call, only the attempt-checked finish.
+    expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
+    expect(finishOf(calls).p_report).toMatchObject({
+      export_control: { reason_code: "export_marking", markings: [{ scope: "step_header", patterns: ["itar"] }] },
+    });
+    expect(uploads.size).toBe(0);
+  });
+
+  it("leaves no header-scan record when the attempt is superseded while the header is scanned", async () => {
+    let superseded = false;
+    const { ports, calls, record } = fakePorts({
+      source: MARKED_STEP,
+      record: stepRecord,
+      duringDownload: () => {
+        superseded = true;
+      },
+      rpcError: () => (superseded ? "cad_import_stale_attempt" : null),
+    });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess })).toMatchObject({ status: "stale" });
+    // The only call after the scan is the finish the database refused; nothing else could record it.
+    expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
+    expect(Object.keys(ports)).not.toContain("scanStepHeader");
+  });
+
+  it("deletes an extracted part uploaded by an attempt superseded between the fence and the upload", async () => {
+    let superseded = false;
+    const { ports, calls, uploads, registered, record } = fakePorts({
+      source: read(path.join(STEP, "frame-assembly.step")),
+      record: stepRecord,
+      duringUpload: () => {
+        superseded = true;
+      },
+      rpcError: () => (superseded ? "cad_import_stale_attempt" : null),
+    });
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { split: inProcess });
+    expect(outcome).toMatchObject({ status: "stale", discarded: [expect.stringContaining("/a1-")] });
+    expect(uploads.size).toBe(0);
+    expect(registered.size).toBe(0);
+    expect(fns(calls).filter((fn) => !fn.startsWith("cad_import_"))).toEqual([]);
   });
 
   it("suggests same-geometry items elsewhere in the organization without merging", async () => {
