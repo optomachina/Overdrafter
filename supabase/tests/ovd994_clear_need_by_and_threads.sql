@@ -6,6 +6,7 @@ select plan(18);
 
 -- Drill the exact rollback inside a savepoint, leaving the applied schema intact.
 savepoint rollback_drill;
+\ir fixtures/ovd1158_rollback.inc
 \ir fixtures/ovd1171_rollback.inc
 \ir fixtures/ovd994_rollback.inc
 select ok(to_regprocedure('public.api_clear_client_part_requested_by_date(uuid)') is null, 'rollback drops narrow RPC');
@@ -73,6 +74,6 @@ select public.api_reset_client_part_property_overrides('99400000-0000-4000-8000-
 reset role;
 select is((select spec_snapshot ->> 'threads' from public.approved_part_requirements where part_id = '99400000-0000-4000-8000-000000000005'), '', 'resetting another property preserves empty Threads');
 select ok(not has_function_privilege('anon','public.api_clear_client_part_requested_by_date(uuid)','execute'), 'anon cannot clear Need by');
-select ok(not has_function_privilege('anon','public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean)','execute'), 'anon cannot update Threads');
+select ok(not has_function_privilege('anon','public.api_update_client_part_request(uuid,text[],text,text,text,text,text,text,text,text,numeric,text,text,integer,integer[],date,jsonb,jsonb,jsonb,jsonb,boolean,boolean,text[])','execute'), 'anon cannot update Threads');
 select * from finish();
 rollback;

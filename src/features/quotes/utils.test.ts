@@ -296,6 +296,22 @@ describe("quotes utils", () => {
     });
   });
 
+  it("retains explicit stored values that match projection labels (OVD-1158)", () => {
+    const metadata = normalizeClientPartMetadata({
+      partId: "part-1", jobId: "job-1", organizationId: "org-1",
+      description: "BRKT-1", partNumber: "BRKT-1", material: "Unknown material",
+      process: "CNC Machining", quantity: 5, quoteQuantities: [5, 10],
+      projectPartProperties: {
+        defaults: {}, overrides: { description: "BRKT-1", material: "Unknown material" },
+        createdAt: null, updatedAt: null,
+      },
+    });
+    expect(buildRequirementDraft(makePartAggregate({ clientRequirement: metadata!.requirement }))).toMatchObject({
+      description: "BRKT-1", material: "Unknown material", process: "CNC Machining",
+      quantity: 5, quoteQuantities: [5, 10],
+    });
+  });
+
   it("builds requirement drafts from extraction data and excludes SendCutSend for tight tolerances", () => {
     const part = makePartAggregate({
       extraction: makeExtractionRecord({

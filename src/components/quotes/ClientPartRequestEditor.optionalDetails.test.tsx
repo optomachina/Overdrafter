@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ClientPartRequestUpdateInput } from "@/features/quotes/types";
 import { RFQ_OPTIONAL_DETAIL_FIELD_COUNT } from "@/features/quotes/rfq-metadata";
 import { ClientPartRequestEditor } from "./ClientPartRequestEditor";
@@ -40,7 +40,7 @@ function makeDraft(overrides: Partial<ClientPartRequestUpdateInput> = {}): Clien
 
 const noop = () => {};
 
-function Harness({ initial }: { initial: ClientPartRequestUpdateInput }) {
+function Harness({ initial, onSave = noop }: { initial: ClientPartRequestUpdateInput; onSave?: () => void }) {
   const [draft, setDraft] = useState(initial);
   return (
     <ClientPartRequestEditor
@@ -48,7 +48,7 @@ function Harness({ initial }: { initial: ClientPartRequestUpdateInput }) {
       quoteQuantityInput=""
       onQuoteQuantityInputChange={noop}
       onChange={(next) => setDraft((current) => ({ ...current, ...next }))}
-      onSave={noop}
+      onSave={onSave}
       onUploadRevision={noop}
     />
   );
@@ -66,6 +66,25 @@ describe("ClientPartRequestEditor optional RFQ details", () => {
     expect(screen.getByLabelText("Process")).toBeVisible();
     expect(screen.getByLabelText("Qty")).toBeVisible();
     expect(screen.getByRole("button", { name: "Save request details" })).toBeVisible();
+  });
+
+  it("allows notes-only save with untouched missing material and blocks an explicit clear", () => {
+    const onSave = vi.fn();
+    render(<Harness initial={makeDraft({ material: "" })} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Deburr" } });
+    const save = screen.getByRole("button", { name: "Save request details" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    expect(onSave).toHaveBeenCalledOnce();
+    fireEvent.change(screen.getByLabelText("Material"), { target: { value: "6061" } });
+    fireEvent.change(screen.getByLabelText("Material"), { target: { value: "" } });
+    expect(save).toBeDisabled();
+  });
+
+  it("blocks saving after clearing previously set material", () => {
+    render(<Harness initial={makeDraft()} />);
+    fireEvent.change(screen.getByLabelText("Material"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Save request details" })).toBeDisabled();
   });
 
   it("summarises 0 set", () => {

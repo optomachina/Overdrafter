@@ -923,6 +923,18 @@ export function buildRequirementDraft(
     ? readRfqLineItemExtendedMetadata(approved.spec_snapshot)
     : normalizeRfqLineItemExtendedMetadata(clientRequirement?.requestMetadata);
   const materialRequired = requestedServicesRequireMaterial(serviceIntent.requestedServiceKinds);
+  // The client projection substitutes display labels for absent stored values.
+  // Keep explicit quote descriptions and property values even when they match a label.
+  const properties = clientRequirement?.projectPartProperties;
+  const hasStoredDescription = Boolean(
+    clientRequirement?.quoteDescription || properties?.overrides.description || properties?.defaults.description,
+  );
+  const projectedDescriptionFallback = clientRequirement && !approved && !hasStoredDescription &&
+    (clientRequirement.description === "Untitled part" ||
+      (clientRequirement.partNumber && clientRequirement.description === clientRequirement.partNumber));
+  const projectedMaterialFallback = clientRequirement && !approved &&
+    clientRequirement.material === "Unknown material" &&
+    !properties?.overrides.material && !properties?.defaults.material;
   const quantity =
     clientRequirement?.quantity ??
     approved?.quantity ??
@@ -947,11 +959,11 @@ export function buildRequirementDraft(
     requestedServiceKinds: serviceIntent.requestedServiceKinds,
     primaryServiceKind: serviceIntent.primaryServiceKind,
     serviceNotes: serviceIntent.serviceNotes,
-    description: descriptionResolution.value,
+    description: projectedDescriptionFallback ? null : descriptionResolution.value,
     partNumber: partNumberResolution.value,
     revision: revisionResolution.value,
     material:
-      clientRequirement?.material ??
+      (projectedMaterialFallback ? "" : clientRequirement?.material) ??
       approved?.material ??
       normalizedExtraction.material.normalized ??
       normalizedExtraction.material.raw ??
@@ -966,7 +978,7 @@ export function buildRequirementDraft(
         : null) ??
       null,
     tightestToleranceInch,
-    process: clientRequirement?.process ?? process ?? processDefault,
+    process: clientRequirement && !approved ? clientRequirement.process : clientRequirement?.process ?? process ?? processDefault,
     notes: clientRequirement?.notes ?? notes,
     quantity,
     quoteQuantities,

@@ -1710,6 +1710,20 @@ export function useClientPartController(
     });
   };
 
+  const preserveUntouchedFallbacks = (payload: ClientPartRequestUpdateInput): ClientPartRequestUpdateInput => {
+    const fields = ["description", "material", "process"] as const;
+    const snapshot = partDetail?.part?.approvedRequirement?.spec_snapshot;
+    const storedProcess = snapshot && typeof snapshot === "object" && !Array.isArray(snapshot)
+      ? snapshot.process
+      : null;
+    const processIsFallback = !partDetail?.part?.clientRequirement?.process &&
+      !(typeof storedProcess === "string" && storedProcess.trim()) && payload.process === "CNC Machining";
+    const untouchedFields = fields.filter((field) =>
+      payload[field] === fallbackRequestDraft?.[field] && (!payload[field]?.trim() || (field === "process" && processIsFallback)),
+    );
+    return { ...payload, untouchedFields };
+  };
+
   const handleSaveRequest = () => {
     // The draft still holds the override a pending reset removes; saving it would put it back (OVD-1155).
     if (!effectiveRequestDraft || resetFieldMutation.isPending || resetRefreshRequired) {
@@ -1736,7 +1750,7 @@ export function useClientPartController(
     patchDraftPreservationRef.current = null;
     setRequestDraft(payload);
     setQuoteQuantityInput(formatRequestedQuoteQuantitiesInput(payload.requestedQuoteQuantities));
-    const confirmedPayload = { ...payload, confirmRequestDetails: true };
+    const confirmedPayload = { ...preserveUntouchedFallbacks(payload), confirmRequestDetails: true };
     fullSavePendingRef.current = confirmedPayload;
     saveRequestMutation.mutate(confirmedPayload);
   };
@@ -1775,7 +1789,7 @@ export function useClientPartController(
     };
     setRequestDraft(preservedDraft);
     try {
-      await saveRequestMutation.mutateAsync(payload);
+      await saveRequestMutation.mutateAsync(preserveUntouchedFallbacks(payload));
     } catch {
       if (patchDraftPreservationRef.current?.requestId === requestId) {
         patchDraftPreservationRef.current = null;

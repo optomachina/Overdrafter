@@ -4,6 +4,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
 select plan(21);
 savepoint rollback_drill;
+\ir fixtures/ovd1158_rollback.inc
 \ir fixtures/ovd1171_rollback.inc
 select hasnt_column('public','approved_part_requirements','request_details_saved_at','rollback removes marker');
 select hasnt_column('public','drawing_extractions','content_read_at','rollback removes read timestamp');

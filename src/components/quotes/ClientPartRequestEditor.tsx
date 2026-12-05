@@ -127,7 +127,8 @@ export function ClientPartRequestEditor({
   fieldDefaults,
   singleQuantity,
 }: ClientPartRequestEditorProps) {
-  const materialRequired = true;
+  const [materialState, setMaterialState] = useState(() => ({ jobId: draft.jobId, touched: false }));
+  const materialTouched = materialState.jobId === draft.jobId && materialState.touched;
   // The tolerance field keeps the typed text locally: round-tripping through the numeric draft would
   // rewrite partial input ("0." -> "0", ".005" -> "") on every keystroke.
   const [toleranceText, setToleranceText] = useState(() => numberFieldValue(draft.tightestToleranceInch));
@@ -203,7 +204,10 @@ export function ClientPartRequestEditor({
             <Input
               id="client-request-material"
               value={draft.material}
-              onChange={(event) => onChange({ material: event.target.value })}
+              onChange={(event) => {
+                setMaterialState({ jobId: draft.jobId, touched: true });
+                onChange({ material: event.target.value });
+              }}
               className="border-border bg-muted text-foreground"
               placeholder="e.g. 6061-T6 aluminum"
             />
@@ -419,7 +423,7 @@ export function ClientPartRequestEditor({
           type="button"
           className="rounded-full"
           onClick={onSave}
-          disabled={isSaving || saveDisabled || toleranceBlocked || quantityInput.blocked || quoteQuantitiesBlocked || (materialRequired && !draft.material.trim())}
+          disabled={isSaving || saveDisabled || toleranceBlocked || quantityInput.blocked || quoteQuantitiesBlocked || (materialTouched && !draft.material.trim())}
         >
           {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
           Save request details

@@ -53,7 +53,7 @@ select set_config('request.jwt.claims', '{"sub":"97940000-0000-4000-8000-0000000
 set local role authenticated;
 select public.api_update_client_part_request(p_job_id => (select job_id from u4_main),
   p_description => 'USER DESC', p_part_number => 'USER-PN', p_revision => 'C',
-  p_material => 'Unknown material', p_finish => 'USER FINISH');
+  p_material => '7075', p_finish => 'USER FINISH');
 reset role;
 select ok((select spec_snapshot #> '{projectPartProperties,overrides}' ?& array['description','partNumber','revision','finish']
   from public.approved_part_requirements where part_id = (select part_id from u4_main)), 'real client save owns all four corrected fields while queued');
@@ -68,7 +68,7 @@ select is((select array[description,part_number,revision,finish,spec_snapshot->>
   array['USER DESC','USER-PN','C','USER FINISH','USER DESC','USER FINISH'], 'AC1 corrections and quote values survive completion');
 select is((select spec_snapshot #> '{projectPartProperties,defaults}' from public.approved_part_requirements where part_id = (select part_id from u4_main))
   -> 'description', '"DRAWING DESC"'::jsonb, 'owned field default follows extraction for immediate reset');
-select is((select material from public.approved_part_requirements where part_id = (select part_id from u4_main)), 'Unknown material', 'explicit material override keeps Unknown material');
+select is((select material from public.approved_part_requirements where part_id = (select part_id from u4_main)), '7075', 'explicit material override is kept (OVD-1158: display placeholders are no longer persisted)');
 select is((select status::text from public.jobs where id = (select job_id from u4_main)), 'ready_to_quote', 'matching running attempt counts as finishing without a reason flag');
 select is((select status::text from public.work_queue where id = (select task_id from u4_main)), 'running', 'auto approval does not settle the worker task');
 

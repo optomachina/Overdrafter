@@ -5016,6 +5016,67 @@ describe("ClientPart", () => {
     expect(persistedDescription).toBe("Extracted bracket description");
   });
 
+  it.each([
+    { description: "Untitled part", partNumber: null },
+    { description: "BRKT-001", partNumber: "BRKT-001" },
+  ])("does not save projected display fallbacks with a notes-only edit: $description (OVD-1158)", async ({ description, partNumber }) => {
+    const base = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      part: {
+        ...base.part,
+        clientRequirement: {
+          description, partNumber, revision: null, material: "Unknown material", finish: null,
+          process: null, notes: null, tightestToleranceInch: null, quantity: 10,
+          quoteQuantities: [10], requestedByDate: null, projectPartProperties: null,
+        },
+      },
+    }));
+    const { result } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft).not.toBeNull());
+    act(() => result.current.handleDraftChange({ notes: "Deburr edges" }));
+    act(() => result.current.handleSaveRequest());
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(expect.objectContaining({
+      description: null, material: "", process: null, notes: "Deburr edges",
+      untouchedFields: ["description", "material", "process"],
+      quantity: 10, requestedQuoteQuantities: [10],
+    })));
+  });
+
+  it("preserves an untouched default process rather than sending it as an override (OVD-1158)", async () => {
+    const base = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      job: { ...base.job, requested_service_kinds: ["manufacturing_quote"], primary_service_kind: "manufacturing_quote" },
+    }));
+    const { result } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.process).toBe("CNC Machining"));
+    act(() => result.current.handleDraftChange({ notes: "Deburr" }));
+    act(() => result.current.handleSaveRequest());
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(expect.objectContaining({
+      process: "CNC Machining", untouchedFields: expect.arrayContaining(["process"]),
+    })));
+  });
+
+  it("saves explicit values entered over missing projected fields (OVD-1158)", async () => {
+    const base = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      part: {
+        ...base.part,
+        clientRequirement: {
+          description: "Untitled part", partNumber: null, revision: null, material: "Unknown material",
+          finish: null, process: null, notes: null, tightestToleranceInch: null, quantity: 10,
+          quoteQuantities: [10], requestedByDate: null, projectPartProperties: null,
+        },
+      },
+    }));
+    const { result } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft).not.toBeNull());
+    act(() => result.current.handleDraftChange({ description: "Machined bracket", material: "6061-T6", process: "CNC Machining" }));
+    act(() => result.current.handleSaveRequest());
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(expect.objectContaining({
+      description: "Machined bracket", material: "6061-T6", process: "CNC Machining", untouchedFields: [],
+    })));
+  });
+
   it("keeps saved packaging notes and other RFQ details when Save follows an unrelated edit (OVD-1151)", async () => {
     const baseDetail = createPartDetail();
     const savedRequestMetadata = {

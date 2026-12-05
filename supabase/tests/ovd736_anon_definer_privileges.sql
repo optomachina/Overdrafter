@@ -6,6 +6,7 @@
 -- when the writer lacks EXECUTE on the trigger function, and round trips the
 -- rollback. Synthetic records only; everything rolls back.
 begin;
+\ir fixtures/ovd1158_rollback.inc
 \ir fixtures/ovd1171_rollback.inc
 \ir fixtures/ovd994_rollback.inc
 
