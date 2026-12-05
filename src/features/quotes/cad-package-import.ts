@@ -62,10 +62,28 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
   let inData = false;
   let products = 0;
   let usage = false;
-  const append = (char: string) => { if (statement.length < 512) statement += char; };
+  let depth = 0;
+  let complex = false;
+  let tail = "";
+  const append = (char: string) => {
+    if (char === "(") {
+      if (depth === 0 && /^\s*#\d+\s*=\s*$/.test(statement)) complex = true;
+      // The worker indexes complex part names too: worker/src/cad-import/step-assembly.ts.
+      else if (inData && complex && depth === 1 && /(?:^|[^A-Z0-9_])NEXT_ASSEMBLY_USAGE_OCCURRENCE\s*$/i.test(tail)) usage = true;
+      depth++;
+    } else if (char === ")") {
+      depth--;
+    }
+    if (complex && depth === 1) tail = (tail + (/\s/.test(char) ? (tail.endsWith(" ") ? "" : " ") : char)).slice(-80);
+    else tail = "";
+    if (statement.length < 512) statement += char;
+  };
   const finish = () => {
     const text = statement.trim();
     statement = "";
+    depth = 0;
+    complex = false;
+    tail = "";
     if (/^DATA\s*(?:\([^;]*\))?$/i.test(text)) inData = true;
     else if (/^ENDSEC$/i.test(text)) inData = false;
     else if (inData) {
@@ -94,7 +112,7 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
         state = "normal";
       }
       if (char === "'") { state = "string"; append(" "); }
-      else if (char === ";") { finish(); if (products >= 2 && usage) return true; }
+      else if (char === ";") { finish(); if (products >= 2 || usage) return true; }
       else append(char);
     }
   }
@@ -110,7 +128,7 @@ export type SortedCadPackageFiles = {
 
 /**
  * Splits a selection into package imports and plain part files. A `.zip` is a Pack and Go; a
- * STEP is a package only when it has an assembly usage and at least two products or definitions, so a single-part STEP
+ * STEP is a package with multiple products or an assembly usage, so a single-part STEP
  * keeps the normal part upload. Oversized packages, other archive types and a `.zip` that is not
  * a zip are refused here, before any upload.
  */

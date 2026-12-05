@@ -106,6 +106,8 @@ const {
 }));
 
 vi.mock("@/features/quotes/api", () => api);
+const fetchCadImports = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/api/cad-imports-api", () => ({ fetchJobCadImports: fetchCadImports }));
 vi.mock("@/features/quotes/api/archive-api", () => ({
   archiveJob: api.archiveJob,
   deleteArchivedJobs: api.deleteArchivedJobs,
@@ -893,6 +895,15 @@ describe("ClientProject", () => {
       requestedQuoteQuantities: quantities,
     });
     expect(draft.requestedByDate ?? null).toBeNull();
+  });
+
+  it("shows import progress on the project job row", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    fetchCadImports.mockResolvedValue([{ id: "import-1", sourceKind: "packgo_zip", status: "running", partsDone: 1, partsTotal: 3, error: null }]);
+    renderWithClient("/projects/project-1");
+    expect(await screen.findByText("1 of 3 parts imported.")).toBeInTheDocument();
+    expect(fetchCadImports).toHaveBeenCalledWith("job-1");
+    vi.unstubAllEnvs();
   });
 
   it("renders the dense project ledger with semantic headers", async () => {

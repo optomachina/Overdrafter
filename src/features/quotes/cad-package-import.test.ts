@@ -43,19 +43,40 @@ describe("CAD package selection", () => {
     expect(result.others).toEqual([part]);
   });
 
-  it("requires complete entity tokens in the DATA section and both assembly signals", async () => {
+  it("requires complete entity tokens in the DATA section", async () => {
     const inputs = [
       file("header.step", "HEADER;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;DATA;ENDSEC;"),
-      file("products.step", "DATA;#1=PRODUCT();#2=PRODUCT();ENDSEC;"),
-      file("usage.step", "DATA;#1=PRODUCT();#2=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;"),
-      file("suffix.step", "DATA;#1=PRODUCT();#2=PRODUCT_DEFINITION_FORMATION();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;"),
+      file("complex-header.step", "HEADER;#1=(NEXT_ASSEMBLY_USAGE_OCCURRENCE());ENDSEC;DATA;#2=PRODUCT();ENDSEC;"),
+      file("suffix.step", "DATA;#1=PRODUCT();#2=PRODUCT_DEFINITION_FORMATION();ENDSEC;"),
+      file("nested.step", "DATA;#1=(OTHER(NEXT_ASSEMBLY_USAGE_OCCURRENCE()));ENDSEC;"),
     ];
     expect((await sortCadPackageFiles(inputs)).others).toEqual(inputs);
   });
 
+  it("routes multiple products and complex usage independently, but keeps a single product ordinary", async () => {
+    const products = file("products.step", "DATA;#1=PRODUCT();#2=PRODUCT();ENDSEC;");
+    const usage = file("usage.step", `DATA;#1=(OTHER(${'1,'.repeat(300)}1) NEXT_ASSEMBLY_USAGE_OCCURRENCE${" ".repeat(100)}());ENDSEC;`);
+    const part = file("part.step", "DATA;#1=PRODUCT();ENDSEC;");
+    const result = await sortCadPackageFiles([products, usage, part]);
+    expect(result.packages).toEqual([{ file: products, kind: "step_assembly" }, { file: usage, kind: "step_assembly" }]);
+    expect(result.others).toEqual([part]);
+  });
+
+  it("uses the package limit message for oversized multi-product STEP without a usage", async () => {
+    const result = await sortCadPackageFiles([file("large.step", "DATA;#1=PRODUCT();#2=PRODUCT();ENDSEC;", CAD_PACKAGE_MAX_BYTES + 1)]);
+    expect(result.errors).toEqual([expect.stringContaining("250 MiB")]);
+    expect(result.others).toEqual([]);
+  });
+
+  it("uses the package limit message for oversized complex usage", async () => {
+    const result = await sortCadPackageFiles([file("large.step", "DATA;#1=(NEXT_ASSEMBLY_USAGE_OCCURRENCE());ENDSEC;", CAD_PACKAGE_MAX_BYTES + 1)]);
+    expect(result.errors).toEqual([expect.stringContaining("250 MiB")]);
+    expect(result.others).toEqual([]);
+  });
+
   it("handles comment and string delimiters across chunk boundaries", async () => {
     const prefix = "DATA;#1=PRODUCT('" + "a".repeat(1024 * 1024 - 17);
-    const body = prefix + "'' #9=NEXT_ASSEMBLY_USAGE_OCCURRENCE()');#2=PRODUCT();ENDSEC;";
+    const body = prefix + "'' #9=NEXT_ASSEMBLY_USAGE_OCCURRENCE()');ENDSEC;";
     const result = await sortCadPackageFiles([file("part.step", body)]);
     expect(result.packages).toHaveLength(0);
   });

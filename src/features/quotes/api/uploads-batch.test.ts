@@ -201,6 +201,15 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     expect(storageUpload).not.toHaveBeenCalled();
   });
 
+  it("refuses an oversized multi-product STEP before any upload", async () => {
+    const content = "DATA;#1=PRODUCT();#2=PRODUCT();ENDSEC;";
+    const file = { ...stepFile("large.step"), size: 250 * 1024 * 1024 + 1,
+      slice: (start: number, end: number) => ({ text: async () => content.slice(start, end) }) } as unknown as File;
+    await expect(classifyComposerFiles([file], true)).rejects.toThrow("250 MiB");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
   it("leaves raw files on the ordinary path when the flag is off", async () => {
     const file = stepFile("part.step");
     expect(await classifyComposerFiles([file], false)).toEqual({ files: [file], cadPackages: [] });
