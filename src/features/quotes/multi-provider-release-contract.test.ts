@@ -8,7 +8,7 @@ const readRootFile = (path: string): string =>
   readFileSync(resolve(process.cwd(), path), "utf8");
 
 describe("1.0 multi-provider release contract", () => {
-  it("pins the four-provider 1.0 launch set and process-specific release proof", () => {
+  it("pins the six-provider 1.0 launch set and process-specific release proof", () => {
     const prd = readRootFile("PRD.md");
     const plan = readRootFile("PLAN.md");
     const roadmap = readRootFile("ROADMAP.md");
@@ -26,11 +26,12 @@ describe("1.0 multi-provider release contract", () => {
       runbook,
       foundingBeta,
     ];
-    // Blaine's October 20, 2026 decision: 1.0 ships with Xometry, Fictiv and Quickparts (CNC) and
-    // RMFG (sheet metal); Weerg, Geomiq and OSH Cut are 1.1. Every contract still names all seven
-    // so the 1.1 deferral stays explicit, and states the four-provider minimum in its own words.
-    const fourProviderSet =
-      /\bfour\b[\s\S]{0,80}?independently\s+admitted\s+and\s+production-\s*certified|all\s+four\s+(?:providers\s+are\s+independently\s+admitted|qualify)|Four\s+automatic\s+quote\s+sources\s+must\s+be\s+independently\s+admitted/i;
+    // Blaine's October 20, 2026 decision set 1.0 to Xometry, Fictiv and Quickparts (CNC) and RMFG
+    // (sheet metal); on December 4, 2026 he added SendCutSend and OSH Cut (sheet metal). Weerg and
+    // Geomiq are 1.1. Every contract still names all eight so the 1.1 deferral stays explicit, and
+    // states the six-provider minimum in its own words.
+    const sixProviderSet =
+      /\bsix\b[\s\S]{0,80}?independently\s+admitted\s+and\s+production-\s*certified|all\s+six\s+(?:providers\s+are\s+independently\s+admitted|qualify)|Six\s+automatic\s+quote\s+sources\s+must\s+be\s+independently\s+admitted/i;
     // PLAN keeps the superseded September 4 and September 28 decisions as dated history under the
     // decision-log heading; only the wording above that heading is the current contract.
     const decisionLogIndex = plan.indexOf("## Decision log");
@@ -54,12 +55,13 @@ describe("1.0 multi-provider release contract", () => {
         "Weerg",
         "Geomiq",
         "RMFG",
+        "SendCutSend",
         "OSH Cut",
       ]) {
         expect(source).toContain(provider);
       }
-      expect(source).toMatch(fourProviderSet);
-      expect(source).toMatch(/Weerg,\s+Geomiq\s+and\s+OSH\s+Cut\s+are\s+1\.1/);
+      expect(source).toMatch(sixProviderSet);
+      expect(source).toMatch(/Weerg\s+and\s+Geomiq\s+are\s+1\.1/);
       expect(source).toMatch(/CNC/i);
       expect(source).toMatch(/process-specific|applicable process/i);
       expect(source).toMatch(/production-\s*certified/i);
@@ -86,36 +88,38 @@ describe("1.0 multi-provider release contract", () => {
     }
 
     expect(prd).toMatch(
-      /Completion:\*\*\s+all\s+four\s+named\s+providers[\s\S]*?proves\s+Xometry,\s+Fictiv\s+and\s+Quickparts[\s\S]*?proves\s+RMFG/,
+      /Completion:\*\*\s+all\s+six\s+named\s+providers[\s\S]*?proves\s+Xometry,\s+Fictiv\s+and\s+Quickparts[\s\S]*?proves\s+RMFG/,
     );
     expect(plan).toMatch(
-      /from\s+the\s+four\s+independently\s+admitted\s+and\s+production-certified,\s+package-eligible\s+sources/,
+      /from\s+the\s+six\s+independently\s+admitted\s+and\s+production-certified,\s+package-eligible\s+sources/,
     );
-    expect(acceptance).toMatch(/Xometry,\s+Fictiv\s+and\s+Quickparts\s+are\s+independently\s+admitted\s+and\s+production-certified\s+for\s+the\s+same\s+CNC\s+validation\s+envelope,\s+and\s+RMFG\s+for\s+the\s+sheet-metal\s+validation\s+envelope/);
-    expect(runbook).toContain("1.0 ships only when all four providers are independently admitted");
+    expect(acceptance).toMatch(/Xometry,\s+Fictiv\s+and\s+Quickparts\s+are\s+independently\s+admitted\s+and\s+production-certified\s+for\s+the\s+same\s+CNC\s+validation\s+envelope,\s+and\s+RMFG,\s+SendCutSend\s+and\s+OSH\s+Cut\s+for\s+the\s+sheet-metal\s+validation\s+envelope/);
+    expect(runbook).toContain("1.0 ships only when all six providers are independently admitted");
     expect(roadmap).toMatch(
       /CNC-first comparison requires\s+Xometry,\s+Fictiv\s+and\s+Quickparts\s+to\s+return\s+current\s+live\s+offers/,
     );
     expect(foundingBeta).toContain(
-      "Four automatic quote sources must be independently admitted and",
+      "Six automatic quote sources must be independently admitted and",
     );
     for (const source of [plan, acceptance, runbook, foundingBeta]) {
       expect(source).toMatch(
         /at\s+least\s+one\s+unaided\s+eligible\s+CNC\s+participant\s+attempt[\s\S]{0,140}current,\s+independently\s+traceable\s+live\s+offer[\s\S]{0,160}each\s+of\s+Xometry,\s+Fictiv\s+and\s+Quickparts[\s\S]{0,120}same\s+disclosed\s+package\s+and\s+scope/i,
       );
     }
-    expect(acceptance).toMatch(/provider lanes beyond the four named 1\.0 providers/i);
+    expect(acceptance).toMatch(/provider lanes beyond the six named 1\.0 providers/i);
     expect(plan).toMatch(/RapidDirect is outside the named 1\.0\s+portfolio and is not a release gate/i);
+    expect(plan).toContain("### December 4, 2026 — Six-provider 1.0 launch set");
     expect(plan).toContain("### October 20, 2026 — Four-provider 1.0 launch set");
     expect(plan).toContain("### September 28, 2026 — Seven-provider 1.0 portfolio (superseded)");
     expect(plan).toContain("September 4, 2026 — Five-provider launch contract (superseded)");
+    expect(plan.indexOf("### December 4, 2026")).toBeLessThan(plan.indexOf("### October 20, 2026"));
     expect(plan.indexOf("### October 20, 2026")).toBeLessThan(plan.indexOf("### September 28, 2026"));
     expect(acceptance).toMatch(/Account existence,[\s\S]*?source integration,[\s\S]*?live quote verification,[\s\S]*?production certification/);
 
     // The reviewed provider data carries the same decision: the permissions matrix `in_1_0` flags
     // and the registry `oneDotZero` list (compared by scripts/provider-permissions-check.mjs) name
-    // exactly the four launch providers, and the 1.1 providers stay in the matrix as not in 1.0.
-    const launchKeys = ["fictiv", "quickparts", "rmfg", "xometry"];
+    // exactly the six launch providers, and the 1.1 providers stay in the matrix as not in 1.0.
+    const launchKeys = ["fictiv", "oshcut", "quickparts", "rmfg", "sendcutsend", "xometry"];
     const matrix = JSON.parse(readRootFile("docs/providers/permissions-matrix.v1.json")) as {
       providers: { key: string; in_1_0: boolean; enabled_for_paid_automation: boolean }[];
     };
@@ -124,7 +128,7 @@ describe("1.0 multi-provider release contract", () => {
     };
     expect(matrix.providers.filter((row) => row.in_1_0).map((row) => row.key).sort()).toEqual(launchKeys);
     expect(registry.oneDotZero).toEqual(launchKeys);
-    for (const key of ["geomiq", "oshcut", "sendcutsend", "weerg"]) {
+    for (const key of ["geomiq", "weerg"]) {
       expect(matrix.providers.find((row) => row.key === key)).toMatchObject({
         in_1_0: false,
         enabled_for_paid_automation: false,

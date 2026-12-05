@@ -48,9 +48,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const temporaryRoots = [];
 // Weerg is blocked and RMFG substitutes, so Weerg stays in the matrix as not in 1.0.
 // Blaine's 2026-10-20 four-provider decision: Xometry, Fictiv and Quickparts (CNC) and RMFG (sheet
-// metal) ship in 1.0; Weerg, Geomiq, OSH Cut and SendCutSend are 1.1 and stay in the matrix as not in 1.0.
-const EXPECTED_1_0_KEYS = ["xometry", "fictiv", "quickparts", "rmfg"];
-const EXPECTED_1_1_KEYS = ["weerg", "geomiq", "oshcut", "sendcutsend"];
+// metal) ship in 1.0 (OSH Cut and SendCutSend joined on 2026-12-04); Weerg and Geomiq are 1.1 and stay in the matrix as not in 1.0.
+const EXPECTED_1_0_KEYS = ["xometry", "fictiv", "quickparts", "rmfg", "oshcut", "sendcutsend"];
+const EXPECTED_1_1_KEYS = ["weerg", "geomiq"];
 
 afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
@@ -118,7 +118,7 @@ describe("OVD-724 provider permissions matrix lint", () => {
     const result = await checkProviderPermissions({ rootDir: repoRoot, today: "2026-10-11" });
     expect(result.ok).toBe(true);
     expect(result.providerCount).toBe(9);
-    expect(result.enabledKeys).toEqual(["xometry", "fictiv", "quickparts", "rmfg"]);
+    expect(result.enabledKeys).toEqual(["xometry", "fictiv", "quickparts", "rmfg", "oshcut", "sendcutsend"]);
     expect([
       "provider-integrations/provider-registry.v1.json",
       "provider-integrations/*/manifest.v1.json",
@@ -233,9 +233,9 @@ describe("OVD-724 provider permissions matrix lint", () => {
     ["geomiq", "Geomiq",
       "User terms mention Geomiq's own automated data extraction for quoting. They do not grant customers a right to automate the portal. Ask for partner API access and written permission. 2026-10-22 owner override (appended): Owner explicitly cleared quote-only automated quoting on his own accounts on 2026-10-22, accepting ToS risk until a cease-and-desist; no orders. The silent ToS stance is unchanged. No vendor was contacted; agents never contact vendors. The partner-API and written-permission ask above stays open. 2026-10-20 four-provider decision (applied 2026-11-02, OVD-1004): Geomiq is not in 1.0 and is a 1.1 provider, so enabled_for_paid_automation is derived false while this owner override stays recorded."],
     ["oshcut", "OSH Cut",
-      "Sales terms are silent on automation. Ask for partner API access and written permission. Historical admission permission basis: owner_approved (OVD-641), recorded by Blaine on 2026-10-15; the planned OVD-677 go-live was superseded by the 2026-10-20 default-off decision. OSH Cut remains liveAdapter:false with no session secrets and egress:none. This is not a matrix clearance, so enabled_for_paid_automation stays derived false. 2026-10-22 owner override (appended): Owner explicitly cleared quote-only automated quoting on his own accounts on 2026-10-22, accepting ToS risk until a cease-and-desist; no orders. The silent ToS stance is unchanged. No vendor was contacted; agents never contact vendors. It supersedes the \"not a matrix clearance\" sentence above: the override is the matrix clearance; runtime gates (liveAdapter, session secrets, egress, admission) are unchanged. The partner-API and written-permission ask above stays open. 2026-10-20 four-provider decision (applied 2026-11-02, OVD-1004): OSH Cut is not in 1.0 and is a 1.1 provider, so enabled_for_paid_automation is derived false while this owner override stays recorded."],
+      "Sales terms are silent on automation. Ask for partner API access and written permission. Historical admission permission basis: owner_approved (OVD-641), recorded by Blaine on 2026-10-15; the planned OVD-677 go-live was superseded by the 2026-10-20 default-off decision. OSH Cut remains liveAdapter:false with no session secrets and egress:none. This is not a matrix clearance, so enabled_for_paid_automation stays derived false. 2026-10-22 owner override (appended): Owner explicitly cleared quote-only automated quoting on his own accounts on 2026-10-22, accepting ToS risk until a cease-and-desist; no orders. The silent ToS stance is unchanged. No vendor was contacted; agents never contact vendors. It supersedes the \"not a matrix clearance\" sentence above: the override is the matrix clearance; runtime gates (liveAdapter, session secrets, egress, admission) are unchanged. The partner-API and written-permission ask above stays open. 2026-10-20 four-provider decision (applied 2026-11-02, OVD-1004): OSH Cut is not in 1.0 and is a 1.1 provider, so enabled_for_paid_automation is derived false while this owner override stays recorded. 2026-12-04 update (Blaine): OSH Cut moves into the 1.0 launch set for sheet-metal and plate parts, so in_1_0 is true and enabled_for_paid_automation is derived true from the owner override. Runtime gates (liveAdapter, session secrets, egress, admission) are unchanged and still required."],
     ["sendcutsend", "SendCutSend",
-      "Named in OVD-724. Not in the current outreach ask list. No partner-API draft is prepared until Blaine adds it. 2026-10-22 owner override (appended): Owner explicitly cleared quote-only automated quoting on his own accounts on 2026-10-22, accepting ToS risk until a cease-and-desist; no orders. The silent ToS stance is unchanged. No vendor was contacted; agents never contact vendors. 2026-10-20 four-provider decision (applied 2026-11-02, OVD-1004): SendCutSend is not in 1.0 and is a 1.1 provider, so enabled_for_paid_automation is derived false while this owner override stays recorded."],
+      "Named in OVD-724. Not in the current outreach ask list. No partner-API draft is prepared until Blaine adds it. 2026-10-22 owner override (appended): Owner explicitly cleared quote-only automated quoting on his own accounts on 2026-10-22, accepting ToS risk until a cease-and-desist; no orders. The silent ToS stance is unchanged. No vendor was contacted; agents never contact vendors. 2026-10-20 four-provider decision (applied 2026-11-02, OVD-1004): SendCutSend is not in 1.0 and is a 1.1 provider, so enabled_for_paid_automation is derived false while this owner override stays recorded. 2026-12-04 update (Blaine): SendCutSend moves into the 1.0 launch set for sheet-metal and plate parts, so in_1_0 is true and enabled_for_paid_automation is derived true from the owner override. Runtime gates (liveAdapter, session secrets, egress, admission) are unchanged and still required."],
   ])("pins the full %s notes, keeps prior notes before the 2026-10-22 override, and matches the Markdown row", async (key, displayName, fullNotes) => {
     const { document, markdown } = await readRepoMatrix();
     const row = document.providers.find((provider) => provider.key === key);
@@ -256,8 +256,8 @@ describe("OVD-724 provider permissions matrix lint", () => {
     expect(row.owner_override.recorded_on).toBe(["geomiq", "oshcut", "sendcutsend"].includes(key) ? "2026-10-22" : "2026-10-21");
     expect(row.written_permission).toBeNull();
     expect(row.replies).toEqual([]);
-    // The 2026-10-20 four-provider decision keeps Geomiq, OSH Cut and SendCutSend out of 1.0: their
-    // override stays recorded, but enablement derives false until in_1_0 is true again.
+    // The 2026-10-20 decision kept Geomiq (and Weerg) out of 1.0; OSH Cut and SendCutSend joined the
+    // launch set on 2026-12-04. An override stays recorded either way, and enablement derives from in_1_0.
     expect(row.in_1_0).toBe(inLaunchSet);
     expect(deriveEnabledForPaidAutomation(row)).toBe(inLaunchSet);
     const cleared = { ...row, in_1_0: true, enabled_for_paid_automation: true };

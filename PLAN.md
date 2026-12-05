@@ -29,22 +29,34 @@ Status routing follows `AGENTS.md` and is strict:
 
 **OverDrafter 1.0 — Part to Quote (controlled design-partner beta)**
 
-Target customer: a hands-on buyer at an individual, student, freelance, or very
-small-company scale who needs a trustworthy price for a manufacturable part.
+Target customer (Blaine, December 4, 2026): a multidisciplinary engineering
+contracting firm with limited mechanical capability and no SolidWorks (it might
+have Onshape) that has to prototype and then produce a product. The first such
+customer is on a free beta and is building the enclosure for a novel wireless
+power product. Its name is withheld from this public repository on purpose.
+The earlier target, a hands-on buyer at an individual, student, freelance or
+very small-company scale who needs a trustworthy price for a manufacturable
+part, remains a supported user, not the lead one.
 
 Release outcome: an invited buyer independently completes the authenticated,
 production journey from one package inside the exact CNC validation envelope
-to trustworthy, comparable quote decisions from the four independently
+to trustworthy, comparable quote decisions from the six independently
 admitted and production-certified, package-eligible sources in the 1.0 launch
-set (Blaine, October 20, 2026): Xometry, Fictiv and Quickparts for the CNC
-validation package and RMFG for the sheet-metal validation package, each only
-for its own envelope. Weerg, Geomiq and OSH Cut are 1.1. Inapplicable
-providers do not count as CNC quotes. This release remains controlled; it is
-not public general availability.
+set (Blaine, October 20, 2026, widened December 4, 2026). A CNC package is
+quoted by the CNC sources and a sheet-metal package by the sheet-metal sources:
+Xometry, Fictiv and Quickparts for the CNC validation package and RMFG, SendCutSend and OSH Cut for
+the sheet-metal validation package, each only for its own envelope. Weerg and
+Geomiq are 1.1. Inapplicable providers do not count as CNC quotes. CAD package
+import and PDM are also in 1.0 scope (December 4, 2026), so a customer without
+SolidWorks can bring a CAD package in through STEP or an Onshape export, hold
+released versions in PDM, and then get quotes. This release remains controlled;
+it is not public general availability.
 
-Release is evidence-based and currently has no calendar target. “Bug-free” is
-not a usable gate, and a first paid customer belongs to the 1.2 commercial
-pilot. The measurable 1.0 gates are in `ACCEPTANCE_CRITERIA.md`.
+The 1.0 date is the soonest available: a live customer is waiting (Blaine,
+December 4, 2026). The earlier November 13 beta target and November 20 fallback
+are retired and are not targets. Release is evidence-based. “Bug-free” is not a
+usable gate, and a first paid customer belongs to the 1.2 commercial pilot: the
+beta is free. The measurable 1.0 gates are in `ACCEPTANCE_CRITERIA.md`.
 
 ## Status and direction update — December 4, 2026
 
@@ -57,8 +69,10 @@ itself is recorded in the decision log.
 - `OVD-419` and `OVD-206` are Done in Linear. `OVD-199` is In Progress. The
   "Next: `OVD-419`" sentence and the `OVD-199` Blocked line below are history.
 - The November 13 beta target and November 20 fallback in
-  `docs/plans/beta-launch-plan.md` have passed. `OVD-319` is still in Backlog,
-  so the beta is not enabled. A new target is an open question.
+  `docs/plans/beta-launch-plan.md` have passed and are retired as targets.
+  `OVD-319` is still in Backlog, so the beta is not enabled. Blaine set the new
+  1.0 date on December 4, 2026: the soonest available, because a live customer
+  is waiting.
 - `OVD-1168` (urgent, Backlog): a live Xometry quote failed with
   `login_required` because the hosted session was not authenticated.
 
@@ -70,10 +84,12 @@ itself is recorded in the decision log.
    Backlog: `OVD-1211` (deny file and network access in the STEP reader's sandbox before S5 queues imports),
    `OVD-1209`, `OVD-1212`, `OVD-1213`, `OVD-1206`. Related: `OVD-1203` (read
    SOLIDWORKS properties) is In Progress; `OVD-1189`, `OVD-1192` and `OVD-1194`
-   are Backlog. Behavior is in `docs/cad-package-import.md`.
-2. **Beta vendor work.** #1073 (RMFG stock, `OVD-1178`), #1074 (SendCutSend
-   sheet lane, `OVD-1177`) and #1076 (OSH Cut cart configuration, `OVD-1055`) are
-   open and mergeable; #1073 and #1074 fail only the merge gate, #1076 also fails
+   are Backlog. Behavior is in `docs/cad-package-import.md`. The customer has
+   no SolidWorks Pack and Go, so import must also work from STEP or an Onshape
+   export (`OVD-1215`, a roadmap item: not built, and not claimed as working).
+2. **Beta vendor work (all three are now 1.0 gates).** #1073 (RMFG stock,
+   `OVD-1178`), #1074 (SendCutSend sheet lane, `OVD-1177`) and #1076 (OSH Cut
+   cart configuration, `OVD-1055`) are open and mergeable; #1073 and #1074 fail only the merge gate, #1076 also fails
    vendor-pr-serialization. Draft #1075 (`OVD-1179`, vendor set with
    parent-bound permits) conflicts with main and fails `test` and `ci`. Also
    `OVD-199`, `OVD-380`, `OVD-1176`, `OVD-1180`, `OVD-520` (Jarvis; due date
@@ -83,14 +99,23 @@ itself is recorded in the decision log.
 
 ### Then, in order
 
-1. **PDM as the system of record (now).** Add the approval flow with a defined
-   approver, configuration picker (`OVD-1189`), purchased-part flag in the
-   product (`OVD-1194`), delete block for released parts in Trash (`OVD-1193`)
-   and the metadata model (`OVD-323`). The schema, version history, compare and
-   release button already exist.
+1. **PDM as the system of record (now, in 1.0).** Add the approval flow with a
+   defined approver, configuration picker (`OVD-1189`), purchased-part flag in
+   the product (`OVD-1194`), delete block for released parts in Trash
+   (`OVD-1193`) and the metadata model (`OVD-323`). The schema, version history,
+   compare and release button already exist. Released versions follow a state
+   machine, not tags: Released to Obsolete (required reason, blocks new orders,
+   points to the replacement) and Released to Superseded when a newer revision
+   releases, each transition logged with actor and reason (`OVD-1214`).
+   Free-form tags stay separate and never gate ordering. Approve and release
+   permissions are deferred (`OVD-1216`) until after the first beta.
 2. **Requirements capture (now, alongside 1).** Structured requirements per part
-   version with load-case and cost-target fields. No issue exists yet; start
-   with a schema proposal.
+   version with load-case and cost-target fields. No issue exists yet for those
+   fields; start with a schema proposal. The prototype and production stage
+   design sits here: a stage on the part version (`OVD-1218`), the revision
+   scheme by stage (`OVD-1219`), the release-to-Production gate checklist
+   (`OVD-1220`) and one engineering services catalog (`OVD-1221`). The design is
+   in `docs/MISSION.md`.
 3. **Automated quoting and supplier matching (next).** Built on the costed BOM
    (`src/features/assembly-bom`) and the vendor work.
 4. **Factory handoff bundle (next).** Obtain the target system's input
@@ -103,9 +128,12 @@ Exit criteria for each phase are in `docs/MISSION.md`.
 ### Admission note
 
 The promotion gate in `ROADMAP.md` and the work admission rule below still
-apply. Items 1 to 5 are admitted as a track alongside the 1.0 gates, not instead
-of them. If a design lifecycle task would delay the next 1.0 proof, the 1.0 proof
-goes first.
+apply. Blaine moved CAD import and PDM into 1.0 on December 4, 2026. Items 1 and
+2 are 1.0 scope, and `ACCEPTANCE_CRITERIA.md` carries their gates. Items 3 to 5
+are still later work. No safety, provider-admission or no-order gate is relaxed
+to make room for them. With the date set to the soonest available, anything that
+is not on the shortest path to the waiting customer's journey (import, PDM,
+requirements, quote, handoff) waits.
 
 ## Scope
 
@@ -121,9 +149,9 @@ goes first.
 - Fictiv and Quickparts as the additional CNC-first automatic quote sources,
   each requiring independent package eligibility, admission, live-offer proof,
   and production certification
-- RMFG as the process-specific 1.0 sheet-metal integration and qualification
-  work; keep inapplicable packages unsupported and manual-review outcomes
-  distinct from automatic live offers
+- RMFG, SendCutSend and OSH Cut as the process-specific 1.0 sheet-metal
+  integration and qualification work; keep inapplicable packages unsupported
+  and manual-review outcomes distinct from automatic live offers
 - one provider-neutral permit, preflight, session-isolation, finite-failure,
   and normalized-offer contract with versioned provider envelopes
 - honest live-offer, provider-guidance, and unsupported terminal states
@@ -133,22 +161,25 @@ goes first.
 - external design-partner validation of the complete journey
 - approved customer file-disclosure confirmation, data-handling notice, and
   support path before any proprietary external upload
-- design lifecycle track (December 4, 2026): CAD package import, PDM, then
-  requirements capture, as listed in the status update above. This track does
-  not widen the 1.0 promise or its acceptance gates.
+- design lifecycle (December 4, 2026): CAD package import (including a path
+  that works without SolidWorks Pack and Go), PDM with a released-version
+  state machine, and requirements capture with the prototype and production
+  stage model, as listed in the status update above. The stage model records
+  sign-offs and checklists; it does not run automated DFM, DFA or FEA in 1.0.
 
 ### Excluded
 
 - anonymous quote creation or account claim/transfer
 - subscription activation, manufacturing payment, or in-app ordering
 - unadmitted or uncertified automatic vendor integrations
-- Weerg, Geomiq and OSH Cut as 1.0 automatic quote sources; they are 1.1
-  (Blaine, October 20, 2026), and no owner clearance, merged adapter or local
-  live evaluation adds them to the launch set
+- Weerg and Geomiq as 1.0 automatic quote sources; they are 1.1 (Blaine,
+  October 20, 2026), and no owner clearance, merged adapter or local live
+  evaluation adds them to the launch set
 - supplier directory and outreach agents
-- geometry/cost intelligence and DFM/DFA services
+- geometry/cost intelligence and automated DFM/DFA/FEA execution (the services
+  catalog and the stage checklists are captured as requirements, not run)
 - CAD/drawing generation, reconstruction, or editing (PDM and CAD package import
-  moved into the design lifecycle track on December 4, 2026)
+  moved into 1.0 scope on December 4, 2026)
 - inspection, warehousing, shipping, and fulfillment
 - native mobile, desktop, or CAD plug-in release work
 - team procurement workflow
@@ -271,21 +302,22 @@ release impact rather than silently inheriting an older image's qualification.
    - Certify Fictiv first. RapidDirect is outside the named 1.0
      portfolio and is not a release gate; consider it for 1.1 only if it fits
      an existing qualified 1.0 envelope.
-   - The 1.0 launch set (Blaine, October 20, 2026) is Xometry, Fictiv and
-     Quickparts for the CNC validation package and RMFG for the sheet-metal
-     validation package. Weerg, Geomiq and OSH Cut are 1.1. RMFG requires
-     evidence-backed process-specific qualification and is never a CNC source.
+   - The 1.0 launch set (Blaine, October 20, 2026; widened December 4, 2026) is
+     Xometry, Fictiv and Quickparts for the CNC validation package and RMFG,
+     SendCutSend and OSH Cut for the sheet-metal validation package. Weerg and
+     Geomiq are 1.1. RMFG, SendCutSend and OSH Cut each require evidence-backed
+     process-specific qualification and are never CNC sources.
      Candidate status, account existence, and source integration are not
      admission or proof of live quoting. A substitution cannot silently remove
-     a named provider from the four-provider 1.0 commitment; shipping with
-     fewer than four or with a substitute is an explicit Blaine decision
+     a named provider from the six-provider 1.0 commitment; shipping with
+     fewer than six or with a substitute is an explicit Blaine decision
      (`TODO(Blaine)` B1 in `docs/1-0-beta-runbook.md`).
    - Keep eMachineShop available as a default-on manual RFQ source. It has no
      live adapter, so its admission policy and browser dispatch stay disabled.
-   - Require all four providers to be independently admitted and
+   - Require all six providers to be independently admitted and
      production-certified, each for its own envelope: Xometry, Fictiv and
-     Quickparts for the CNC-first comparison and RMFG for the sheet-metal
-     validation package, before `OVD-319` may enable the beta. Only a
+     Quickparts for the CNC-first comparison and RMFG, SendCutSend and OSH Cut
+     for the sheet-metal validation package, before `OVD-319` may enable the beta. Only a
      separately admitted automatic route may be presented as a production live
      source.
 7. **`OVD-319` — Certify and enable the scoped 1.0 production beta**
@@ -310,8 +342,8 @@ release impact rather than silently inheriting an older image's qualification.
    - Before release, require at least one unaided eligible CNC participant
      attempt to return one current, independently traceable live offer from each
      of Xometry, Fictiv and Quickparts for the same disclosed package and scope,
-     and at least one sheet-metal attempt to return a live RMFG offer inside its
-     own applicable process envelope, without counting an inapplicable provider
+     and at least one sheet-metal attempt to return a live offer from each of
+     RMFG, SendCutSend and OSH Cut inside its own applicable process envelope, without counting an inapplicable provider
      as a CNC quote or treating manual guidance as a live offer.
    - Stop at four weeks from first activation or twenty automatic-provider runs
      under the default program, and publish the sanitized value, effort,
@@ -378,12 +410,13 @@ release impact rather than silently inheriting an older image's qualification.
 ### Move behind 1.0
 
 - `OVD-228` and `OVD-320`: 1.2 Monetization and First Paid Pilot.
-- Weerg, Geomiq, OSH Cut and other providers beyond the four named 1.0 sources
+- Weerg, Geomiq and other providers beyond the six named 1.0 sources
   that fit an existing certified envelope: the first 1.1 execution lane
   immediately after 1.0.
 - process, material, or package expansion beyond the qualified 1.0 provider
-  envelopes: 1.2 unless separately promoted through the evidence gate. RMFG
-  process-specific 1.0 sheet-metal work is not deferred by this rule.
+  envelopes: 1.2 unless separately promoted through the evidence gate. RMFG,
+  SendCutSend and OSH Cut process-specific 1.0 sheet-metal work is not deferred
+  by this rule.
 - internal manual-request operations: 1.2 unless external validation proves it
   is required for a trustworthy 1.0 outcome.
 - all CAD-native, supplier-network, intelligence, fulfillment, and mobile work:
@@ -396,7 +429,8 @@ release impact rather than silently inheriting an older image's qualification.
   `OVD-326/327/328/329`) into the newer surviving set
 - reconcile overlapping Protolabs (`OVD-200`, `OVD-297`) work before promotion;
   reconcile historical OSH Cut (`OVD-211`, `OVD-299`) records with its current
-  owner `OVD-402` (1.1 work since October 20, 2026) without creating a second
+  owner `OVD-402` (1.1 work from October 20 to December 4, 2026; in 1.0 since
+  December 4, 2026) without creating a second
   provider implementation
 - treat archived hosting and adapter tasks still marked In Progress as stale
   history, not active work; supersede them where `OVD-206` owns the remaining
@@ -446,7 +480,8 @@ Current sentence (superseded by the December 4, 2026 sentence below; kept as his
 > sequential no-upload authentication checks. The approved three-provider
 > offline wave proceeds independently, with operational criteria left unproven.**
 
-December 4, 2026 sentence (proposed, awaiting Blaine):
+December 4, 2026 sentence (sequencing confirmed by Blaine's answers the same day, with
+CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 > **Next: finish the three in-flight items (import behind `OVD-1211`, the beta
 > vendor pull requests, `OVD-1207` and `OVD-1208`), then PDM and requirements
@@ -455,21 +490,56 @@ December 4, 2026 sentence (proposed, awaiting Blaine):
 
 ## Decision log
 
+### December 4, 2026 — Six-provider 1.0 launch set
+
+- Blaine moved SendCutSend and OSH Cut into 1.0 (sheet-metal and plate parts).
+  The launch set is now six automatic quote providers, each independently
+  admitted and production-certified for its own envelope: Xometry, Fictiv and
+  Quickparts for the CNC validation package and RMFG, SendCutSend and OSH Cut
+  for the sheet-metal validation package. Weerg and Geomiq stay 1.1.
+- This widens the October 20 four-provider set below, which is kept as history.
+  The beta-enablement preflight fails unless all six qualify. A provider that
+  fails is never dropped or replaced silently; shipping with fewer than six or
+  with a substitute is an explicit Blaine decision (`TODO(Blaine)` B1 in
+  `docs/1-0-beta-runbook.md`).
+- The permissions matrix `in_1_0` flags, the registry `oneDotZero` list and
+  the contract test pins were updated together in the same pull request. No
+  runtime code reads them; live adapters, session secrets, egress and admission
+  stay separate gates.
+
+### December 4, 2026 — Scope, customer, date and lifecycle answers
+
+- CAD package import and PDM are in 1.0 scope. Both have acceptance gates in
+  `ACCEPTANCE_CRITERIA.md`.
+- Target customer: a multidisciplinary engineering contracting firm with limited
+  mechanical capability and no SolidWorks (it might have Onshape) that must
+  prototype and then produce a product; the first customer is building a
+  wireless power product enclosure. It is on a free beta. The company is not
+  named here on purpose because this repository is public. Import must work
+  without SolidWorks Pack and Go, from STEP or an Onshape export (`OVD-1215`).
+  That path is a roadmap item and is not built.
+- The 1.0 date is the soonest available because a live customer is waiting. The
+  November 13 and November 20 dates are retired as targets.
+- Released versions follow a lifecycle state machine, not tags (`OVD-1214`).
+  PDM approve and release permissions are deferred (`OVD-1216`). An admin mode
+  for the owner account, who is also a normal user, has a council
+  recommendation recorded on `OVD-1217`; it is not implemented.
+- Requirements capture includes the prototype and production stage model, the
+  revision scheme by stage, the release-to-Production gate and the services
+  catalog (`OVD-1218` to `OVD-1221`). Design in `docs/MISSION.md`.
+
 ### December 4, 2026 — Design-engineering direction
 
 - Blaine asked for the roadmap docs to reflect the evolution of OverDrafter from
   a CAD and manufacturing quoting tool into the upstream design-engineering
   layer, and for a mission document (`docs/MISSION.md`). The sequencing above
   was sent to him the same day.
-- CAD package import and PDM move into scope as a track alongside 1.0. They do
-  not change the 1.0 customer promise, the four-provider launch set or
-  `ACCEPTANCE_CRITERIA.md`.
+- CAD package import and PDM were proposed as a track alongside 1.0. Blaine's
+  answers the same day (see the next entry) moved them into 1.0 scope.
 - Import defaults from December 2 and 3 (reuse and duplicates, purchased parts,
   last-saved configuration, multi-body STEP) are in `docs/cad-package-import.md`
   and `OVD-1205`.
-- Open for Blaine: whether the track joins 1.0 scope or becomes its own numbered
-  release, the target customer, a new 1.0 date, approval authority for PDM
-  release, and the sheet and plate beta vendor set (see the pull request).
+- The open questions were answered the same day; see the next entry.
 
 ### September 10, 2026 — Durable private engineering intake
 

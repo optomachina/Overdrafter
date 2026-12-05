@@ -23,7 +23,7 @@ would cost to make as the design changes, and hands a released part to
 production as one versioned bundle. The repository already has the groundwork:
 readers for SOLIDWORKS and STEP files, a version and release model, requirement
 extraction from drawings, a costed parts list, and quoting integrations being
-prepared for a controlled beta with four manufacturers. The requirements,
+prepared for a controlled beta with six manufacturers. The requirements,
 cost-target and handoff pieces are not built yet.
 
 ## What we are doing
@@ -72,14 +72,22 @@ Getting a hardware part from a design to a factory is a chain of manual handoffs
 
 ### Who it is for
 
-This is a working hypothesis, not a settled decision. The 1.0 documents name the
-first customer as a hands-on buyer: an individual, student, freelance engineer or
-very small company who needs a price for a manufacturable part. The wider
-direction points at engineers and small hardware teams who both design parts and
-have to get them made. Whether the target customer changes is an open question
-for Blaine (see the pull request that introduced this document). No customer
-names, counts or usage figures belong in this document until they are recorded
-with evidence.
+Blaine set the current target customer on December 4, 2026: a multidisciplinary
+engineering contracting firm with limited mechanical capability. It has no
+SolidWorks (it might have Onshape) and it has to prototype a product and then
+produce it. The first such customer is on a free beta and is building the
+enclosure for a novel wireless power product. Its name is withheld from this
+public repository on purpose.
+
+Two consequences follow. Import cannot depend on SolidWorks Pack and Go: it has
+to work from a STEP file or an Onshape export. That path is a roadmap item
+(OVD-1215), not something that works today. And the product has to carry a part
+from prototype to production, which is why the stage model below exists.
+
+The earlier 1.0 target, a hands-on buyer (an individual, student, freelance
+engineer or very small company) who needs a price for a manufacturable part,
+remains a supported user. No customer counts or usage figures belong in this
+document until they are recorded with evidence.
 
 ### Why us, and why now
 
@@ -99,8 +107,10 @@ Each principle names the place in the repository where it already holds.
    provider returned one. Unsupported, manual-review and failed outcomes are
    shown as what they are. (`PRD.md`, `docs/1-0-beta-runbook.md`.)
 2. **History is not edited.** Uploads and saves append new versions instead of
-   overwriting. A released or obsolete version cannot be changed or deleted; a
-   change is a new version and the next revision. (`docs/pdm-versions-revisions.md`.)
+   overwriting. A released or obsolete version cannot be changed or deleted at the database
+   level; a change is a new version and the next revision. One product path,
+   deleting released parts through the bulk Trash flow, is not blocked yet
+   (OVD-1193). (`docs/pdm-versions-revisions.md`.)
 3. **People keep release authority.** Software proposes and checks; a person
    releases. (`docs/engineering-control-plane.md`.)
 4. **Safety gates come before disclosure.** Export-control checks run before a
@@ -151,9 +161,12 @@ carry all of it. See `ARCHITECTURE.md` for the boundaries.
 
 ## Roadmap
 
-The sequence below is the one sent to Blaine on December 4, 2026. "Finish first"
-items are already in flight. Phases 1 and 2 run together. Statuses are as of
-December 4, 2026; `PLAN.md` carries the live detail.
+The sequence below was sent to Blaine on December 4, 2026 and he confirmed it
+the same day, with CAD import and PDM in 1.0 scope. The 1.0 date is the soonest
+available because a live customer is waiting; the old November dates are
+retired. "Finish first" items are already in flight. Phases 1 and 2 run
+together. Statuses are as of December 4, 2026; `PLAN.md` carries the live
+detail.
 
 ### Finish first
 
@@ -165,12 +178,16 @@ denied, and must be done before imports are queued from the screen), OVD-1209, O
 and OVD-1206.
 *Exit:* a signed-in user uploads a real SOLIDWORKS Pack and Go or an assembly
 STEP and gets items, versions, BOM lines and a readable report, checked
-end to end with a real assembly from the Workstation.
+end to end with a real assembly from the Workstation. A second exit covers the
+target customer: the same result from a STEP file or an Onshape export, without
+SolidWorks (OVD-1215; not built, and the exact Onshape export format is still to
+be confirmed with the customer).
 
 **B. Beta vendor work.** Open pull requests #1073 (RMFG stock), #1074
 (SendCutSend sheet lane), #1076 (OSH Cut cart configuration) and draft #1075
 (vendor set with parent-bound permits), under OVD-199, OVD-1177, OVD-1178 and
-OVD-1179, plus OVD-520. All are overdue against the October launch plan.
+OVD-1179, plus OVD-520. SendCutSend and OSH Cut are now 1.0 gates, alongside
+RMFG. The old November launch dates have passed and are retired.
 *Exit:* the 1.0 acceptance gates in `ACCEPTANCE_CRITERIA.md`. This document adds
 none and removes none.
 
@@ -189,10 +206,27 @@ product (OVD-1194; stored on items by the import schema), refusal of deletes of
 released parts in the Trash flow (OVD-1193), the canonical metadata model
 (OVD-323).
 *Exit:* a released version cannot be edited or deleted through any path in the
-product; a user can submit, approve and release a version, and mark a
-pre-release version obsolete (retiring a released version needs a model change
-and is a design question for Blaine); an assembly shows the configuration it was built from; purchased parts are
-excluded from machining quotes and never shown as unused.
+product; a user can submit, approve and release a version, and retire a
+released version with a reason (see the lifecycle below); an assembly shows the
+configuration it was built from; purchased parts are excluded from machining
+quotes and never shown as unused.
+
+*Released-version lifecycle (design, OVD-1214).* This is a state machine, not
+tags. Tags answer "what is this about"; a state answers "what may happen to
+this version", and the product must enforce that.
+
+- Released to **Obsolete**: needs a required reason, blocks new orders and
+  points to the replacement revision.
+- Released to **Superseded**: happens when a newer revision of the same item
+  releases.
+- Every transition is logged with actor, reason and time. Released and obsolete
+  rows stay immutable.
+- Free-form tags stay a separate feature. They never gate ordering.
+
+Today the database allows Obsolete only from the two pre-release states, so this
+needs a model change. Whether Superseded only warns or also blocks new orders is
+an open question; the proposal is to warn. Who may approve and release is
+deferred to later permissioning (OVD-1216).
 
 **2. Requirements capture (now, alongside 1).**
 Structured requirements on each part version, including new load-case and
@@ -201,6 +235,46 @@ issue exists yet for the new fields; the first step is a schema proposal.
 *Exit:* requirements are stored per version, frozen when the version is
 released, and a change creates a new version. A part can carry at least one
 load case and one cost target, entered by a person or read from a drawing.
+
+#### Prototype and production stage (design, not built)
+
+The target customer prototypes first and then produces. The product models that
+as a **stage** on each part version (Prototype or Production; an optional Pilot
+stage may come later). The stage belongs to the version, not the part, because
+one part moves from prototype to production over time. It sets defaults through a
+policy table. It never locks anything away.
+
+| | Prototype | Production |
+|---|---|---|
+| Revision labels | 01, 02, 03 and so on | Release resets to A, then B, C |
+| Default quantity | About 1 to 10 | From estimated annual usage (EAU) |
+| Quote optimizes | Lead time | Unit cost at volume |
+| DFM check | Run on every revision | Sign-off required at release |
+| FEA | Suggested when load cases exist | Checked against load cases at release |
+| Other checks | Looser | The release gate below |
+| First-article inspection | Not applicable | Suggested |
+
+*Moving to Production* is a release step with a checklist: DFM and DFA sign-off,
+FEA against the load cases, a cost-target check and a released drawing. First-article
+inspection is suggested. A failed check becomes a to-do list the user can work
+through, not a dead end.
+
+*Services* (FEA, DFM, DFA and other analysis) are one shared catalog that reuses
+the service kinds in `docs/service-request-taxonomy.md`. The stage only marks
+each service Required, Suggested or Optional. A production part can still order
+any service, and a prototype can order any too.
+
+*How it ties in.* It depends on the load-case and cost-target fields above and
+on the PDM states: only a released version can enter Production. The existing
+revision model already uses numeric pre-release labels and letter release
+labels, but a label is unique per item today, so "Production resets to A" needs
+uniqueness per item, stage and label.
+
+*Status and issues.* Nothing here is built. Linear: OVD-1218 (stage model and
+policy table), OVD-1219 (revision scheme by stage), OVD-1220 (release-to-Production
+gate checklist), OVD-1221 (services catalog). Open: how much of the DFM, DFA and
+FEA checking is automated in 1.0. The proposal for 1.0 is that the gate records
+sign-offs and checklists, and automated analysis comes later.
 
 **3. Automated quoting and supplier matching (next).**
 Builds on the costed BOM and the vendor work above, and gives the designer a
@@ -232,8 +306,9 @@ stored load cases and cost targets, and a person accepts or rejects each one.
   CAD.
 - Not placing manufacturing orders, taking payment for parts, or holding
   inventory. Quoting and handoff only. Billing is a separate 1.2 decision.
-- Not widening the 1.0 beta promise. 1.0 remains the narrow part-to-quote
-  journey in `PRD.md`.
+- Not claiming the lifecycle is finished. CAD import and PDM are in 1.0 scope
+  (December 4, 2026), but the 1.0 beta stays controlled and free, and the
+  acceptance gates in `ACCEPTANCE_CRITERIA.md` are the measure.
 - Not claiming a partnership, integration or customer that does not exist,
   including with any factory operating system.
 - Not shipping generative design before requirements and cost signals exist.
@@ -251,7 +326,8 @@ that is true today and a claim that is a goal. Keep them apart in public text.
 | One record from requirement to release | Versions, revisions, release states and BOM snapshots are implemented in the repository, with version history on the part page | Requirements, load cases and cost targets in the same record |
 | Cost while you design | A costed parts list from STEP assemblies; live quoting is built for a controlled beta that is not enabled | Cost range against a target on every released version |
 | Honest about what is known | Quote outcomes are labeled live, manual or unsupported by design; no orders are placed | Same labeling on every priced line in an assembly |
-| Hand off without re-typing | The import worker reads SOLIDWORKS and STEP packages (no upload screen yet) | One versioned handoff bundle accepted by a factory system |
+| Hand off without re-typing | The import worker reads SOLIDWORKS and STEP packages (no upload screen yet) | One versioned handoff bundle accepted by a factory system; import from an Onshape export |
+| From prototype to production | Revisions and released states exist | A stage on each version, with defaults, a release gate and a shared services catalog |
 | Engineers keep the decision | A person releases; history of released versions is locked | Generated options that a person accepts or rejects |
 
 ### Claims to avoid until they are true

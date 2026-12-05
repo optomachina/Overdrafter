@@ -6,12 +6,12 @@ continue with the selected vendor.
 
 The active 1.0 product is a controlled design-partner beta: an authenticated
 responsive-web journey with a CNC-first machined-aluminum STEP/STP validation
-envelope and four eligible, independently admitted and production-certified
-automatic quote sources (Blaine, October 20, 2026): Xometry, Fictiv and
-Quickparts for the CNC validation package and RMFG for the sheet-metal
-validation package, each only for its own envelope. Weerg, Geomiq and OSH Cut
-are 1.1. RMFG needs a separately qualified process-specific route and is never
-a CNC quote source; account or source presence is not a live quote or
+envelope and six eligible, independently admitted and production-certified
+automatic quote sources (Blaine, October 20, 2026, widened December 4, 2026):
+Xometry, Fictiv and Quickparts for the CNC validation package and RMFG,
+SendCutSend and OSH Cut for the sheet-metal validation package, each only for
+its own envelope. Weerg and Geomiq are 1.1. RMFG, SendCutSend and OSH Cut need
+separately qualified process-specific routes and are never CNC quote sources; account or source presence is not a live quote or
 production certification. It is not general availability.
 
 The broader CAD-native manufacturing co-pilot remains a captured incubator
@@ -89,12 +89,12 @@ qualification and exact owner authorization are still required before the
 migration-first final OVD-408 worker release and hosted readback can resume.
 `OVD-206` then freezes the Xometry security and certification baseline;
 `OVD-199` certifies Fictiv and Quickparts for the CNC validation package and
-qualifies RMFG for the sheet-metal validation package before `OVD-319` may
-enable the four-provider beta. The
+qualifies RMFG, SendCutSend and OSH Cut for the sheet-metal validation package before `OVD-319` may
+enable the six-provider beta. The
 single authoritative queue and the reason for that ordering are in `PLAN.md`;
 the exact package and operating boundary are in
-[`docs/1-0-beta-runbook.md`](docs/1-0-beta-runbook.md). Weerg, Geomiq, OSH Cut
-and other providers beyond the named four that fit an existing qualified 1.0
+[`docs/1-0-beta-runbook.md`](docs/1-0-beta-runbook.md). Weerg, Geomiq and
+other providers beyond the named six that fit an existing qualified 1.0
 envelope become the first 1.1 execution lane.
 
 After production certification, `OVD-358` runs the Founding Beta. Qualified
