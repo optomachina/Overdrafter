@@ -46,6 +46,6 @@ select (not (public.api_get_quantity_scope('00000000-0000-4000-8000-000000008813
 rollback to savepoint ovd1152_rollback;
 release savepoint ovd1152_rollback;
 select ok(:'old_shape'::boolean, 'rollback restores the old JSON shape');
-select is(:'old_grant', 'request', 'rollback preserves request grant behavior');
+select is(:'old_grant'::text, 'request'::text, 'rollback preserves request grant behavior');
 select * from finish();
 rollback;
