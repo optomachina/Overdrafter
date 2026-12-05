@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UploadBatchOutcome } from "./UploadBatchOutcome";
+import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import {
   beginUploadBatch,
   clearUploadBatch,
@@ -20,7 +21,16 @@ import {
 
 const requestImport = vi.hoisted(() => vi.fn());
 const resolveUpload = vi.hoisted(() => vi.fn());
-vi.mock("@/features/quotes/api/cad-imports-api", () => ({ requestCadPackageImport: requestImport, findUploadedCadPackage: resolveUpload }));
+const fetchImports = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/api/cad-imports-api", () => ({
+  requestCadPackageImport: requestImport,
+  findUploadedCadPackage: resolveUpload,
+  fetchJobCadImports: fetchImports,
+}));
+vi.mock("@/features/quotes/cad-package-import", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/quotes/cad-package-import")>()),
+  isCadPackageImportEnabled: () => true,
+}));
 
 function LocationProbe() {
   const location = useLocation();
@@ -134,6 +144,26 @@ describe("UploadBatchOutcome", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
     await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job-cad-imports"] }));
+  });
+
+  it("refreshes an open import card for a job the finished batch queued", async () => {
+    fetchImports.mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ id: "import-1", sourceKind: "packgo_zip", status: "queued", partsTotal: 0, partsDone: 0, error: null }]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <CadImportProgressCard jobId="job-1" />
+          <UploadBatchOutcome />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(fetchImports).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("status", { name: "Assembly import" })).toBeNull();
+    // No timers advance: only the completion can trigger this read, well before the slow poll.
+    act(() => completeUploadBatch({ jobIds: ["job-1"], projectId: null, warnings: [], failed: [] }));
+    expect(await screen.findByText("Waiting to start.")).toBeInTheDocument();
+    expect(fetchImports).toHaveBeenCalledTimes(2);
   });
 
   it("keeps a running batch visible and hides the add action until it finishes", () => {

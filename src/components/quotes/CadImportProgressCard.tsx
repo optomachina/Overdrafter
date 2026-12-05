@@ -2,10 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Boxes } from "lucide-react";
 import { fetchJobCadImports, type CadImport } from "@/features/quotes/api/cad-imports-api";
 import { cadPackageTooLargeMessage, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
+import { useUploadBatchSnapshot, type UploadBatchSnapshot } from "@/features/quotes/upload-batch-store";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { cn } from "@/lib/utils";
 
 const POLL_MS = 5_000;
+/** No row yet: 3 s, doubling to 30 s, at most 20 reads (about 8 minutes). */
+const EMPTY_POLL_FIRST_MS = 3_000;
+const EMPTY_POLL_MAX_MS = 30_000;
+const EMPTY_POLL_MAX_READS = 20;
 
 /** DESIGN.md: state is a plain mono word, not a color. */
 type CadImportCopy = { state: "QUEUE" | "RUN" | "OK" | "PART" | "FAIL"; title: string; detail: string };
@@ -57,6 +62,20 @@ function isOpen(cadImport: CadImport | undefined): boolean {
   return cadImport?.status === "queued" || cadImport?.status === "running";
 }
 
+/**
+ * A job opened while its package is still uploading has no `cad_imports` row until the upload
+ * reaches `cad_import_request`. Keep looking only while an upload batch is running, or the
+ * finished batch created this job.
+ */
+function mayGetImport(batch: UploadBatchSnapshot | null, jobId: string): boolean {
+  return batch !== null && (batch.phase === "running" || batch.result.jobIds.includes(jobId));
+}
+
+function emptyPollInterval(reads: number): number | false {
+  if (reads >= EMPTY_POLL_MAX_READS) return false;
+  return Math.min(EMPTY_POLL_FIRST_MS * 2 ** Math.max(reads - 1, 0), EMPTY_POLL_MAX_MS);
+}
+
 type CadImportProgressCardProps = {
   jobId: string;
   className?: string;
@@ -69,14 +88,20 @@ type CadImportProgressCardProps = {
  */
 export function CadImportProgressCard({ jobId, className }: CadImportProgressCardProps) {
   const enabled = isCadPackageImportEnabled() && Boolean(jobId);
+  const awaitingImport = mayGetImport(useUploadBatchSnapshot(), jobId);
   const importsQuery = useQuery({
     queryKey: ["job-cad-imports", jobId],
     queryFn: () => fetchJobCadImports(jobId),
     enabled,
     retry: false,
-    refetchInterval: (query) => query.state.status === "error"
-      ? Math.min(POLL_MS * 2 ** Math.min(query.state.errorUpdateCount - 1, 4), 80_000)
-      : (isOpen(query.state.data?.[0]) ? POLL_MS : false),
+    refetchInterval: (query) => {
+      if (query.state.status === "error") {
+        return Math.min(POLL_MS * 2 ** Math.min(query.state.errorUpdateCount - 1, 4), 80_000);
+      }
+      const latest = query.state.data?.[0];
+      if (latest) return isOpen(latest) ? POLL_MS : false;
+      return awaitingImport && query.state.status === "success" ? emptyPollInterval(query.state.dataUpdateCount) : false;
+    },
   });
 
   const latest = enabled ? importsQuery.data?.[0] : undefined;

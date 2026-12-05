@@ -1,7 +1,13 @@
-import { render, screen, cleanup } from "@testing-library/react";
+import { act, render, screen, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CadImportProgressCard, getCadImportCopy } from "./CadImportProgressCard";
+import {
+  beginUploadBatch,
+  completeUploadBatch,
+  readUploadBatchSeal,
+  resetUploadBatchStoreForTests,
+} from "@/features/quotes/upload-batch-store";
 import type { CadImport } from "@/features/quotes/api/cad-imports-api";
 
 const fetchImports = vi.hoisted(() => vi.fn());
@@ -10,7 +16,7 @@ vi.mock("@/features/quotes/cad-package-import", () => ({
   isCadPackageImportEnabled: () => true,
   cadPackageTooLargeMessage: () => "250 MiB limit",
 }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); resetUploadBatchStoreForTests(); });
 
 const base: CadImport = { id: "synthetic", sourceKind: "packgo_zip", status: "queued", partsDone: 1, partsTotal: 3, error: null };
 function renderCard() {
@@ -47,5 +53,46 @@ describe("CAD import progress", () => {
 
   it("shows the limit for a worker size error with details", () => {
     expect(getCadImportCopy({ ...base, status: "failed", error: "source_too_large: 262144001 bytes, over cap" }).detail).toContain("250 MiB");
+  });
+
+  describe("before the import row exists", () => {
+    const EMPTY_POLL_MAX_READS = 20;
+    const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+    it("keeps polling while an upload batch runs, then shows the queued import", async () => {
+      vi.useFakeTimers();
+      act(() => { beginUploadBatch(readUploadBatchSeal(), { totalGroups: 1, warnings: [], projectId: null }); });
+      fetchImports.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([base]);
+      renderCard();
+      await flush(0);
+      expect(fetchImports).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("status")).toBeNull();
+      await flush(3_000);
+      expect(fetchImports).toHaveBeenCalledTimes(2);
+      await flush(6_000);
+      expect(fetchImports).toHaveBeenCalledTimes(3);
+      await flush(50);
+      expect(screen.getByText("Waiting to start.")).toBeTruthy();
+    });
+
+    it("keeps polling after the batch finished when it created this job, and stops at the bound", async () => {
+      vi.useFakeTimers();
+      act(() => { completeUploadBatch({ jobIds: ["job-1"], projectId: null, failed: [], warnings: [] }); });
+      fetchImports.mockResolvedValue([]);
+      renderCard();
+      await flush(60 * 60_000);
+      expect(fetchImports).toHaveBeenCalledTimes(EMPTY_POLL_MAX_READS);
+      await flush(60 * 60_000);
+      expect(fetchImports).toHaveBeenCalledTimes(EMPTY_POLL_MAX_READS);
+    });
+
+    it("reads once when no upload could create an import for this job", async () => {
+      vi.useFakeTimers();
+      act(() => { completeUploadBatch({ jobIds: ["other-job"], projectId: null, failed: [], warnings: [] }); });
+      fetchImports.mockResolvedValue([]);
+      renderCard();
+      await flush(10 * 60_000);
+      expect(fetchImports).toHaveBeenCalledTimes(1);
+    });
   });
 });

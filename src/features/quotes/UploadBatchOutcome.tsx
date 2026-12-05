@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import {
   CadPackageNotStoredError,
   retryCadPackageImport,
@@ -35,6 +35,22 @@ export function UploadBatchOutcome() {
   // Retries whose lookup found no stored file: the next click uploads the retained file again.
   const [notStored, setNotStored] = useState<ReadonlySet<string>>(() => new Set());
   const batchRunning = snapshot?.phase === "running";
+  const jobIds = snapshot?.result.jobIds;
+  // A job enters jobIds once its files are stored and its package import was requested. Its import
+  // card may already be open with an empty read, so refresh it once per job.
+  const refreshedJobs = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!jobIds) {
+      refreshedJobs.current.clear();
+      return;
+    }
+    for (const jobId of jobIds) {
+      if (refreshedJobs.current.has(jobId)) continue;
+      refreshedJobs.current.add(jobId);
+      void queryClient?.invalidateQueries({ queryKey: ["job-cad-imports", jobId] });
+    }
+  }, [jobIds, queryClient]);
 
   useEffect(() => {
     if (!batchRunning) {
