@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sanitized OSH Cut cart model</title></head>
+<body>
+<!-- Synthetic controls; no account, credentials, customer geometry, or live requests.
+     The beta plate is 24 x 24 x 0.250 in 6061-T6 with round holes. -->
+<input type="file" id="cad" aria-label="CAD upload"><main id="cart"></main>
+<!-- Page-wide decoys must never supply configuration or price evidence. -->
+<input name="quantity" value="777" aria-label="Decoy quantity"><span class="cartSinglePrice">$999.00</span><span class="cartExtendedPrice">$999.00</span>
+<template id="part-row"><section class="part">
+<!-- Filename/control nesting retained from the OVD-677 authenticated-shape
+     replay at f0902709e; the filename is the first text node, not all textContent. -->
+<div class="cartInformationArea">part.step <span class="error link">Select material</span></div>
+<div class="cartThickness">0.250 in</div>
+<div class="cartGeometry">24 x 24 in plate, round holes</div>
+<div class="cartQuantity"><input class="input" type="number" value="1" aria-label="Quantity"></div>
+<span class="cartSinglePrice">-</span><span class="cartExtendedPrice">-</span>
+</section></template>
+<template id="material-panel"><aside class="Slideover">
+<h2>Select Material - part.step</h2>
+<label class="filterItem"><input type="checkbox"> 5052 Aluminum</label><label class="filterItem"><input type="checkbox"> 6061 T6 Aluminum</label>
+<label class="filterItem"><input type="checkbox"> 0.125"</label><label class="filterItem"><input type="checkbox"> 0.250"</label>
+</aside></template>
+<script>
+  const cart = document.querySelector('#cart');
+  const addPart = (name, thickness = '0.250 in') => {
+    const row = document.querySelector('#part-row').content.firstElementChild.cloneNode(true);
+    row.querySelector('.cartInformationArea').firstChild.textContent = name + ' ';
+    row.querySelector('.cartThickness').textContent = thickness;
+    row.querySelector('.link').addEventListener('click', () => {
+      const panel = document.querySelector('#material-panel').content.firstElementChild.cloneNode(true);
+      panel.querySelector('h2').textContent = 'Select Material - ' + name;
+      const selected = new Set();
+      panel.addEventListener('change', event => {
+        const label = event.target.closest('.filterItem').textContent.trim();
+        if (event.target.checked) selected.add(label); else selected.delete(label);
+        const thickness = ['0.125"', '0.250"'].find(value => selected.has(value));
+        if (selected.has('6061 T6 Aluminum') && thickness) {
+          row.querySelector('.cartSinglePrice').textContent = '$5.00';
+          row.querySelector('.cartExtendedPrice').textContent = '$' + (5 * Number(row.querySelector('.cartQuantity input.input').value)).toFixed(2);
+          row.querySelector('.link').outerHTML = '<span>6061 T6 Aluminum ' + thickness + '</span>';
+          panel.remove();
+        }
+      });
+      document.body.append(panel);
+    });
+    cart.append(row);
+    return row;
+  };
+  document.querySelector('#cad').addEventListener('change', event => addPart(event.target.files[0].name));
+</script>
+</body></html>

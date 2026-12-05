@@ -3,6 +3,7 @@ import { OSHCUT_PORTAL_DISABLED_MESSAGE } from "./oshcutPortalDisabled";
 import fs from "node:fs/promises";
 import { chromium } from "playwright";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROVIDER_REGISTRY } from "../generated/providerRegistry";
 import { REVIEWED_PROVIDER_DISPATCH_ENVELOPES } from "../providerDispatchEnvelope";
 import { withProviderAbortSignal } from "../providerAbort";
 import type { VendorQuoteAdapterInput, WorkerConfig } from "../types";
@@ -73,7 +74,8 @@ describe("OSH Cut production dispatch envelope (OVD-677)", () => {
     });
   });
 
-  it("keeps OSH Cut absent from the reviewed generic-dispatch allow-list", () => {
+  it("keeps the live-adapter registry off and OSH Cut absent from the reviewed generic-dispatch allow-list", () => {
+    expect(PROVIDER_REGISTRY.oshcut.liveAdapter).toBe(false);
     expect(REVIEWED_PROVIDER_DISPATCH_ENVELOPES.filter((reviewed) => reviewed.provider === "oshcut")).toEqual([]);
   });
 
@@ -82,12 +84,12 @@ describe("OSH Cut production dispatch envelope (OVD-677)", () => {
   });
 });
 
-describe("OSH Cut production hard disable (OVD-1022)", () => {
+describe("OSH Cut production exact authorization", () => {
   it("refuses an authorized package before session access or browser launch", async () => {
     const { config, sessionRead } = observedConfig();
     const launchBrowser = vi.fn();
-    await expect(runProviderPortalKernel(buildOshcutProductionPortalDefinition(), config, await authorizedInput(), { launchBrowser }))
-      .rejects.toThrow(OSHCUT_PORTAL_DISABLED_MESSAGE);
+    await expect(runProviderPortalKernel(buildOshcutProductionPortalDefinition(), config, await authorizedInput({ providerDispatchAuthorization: undefined }), { launchBrowser }))
+      .rejects.toMatchObject({ payload: { terminalState: "unsupported", providerInteractionAttempted: false } });
     expect(launchBrowser).not.toHaveBeenCalled();
     expect(sessionRead).not.toHaveBeenCalled();
   });
@@ -123,8 +125,8 @@ describe("OSH Cut production offer extraction (OVD-677)", () => {
     expect(offers.map((offer) => [offer.providerOptionId, offer.unitPriceUsd, offer.totalPriceUsd, offer.leadTimeBusinessDays]))
       .toEqual([["cart", 411.5, 1234.5, null]]);
     expect(candidates[0].rawPayload).toEqual({
-      adapterRevision: "oshcut-production-adapter.v2",
-      locatorRevision: "oshcut-production-locators.v2",
+      adapterRevision: "oshcut-production-adapter.v3",
+      locatorRevision: "oshcut-production-locators.v3",
     });
   });
 
@@ -164,7 +166,7 @@ describe("OSH Cut production offer extraction (OVD-677)", () => {
 function cartConfiguration(available: string[]): ProviderPortalConfigurationCapability & { clicks: string[] } {
   const clicks: string[] = [];
   return {
-    fill: vi.fn(async () => false),
+    fill: vi.fn(async () => true),
     select: vi.fn(async () => false),
     click: async (field, text) => {
       const key = text === undefined ? field : `${field}:${text}`;
@@ -176,15 +178,14 @@ function cartConfiguration(available: string[]): ProviderPortalConfigurationCapa
   };
 }
 
-const ALL_CONTROLS = ["openMaterial", "materialFilter:6061 T6 Aluminum", 'thicknessFilter:0.125"'];
+const ALL_CONTROLS = ["openMaterial:Select material", "materialFilter:6061 T6 Aluminum", 'thicknessFilter:0.125"'];
 
-describe("OSH Cut cart configuration hard disable (OVD-1022)", () => {
-  it("refuses before clicking any material or thickness control", async () => {
+describe("OSH Cut bound cart configuration", () => {
+  it("fills quantity and selects the reviewed material and exact thickness", async () => {
     const configuration = cartConfiguration(ALL_CONTROLS);
-    await expect(configureOshcutCart(configuration, { requirement: OSHCUT_REQUIREMENT } as VendorQuoteAdapterInput, 0))
-      .rejects.toThrow(OSHCUT_PORTAL_DISABLED_MESSAGE);
-    expect(configuration.clicks).toEqual([]);
-    expect(configuration.fill).not.toHaveBeenCalled();
+    await configureOshcutCart(configuration, { requirement: OSHCUT_REQUIREMENT, requestedQuantity: 10 } as VendorQuoteAdapterInput, 0);
+    expect(configuration.fill).toHaveBeenCalledWith("quantity", "10");
+    expect(configuration.clicks).toEqual(ALL_CONTROLS);
     expect(configuration.select).not.toHaveBeenCalled();
   });
 });
@@ -245,7 +246,7 @@ describe("OSH Cut production registry and routing (OVD-677)", () => {
     controller.abort();
     const adapter = buildAdapterRegistry(config).oshcut!;
     await expect(adapter.quote(withProviderAbortSignal(await authorizedInput(), controller.signal)))
-      .rejects.toThrow(OSHCUT_PORTAL_DISABLED_MESSAGE);
+      .rejects.toMatchObject({ name: "ProviderAbortedError" });
     expect(launch).not.toHaveBeenCalled();
     expect(sessionRead).not.toHaveBeenCalled();
   });
