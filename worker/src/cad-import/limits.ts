@@ -1,8 +1,9 @@
 /**
  * Size caps for CAD package imports (OVD-1212), shared by the worker and, later, the upload screen.
  *
- * This module has no Node or worker imports, so the web client can import it to refuse an
- * oversized upload before a task is queued (S5).
+ * The web client may not import worker modules, so src/features/quotes/cad-package-import.ts
+ * mirrors CAD_IMPORT_MAX_SOURCE_BYTES to refuse an oversized upload before a task is queued (S5);
+ * a unit test there compares the two values, so change both together.
  *
  * The caps come from the worker's memory budget. The Cloud Run worker has 2 GiB
  * (worker/scripts/deploy-cloud-run.sh) and the STEP sandbox child alone may take 1.5 GiB of heap

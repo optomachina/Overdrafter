@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -637,10 +638,12 @@ export function useClientProjectController() {
     organizationId: projectQuery.data?.organization_id,
     userId: user?.id,
     onRequireAuth: () => navigate("/?auth=signin"),
-    onFilesSelected: async (files) => {
+    acceptCadPackages: isCadPackageImportEnabled(),
+    onFilesSelected: async (files, cadPackages) => {
       const locationAtStart = uploadLocationKey();
       const result = await createJobsFromUploadFiles({
         files,
+        cadPackages,
         projectId,
       });
 
@@ -653,6 +656,7 @@ export function useClientProjectController() {
   });
 
   const attachFilesPicker = useClientJobFilePicker({
+    rejectCadPackages: true,
     isSignedIn: Boolean(user),
     isVerifiedAuth,
     organizationId: focusedWorkspaceItem?.job.organization_id,
@@ -1572,7 +1576,7 @@ export function useClientProjectController() {
     const result =
       input.files.length > 0
         ? await createJobsFromUploadFiles({
-            files: input.files,
+            ...await classifyComposerFiles(input.files),
             prompt: input.prompt,
             projectId,
           })

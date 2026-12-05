@@ -1,9 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { User } from "@supabase/supabase-js";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { validateQuoteFiles } from "@/features/quotes/file-validation";
 import type { WorkspaceNotificationsController } from "@/features/notifications/use-workspace-notifications";
 import type { AppMembership } from "@/features/quotes/types";
 import JobCreate from "./JobCreate";
@@ -268,6 +270,46 @@ describe("JobCreate", () => {
   afterEach(() => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["assembly.zip", "PK\u0003\u0004", false, "new-part or composer"],
+    ["assembly.step", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;", false, "new-part or composer"],
+    ["large.zip", "x", true, "250 MiB"],
+  ])("refuses %s in the legacy form before creating or uploading", async (name, content, large, message) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "toast");
+    useAppSessionMock.mockReturnValue({ user: makeUser(), activeMembership: makeMembership("internal_admin"), isVerifiedAuth: true, signOut: vi.fn() });
+    const file = new File([content], name);
+    const bytes = new TextEncoder().encode(content);
+    Object.defineProperty(file, "slice", { value: (start: number, end: number) => ({ text: async () => content.slice(start, end), arrayBuffer: async () => bytes.slice(start, end).buffer }) });
+    if (large) Object.defineProperty(file, "size", { value: 250 * 1024 * 1024 + 1 });
+    const { container } = renderJobCreate();
+    const input = container.querySelector('input[type="file"]')!;
+    fireEvent.change(input, { target: { files: [file] } });
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith(expect.stringContaining(message)));
+    expect(validateQuoteFiles).not.toHaveBeenCalledWith([file]);
+    expect(createJobMock).not.toHaveBeenCalled();
+    expect(uploadFilesToJobMock).not.toHaveBeenCalled();
+    toastError.mockRestore();
+  });
+
+  it.each([
+    ["1", "DATA;#1=PRODUCT();ENDSEC;"],
+    ["0", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;"],
+  ])("preserves legacy STEP selection with flag %s", async (flag, content) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", flag);
+    useAppSessionMock.mockReturnValue({ user: makeUser(), activeMembership: makeMembership("internal_admin"), isVerifiedAuth: true, signOut: vi.fn() });
+    const file = new File([content], "part.step");
+    Object.defineProperty(file, "slice", { value: (start: number, end: number) => ({ text: async () => content.slice(start, end) }) });
+    vi.mocked(validateQuoteFiles).mockReturnValueOnce({ accepted: [file], errors: [] });
+    const { container } = renderJobCreate();
+    await act(async () => {
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    });
+    await vi.waitFor(() => expect(validateQuoteFiles).toHaveBeenCalledWith([file]));
+    expect(await screen.findByText("part.step")).toBeInTheDocument();
   });
 
   it("keeps internal users on the shared dashboard shell for /jobs/new", async () => {
