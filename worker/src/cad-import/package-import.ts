@@ -155,7 +155,7 @@ export async function sweepUnregisteredUploads(
         const match = MEMBER_ATTEMPT.exec(path);
         return match !== null && Number(match[1]) <= upTo;
       })
-      .sort();
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     if (candidates.length === 0) return [];
     return (await ports.discardUploads(record.source.bucket, candidates)).removed;
   } catch (error) {
