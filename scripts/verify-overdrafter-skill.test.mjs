@@ -361,7 +361,8 @@ describe("verify-overdrafter trace shots", () => {
     const bad = spawnSync("bash", [shots, out], { encoding: "utf8" });
     expect(bad.status).toBe(1);
     expect(bad.stdout).toContain("FAIL no screencast frames");
-  });
+    // Three zip and bash runs; a loaded CI runner took over 5 s here.
+  }, 30_000);
 });
 
 describe("verify-overdrafter verdict", () => {

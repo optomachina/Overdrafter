@@ -7,8 +7,10 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import { useClientPartController } from "@/features/quotes/use-client-part-controller";
+import { supabase } from "@/integrations/supabase/client";
 import { deriveFanoutApprovalReference } from "@/features/quotes/provider-fanout-dispatch";
 import ClientPart from "./ClientPart";
+import { createQuoteDisplayCode } from "@/features/quotes/quote-intelligence-view-model";
 
 const {
   api,
@@ -76,6 +78,7 @@ const {
     automaticEnabled: true,
     // Mirrors useQuoteAccess: "unknown" while loading, refetching or errored.
     state: "eligible" as "eligible" | "blocked" | "unknown",
+    reasonCode: null as "eligible" | "automatic_quote_disabled" | "beta_access_required" | "free_policy_unavailable" | null,
     hasAutomaticEntitlement: true,
     isLoading: false,
     plan: "pro",
@@ -294,6 +297,25 @@ vi.mock("@/components/quotes/ClientQuoteAssetPanels", () => ({
     ),
 }));
 
+const fixtureMode = vi.hoisted(() => ({ enabled: false }));
+
+vi.mock("@/features/quotes/client-workspace-fixtures", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/quotes/client-workspace-fixtures")>()),
+  isFixtureModeEnabled: () => fixtureMode.enabled,
+}));
+
+vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({
+  VersionHistoryPanel: (props: { jobFileId: string | null }) => (
+    <section data-testid="version-history" data-job-file-id={props.jobFileId ?? ""}>Version history</section>
+  ),
+}));
+
+vi.mock("@/features/native-conversion/UsedInPanel", () => ({
+  UsedInPanel: (props: { jobId: string; namesByJobId: ReadonlyMap<string, string> }) => (
+    <section data-testid="used-in" data-job-id={props.jobId}>{[...props.namesByJobId.values()].join("|")}</section>
+  ),
+}));
+
 vi.mock("@/components/quotes/DrawingPreviewDialog", () => ({
   DrawingPreviewDialog: (props: Record<string, unknown>) => {
     lastDrawingPreviewDialogProps = props;
@@ -502,6 +524,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
     statusContent,
     onSave,
     isSaving,
+    saveDisabled,
     onResetField,
   }: {
     effectiveRequestDraft?: ClientPartRequestUpdateInput | null;
@@ -509,6 +532,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
     statusContent?: ReactNode;
     onSave?: () => void;
     isSaving?: boolean;
+    saveDisabled?: boolean;
     onResetField?: (field: "description") => void;
   }) => {
 
@@ -531,7 +555,7 @@ vi.mock("@/components/workspace/PartInfoPanel", () => ({
             shipping: { ...effectiveRequestDraft.shipping, packagingNotes: event.target.value },
           })} />
         <input aria-label="Draft Need by" value={effectiveRequestDraft?.requestedByDate ?? ""} readOnly />
-        <button type="button" disabled={isSaving} onClick={() => onSave?.()}>
+        <button type="button" disabled={isSaving || saveDisabled} onClick={() => onSave?.()}>
           Save Request
         </button>
         <button type="button" onClick={() => onResetField?.("description")}>
@@ -580,6 +604,7 @@ function renderWithClient(initialEntry: string) {
           <LocationEcho />
           <Routes>
             <Route path="/parts/:jobId" element={<ClientPart />} />
+            <Route path="/assemblies/:jobId" element={<ClientPart />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -1000,6 +1025,35 @@ function createPartDetail(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function mockPartWithCadFile(overrides: Record<string, unknown> = {}) {
+  const cadFile = {
+    id: "cad-file-1",
+    job_id: "job-1",
+    organization_id: "org-1",
+    file_kind: "cad" as const,
+    blob_id: "blob-1",
+    storage_bucket: "job-files",
+    storage_path: "org-1/job-1/bracket.step",
+    normalized_name: "bracket.step",
+    original_name: "bracket.step",
+    mime_type: "application/step",
+    size_bytes: 1024,
+    content_sha256: "hash",
+    matched_part_key: null,
+    uploaded_by: "user-1",
+    created_at: "2026-03-01T00:00:00Z",
+    ...overrides,
+  };
+  const baseDetail = createPartDetail();
+  api.fetchPartDetailByJobId.mockResolvedValue(
+    createPartDetail({
+      files: [cadFile],
+      part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
+    }),
+  );
+  return cadFile;
+}
+
 describe("ClientPart", () => {
   beforeEach(() => {
     // The legacy Review order handoff is off by default (OVD-1011); these cases keep covering it.
@@ -1012,6 +1066,7 @@ describe("ClientPart", () => {
     vi.resetAllMocks();
     mockQuoteCollectionMode.automaticEnabled = true;
     mockQuoteCollectionMode.state = "eligible";
+    mockQuoteCollectionMode.reasonCode = null;
     mockQuoteCollectionMode.isLoading = false;
     mockQuoteCollectionMode.hasAutomaticEntitlement = true;
     mockQuoteCollectionMode.plan = "pro";
@@ -1207,6 +1262,21 @@ describe("ClientPart", () => {
     expect(api.fetchPartDetailByJobId).toHaveBeenCalledTimes(1);
   });
 
+  it("renders the part page under /assemblies/:jobId with an Assemblies title", async () => {
+    renderWithClient("/assemblies/job-1");
+
+    await screen.findByText("Quote decision panel");
+    expect(lastShellProps?.title).toBe("Assemblies / BRKT-001 rev A");
+    expect(screen.getByTestId("location-path")).toHaveTextContent("/assemblies/job-1");
+  });
+
+  it("keeps a canonical redirect under /assemblies", async () => {
+    api.resolveClientPartDetailRoute.mockResolvedValue({ routeId: "part-1", jobId: "job-1", source: "part" });
+    renderWithClient("/assemblies/part-1");
+
+    await waitFor(() => expect(screen.getByTestId("location-path")).toHaveTextContent("/assemblies/job-1"));
+  });
+
   it("shows no Review order handoff in the default build (OVD-1011)", async () => {
     vi.stubEnv("VITE_ENABLE_ORDER_REVIEW", "");
     renderWithClient("/parts/job-1");
@@ -1262,30 +1332,7 @@ describe("ClientPart", () => {
   });
 
   it("downloads the CAD file from the Part header", async () => {
-    const cadFile = {
-      id: "cad-file-1",
-      job_id: "job-1",
-      organization_id: "org-1",
-      file_kind: "cad" as const,
-      blob_id: "blob-1",
-      storage_bucket: "job-files",
-      storage_path: "org-1/job-1/bracket.step",
-      normalized_name: "bracket.step",
-      original_name: "bracket.step",
-      mime_type: "application/step",
-      size_bytes: 1024,
-      content_sha256: "hash",
-      matched_part_key: null,
-      uploaded_by: "user-1",
-      created_at: "2026-03-01T00:00:00Z",
-    };
-    const baseDetail = createPartDetail();
-    api.fetchPartDetailByJobId.mockResolvedValue(
-      createPartDetail({
-        files: [cadFile],
-        part: { ...baseDetail.part, cad_file_id: cadFile.id, cadFile },
-      }),
-    );
+    const cadFile = mockPartWithCadFile();
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
@@ -1301,6 +1348,80 @@ describe("ClientPart", () => {
       expect(click).toHaveBeenCalledTimes(1);
     });
     click.mockRestore();
+  });
+
+  it("shows version history for the part's CAD file (#1067 was only mounted in an unused inspector)", async () => {
+    mockPartWithCadFile({
+      id: "cad-file-asm",
+      storage_path: "org-1/job-1/dolly-configs-r3.sldasm",
+      normalized_name: "dolly-configs-r3",
+      original_name: "Dolly Configs r3.SLDASM",
+      mime_type: "application/octet-stream",
+    });
+
+    renderWithClient("/parts/job-1");
+
+    expect(await screen.findByTestId("version-history")).toHaveAttribute("data-job-file-id", "cad-file-asm");
+  });
+
+  it("does not mount Supabase-backed version history in fixture mode", async () => {
+    mockPartWithCadFile();
+    fixtureMode.enabled = true;
+
+    try {
+      renderWithClient("/parts/job-1");
+
+      await screen.findByRole("button", { name: "Download CAD file" });
+      expect(screen.queryByTestId("version-history")).not.toBeInTheDocument();
+    } finally {
+      fixtureMode.enabled = false;
+    }
+  });
+
+  it("mounts Used in for this job, naming assemblies only from the viewer's accessible jobs", async () => {
+    renderWithClient("/parts/job-1");
+
+    const usedIn = await screen.findByTestId("used-in");
+    expect(usedIn).toHaveAttribute("data-job-id", "job-1");
+    expect(usedIn).toHaveTextContent("BRKT-001");
+  });
+
+  it("does not mount the Supabase-backed Used in panel in fixture mode", async () => {
+    fixtureMode.enabled = true;
+
+    try {
+      renderWithClient("/parts/job-1");
+
+      await screen.findByTestId("part-viewer-row");
+      expect(screen.queryByTestId("used-in")).not.toBeInTheDocument();
+    } finally {
+      fixtureMode.enabled = false;
+    }
+  });
+
+  it("links the quote detail once the part has a quote request", async () => {
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      latestQuoteRequest: {
+        id: "request-1",
+        job_id: "job-1",
+        status: "received",
+        requested_vendors: ["xometry"],
+        created_at: "2026-03-02T00:00:00Z",
+        updated_at: "2026-03-02T00:00:00Z",
+      },
+    }));
+
+    renderWithClient("/parts/job-1");
+
+    const code = createQuoteDisplayCode("job-1");
+    expect(await screen.findByRole("link", { name: `Quote ${code}` })).toHaveAttribute("href", `/quotes/${code}`);
+  });
+
+  it("shows no quote detail link before the part has a quote", async () => {
+    renderWithClient("/parts/job-1");
+
+    await screen.findByTestId("part-viewer-row");
+    expect(screen.queryByRole("link", { name: /^Quote [A-Z0-9]{6}$/ })).not.toBeInTheDocument();
   });
 
   it("shares the Part URL with a copy-link fallback", async () => {
@@ -1411,7 +1532,7 @@ describe("ClientPart", () => {
     expect(screen.getByText(/received/i)).toBeInTheDocument();
   });
 
-  it("shows Founding Beta guidance without exposing the manual quote path", async () => {
+  it("shows organization denial without exposing the manual quote path", async () => {
     mockQuoteCollectionMode.automaticEnabled = false;
     mockQuoteCollectionMode.hasAutomaticEntitlement = false;
     mockQuoteCollectionMode.plan = "free";
@@ -1421,13 +1542,13 @@ describe("ClientPart", () => {
     expect(await screen.findByText("Automatic quote access")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created.",
+        "Automatic quote collection is not enabled for this organization.", { selector: "div" },
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /request manual quote/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Quote" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Quote" })).toHaveAccessibleDescription(/not enabled/);
-    expect(screen.getAllByText(/Automatic quote collection is not enabled for this organization/)).toHaveLength(1);
+    expect(screen.getAllByText(/Automatic quote collection is not enabled for this organization/, { selector: "div" })).toHaveLength(1);
     expect(api.requestQuote).not.toHaveBeenCalled();
   });
 
@@ -1439,7 +1560,7 @@ describe("ClientPart", () => {
     renderWithClient("/parts/job-1");
 
     await screen.findByText("Automatic quote access");
-    const message = "Quote is unavailable: automatic quote access could not be verified. Try again shortly.";
+    const message = "Quote is unavailable: automatic quote access could not be verified. Reload the page to try again.";
     expect(screen.getByText(message, { selector: "div" })).toBeInTheDocument();
     const quoteButton = screen.getByRole("button", { name: "Quote" });
     expect(quoteButton).toBeDisabled();
@@ -1448,6 +1569,34 @@ describe("ClientPart", () => {
     expect(quoteButton).toHaveAttribute("title", message);
     expect(screen.queryByText(/automatic quote collection is not enabled/i)).not.toBeInTheDocument();
     expect(api.requestQuote).not.toHaveBeenCalled();
+  });
+
+  it("guides an unverified user to verify their email across access surfaces", async () => {
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "unknown";
+    mockUseAppSession.mockReturnValue({
+      user: { id: "user-1", email: "client@example.com" }, isVerifiedAuth: false,
+      activeMembership: { organizationId: "org-1", role: "client" }, signOut: vi.fn(),
+    });
+    renderWithClient("/parts/job-1");
+    const message = "Verify your email to request a quote.";
+    expect(await screen.findByText(message, { selector: "div" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Quote" });
+    expect(button).toHaveAttribute("title", message);
+    expect(button).toHaveAccessibleDescription(message);
+  });
+
+  it.each(["beta_access_required", "free_policy_unavailable"] as const)("uses neutral request wording for %s", async (reasonCode) => {
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "blocked";
+    mockQuoteCollectionMode.reasonCode = reasonCode;
+    renderWithClient("/parts/job-1");
+    const message = "Automatic quote collection is currently unavailable for this request.";
+    expect(await screen.findByText(message, { selector: "div" })).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Quote" });
+    expect(button).toHaveAttribute("title", message);
+    expect(button).toHaveAccessibleDescription(message);
+    expect(screen.queryByText(/not enabled for this organization/i)).not.toBeInTheDocument();
   });
 
   it("says access is being checked, not unverifiable, while the access lookup is loading", async () => {
@@ -2744,9 +2893,11 @@ describe("ClientPart", () => {
 
       // Automatic collection turns off, which also turns fan out off.
       mockQuoteCollectionMode.automaticEnabled = false;
+      mockQuoteCollectionMode.state = "unknown";
       await act(async () => { await queryClient.invalidateQueries({ queryKey: ["job-vendor-preferences"] }); });
       fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
       fireEvent.click(await screen.findByRole("button", { name: "Check previous quote request" }));
+      expect(screen.getByRole("dialog")).not.toHaveTextContent(/quote requests aren't turned on for your organization/i);
       mockXometryRequestServerRule(["xometry", "fictiv"]);
       await waitFor(() => expect(screen.getByRole("button", { name: "Send quote request" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Send quote request" }));
@@ -3831,6 +3982,41 @@ describe("ClientPart", () => {
     expect(lastShellProps?.title).toBe("BRKT-001 rev A");
   });
 
+  it.each([true, false])("uses effective edit permissions for assembly actions (allowed: %s)", async (allowed) => {
+    const rpc = vi.spyOn(supabase, "rpc").mockImplementation((name, args) => {
+      if (name === "user_can_edit_job" && args && "p_job_id" in args && args.p_job_id === "job-1") {
+        return Promise.resolve({ data: allowed, error: null }) as never;
+      }
+      if (name === "user_can_edit_project" && args && "p_project_id" in args && args.p_project_id === "project-1") {
+        return Promise.resolve({ data: allowed, error: null }) as never;
+      }
+      throw new Error(`Unexpected RPC: ${name}`);
+    });
+    mockUseAppSession.mockReturnValue({
+      user: { id: "internal-user", email: "internal@example.com" },
+      isVerifiedAuth: true,
+      activeMembership: { organizationId: "org-1", role: "internal" },
+      signOut: vi.fn(),
+    });
+    api.fetchAccessibleProjects.mockResolvedValue([{ project: { id: "project-1", name: "Project" },
+      partCount: 1, inviteCount: 0, currentUserRole: "viewer" }]);
+    const detail = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      job: { ...detail.job, created_by: "another-user" }, projectIds: ["project-1"],
+    }));
+
+    const { result, unmount, queryClient } = renderPartControllerHook();
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith("user_can_edit_project", { p_project_id: "project-1" }));
+    await waitFor(() => expect(queryClient.getQueryState(["assembly-edit-permissions", "internal-user", "job-1", ["project-1"]])?.status).toBe("success"));
+    await waitFor(() => {
+      expect(result.current.assemblyReferenceActions.canEdit).toBe(allowed);
+      expect(result.current.assemblyReferenceActions.projectId).toBe(allowed ? "project-1" : null);
+    });
+    expect(rpc).toHaveBeenCalledWith("user_can_edit_job", { p_job_id: "job-1" });
+    unmount();
+    rpc.mockRestore();
+  });
+
   it("drops title-derived revision suffixes from the normalized part heading", async () => {
     api.fetchPartDetailByJobId.mockResolvedValueOnce(
       createPartDetail({
@@ -3882,7 +4068,7 @@ describe("ClientPart", () => {
     });
   });
 
-  it("labels the destructive menu action as archive", async () => {
+  it("labels the destructive menu action as delete", async () => {
     renderWithClient("/parts/job-1");
 
     await waitFor(() => {
@@ -3890,7 +4076,7 @@ describe("ClientPart", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /more part actions/i }));
-    expect(await screen.findByRole("menuitem", { name: /archive part/i })).not.toBeNull();
+    expect(await screen.findByRole("menuitem", { name: /delete part/i })).not.toBeNull();
     expect(screen.queryByRole("menuitem", { name: /^delete$/i })).toBeNull();
   });
 
@@ -4562,6 +4748,149 @@ describe("ClientPart", () => {
     });
   });
 
+  it("blocks saving when reset succeeds but refreshing the request fails (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    await waitFor(() => expect(screen.getByLabelText("Description")).toBeInTheDocument());
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+      api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    expect(api.resetClientPartPropertyOverrides).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks saving after an uncertain reset until the page is refreshed (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    await screen.findByLabelText("Description");
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["reset", "refresh"])("disables process and saved Need by controls after a %s failure (OVD-1155)", async (failure) => {
+    const base = createPartDetail();
+    const cadFile = mockPartWithCadFile();
+    api.fetchPartDetailByJobId.mockResolvedValue(createPartDetail({
+      part: {
+        ...base.part,
+        cadFile,
+        clientRequirement: {
+          description: "Bracket", partNumber: "BRKT-001", revision: "A",
+          material: "6061-T6 aluminum", finish: null, tightestToleranceInch: null,
+          process: "3D printing", notes: null, quantity: 10, quoteQuantities: [10],
+          requestedByDate: "2026-04-15",
+        },
+      },
+    }));
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "blocked";
+    renderWithClient("/parts/job-1");
+
+    const milling = await screen.findByRole("button", { name: "CNC milling" });
+    const turning = screen.getByRole("button", { name: "CNC turning" });
+    const needBy = screen.getByLabelText("Need by date");
+    expect(milling).toBeEnabled();
+    expect(turning).toBeEnabled();
+    expect(needBy).toBeEnabled();
+    if (failure === "reset") {
+      api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    } else {
+      api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+        api.fetchPartDetailByJobId.mockRejectedValue(new Error("Refresh failed"));
+      });
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(milling).toBeDisabled();
+    expect(turning).toBeDisabled();
+    expect(needBy).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear" })).toBeDisabled();
+    fireEvent.click(milling);
+    fireEvent.change(needBy, { target: { value: "2026-04-22" } });
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it("disables removing a saved Need by date after a reset failure (OVD-1155)", async () => {
+    renderWithClient("/parts/job-1");
+    const remove = await screen.findByRole("button", { name: "Remove Need by from request" });
+    expect(remove).toBeEnabled();
+    api.resetClientPartPropertyOverrides.mockRejectedValueOnce(new Error("Response lost"));
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i));
+    expect(remove).toBeDisabled();
+    fireEvent.click(remove);
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(["reject", "resolve"])("ignores a reset that %s after navigating to another part (OVD-1155)", async (outcome) => {
+    const base = createPartDetail();
+    api.resolveClientPartDetailRoute.mockImplementation(async (jobId: string) => ({ routeId: jobId, jobId, source: "job" }));
+    api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => createPartDetail({
+      job: { ...base.job, id: jobId },
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, description: `Description for ${jobId}` } },
+    }));
+    const reset = createDeferredPromise<void>();
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(() => reset.promise);
+    const { result, rerender } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-1"));
+    act(() => result.current.handleResetField("description"));
+    await waitFor(() => expect(api.resetClientPartPropertyOverrides).toHaveBeenCalled());
+
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    await act(async () => {
+      if (outcome === "reject") reset.reject(new Error("Response lost"));
+      else reset.resolve();
+    });
+    await waitFor(() => expect(result.current.resetFieldMutation.isPending).toBe(false));
+    expect(result.current.resetRefreshRequired).toBe(false);
+    expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2");
+    rerender({ jobId: "job-1" });
+    await waitFor(() => expect(result.current.resetRefreshRequired).toBe(true));
+    act(() => result.current.handleSaveRequest());
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    act(() => result.current.handleSaveRequest());
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ jobId: "job-2", description: "Description for job-2" }),
+    ));
+  });
+
+  it("ignores a reset refresh that finishes after navigating to another part (OVD-1155)", async () => {
+    const base = createPartDetail();
+    const detail = (jobId: string) => createPartDetail({
+      job: { ...base.job, id: jobId },
+      part: { ...base.part, clientRequirement: { ...base.part.clientRequirement, description: `Description for ${jobId}` } },
+    });
+    api.resolveClientPartDetailRoute.mockImplementation(async (jobId: string) => ({ routeId: jobId, jobId, source: "job" }));
+    api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => detail(jobId));
+    const refresh = createDeferredPromise<ReturnType<typeof createPartDetail>>();
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+      api.fetchPartDetailByJobId.mockImplementation(async (jobId: string) => jobId === "job-1" ? refresh.promise : detail(jobId));
+    });
+    const { result, rerender } = renderPartControllerHook();
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-1"));
+    act(() => result.current.handleResetField("description"));
+    await waitFor(() => expect(result.current.resetRefreshRequired).toBe(true));
+    rerender({ jobId: "job-2" });
+    await waitFor(() => expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2"));
+    await act(async () => refresh.resolve(detail("job-1")));
+    await waitFor(() => expect(result.current.resetFieldMutation.isPending).toBe(false));
+    expect(result.current.resetRefreshRequired).toBe(false);
+    expect(result.current.effectiveRequestDraft?.description).toBe("Description for job-2");
+  });
+
   it("ignores a full save called while a field reset is pending (OVD-1155)", async () => {
     const reset = createDeferredPromise<void>();
     api.resetClientPartPropertyOverrides.mockImplementationOnce(() => reset.promise);
@@ -4707,13 +5036,13 @@ describe("ClientPart", () => {
     const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     api.deleteArchivedJobs.mockRejectedValueOnce({
       message:
-        "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+        "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
       reporting: {
         operation: "archived_delete",
         fallbackPath: "job-archive-fallback",
         failureCategory: "edge_unreachable",
         failureSummary:
-          "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+          "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
         likelyCause: "The app could not reach the job-archive-fallback Edge Function endpoint.",
         recommendedChecks: [
           "Verify Edge Function deployment status for job-archive-fallback.",
@@ -4735,11 +5064,11 @@ describe("ClientPart", () => {
       await expect(
         (lastAccountMenuProps!.onDeleteArchivedParts as (jobIds: string[]) => Promise<void>)(["job-1"]),
       ).rejects.toThrow(
-        "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+        "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
       );
 
       expect(toastMock.error).toHaveBeenCalledWith(
-        "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+        "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
       );
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         "Archived part delete failed",
@@ -4748,10 +5077,10 @@ describe("ClientPart", () => {
           organizationId: "org-1",
           userId: "user-1",
           message:
-            "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+            "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
           error: expect.objectContaining({
             message:
-              "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+              "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
           }),
           reporting: expect.objectContaining({
             operation: "archived_delete",

@@ -26,6 +26,7 @@ import {
 } from "@/features/quotes/upload-resume-store";
 import {
   buildAutoProjectName,
+  buildRefreshedAutoProjectName,
   findSameStemCadCollisions,
   groupUploadFiles,
   orderUploadBatch,
@@ -36,7 +37,7 @@ import { callUntypedRpc } from "./shared/rpc";
 import { ensureData } from "./shared/response";
 import { archiveJob } from "./archive-api";
 import { createClientDraft } from "./jobs-api";
-import { createProject, updateProject } from "./projects-api";
+import { createProject, fetchJobsByProject, fetchProject, updateProject } from "./projects-api";
 import { reconcileJobParts, requestExtraction } from "./extraction-api";
 import {
   EXPORT_CONTROL_TERMS_VERSION,
@@ -47,6 +48,13 @@ import {
   type ExportControlAnswer,
   type ExportControlPromptScope,
 } from "@/features/quotes/export-control";
+import {
+  announceExportControlPreference,
+  exportControlPreferenceToAnswer,
+  getSessionUserId,
+  ITAR_PREFERENCE_BLOCK_MESSAGE,
+  readExportControlPreferenceOrAsk,
+} from "@/features/quotes/export-control-preference";
 
 const CAD_EXTENSIONS = new Set([
   "step",
@@ -127,6 +135,9 @@ export async function findDuplicateUploadSelections(files: File[]): Promise<stri
 
 function toJobFileUploadError(error: unknown, fileName: string): unknown {
   const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined;
+  if (message === "storage_cleanup_in_progress") {
+    return new Error("File is being cleaned up, try again in a moment");
+  }
   if (message === "file_upload_empty") {
     return new Error(getEmptyQuoteFileMessage(fileName));
   }
@@ -172,9 +183,33 @@ function isStorageObjectExistsError(error: unknown): boolean {
 export type ExportControlUploadOptions = {
   /** Answer already collected by the caller. When absent, the registered prompt asks. */
   exportControlAnswer?: ExportControlAnswer | null;
+  /**
+   * The signed-in user the pre-collected answer belongs to. Required when passing an
+   * answer: a missing or changed user blocks the upload, so a later declaration cannot
+   * apply someone else's answer.
+   */
+  exportControlAnsweredAs?: string | null;
   /** Fired once a file is stored or reused, so a later failure can tell an empty draft from one that has files. */
   onFileStored?: (fileName: string) => void;
 };
+
+/** A clean answer together with the user it was collected or remembered for. */
+export type CleanExportControlResolution = {
+  answer: "not_controlled";
+  userId: string;
+};
+
+export const EXPORT_CONTROL_SESSION_CHANGED_MESSAGE =
+  "Upload stopped. The signed-in user changed, so this export-control answer no longer applies. Answer again, then retry the upload.";
+
+/** Fails closed unless the session still belongs to the user the answer was collected for. */
+export async function requireExportControlAnswerUser(expectedUserId: string | null | undefined): Promise<string> {
+  const current = await getSessionUserId();
+  if (typeof expectedUserId !== "string" || expectedUserId.length === 0 || current !== expectedUserId) {
+    throw new ExportControlUploadBlockedError("export_declaration_missing", EXPORT_CONTROL_SESSION_CHANGED_MESSAGE);
+  }
+  return current;
+}
 
 export type { UploadBatchResult, UploadGroupFailure };
 
@@ -210,17 +245,51 @@ async function discardUnfinishedDraft(jobId: string): Promise<void> {
 export async function resolveCleanExportControlAnswer(
   options: ExportControlUploadOptions,
   scope: ExportControlPromptScope = {},
-): Promise<"not_controlled"> {
-  const answer = options.exportControlAnswer === undefined
-    ? await requestExportControlAnswer("upload", scope)
-    : options.exportControlAnswer;
+): Promise<CleanExportControlResolution> {
+  let fromSavedItarSetting = false;
+  let answer: ExportControlAnswer | null;
+  let resolvedUserId: string | null = null;
+  if (options.exportControlAnswer === undefined) {
+    const { preference, userId } = await readExportControlPreferenceOrAsk();
+    let remembered = exportControlPreferenceToAnswer(preference);
+    // The setting belongs to the user it was read for. If this tab's session moved to someone else
+    // in the meantime, or the read did not name a user, it says nothing about the current user, so ask instead.
+    const currentAfterRead = await getSessionUserId();
+    if (remembered !== null && (userId === null || currentAfterRead !== userId)) {
+      remembered = null;
+    }
+    if (remembered === null) {
+      // The answer belongs to the user who was asked. If the session changed while the popup was open,
+      // or we never learned who was signed in, it is not an answer for whoever is signed in now.
+      const askedAs = await getSessionUserId();
+      answer = await requestExportControlAnswer("upload", scope);
+      const currentAfterPrompt = await getSessionUserId();
+      if (answer !== null && (askedAs === null || currentAfterPrompt !== askedAs)) {
+        answer = null;
+      } else {
+        resolvedUserId = askedAs;
+      }
+    } else {
+      // A saved setting answers exactly like the popup would, and says so.
+      answer = remembered;
+      resolvedUserId = userId;
+      fromSavedItarSetting = preference === "itar";
+      announceExportControlPreference(preference);
+    }
+  } else {
+    answer = options.exportControlAnswer;
+    resolvedUserId = options.exportControlAnsweredAs ?? null;
+  }
   const evaluation = evaluateExportControlAnswer(answer);
 
   if ("reasonCode" in evaluation) {
-    throw new ExportControlUploadBlockedError(evaluation.reasonCode);
+    throw new ExportControlUploadBlockedError(
+      evaluation.reasonCode,
+      fromSavedItarSetting ? ITAR_PREFERENCE_BLOCK_MESSAGE : undefined,
+    );
   }
 
-  return evaluation.answer;
+  return { answer: evaluation.answer, userId: await requireExportControlAnswerUser(resolvedUserId) };
 }
 
 /**
@@ -260,6 +329,24 @@ function toExportControlUploadError(error: unknown): unknown {
   return isExportControlUploadBlockReason(message) ? new ExportControlUploadBlockedError(message) : error;
 }
 
+/** Recounts an auto-generated project name after parts were added to an existing project. */
+async function refreshAutoProjectName(projectId: string): Promise<void> {
+  const [project, jobs] = await Promise.all([fetchProject(projectId), fetchJobsByProject(projectId)]);
+  const earliestJob = [...jobs].sort(
+    (left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id),
+  )[0];
+  const name = buildRefreshedAutoProjectName(project.name, earliestJob?.title ?? null, jobs.length);
+  if (name === null) {
+    return;
+  }
+  // Re-read right before writing so a rename that landed in the meantime is not overwritten.
+  const freshProject = await fetchProject(projectId);
+  if (freshProject.name !== project.name) {
+    return;
+  }
+  await updateProject({ projectId, name, description: freshProject.description ?? undefined });
+}
+
 export async function createJobsFromUploadFiles(input: {
   files: File[];
   prompt?: string;
@@ -273,7 +360,7 @@ export async function createJobsFromUploadFiles(input: {
   }
 
   const sealAtStart = readUploadBatchSeal();
-  const exportControlAnswer = await resolveCleanExportControlAnswer(input, {
+  const { answer: exportControlAnswer, userId: exportControlAnsweredAs } = await resolveCleanExportControlAnswer(input, {
     fileNames: input.files.map((file) => file.name),
     fileSetCount: groups.length,
   });
@@ -359,6 +446,7 @@ export async function createJobsFromUploadFiles(input: {
 
         await uploadFilesToJob(draftId, group.files, {
           exportControlAnswer,
+          exportControlAnsweredAs,
           onFileStored: (fileName) => {
             storedCount += 1;
             storedFileNames.push(fileName);
@@ -420,6 +508,14 @@ export async function createJobsFromUploadFiles(input: {
       }
     }
 
+    if (!ownsProject && targetProjectId && succeededGroups.length > 0) {
+      try {
+        await refreshAutoProjectName(targetProjectId);
+      } catch {
+        // Same as above: the parts are in the project whatever happens to its name.
+      }
+    }
+
     if (targetProjectId && failed.length === 0) {
       clearUploadResume();
     }
@@ -451,10 +547,13 @@ export async function uploadFilesToJob(
     return { uploadedCount: 0, reusedCount: 0, duplicateNames: [] };
   }
 
-  await resolveCleanExportControlAnswer(options, {
+  const { userId } = await resolveCleanExportControlAnswer(options, {
     fileNames: files.map((file) => file.name),
     fileSetCount: 1,
   });
+  // Re-check immediately before the server declaration, so a session change during
+  // project or draft creation cannot apply this answer to a different user.
+  await requireExportControlAnswerUser(userId);
   const exportDeclarationId = await declareCleanJobExportStatus(jobId);
   const hashedFiles = await hashUploadFiles(files);
   const seenHashes = new Set<string>();

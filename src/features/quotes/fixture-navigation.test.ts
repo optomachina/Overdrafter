@@ -17,6 +17,10 @@ describe("local fixture navigation", () => {
       .toBe("/parts/fx-job-published?app=ios&fixture=client-published&debug=1#quotes");
     expect(withLocalFixtureContext("/projects/fx-project"))
       .toBe("/projects/fx-project?fixture=client-published&debug=1");
+    expect(withLocalFixtureContext("/assemblies"))
+      .toBe("/assemblies?fixture=client-published&debug=1");
+    expect(withLocalFixtureContext("/search?q=bracket&app=ios"))
+      .toBe("/search?q=bracket&app=ios&fixture=client-published&debug=1");
   });
 
   it("does not enable a fixture without all local opt-ins", () => {

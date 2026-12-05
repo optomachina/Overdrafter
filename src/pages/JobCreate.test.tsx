@@ -292,8 +292,8 @@ describe("JobCreate", () => {
   });
 
   it.each([
-    ["not_enrolled", "invitation required"],
-    ["notice_required", "accept the current Founding Beta notice"],
+    ["not_enrolled", "invitation is required"],
+    ["notice_required", "accept the current notice"],
     ["revoked", "New drafts and uploads are paused"],
     ["unavailable", "could not be verified"],
   ] as const)("keeps %s access fail-closed without creating or uploading", async (state, copy) => {

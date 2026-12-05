@@ -55,6 +55,9 @@ const schema = z.object({
   QUOTE_VENDOR_STORAGE_STATE_JSON: optionalSetting(),
   WORKER_NAME: z.string().default("quote-worker-1"),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
+  // on: claim tasks only while a POST /drain request is in flight, so Cloud Run
+  // can scale to zero with request-based CPU. off keeps the continuous poll loop.
+  WORKER_DRAIN_ON_REQUEST: z.enum(["off", "on"]).default("off"),
   WORKER_QUANTITY_PRICING_LADDER: z.string().default(DEFAULT_QUANTITY_PRICING_LADDER.join(",")),
   WORKER_VENDOR_RATE_LIMIT_MS: z.coerce.number().int().nonnegative().default(0),
   WORKER_PRICING_MODEL_ENABLED: envBoolean.default(false),
@@ -280,6 +283,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
     providerSessionLease: parsed.WORKER_PROVIDER_SESSION_LEASE,
     providerSessionNamespaceKey,
     providerDurableDispatchCap: parsed.WORKER_PROVIDER_DURABLE_DISPATCH_CAP,
+    drainOnRequest: parsed.WORKER_DRAIN_ON_REQUEST === "on",
     titleBlockApprovalEnabled: parsed.DRAWING_EXTRACTION_TITLE_BLOCK_APPROVAL === "1",
     drawingExtractionModel: parsed.DRAWING_EXTRACTION_MODEL,
     drawingExtractionEnableModelFallback: parseEnvBooleanLike(

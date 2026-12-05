@@ -1,4 +1,3 @@
-import { AnnotationToolbar } from "@/components/debug/AnnotationToolbar";
 import { lazy, Suspense } from "react";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
@@ -10,7 +9,7 @@ import {
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Routes, Route, useLocation } from "react-router-dom";
 import { AppErrorBoundary } from "@/components/debug/AppErrorBoundary";
 import { DiagnosticsBootstrap } from "@/components/debug/DiagnosticsBootstrap";
 import { ExtractionLauncher } from "@/components/debug/ExtractionLauncher";
@@ -35,8 +34,11 @@ const ClientProject = lazy(() => import("./pages/ClientProject"));
 const ClientPart = lazy(() => import("./pages/ClientPart"));
 const ClientParts = lazy(() => import("./pages/ClientParts"));
 const ClientQuotes = lazy(() => import("./pages/ClientQuotes"));
+const ClientAssemblies = lazy(() => import("./pages/ClientAssemblies"));
+const ClientProjects = lazy(() => import("./pages/ClientProjects"));
 const ClientQuoteDetail = lazy(() => import("./pages/ClientQuoteDetail"));
 const ClientSearch = lazy(() => import("./pages/ClientSearch"));
+const ClientTrash = lazy(() => import("./pages/ClientTrash"));
 const ClientPartReview = lazy(() => import("./pages/ClientPartReview"));
 const ClientProjectReview = lazy(() => import("./pages/ClientProjectReview"));
 const SharedInvite = lazy(() => import("./pages/SharedInvite"));
@@ -63,10 +65,24 @@ const EngineeringWorkbench = import.meta.env.DEV && import.meta.env.VITE_ENABLE_
 const EngineeringInbox = import.meta.env.DEV && import.meta.env.VITE_ENABLE_ENGINEERING_WORKBENCH === "1"
   ? lazy(() => import("./pages/EngineeringInbox"))
   : null;
+// Dev-only annotation tool (agentation). The dynamic import is eliminated from production builds.
+const AnnotationToolbar = import.meta.env.DEV
+  ? lazy(() => import("@/components/debug/AnnotationToolbar").then((m) => ({ default: m.AnnotationToolbar })))
+  : null;
 // Hosted admin entry: compiled out unless the public build flag is exactly "1"; the server allowlist still decides access.
 const EngineeringAdminRoute = import.meta.env.VITE_ENABLE_ENGINEERING_ADMIN_ROUTE === "1"
   ? lazy(() => import("./pages/EngineeringAdminRoute"))
   : null;
+
+// Quotes left the web navigation; old /quotes links land on Parts with their query intact.
+// The native iOS app still opens /quotes?app=ios from its Quotes tab, so it keeps the quote list until that tab changes.
+function QuotesCollectionRedirect() {
+  const location = useLocation();
+  if (new URLSearchParams(location.search).get("app") === "ios") {
+    return <ClientQuotes />;
+  }
+  return <Navigate replace to={{ pathname: "/parts", search: location.search, hash: location.hash }} />;
+}
 
 function formatTargetName(value: unknown) {
   if (typeof value === "string") {
@@ -159,7 +175,11 @@ const App = () => {
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <DiagnosticsBootstrap />
           <ExtractionLauncher hideFloatingButton />
-          {shouldRenderAgentation() && <AnnotationToolbar />}
+          {AnnotationToolbar && shouldRenderAgentation() && (
+            <Suspense fallback={null}>
+              <AnnotationToolbar />
+            </Suspense>
+          )}
           <AppErrorBoundary>
             <Suspense fallback={<output className="block p-8">Loading page…</output>}>
               <Routes>
@@ -172,14 +192,18 @@ const App = () => {
                 {JarvisPwaGate && <Route path="/jarvis/" element={<Suspense fallback={null}><JarvisPwaGate /></Suspense>} />}
                 {JarvisSample && <Route path="/jarvis" element={<Suspense fallback={<p>Opening Jarvis</p>}><JarvisSample /></Suspense>} />}
                 <Route path="/" element={<Index />} />
+                <Route path="/projects" element={<ClientProjects />} />
+                <Route path="/assemblies" element={<ClientAssemblies />} />
+                <Route path="/assemblies/:jobId" element={<ClientPart />} />
                 <Route path="/parts" element={<ClientParts />} />
                 <Route path="/projects/:projectId" element={<ClientProject />} />
                 <Route path="/projects/:projectId/review" element={<ClientProjectReview />} />
                 <Route path="/parts/:jobId" element={<ClientPart />} />
                 <Route path="/parts/:jobId/review" element={<ClientPartReview />} />
-                <Route path="/quotes" element={<ClientQuotes />} />
+                <Route path="/quotes" element={<QuotesCollectionRedirect />} />
                 <Route path="/quotes/:quoteCode" element={<ClientQuoteDetail />} />
                 <Route path="/search" element={<ClientSearch />} />
+                <Route path="/trash" element={<ClientTrash />} />
                 <Route path="/shared/:inviteToken" element={<SharedInvite />} />
                 <Route path="/jobs/new" element={<JobCreate />} />
                 <Route path="/internal/admin" element={<InternalAdmin />} />

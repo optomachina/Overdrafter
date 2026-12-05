@@ -260,7 +260,7 @@ function classifyArchivedDeleteEdgeFallbackError(input: {
   };
 }
 
-function normalizeArchivedJobDeleteResult(data: Json | null): ArchivedJobDeleteResult {
+export function normalizeArchivedJobDeleteResult(data: Json | null): ArchivedJobDeleteResult {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Expected archived job delete results from api_delete_archived_jobs.");
   }

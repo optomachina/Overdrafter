@@ -31,9 +31,6 @@
   "components/auth/StepUpNoticeBanner.tsx": [
     "<p className=\"text-sm text-destructive\">{notice.message}</p>"
   ],
-  "components/chat/WorkspaceSidebar.tsx": [
-    "className=\"text-destructive focus:text-destructive\""
-  ],
   "components/debug/AppErrorBoundary.tsx": [
     "<div className=\"rounded-2xl bg-destructive/10 p-3 text-destructive\">"
   ],

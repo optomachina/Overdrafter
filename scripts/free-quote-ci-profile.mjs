@@ -63,6 +63,16 @@ export const REVIEWED_APPENDED_MIGRATIONS = Object.freeze([
   reviewedMigration('supabase/migrations/20261104032100_ovd829_provider_daily_quote_cap.sql', 'OVD-829', '350b34f46b15a8f8cbbdb2a65cd989f0e3d592c92e171e819f209df280548549'),
   reviewedMigration('supabase/migrations/20261104032200_ovd1151_client_part_request_metadata.sql', 'OVD-1151', 'dc8001afa7023e5ed87f02f6ee1b4b0fdc96649dc0880df0595abcd625101617'),
   reviewedMigration('supabase/migrations/20261104032300_ovd1163_beta_6061_and_quote_as_machined.sql', 'OVD-1163', '701dc240bc5c4146eaa88c9791900e563599d6ccb95e35e93c168eacbf255173'),
+  reviewedMigration('supabase/migrations/20261128192000_pdm_item_versions_and_revisions.sql', 'PDM-versions', '4b9a840ffbf5173c57ee51db1e460f7510ba0d5064324600b01567f359049200'),
+  reviewedMigration('supabase/migrations/20261129200000_prefer_step_in_job_part_file_set.sql', 'PR3-step-preference', 'de3e196fc39c172a02c3c2e056b8d446b67e4f8a4e6c6a4b3906303e67117ca6'),
+  reviewedMigration('supabase/migrations/20261129210000_native_cad_conversions.sql', 'PR11-sw-converter', '8fbd1a04b9ff828fd1dd981556a2ed9bec401473fcfe2a194051c6da01f49670'),
+  reviewedMigration('supabase/migrations/20261129233000_free_quote_unlimited_beta.sql', 'PR5-beta-unlimited', '3c16d7beeac28a959954cde2ca0fdf0f296489a2048f1199b2704957312c746f'),
+  reviewedMigration('supabase/migrations/20261201050329_native_conversion_reference_resolutions.sql', 'converter-reference-resolution', '552885ecf61e060aa140af3aa7874e76fea0d1096c8d576477f2eecbc60f5fd6'),
+  reviewedMigration('supabase/migrations/20261201174500_native_conversion_dropped_references.sql', 'converter-dropped-references', 'a2a3ec9218aafd22cff00aeff1b5da713c5863fc32167abc62203bcbba5b9c6e'),
+  reviewedMigration('supabase/migrations/20261201184904_native_conversion_requeue.sql', 'converter-reference-check', 'add10c81d5f7db90d1065dda0bb5f6773472551e6def5c2702d86a9c8618c880'),
+  reviewedMigration('supabase/migrations/20261201200000_project_rename_editors.sql', 'OVD-1185', '4580c176e01821117ef8c050cd0e1251624d21cee750952bf688e4bd1efb205d'),
+  reviewedMigration('supabase/migrations/20261201210000_workspace_trash_bulk_and_purge.sql', 'workspace-trash', '059f0cf3f78725ba4e85fbf1954fba98521a3dc9ef47436dea5b0fb65e2fce76'),
+  reviewedMigration('supabase/migrations/20261203062130_cad_package_imports.sql', 'OVD-1205', '2eeefad786d8ef7edda416260402b9bdd2b53b55ac312ffe2fc2c227a737282a'),
 ]);
 
 export function reviewedMigrationCount(reviewed = REVIEWED_APPENDED_MIGRATIONS) {

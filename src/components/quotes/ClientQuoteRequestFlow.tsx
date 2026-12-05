@@ -215,7 +215,7 @@ export function ClientQuoteRequestFlow({
                 <div>
                   <p className="font-semibold">Automatic quote access required</p>
                   <p className="mt-1 leading-5 text-paper-muted">
-                    Automatic quote collection is not enabled for this organization. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created.
+                    Automatic quote collection is not enabled for this organization. No payment card, order, or supplier commitment is created.
                   </p>
                 </div>
               </div>

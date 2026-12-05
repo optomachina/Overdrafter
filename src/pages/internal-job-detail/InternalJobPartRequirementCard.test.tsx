@@ -175,6 +175,8 @@ function makePart(selectedBy: "parser" | "model" | "review"): PartAggregate {
     normalized_key: "bracket",
     cad_file_id: "cad-1",
     drawing_file_id: "drawing-1",
+    pdm_item_id: null,
+    pdm_item_version_id: null,
     quantity: 10,
     created_at: "2026-03-15T00:00:00.000Z",
     updated_at: "2026-03-15T00:00:00.000Z",
@@ -244,6 +246,45 @@ function makePartQueueTask(): WorkQueueRecord {
 }
 
 describe("InternalJobPartRequirementCard", () => {
+  it.each([
+    { reviewNeeded: true, reviewFields: [], count: 1 },
+    { reviewNeeded: true, reviewFields: ["tightestToleranceInch"], count: 1 },
+    { reviewNeeded: false, reviewFields: [], count: 0 },
+  ])("shows tolerance review state for $reviewNeeded with $reviewFields", ({ reviewNeeded, reviewFields, count }) => {
+    const part = makePart("parser");
+    const extraction = makeExtractionRecord("parser");
+    part.extraction = {
+      ...extraction,
+      status: "needs_review",
+      extraction: {
+        tolerances: { tightest: "±0.1", valueInch: null, unit: "unknown", reviewNeeded },
+        extractedDescriptionRaw: { reviewNeeded: false },
+        reviewFields,
+      },
+    };
+
+    render(
+      <InternalJobPartRequirementCard
+        cadPreviewSource={null}
+        disabled={false}
+        draft={{ ...makeDraft(), tightestToleranceInch: null }}
+        onDraftChange={() => undefined}
+        onDraftQuantityChange={() => undefined}
+        onQuoteQuantityInputChange={() => undefined}
+        onQuoteQuantityInputCommit={() => undefined}
+        part={part}
+        partQueueTasks={[]}
+        quoteQuantityInput="10"
+        showInternalDiagnostics
+      />,
+    );
+
+    const hint = screen.queryByText("Check the drawing: the units could not be determined. Extracted text: ±0.1");
+    if (reviewNeeded) expect(hint).toBeInTheDocument();
+    else expect(hint).not.toBeInTheDocument();
+    expect(screen.getByText(`Review fields: ${count}`)).toBeInTheDocument();
+  });
+
   it("offers eMachineShop in the manual applicable-vendor list", () => {
     render(
       <InternalJobPartRequirementCard

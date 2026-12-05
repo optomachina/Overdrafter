@@ -1,4 +1,4 @@
-import { createJarvisPwaDeps, createJarvisPwaHandler } from "../../server/jarvis/pwa-gate";
+import { createJarvisPwaDeps, createJarvisPwaHandler } from "../../server/jarvis/pwa-gate.js";
 
 // Every other /api/jarvis/* path. Same admission rules, never a thread payload.
 export default {

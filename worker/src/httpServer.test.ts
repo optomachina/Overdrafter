@@ -280,6 +280,59 @@ describe("startHealthServer", () => {
     });
   });
 
+  describe("POST /drain", () => {
+    it("returns the drain result, and 503 when the worker is not ready", async () => {
+      const results = [
+        { mode: "drain" as const, outcome: "idle" as const, processed: 2 },
+        { mode: "drain" as const, outcome: "not_ready" as const, processed: 0 },
+      ];
+      let calls = 0;
+      const server = await startHealthServer(workerConfig, createWorkerRuntimeState(), {
+        drain: async () => results[calls++]!,
+      });
+      servers.push(server);
+
+      const drained = await fetch(`${server.url}/drain`, { method: "POST" });
+      expect(drained.status).toBe(200);
+      expect(await drained.json()).toEqual({ mode: "drain", outcome: "idle", processed: 2 });
+
+      const notReady = await fetch(`${server.url}/drain`, { method: "POST" });
+      expect(notReady.status).toBe(503);
+      expect(calls).toBe(2);
+    });
+
+    it("rejects GET and reports a missing drain handler as not found", async () => {
+      let calls = 0;
+      const withHandler = await startHealthServer(workerConfig, createWorkerRuntimeState(), {
+        drain: async () => {
+          calls += 1;
+          return { mode: "loop", outcome: "loop", processed: 0 };
+        },
+      });
+      servers.push(withHandler);
+      expect((await fetch(`${withHandler.url}/drain`)).status).toBe(404);
+      expect(calls).toBe(0);
+
+      const withoutHandler = await startHealthServer(workerConfig, createWorkerRuntimeState());
+      servers.push(withoutHandler);
+      expect((await fetch(`${withoutHandler.url}/drain`, { method: "POST" })).status).toBe(404);
+    });
+
+    it("reports a failed drain as 500 without crashing the server", async () => {
+      const server = await startHealthServer(workerConfig, createWorkerRuntimeState(), {
+        drain: async () => {
+          throw new Error("claim rpc failed");
+        },
+      });
+      servers.push(server);
+
+      const response = await fetch(`${server.url}/drain`, { method: "POST" });
+      expect(response.status).toBe(500);
+      expect((await response.json()).error).toBe("drain_failed");
+      expect((await fetch(`${server.url}/health`)).status).toBe(200);
+    });
+  });
+
   it("reports the same readiness failures on /ready and /readyz", async () => {
     const runtimeState = createWorkerRuntimeState();
     runtimeState.status = "running";

@@ -81,16 +81,66 @@ async function confirmNotControlled(page: Page) {
   await dialog.getByRole("button", { name: "Continue upload" }).click();
 }
 
+const FIXTURE_CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "*",
+  "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
+} as const;
+
+const FIXTURE_AUTH_USER = {
+  id: "fixture-user-client",
+  aud: "authenticated",
+  role: "authenticated",
+  email: "client.fixture@example.com",
+  user_metadata: {},
+  app_metadata: { provider: "email", providers: ["email"] },
+};
+
+function fixtureAccessToken() {
+  const encode = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  return [encode({ alg: "HS256", typ: "JWT" }), encode({
+    sub: "fixture-user-client",
+    role: "authenticated",
+    aud: "authenticated",
+    exp: 4_102_444_800,
+  }), "sig"].join(".");
+}
+
+const FIXTURE_AUTH_SESSION = {
+  refresh_token: "fixture-refresh",
+  token_type: "bearer",
+  expires_in: 3600,
+  expires_at: 4_102_444_800,
+  user: FIXTURE_AUTH_USER,
+  access_token: fixtureAccessToken(),
+};
+
 async function answerFixtureOrigin(page: Page) {
   await page.route("http://127.0.0.1:9/**", (route) => {
     if (route.request().method() === "OPTIONS") {
       return route.fulfill({
         status: 204,
-        headers: {
-          "access-control-allow-origin": "*",
-          "access-control-allow-headers": "*",
-          "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS",
-        },
+        headers: { ...FIXTURE_CORS },
+      });
+    }
+    const url = route.request().url();
+    // Auth calls must return the fixture user. A [] body leaves getSession/getUser
+    // with no user, and the export-control identity check fails closed.
+    if (url.includes("/auth/v1/user")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify(FIXTURE_AUTH_USER),
+      });
+    }
+    if (url.includes("/auth/v1/token") || url.includes("/auth/v1/session")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify(FIXTURE_AUTH_SESSION),
       });
     }
     return route.fulfill({
@@ -120,7 +170,8 @@ test.describe("assembly upload batch", { tag: "@fixture" }, () => {
     });
 
     try {
-      await page.goto("http://127.0.0.1:4173/parts?fixture=client-quoted", { waitUntil: "commit" });
+      const appOrigin = (test.info().project.use.baseURL ?? "http://127.0.0.1:4173").replace(/\/$/, "");
+      await page.goto(`${appOrigin}/parts?fixture=client-quoted`, { waitUntil: "commit" });
       await expect(page.locator('input[aria-label="Choose part files to upload"]')).toHaveCount(1);
 
       await chooseFiles(page, "Choose part files to upload", [ASSEMBLY_PATH, BASELINE_PATH, CANDIDATE_PATH]);
@@ -195,7 +246,8 @@ test.describe("assembly upload batch", { tag: "@fixture" }, () => {
     ];
 
     try {
-      await page.goto("http://127.0.0.1:4173/projects/fx-project-quoted?fixture=client-quoted", {
+      const appOrigin = (test.info().project.use.baseURL ?? "http://127.0.0.1:4173").replace(/\/$/, "");
+      await page.goto(`${appOrigin}/projects/fx-project-quoted?fixture=client-quoted`, {
         waitUntil: "commit",
       });
       await expect(page.locator('input[aria-label="Create new job from files"]')).toHaveCount(1);

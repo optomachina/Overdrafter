@@ -46,6 +46,7 @@ import {
   getXometrySessionAgeDays,
   recordRuntimeEvent,
   startHealthServer,
+  type WorkerDrainResult,
   type WorkerRuntimeState,
 } from "./httpServer.js";
 import {
@@ -79,6 +80,14 @@ import {
   nextRetryAt,
   retryCountForAttempts,
 } from "./vendorTaskRetry.js";
+import {
+  CadImportSettleError,
+  failCadImport,
+  isTransientRpcError,
+  parseCadImportPayload,
+  runCadPackageImport,
+} from "./cad-import/package-import.js";
+import { createSupabaseCadImportPorts } from "./cad-import/supabase-ports.js";
 import {
   createProviderMutationPhase,
   currentProviderMutationPhase,
@@ -2677,6 +2686,36 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
   });
 }
 
+/**
+ * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
+ * A stale or closed attempt completes the task without writing. A failed export-control lookup
+ * retries while retries remain (the import stays queued) and then closes the import as failed,
+ * and so does a transient database error (the same attempt picks the import up again);
+ * any other error closes the import as failed. When closing it fails too, the task retries while
+ * retries remain (CadImportSettleError), and after that the database lets a new request take over
+ * an import left open for an hour, so it never stays stuck.
+ */
+async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueTaskRecord) {
+  const payload = parseCadImportPayload(task.payload);
+  const ports = createSupabaseCadImportPorts(supabase);
+  let outcome: Record<string, unknown>;
+  try {
+    outcome = { ...(await runCadPackageImport(ports, payload)) };
+  } catch (error) {
+    // A failed export-control lookup or a transient database error (connection, timeout, lock or
+    // serialization conflict) retries the same attempt while retries remain: every write is idempotent.
+    if ((error instanceof ExportControlLookupError || isTransientRpcError(error)) && nextRetryAt(task.attempts) !== null) throw error;
+    const message = error instanceof ExportControlLookupError
+      ? "export_control:export_control_lookup_failed"
+      : `worker_error: ${error instanceof Error ? error.message : String(error)}`;
+    if (!(await failCadImport(ports, payload, message))) {
+      throw new CadImportSettleError(`The import could not be closed after: ${message}`.slice(0, 2000));
+    }
+    outcome = { status: "failed", importId: payload.importId, attempt: payload.attempt, error: message.slice(0, 500) };
+  }
+  await markTaskCompleted(supabase, task, { cadImport: outcome });
+}
+
 async function processTask(
   supabase: SupabaseClient,
   task: QueueTaskRecord,
@@ -2709,6 +2748,9 @@ async function processTask(
       return;
     case "export_marking_rescan":
       await handleExportMarkingRescanTask(supabase, task, config);
+      return;
+    case "cad_package_import":
+      await handleCadPackageImportTask(supabase, task);
       return;
     default:
       throw new Error(`Unhandled task type: ${task.task_type}`);
@@ -2780,6 +2822,8 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlLookupError) ||
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
+        (task.task_type === "cad_package_import" &&
+          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError || isTransientRpcError(error))) ||
         (task.task_type === "run_vendor_quote" &&
           isRetryableVendorTaskError(error, providerMutationPhase));
       if (shouldRetry) {
@@ -2863,7 +2907,13 @@ export async function main(operationalHost?: OperationalJevHost) {
 
   const supabase = createServiceClient(config);
   const modelCatalogManager = new ExtractionModelCatalogManager(config);
+  // POST /drain can arrive as soon as the port listens; it waits for the loop setup below.
+  let resolveDrainHandler!: (handler: () => Promise<WorkerDrainResult>) => void;
+  const drainHandler = new Promise<() => Promise<WorkerDrainResult>>((resolve) => {
+    resolveDrainHandler = resolve;
+  });
   const healthServer = await startHealthServer(config, runtimeState, {
+    drain: async () => (await drainHandler)(),
     getExtractionModels: async () => modelCatalogManager.getCatalog(),
     refreshExtractionModels: async () => ({
       accepted: true,
@@ -2996,19 +3046,19 @@ export async function main(operationalHost?: OperationalJevHost) {
     await refreshRuntimeReadiness(config, runtimeState, logReadinessChange);
   }
 
-  // Reap stale tasks once at startup, then every 60 seconds.
+  // Reap stale tasks on the first cycle, then at most every 60 seconds.
   let lastReapAt = 0;
   const REAP_INTERVAL_MS = 60_000;
 
-  while (!stopping) {
+  /** One claim cycle: readiness, the periodic reap/sweep, then at most one task. */
+  const runCycle = async (): Promise<"processed" | "idle" | "not_ready"> => {
     runtimeState.lastLoopAt = new Date().toISOString();
     const ready = startupReadinessIssue
       ? false
       : await refreshRuntimeReadiness(config, runtimeState, logReadinessChange);
 
     if (!ready) {
-      await sleep(config.pollIntervalMs);
-      continue;
+      return "not_ready";
     }
 
     const now = Date.now();
@@ -3060,14 +3110,58 @@ export async function main(operationalHost?: OperationalJevHost) {
     const task = await claimNextTask(supabase, config.workerName);
 
     if (!task) {
-      await sleep(config.pollIntervalMs);
-      continue;
+      return "idle";
     }
 
     await processClaimedTask(supabase, task, config, runtimeState, operationalHost, advisoryShutdown.signal);
 
     if (!stopping && task.task_type === "run_vendor_quote" && config.vendorRateLimitMs > 0) {
       await sleep(config.vendorRateLimitMs);
+    }
+    return "processed";
+  };
+
+  if (config.drainOnRequest) {
+    // Request-driven mode: claims happen only inside a POST /drain request, so
+    // Cloud Run allocates CPU for the whole drain and can scale to zero after.
+    let activeDrain: Promise<WorkerDrainResult> | null = null;
+    const drainUntilIdle = async (): Promise<WorkerDrainResult> => {
+      let processed = 0;
+      while (!stopping) {
+        const outcome = await runCycle();
+        if (outcome !== "processed") {
+          return { mode: "drain", outcome, processed };
+        }
+        processed += 1;
+      }
+      return { mode: "drain", outcome: "stopping", processed };
+    };
+    resolveDrainHandler(() => {
+      if (!activeDrain) {
+        activeDrain = drainUntilIdle().finally(() => {
+          activeDrain = null;
+        });
+      }
+      return activeDrain;
+    });
+    logWorkerEvent(runtimeState, {
+      level: "info",
+      source: "worker.drain",
+      message: "Drain-on-request mode: tasks are claimed only during POST /drain.",
+    });
+    while (!stopping) {
+      await sleep(1000);
+    }
+    if (activeDrain) {
+      await activeDrain;
+    }
+  } else {
+    resolveDrainHandler(async () => ({ mode: "loop", outcome: "loop", processed: 0 }));
+    while (!stopping) {
+      const outcome = await runCycle();
+      if (outcome !== "processed") {
+        await sleep(config.pollIntervalMs);
+      }
     }
   }
 

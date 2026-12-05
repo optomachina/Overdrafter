@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createJobsFromUploadFiles, uploadFilesToJob } from "./uploads-api";
+import { createJobsFromUploadFiles, resolveCleanExportControlAnswer, uploadFilesToJob } from "./uploads-api";
 import {
   EXPORT_CONTROL_TERMS_VERSION,
   ExportControlUploadBlockedError,
@@ -15,10 +15,16 @@ const storageMock = vi.hoisted(() => ({
 }));
 
 const rpcMock = vi.hoisted(() => vi.fn());
+const getUserMock = vi.hoisted(() => vi.fn());
+const getSessionMock = vi.hoisted(() => vi.fn());
+const toastMock = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }));
+
+vi.mock("sonner", () => ({ toast: toastMock }));
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: rpcMock,
+    auth: { getUser: getUserMock, getSession: getSessionMock },
     storage: { from: storageMock.from },
     functions: { invoke: vi.fn() },
   },
@@ -34,6 +40,13 @@ function createUploadFile(contents: string, name: string): File {
     lastModified: Date.now(),
     arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   } as unknown as File;
+}
+
+function userWithPreference(preference: unknown) {
+  return {
+    data: { user: { id: "user-1", user_metadata: preference === undefined ? {} : { export_control_preference: preference } } },
+    error: null,
+  };
 }
 
 function rpcNames(): string[] {
@@ -61,6 +74,8 @@ describe("OVD-723 export-control upload gate", () => {
     unregister = null;
     storageMock.from.mockReturnValue({ upload: storageMock.upload });
     storageMock.upload.mockResolvedValue({ error: null });
+    getUserMock.mockResolvedValue(userWithPreference(undefined));
+    getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
   });
 
   describe("missing declaration", () => {
@@ -184,7 +199,7 @@ describe("OVD-723 export-control upload gate", () => {
       });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode });
 
       expect(rpcNames()).toEqual(["api_declare_job_export_status"]);
@@ -200,7 +215,7 @@ describe("OVD-723 export-control upload gate", () => {
       rpcMock.mockResolvedValueOnce(response);
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode: "export_declaration_missing" });
 
       expect(storageMock.upload).not.toHaveBeenCalled();
@@ -216,7 +231,7 @@ describe("OVD-723 export-control upload gate", () => {
       rpcMock.mockResolvedValueOnce({ data: null, error: missingRpc });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toBe(missingRpc);
 
       expect(rpcNames()).toEqual(["api_declare_job_export_status"]);
@@ -230,7 +245,7 @@ describe("OVD-723 export-control upload gate", () => {
       });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode: "export_review_pending" });
     });
 
@@ -243,7 +258,7 @@ describe("OVD-723 export-control upload gate", () => {
         });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ name: "ExportControlUploadBlockedError", reasonCode: "export_declaration_stale" });
 
       expect(storageMock.upload).not.toHaveBeenCalled();
@@ -266,7 +281,7 @@ describe("OVD-723 export-control upload gate", () => {
         });
 
       await expect(
-        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" }),
       ).rejects.toMatchObject({ reasonCode: "export_review_pending" });
     });
 
@@ -313,6 +328,218 @@ describe("OVD-723 export-control upload gate", () => {
         ["api_declare_job_export_status", expect.objectContaining({ p_job_id: "job-1" })],
         ["api_declare_job_export_status", expect.objectContaining({ p_job_id: "job-2" })],
       ]);
+    });
+  });
+
+  describe("saved ITAR setting", () => {
+    const promptSpy = vi.fn();
+
+    beforeEach(() => {
+      promptSpy.mockReset();
+      promptSpy.mockResolvedValue("not_controlled");
+      unregister = registerExportControlDeclarationPrompter(promptSpy);
+    });
+
+    it.each([
+      ["no setting", undefined],
+      ["ask", "ask"],
+      ["an unknown value", "sometimes"],
+      ["a non-string value", { itar: true }],
+    ])("still asks on every upload when the setting is %s", async (_label, value) => {
+      getUserMock.mockResolvedValue(userWithPreference(value));
+      rpcMock.mockResolvedValueOnce({ data: null, error: { message: "stop here" } });
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).rejects.toBeDefined();
+
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+      expect(toastMock.info).not.toHaveBeenCalled();
+    });
+
+    it("skips the popup, records not_controlled, and says so when the setting is not_itar", async () => {
+      getUserMock.mockResolvedValue(userWithPreference("not_itar"));
+      rpcMock
+        .mockResolvedValueOnce(cleanDeclaration("declaration-7"))
+        .mockResolvedValueOnce({
+          data: { status: "upload_required", storageBucket: "job-files", storagePath: "org/p/a.step" },
+          error: null,
+        })
+        .mockResolvedValueOnce({ data: "file-1", error: null });
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).resolves.toEqual({ uploadedCount: 1, reusedCount: 0, duplicateNames: [] });
+
+      expect(promptSpy).not.toHaveBeenCalled();
+      expect(rpcMock).toHaveBeenNthCalledWith(1, "api_declare_job_export_status", {
+        p_job_id: "job-1",
+        p_answer: "not_controlled",
+        p_terms_version: EXPORT_CONTROL_TERMS_VERSION,
+      });
+      expect(toastMock.info).toHaveBeenCalledWith(
+        "Treated as non-ITAR.",
+        expect.objectContaining({ action: expect.objectContaining({ label: "Change in Settings" }) }),
+      );
+    });
+
+    it("stops the upload like a controlled answer, without asking, when the setting is itar", async () => {
+      getUserMock.mockResolvedValue(userWithPreference("itar"));
+
+      await expect(
+        createJobsFromUploadFiles({ files: [createUploadFile("a", "alpha.step")] }),
+      ).rejects.toMatchObject({
+        reasonCode: "export_declaration_not_clean",
+        message: expect.stringContaining("Your Settings say you work with ITAR parts"),
+      });
+
+      expect(promptSpy).not.toHaveBeenCalled();
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+      expect(toastMock.info).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the read errors", () => getUserMock.mockResolvedValue({ data: { user: null }, error: new Error("offline") })],
+      ["there is no user", () => getUserMock.mockResolvedValue({ data: { user: null }, error: null })],
+      ["the read throws", () => getUserMock.mockRejectedValue(new Error("boom"))],
+    ])("asks instead of skipping when %s", async (_label, arrange) => {
+      arrange();
+      promptSpy.mockResolvedValue("controlled");
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_not_clean" });
+
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+      expect(toastMock.info).not.toHaveBeenCalled();
+    });
+
+    it("never skips the question when the setting is unreadable and no prompt can be shown", async () => {
+      unregister?.();
+      unregister = null;
+      getUserMock.mockRejectedValue(new Error("boom"));
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_missing" });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("asks instead of using a saved not_itar setting when the session moved to another user after the read", async () => {
+      getUserMock.mockResolvedValue(userWithPreference("not_itar"));
+      getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+      promptSpy.mockResolvedValue("controlled");
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_not_clean" });
+
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(toastMock.info).not.toHaveBeenCalled();
+    });
+
+    it("drops a popup answer given while the session changed to another user", async () => {
+      getSessionMock.mockImplementation(async () => {
+        const id = promptSpy.mock.calls.length > 0 ? "user-2" : "user-1";
+        return { data: { session: { user: { id } } } };
+      });
+      promptSpy.mockResolvedValue("not_controlled");
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_missing" });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("gives the part-creation form (which resolves the answer first) the ITAR message and no popup", async () => {
+      getUserMock.mockResolvedValue(userWithPreference("itar"));
+
+      await expect(resolveCleanExportControlAnswer({})).rejects.toMatchObject({
+        name: "ExportControlUploadBlockedError",
+        message: expect.stringContaining("Your Settings say you work with ITAR parts"),
+      });
+      expect(promptSpy).not.toHaveBeenCalled();
+
+      getUserMock.mockResolvedValue(userWithPreference("not_itar"));
+      await expect(resolveCleanExportControlAnswer({})).resolves.toEqual({ answer: "not_controlled", userId: "user-1" });
+      expect(promptSpy).not.toHaveBeenCalled();
+    });
+
+    it("lets an answer the caller already collected win over the saved setting", async () => {
+      getUserMock.mockResolvedValue(userWithPreference("not_itar"));
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], {
+          exportControlAnswer: "controlled",
+          exportControlAnsweredAs: "user-1",
+        }),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_not_clean" });
+
+      expect(getUserMock).not.toHaveBeenCalled();
+      expect(rpcMock).not.toHaveBeenCalled();
+    });
+
+    it("blocks a pre-collected not_controlled answer when the session moved to another user before declaration", async () => {
+      getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], {
+          exportControlAnswer: "not_controlled",
+          exportControlAnsweredAs: "user-1",
+        }),
+      ).rejects.toMatchObject({
+        reasonCode: "export_declaration_missing",
+        message: expect.stringContaining("signed-in user changed"),
+      });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("blocks a pre-collected not_controlled answer that does not name the user it belongs to", async () => {
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], { exportControlAnswer: "not_controlled" }),
+      ).rejects.toMatchObject({ reasonCode: "export_declaration_missing" });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("re-checks the user immediately before declaring, after the answer was already resolved", async () => {
+      // First identity reads (resolve) see user-1; the pre-declare check sees user-2.
+      getSessionMock
+        .mockResolvedValueOnce({ data: { session: { user: { id: "user-1" } } } })
+        .mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+
+      await expect(
+        uploadFilesToJob("job-1", [createUploadFile("a", "a.step")], {
+          exportControlAnswer: "not_controlled",
+          exportControlAnsweredAs: "user-1",
+        }),
+      ).rejects.toMatchObject({
+        reasonCode: "export_declaration_missing",
+        message: expect.stringContaining("signed-in user changed"),
+      });
+
+      expect(rpcMock).not.toHaveBeenCalled();
+      expect(storageMock.upload).not.toHaveBeenCalled();
+    });
+
+    it("reads the setting fresh on every upload, so a change made elsewhere applies", async () => {
+      getUserMock.mockResolvedValueOnce(userWithPreference("not_itar")).mockResolvedValueOnce(userWithPreference("ask"));
+      rpcMock.mockResolvedValue({ data: null, error: { message: "stop here" } });
+
+      await uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]).catch(() => undefined);
+      expect(promptSpy).not.toHaveBeenCalled();
+      await uploadFilesToJob("job-1", [createUploadFile("a", "a.step")]).catch(() => undefined);
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+      expect(getUserMock).toHaveBeenCalledTimes(2);
     });
   });
 });

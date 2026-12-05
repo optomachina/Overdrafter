@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useAppSession } from "@/hooks/use-app-session";
 import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagnostics";
@@ -146,6 +146,8 @@ import {
   normalizeDrawingExtraction,
 } from "@/features/quotes/utils";
 import type { DrawingPreviewState } from "@/components/quotes/ClientQuoteAssetPanels";
+import type { AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
+import { useEditPermissions } from "@/features/native-conversion/edit-permissions";
 import type { VendorName } from "@/integrations/supabase/types";
 
 const EMPTY_QUOTE_DIAGNOSTICS: QuoteDiagnostics = {
@@ -165,6 +167,8 @@ type PatchDraftPreservation = {
 };
 
 type ResetFieldMutationInput = {
+  jobId: string;
+  routeJobId: string;
   fields: ClientPartPropertyOverrideField[];
   preserveUnresetFields: boolean;
   requestId: number;
@@ -292,6 +296,8 @@ export function useClientPartController(
   const { jobId: routeJobIdParam = "" } = useParams();
   const routeJobId = explicitJobId ?? routeJobIdParam;
   const navigate = useNavigate();
+  // /assemblies/:jobId renders this page too; a canonical redirect stays under the path it came from.
+  const routeBase = useLocation().pathname.startsWith("/assemblies/") ? "/assemblies" : "/parts";
   const queryClient = useQueryClient();
   const { user, activeMembership, isPlatformAdmin, signOut, isAuthInitializing, isVerifiedAuth, hasCachedSession } = useAppSession();
   const [showMoveDialog, setShowMoveDialog] = useState(false);
@@ -308,6 +314,7 @@ export function useClientPartController(
   // undefined follows the request's own date; a value or null is the user's results filter (OVD-981).
   const [viewRequestedByDate, setViewRequestedByDate] = useState<string | null | undefined>(undefined);
   const [requestDraft, setRequestDraft] = useState<ClientPartRequestUpdateInput | null>(null);
+  const [resetRefreshRequiredJobs, setResetRefreshRequiredJobs] = useState<Set<string>>(() => new Set());
   const preserveRemovedDateDraftRef = useRef(false);
   const serverDraftRef = useRef<ClientPartRequestUpdateInput | null>(null);
   const fullSavePendingRef = useRef<ClientPartRequestUpdateInput | null>(null);
@@ -433,6 +440,9 @@ export function useClientPartController(
   });
   const partDetail = partDetailQuery.data;
   const canonicalJobId = resolvedJobId ?? partDetail?.job?.id ?? routeJobId;
+  const resetRefreshRequired = resetRefreshRequiredJobs.has(canonicalJobId);
+  const resetIdentityRef = useRef({ jobId: canonicalJobId, routeJobId });
+  resetIdentityRef.current = { jobId: canonicalJobId, routeJobId };
   const quoteAccessIdentity =
     user?.id && partDetail?.job?.organization_id && partDetail.job.id === canonicalJobId
       ? { actorUserId: user.id, organizationId: partDetail.job.organization_id, jobId: canonicalJobId }
@@ -672,20 +682,34 @@ export function useClientPartController(
   const resetFieldMutation = useMutation({
     mutationFn: (input: ResetFieldMutationInput) =>
       serializeRequestMutation(async () => {
+        const isCurrentPart = () => resetIdentityRef.current.jobId === input.jobId &&
+          resetIdentityRef.current.routeJobId === input.routeJobId;
+        if (!isCurrentPart()) return;
+        setResetRefreshRequiredJobs((current) => new Set(current).add(input.jobId));
+        let resetSucceeded = false;
         try {
           await resetClientPartPropertyOverrides({
-            jobId: canonicalJobId,
+            jobId: input.jobId,
             fields: input.fields,
           });
-          await invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId });
+          resetSucceeded = true;
+          if (!isCurrentPart()) return;
+          await invalidateClientWorkspaceQueries(queryClient, { jobId: input.jobId });
 
-          const refreshedDetail = queryClient.getQueryData<PartDetailAggregate>(
-            workspaceQueryKeys.partDetail(canonicalJobId, workspaceAccessScope),
-          );
+          // Invalidation can swallow refetch errors and leave the old cached override behind.
+          const refreshedDetail = await fetchPartDetailByJobId(input.jobId);
+          if (!isCurrentPart()) return;
           const refreshedDraft = buildRequestDraftFromPartDetail(
             refreshedDetail,
-            canonicalJobId,
+            input.jobId,
           );
+          if (!refreshedDraft) throw new Error("Reset succeeded, but request details could not be refreshed. Reload this page before saving.");
+          queryClient.setQueryData(workspaceQueryKeys.partDetail(input.jobId, workspaceAccessScope), refreshedDetail);
+          setResetRefreshRequiredJobs((current) => {
+            const next = new Set(current);
+            next.delete(input.jobId);
+            return next;
+          });
 
           if (input.preserveUnresetFields && refreshedDraft) {
             const currentPreservation = patchDraftPreservationRef.current;
@@ -709,6 +733,7 @@ export function useClientPartController(
           patchDraftPreservationRef.current = null;
           setRequestDraft(refreshedDraft);
         } catch (error) {
+          if (!isCurrentPart()) return;
           const currentPreservation = patchDraftPreservationRef.current;
           const draftToRestore = currentPreservation?.draft ?? input.draftSnapshot;
           if (draftToRestore) {
@@ -718,18 +743,26 @@ export function useClientPartController(
             };
             setRequestDraft(draftToRestore);
           }
+          if (resetSucceeded) {
+            throw new Error("Reset succeeded, but request details could not be refreshed. Reload this page before saving.");
+          }
           throw error;
         }
       }),
-    onSuccess: () => {
-      toast.success("Field reset to extracted value.");
+    onSuccess: (_, input) => {
+      if (resetIdentityRef.current.jobId === input.jobId && resetIdentityRef.current.routeJobId === input.routeJobId) {
+        toast.success("Field reset to extracted value.");
+      }
     },
-    onError: (error: Error) => {
-      toast.error(error.message || "Failed to reset field.");
+    onError: (error: Error, input) => {
+      if (resetIdentityRef.current.jobId === input.jobId && resetIdentityRef.current.routeJobId === input.routeJobId) {
+        toast.error(error.message || "Failed to reset field.");
+      }
     },
   });
 
   const handleResetField = (field: ClientPartPropertyOverrideField) => {
+    if (resetFieldMutation.isPending || resetRefreshRequired) return;
     const draftSnapshot = requestDraft ?? fallbackRequestDraft;
     const requestId = patchDraftRequestIdRef.current + 1;
     patchDraftRequestIdRef.current = requestId;
@@ -738,6 +771,8 @@ export function useClientPartController(
       patchDraftPreservationRef.current = { requestId, draft: draftSnapshot };
     }
     resetFieldMutation.mutate({
+      jobId: canonicalJobId,
+      routeJobId,
       fields: [field],
       preserveUnresetFields: true,
       requestId,
@@ -746,6 +781,7 @@ export function useClientPartController(
   };
 
   const handleResetAllFields = () => {
+    if (resetFieldMutation.isPending || resetRefreshRequired) return;
     const draftSnapshot = requestDraft ?? fallbackRequestDraft;
     const requestId = patchDraftRequestIdRef.current + 1;
     patchDraftRequestIdRef.current = requestId;
@@ -755,6 +791,8 @@ export function useClientPartController(
     fullSavePendingRef.current = null;
     setRequestDraft(null);
     resetFieldMutation.mutate({
+      jobId: canonicalJobId,
+      routeJobId,
       fields: [...CLIENT_PART_PROPERTY_OVERRIDE_FIELDS],
       preserveUnresetFields: false,
       requestId,
@@ -938,18 +976,19 @@ export function useClientPartController(
         ),
         exact: true,
       });
-      navigate(`/parts/${resolvedJobId}`, { replace: true });
+      navigate(`${routeBase}/${resolvedJobId}`, { replace: true });
       return;
     }
 
     if (partDetail?.job?.id && partDetail.job.id !== routeJobId) {
-      navigate(`/parts/${partDetail.job.id}`, { replace: true });
+      navigate(`${routeBase}/${partDetail.job.id}`, { replace: true });
     }
   }, [
     navigate,
     partDetail?.job?.id,
     queryClient,
     resolvedJobId,
+    routeBase,
     routeJobId,
     workspaceAccessScope,
   ]);
@@ -962,6 +1001,23 @@ export function useClientPartController(
         partDetail?.projectIds.includes(project.project.id),
       ),
     [accessibleProjects, partDetail?.projectIds],
+  );
+  // The database functions determine effective job and project edit rights.
+  const { canEditJob, editableProjectId } = useEditPermissions(user?.id, canonicalJobId, partDetail?.projectIds ?? []);
+  const assemblyReferenceActions = useMemo<AssemblyReferenceActions>(
+    () => ({
+      canEdit: canEditJob,
+      // Uploads require permission on the destination project.
+      projectId: editableProjectId,
+      inProject: Boolean(partDetail?.projectIds.length),
+      isSignedIn: Boolean(user),
+      isVerifiedAuth,
+      organizationId: partDetail?.job.organization_id,
+      userId: user?.id,
+      onRequireAuth: () => navigate("/?auth=signin"),
+      onUploaded: () => invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId }),
+    }),
+    [canEditJob, canonicalJobId, editableProjectId, isVerifiedAuth, navigate, partDetail?.job.organization_id, partDetail?.projectIds, queryClient, user],
   );
   const extraction = partDetail?.part
     ? normalizeDrawingExtraction(partDetail.part.extraction, partDetail.part.id)
@@ -1426,7 +1482,9 @@ export function useClientPartController(
 
   const handleRenameProject = async (projectId: string, name: string) => {
     try {
-      await updateProject({ projectId, name });
+      const description = accessibleProjectsQuery.data?.find((entry) => entry.project.id === projectId)?.project
+        .description;
+      await updateProject({ projectId, name, description: description ?? undefined });
       await invalidateClientWorkspaceQueries(queryClient, { projectId });
       toast.success("Project updated.");
     } catch (error) {
@@ -1440,7 +1498,7 @@ export function useClientPartController(
 
     // The rename resends the whole draft, which still holds the override a pending reset
     // removes; queued behind the reset it would put that override back (OVD-1155).
-    if (!baseDraft || targetJobId !== canonicalJobId || resetFieldMutation.isPending) {
+    if (!baseDraft || targetJobId !== canonicalJobId || resetFieldMutation.isPending || resetRefreshRequired) {
       return;
     }
 
@@ -1475,12 +1533,11 @@ export function useClientPartController(
           await invalidateClientWorkspaceQueries(queryClient, { jobId: targetJobId });
         },
       });
-      toast.success("Part archived. Press Ctrl+Z to undo.");
       if (targetJobId === canonicalJobId) {
         navigate("/");
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to archive part.");
+      toast.error(error instanceof Error ? error.message : "Failed to delete part.");
       throw error;
     }
   };
@@ -1496,9 +1553,8 @@ export function useClientPartController(
           await invalidateClientWorkspaceQueries(queryClient, { projectId });
         },
       });
-      toast.success("Project archived. Press Ctrl+Z to undo.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to archive project.");
+      toast.error(error instanceof Error ? error.message : "Failed to delete project.");
       throw error;
     }
   };
@@ -1509,7 +1565,7 @@ export function useClientPartController(
       await invalidateClientWorkspaceQueries(queryClient, { jobId: targetJobId });
       toast.success("Part restored.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to unarchive part.");
+      toast.error(error instanceof Error ? error.message : "Failed to restore part.");
       throw error;
     }
   };
@@ -1518,7 +1574,7 @@ export function useClientPartController(
     const normalizedIds = [...new Set(jobIds)];
 
     if (normalizedIds.length === 0) {
-      toast.error("No archived parts selected.");
+      toast.error("No parts in Trash selected.");
       return;
     }
 
@@ -1531,8 +1587,8 @@ export function useClientPartController(
       if (result.failures.length === 0) {
         toast.success(
           result.deletedJobIds.length === 1
-            ? "Archived part deleted."
-            : `${result.deletedJobIds.length} archived parts deleted.`,
+            ? "Part deleted permanently."
+            : `${result.deletedJobIds.length} parts deleted permanently.`,
         );
         return;
       }
@@ -1545,11 +1601,11 @@ export function useClientPartController(
               ...failure.reporting,
               partIds: failure.reporting.partIds.length > 0 ? failure.reporting.partIds : normalizedIds,
             })
-          : new Error(failure?.message ?? "Failed to delete archived parts.");
+          : new Error(failure?.message ?? "Failed to permanently delete parts.");
       }
 
       toast.error(
-        `Deleted ${result.deletedJobIds.length} archived parts, but ${result.failures.length} could not be removed.`,
+        `Deleted ${result.deletedJobIds.length} parts permanently, but ${result.failures.length} could not be removed.`,
       );
     } catch (error) {
       const surfacedError = toArchivedDeleteError(error);
@@ -1656,7 +1712,7 @@ export function useClientPartController(
 
   const handleSaveRequest = () => {
     // The draft still holds the override a pending reset removes; saving it would put it back (OVD-1155).
-    if (!effectiveRequestDraft || resetFieldMutation.isPending) {
+    if (!effectiveRequestDraft || resetFieldMutation.isPending || resetRefreshRequired) {
       return;
     }
 
@@ -1698,7 +1754,7 @@ export function useClientPartController(
   /** Saves a field patch over the server draft; resolves false when nothing was saved. */
   const saveRequestPatch = async (next: Partial<ClientPartRequestUpdateInput>): Promise<boolean> => {
     // The server draft still holds the override a pending reset removes (OVD-1155).
-    if (!fallbackRequestDraft || resetFieldMutation.isPending) {
+    if (!fallbackRequestDraft || resetFieldMutation.isPending || resetRefreshRequired) {
       return false;
     }
 
@@ -1942,6 +1998,7 @@ export function useClientPartController(
     isPlatformAdmin,
     automaticQuoteCollectionEnabled: quoteCollectionMode.automaticEnabled,
     quoteAccessState: quoteCollectionMode.state,
+    quoteAccessReasonCode: quoteCollectionMode.reasonCode,
     availableQuoteVendors,
     quoteLaneEligibility: quoteLaneEligibilityQuery.data ?? [],
     selectedQuoteVendors,
@@ -2045,6 +2102,7 @@ export function useClientPartController(
     presentation,
     projectCollaborationUnavailable,
     projectMemberships,
+    assemblyReferenceActions,
     quoteDataMessage,
     quoteDataStatus,
     quoteDiagnostics,
@@ -2054,6 +2112,7 @@ export function useClientPartController(
     requestQuantities,
     requestQuoteMutation,
     resetFieldMutation,
+    resetRefreshRequired,
     cancelQuoteRequestMutation,
     requestSummaryQuantity,
     requestSummaryRequestedByDate,

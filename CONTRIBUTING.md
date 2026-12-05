@@ -1,10 +1,26 @@
 # Contributing to OverDrafter
 
-Last updated: August 12, 2026
+Last updated: December 1, 2026
 
 ## Purpose
 
 This document explains how to contribute to OverDrafter in a way that matches the repository’s intended workflow. It applies to both human contributors and coding agents.
+
+## License and contributor agreement
+
+OverDrafter is licensed under the GNU Affero General Public License, version 3
+only. See `LICENSE`.
+
+By contributing, you agree to the Individual Contributor License Agreement in
+`CLA.md`. You keep ownership of your contribution. The agreement grants Blaine
+Wilson a copyright and patent license, including the right to relicense the
+project and to offer commercial licenses.
+
+In each pull request, check the Contributor License Agreement box in the pull
+request template, or include a `Signed-off-CLA: Your Name` line in the pull
+request body. The repository owner and bot authors are exempt from the
+automated check. The check is advisory and is not a required GitHub status
+check.
 
 ## Read these first
 
@@ -189,6 +205,7 @@ Every meaningful PR should include:
 - migration notes where applicable
 - rollback/risk notes where applicable
 - docs updated or explicit reason none were needed
+- a checked CLA agreement (or a `Signed-off-CLA` line), unless you are the repository owner or a bot
 - a rendered PR body created from `npm run render:pr-body -- <path-to-json>` and applied with `gh pr create --body-file` or `gh pr edit --body-file`
 - a PR body that passes `gh pr view --json body --jq .body | npm run validate:pr-body -- --stdin`
 

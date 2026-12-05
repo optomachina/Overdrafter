@@ -4,6 +4,8 @@
 -- tables, policies and grants in public. Platform schemas (graphql, net,
 -- supabase_functions, auth, storage, extensions) are out of scope.
 --
+-- Workspace Trash cleanup RPCs are service-role only and deliberately absent
+-- from the API-role allowlist below.
 -- Characterization only: this file revokes nothing. Each check compares the
 -- live catalog with a reviewed allowlist, so any new grant to PUBLIC, anon or
 -- authenticated (Supabase grants EXECUTE on new functions to all three by
@@ -77,6 +79,8 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   ('public.api_declare_job_export_status(uuid,text,text,uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_delete_archived_job(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_delete_archived_jobs(uuid[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.api_delete_trashed_jobs(uuid[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.api_delete_trashed_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_delete_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_dissolve_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_enqueue_debug_vendor_quote(uuid,uuid,public.vendor_name,integer)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
@@ -133,6 +137,9 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   ('public.api_set_project_vendor_preferences(uuid,public.vendor_name[],public.vendor_name[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_spend_summary()', 'authenticated', 'internal-role', 'OVD-602'),
   ('public.api_start_quote_run(uuid,boolean)', 'authenticated', 'internal-role', 'OVD-602'),
+  ('public.api_restore_items(uuid[],uuid[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.trash_cutover_at()', 'authenticated', 'intended-public-read', 'OVD-602'),
+  ('public.api_trash_items(uuid[],uuid[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_unarchive_job(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_unarchive_project(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_clear_client_part_requested_by_date(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-994'),
@@ -149,6 +156,13 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   ('public.is_internal_user_any_org()', 'authenticated', 'internal-role', 'OVD-602'),
   ('public.is_org_admin(uuid)', 'authenticated', 'internal-role', 'OVD-602'),
   ('public.is_platform_admin()', 'authenticated', 'internal-role', 'OVD-602'),
+  ('public.native_conversion_requeue(uuid)', 'authenticated', 'job-editor', 'OVD-602'),
+  ('public.cad_import_request(uuid,text)', 'authenticated', 'job-editor', 'OVD-1205'),
+  ('public.pdm_item_editable(uuid,uuid,uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.pdm_item_readable(uuid,uuid,uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.pdm_next_revision_label(uuid,text)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.pdm_released_assembly_unreleased_children(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
+  ('public.pdm_version_writable(uuid,uuid,uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.user_can_access_job(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.user_can_access_org(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.user_can_access_package(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),

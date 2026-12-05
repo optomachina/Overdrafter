@@ -723,6 +723,8 @@ function createPartAggregate(input: {
       normalized_key: input.stem,
       cad_file_id: cadFile.id,
       drawing_file_id: drawingFile.id,
+      pdm_item_id: null,
+      pdm_item_version_id: null,
       quantity: input.quantity,
       created_at: FIXTURE_TIMESTAMP,
       updated_at: FIXTURE_TIMESTAMP,
@@ -802,7 +804,7 @@ function createPartAggregate(input: {
   };
 }
 
-function createVendorQuoteAggregate(input: {
+export function createVendorQuoteAggregate(input: {
   id: string;
   partId: string;
   vendor: VendorName;
@@ -2512,6 +2514,7 @@ export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null
           archived_at: new Date().toISOString(),
         },
         summary,
+        fileNames: (state.workspaceByJobId[jobId]?.files ?? []).map((file) => file.original_name),
         projectNames,
       });
       syncProjectCounts(state);

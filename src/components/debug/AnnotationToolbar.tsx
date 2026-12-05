@@ -1,5 +1,6 @@
 import { Agentation } from "agentation";
 import { useRef, type KeyboardEvent } from "react";
+import "./AnnotationToolbar.css";
 
 const toolbarClass = "overdrafter-annotation-toolbar";
 

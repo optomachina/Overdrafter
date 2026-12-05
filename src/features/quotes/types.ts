@@ -31,8 +31,9 @@ export type UserPinnedJobRecord = Database["public"]["Tables"]["user_pinned_jobs
 export type PricingPolicyRecord = Database["public"]["Tables"]["pricing_policies"]["Row"];
 export type JobRecord = Database["public"]["Tables"]["jobs"]["Row"];
 type GeneratedJobFileRecord = Database["public"]["Tables"]["job_files"]["Row"];
-export type JobFileRecord = Omit<GeneratedJobFileRecord, "trusted_content_sha256"> & {
+export type JobFileRecord = Omit<GeneratedJobFileRecord, "trusted_content_sha256" | "derived_from_job_file_id"> & {
   trusted_content_sha256?: string | null;
+  derived_from_job_file_id?: string | null;
 };
 type GeneratedPartRecord = Database["public"]["Tables"]["parts"]["Row"];
 export type PartRecord = Omit<GeneratedPartRecord, "part_version_id"> & {
@@ -218,6 +219,7 @@ export type DrawingExtractionData = {
     unit: string | null;
     /** Shown when valueInch is null and raw text exists; never prefilled as a value. */
     hint: string | null;
+    reviewNeeded: boolean;
     confidence: number;
   };
   evidence: EvidenceItem[];
@@ -908,6 +910,7 @@ export type ClientQuoteWorkspaceItem = {
 };
 
 export type ArchivedJobSummary = {
+  fileNames?: string[];
   job: JobRecord;
   summary: JobPartSummary | null;
   projectNames: string[];
