@@ -88,8 +88,8 @@ export type StepSandboxOptions = {
   /** The most bytes of answer the parent reads from the child; more fails the file with `resource_limit`. */
   maxResultBytes?: number;
   /**
-   * The child entry, plain JavaScript. Defaults to step-sandbox-child.js next to this module in the
-   * build, or, run from source, to that child bundled once per process (stepSandboxSourceEntry).
+   * The child entry, plain JavaScript. Defaults to the isolated production bundle or, run from
+   * source, to that child bundled once per process (stepSandboxSourceEntry).
    */
   entry?: string | URL;
 };
@@ -151,11 +151,11 @@ export function stepSandboxSourceEntry(): Promise<string> {
   return sourceEntry;
 }
 
-/** step-sandbox-child.js next to this module in the build; the bundled child when run from source. */
+/** The isolated production bundle, or the temporary bundle when run from source. */
 async function defaultEntry(): Promise<string> {
   const self = import.meta.url;
   if (TYPESCRIPT_ENTRY.test(self)) return stepSandboxSourceEntry();
-  return fileURLToPath(new URL("./step-sandbox-child.js", self));
+  return fileURLToPath(new URL("../step-sandbox-child/step-sandbox-child.mjs", self));
 }
 
 // ---------------------------------------------------------------------------------------------

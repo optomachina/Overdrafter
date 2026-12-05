@@ -80,7 +80,7 @@ COPY --from=build /app/dist ./dist
 # The STEP reader sandbox (OVD-1211) needs this image's Node to run the compiled child under the
 # permission model. Fail the build if it cannot: a file that is not STEP must come back as not_step
 # through the confined child, not as a start error or a reader failure.
-RUN ["node", "--input-type=module", "-e", "const { splitStepInSandbox } = await import('/app/dist/cad-import/step-sandbox.js'); const result = await splitStepInSandbox(new TextEncoder().encode('not a step file'), {}); if (result.status !== 'unsupported' || result.reason !== 'not_step') { console.error(process.version, JSON.stringify(result)); process.exit(1); } console.log('STEP sandbox ok on Node', process.version);"]
+RUN ["node", "--input-type=module", "-e", "console.log('STEP sandbox image Node', process.version); const { splitStepInSandbox } = await import('/app/dist/cad-import/step-sandbox.js'); const result = await splitStepInSandbox(new TextEncoder().encode('not a step file'), {}); if (result.status !== 'unsupported' || result.reason !== 'not_step') { console.error(process.version, JSON.stringify(result)); process.exit(1); } console.log('STEP sandbox ok');"]
 
 # Fail the new image build if a browser archive or dependency ever adds a database.
 RUN find /app /root/.cache /home/pwuser/.cache /ms-playwright -iname '*.mmdb' -print > /tmp/worker-mmdb-inventory \
