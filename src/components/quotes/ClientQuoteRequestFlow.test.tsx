@@ -51,7 +51,7 @@ describe("ClientQuoteRequestFlow", () => {
     expect(screen.getByText("Automatic quote access required")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Automatic quote collection is not enabled for this organization. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created.",
+        "Automatic quote collection is not enabled for this organization. No payment card, order, or supplier commitment is created.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Send to Xometry" })).toBeDisabled();

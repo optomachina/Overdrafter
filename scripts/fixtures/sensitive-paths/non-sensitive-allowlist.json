@@ -3,6 +3,7 @@
   "note": "Exact scripts/ paths that match no docs/sensitive-paths.json glob. A new file under scripts/, .github/workflows/, .github/actions/, or supabase/migrations/ must match a glob. Workflows, actions, migrations, and repo-root gitleaks config have no allow-list. Add a scripts/ path here only when it is not a gate, safety, or infra file, in the same PR that adds the file.",
   "paths": [
     "scripts/agent-bootstrap-health.mjs",
+    "scripts/cad-import-concurrency.sh",
     "scripts/chatgpt-local-demo.ts",
     "scripts/check-compiled-worker-scope.mjs",
     "scripts/check-compiled-worker-scope.node-test.mjs",

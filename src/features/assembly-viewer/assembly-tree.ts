@@ -53,10 +53,11 @@ export function isAssemblyResult(result: OcctReadResult): boolean {
   visit(result.root);
   return count >= 2;
 }
-export function summarizeBom(tree: AssemblyNode): {
+export type BomLine = {
   name: string;
   quantity: number;
-}[] {
+};
+export function summarizeBom(tree: AssemblyNode): BomLine[] {
   const counts = new Map<string, number>();
   const visit = (node: AssemblyNode) => {
     if (!node.children.length)

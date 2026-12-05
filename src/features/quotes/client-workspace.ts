@@ -1,7 +1,20 @@
-import type { WorkspaceSidebarProject } from "@/components/chat/WorkspaceSidebar";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
 
 export const PROJECT_STORAGE_PREFIX = "overdrafter-job-projects-v3";
+
+export type WorkspaceSidebarProject = {
+  id: string;
+  name: string;
+  partCount: number;
+  inviteCount?: number;
+  roleLabel?: string;
+  isReadOnly?: boolean;
+  canManage?: boolean;
+  canRename?: boolean;
+  canDelete?: boolean;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+};
 
 type SidebarProjectMembership = {
   job_id: string;

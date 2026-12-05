@@ -46,7 +46,7 @@ function getErrorMessage(error: unknown): string {
 /** Converts the security-definer RPC response into the client access contract. */
 export function parseFoundingBetaAccess(value: unknown): FoundingBetaAccess {
   if (!value || typeof value !== "object") {
-    throw new Error("Founding Beta access could not be verified.");
+    throw new Error("Access could not be verified.");
   }
 
   const record = value as Record<string, unknown>;
@@ -57,7 +57,7 @@ export function parseFoundingBetaAccess(value: unknown): FoundingBetaAccess {
     typeof record.termsPath !== "string" ||
     typeof record.privacyPath !== "string"
   ) {
-    throw new Error("Founding Beta access could not be verified.");
+    throw new Error("Access could not be verified.");
   }
 
   return {
@@ -73,15 +73,15 @@ export function getFoundingBetaUploadMessage(status: FoundingBetaUploadStatus): 
     case "eligible":
       return "";
     case "not_enrolled":
-      return `Founding Beta invitation required to create new parts or upload files. Contact ${FOUNDING_BETA_SUPPORT_EMAIL} for access.`;
+      return `An invitation is required to create new parts or upload files. Contact ${FOUNDING_BETA_SUPPORT_EMAIL} for access.`;
     case "revoked":
       return `New drafts and uploads are paused for this organization. Existing parts and quotes remain available. Contact ${FOUNDING_BETA_SUPPORT_EMAIL}.`;
     case "notice_required":
-      return "Review and accept the current Founding Beta notice before creating a new part or uploading files.";
+      return "Review and accept the current notice before creating a new part or uploading files.";
     case "loading":
-      return "Checking Founding Beta new-part access. Please try again in a moment.";
+      return "Checking new-part access. Please try again in a moment.";
     case "unavailable":
-      return `Founding Beta new-part access could not be verified. Contact ${FOUNDING_BETA_SUPPORT_EMAIL} if this continues.`;
+      return `New-part access could not be verified. Contact ${FOUNDING_BETA_SUPPORT_EMAIL} if this continues.`;
   }
 }
 

@@ -39,7 +39,8 @@ describe("fixture warm-up launch contract without a browser", () => {
     fixture.page.goto.mockRejectedValueOnce(new Error("synthetic route failure"));
     await fixture.warmFixtureRoutes("http://127.0.0.1:8080");
     expect(fixture.launch).toHaveBeenCalledExactlyOnceWith({ chromiumSandbox: true, channel: CI === "true" ? "chrome" : undefined });
-    expect(fixture.page.goto).toHaveBeenCalledTimes(10);
+    expect(fixture.FIXTURE_WARMUP_ROUTES).toHaveLength(11);
+    expect(fixture.page.goto).toHaveBeenCalledTimes(fixture.FIXTURE_WARMUP_ROUTES.length);
     for (const [url, options] of fixture.page.goto.mock.calls) {
       expect(new URL(url).origin).toBe("http://127.0.0.1:8080");
       expect(options).toEqual({ waitUntil: "networkidle", timeout: 60_000 });

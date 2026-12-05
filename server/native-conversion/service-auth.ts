@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { stepFileName } from "./contract.js";
+import { stepFileName, type DroppedReference } from "./contract.js";
+import { missingFunction, resolveReferences } from "./resolve.js";
 
 type FileRow = { id: string; original_name: string; storage_bucket: string; storage_path: string; job_id: string };
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -39,15 +40,32 @@ export function createNativeConversionRuntime(environment: Environment, client?:
       ]);
       return { id: conversion.id, sourceFileName: source.original_name, sourceUrl, siblings: siblingUrls, upload: { path, signedUrl: upload.signedUrl, token: upload.token } };
     },
-    async complete(body: { id: string; worker: string; stepPath: string; stepSha256: string; stepBytes: number; swVersion: string; missingReferences: string[] }) {
+    async complete(body: { id: string; worker: string; stepPath: string; stepSha256: string; stepBytes: number; swVersion: string; missingReferences: string[];
+      exportedConfiguration?: string | null; droppedReferences?: DroppedReference[] }) {
       const db = getClient();
       const conversion = unwrap(await db.from("native_cad_conversions").select("source_job_file_id").eq("id", body.id).single()) as { source_job_file_id: string };
       const source = await sourceFile(db, conversion.source_job_file_id);
       const filename = body.stepPath.slice(`derived/${body.id}/`.length);
       const objects = unwrap(await db.storage.from(source.storage_bucket).list(`derived/${body.id}`, { search: filename, limit: 1000 }));
       if (!objects.some(object => object.name === filename)) return null;
+      // Older runners send neither field. The report is informational: if recording it fails (for example before the
+      // migration is applied), log one line and still complete, since the STEP is already uploaded.
+      if (body.exportedConfiguration !== undefined || body.droppedReferences !== undefined) {
+        const recorded = await db.rpc("native_conversion_record_export", { p_id: body.id, p_worker: body.worker,
+          p_configuration: body.exportedConfiguration ?? null, p_dropped: body.droppedReferences ?? [] });
+        if (recorded.error) {
+          const code = (recorded.error as { code?: unknown }).code;
+          console.warn(typeof code === "string" && missingFunction.has(code)
+            ? "native conversion export report skipped: record RPC unavailable"
+            : "native conversion export report skipped: record RPC failed");
+        }
+      }
       return unwrap(await db.rpc("native_conversion_complete", { p_id: body.id, p_worker: body.worker, p_step_path: body.stepPath,
         p_step_sha256: body.stepSha256.toLowerCase(), p_step_bytes: body.stepBytes, p_sw_version: body.swVersion, p_missing: body.missingReferences })) as string;
+    },
+    /** Server-side reference resolution for a claimed conversion; null when it is not claimed by this worker. */
+    async resolve(id: string, worker: string, names: string[], referencedBy?: Record<string, string[]>) {
+      return resolveReferences(getClient(), { id, worker, names, referencedBy, now: now() });
     },
     async fail(id: string, worker: string, error: string) {
       return unwrap(await getClient().rpc("native_conversion_fail", { p_id: id, p_worker: worker, p_error: error })) as string;

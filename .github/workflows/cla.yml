@@ -1,0 +1,38 @@
+# Advisory CLA agreement check. Not a required status check; do not add it to
+# branch protection without an owner decision. No third-party secrets or
+# GitHub Apps. Repository owner and bot authors are exempt.
+name: cla
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  cla:
+    name: cla
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check CLA agreement
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          body="${RUNNER_TEMP}/pr-body.md"
+          gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.body // ""' > "$body"
+          node scripts/check-cla.mjs \
+            --author-login "$PR_AUTHOR_LOGIN" \
+            --author-type "$PR_AUTHOR_TYPE" \
+            --owner "$REPOSITORY_OWNER" \
+            --body-file "$body"

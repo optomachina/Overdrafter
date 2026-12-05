@@ -443,7 +443,7 @@ const RESOLVED_TOLERANCE_UNITS: ReadonlySet<string> = new Set(["in", "mm", "um",
 
 function resolveStoredTolerance(
   tolerances: Record<string, unknown>,
-): Omit<DrawingExtractionData["tightestTolerance"], "confidence"> {
+): Omit<DrawingExtractionData["tightestTolerance"], "confidence" | "reviewNeeded"> {
   const raw = asStringOrNull(tolerances.tightest);
   const unit = asStringOrNull(tolerances.unit);
   const storedValue =
@@ -642,6 +642,7 @@ export function normalizeDrawingExtraction(
     },
     tightestTolerance: {
       ...resolveStoredTolerance(tolerances),
+      reviewNeeded: tolerances.reviewNeeded === true,
       confidence: Number(tolerances.confidence ?? extraction?.confidence ?? 0),
     },
     evidence: normalizeEvidence(extraction),

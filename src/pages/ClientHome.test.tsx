@@ -24,8 +24,22 @@ vi.mock("@/components/workspace/ClientWorkspaceShell", () => ({
   ),
 }));
 
-vi.mock("@/components/chat/WorkspaceSidebar", () => ({
-  WorkspaceSidebar: () => <div>Sidebar</div>,
+vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
+  QuoteIntelligenceShell: ({
+    children,
+    uploadSlot,
+    accountSlot,
+  }: {
+    children?: ReactNode;
+    uploadSlot?: ReactNode;
+    accountSlot?: ReactNode;
+  }) => (
+    <div>
+      <div>{uploadSlot}</div>
+      <div>{children}</div>
+      <div>{accountSlot}</div>
+    </div>
+  ),
 }));
 
 vi.mock("@/components/chat/WorkspaceAccountMenu", () => ({
@@ -170,7 +184,7 @@ describe("ClientHome", () => {
     expect(screen.getByText("Parts awaiting your decision (1)")).toBeInTheDocument();
     expect(screen.getByText("Recently active projects")).toBeInTheDocument();
     expect(screen.getAllByText("Q1 Brackets").length).toBeGreaterThan(0);
-    expect(screen.getByText("Sidebar")).toBeInTheDocument();
+    expect(screen.getByText("Account menu")).toBeInTheDocument();
     expect(screen.queryByText("Upload your first part package to get started.")).not.toBeInTheDocument();
   });
 

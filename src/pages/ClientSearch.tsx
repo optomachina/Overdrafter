@@ -16,6 +16,8 @@ import {
 } from "@/features/quotes/quote-intelligence-view-model";
 import { useClientHomeController } from "@/features/quotes/use-client-home-controller";
 import { useQuoteIntelligenceWorkspace } from "@/features/quotes/use-quote-intelligence-workspace";
+import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
+import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
 
 const RESULT_LABELS = {
   part: "Part",
@@ -99,6 +101,7 @@ export default function ClientSearch() {
     () => buildGlobalSearchResults({ parts, quotes, query: parsedQuery, appMode }),
     [appMode, parsedQuery, parts, quotes],
   );
+  const trashMatchCount = useTrashMatchCount(controller.archivedJobsQuery.data, controller.archivedProjectsQuery.data, query);
 
   useEffect(() => {
     if (lastWrittenSearchParamsRef.current === searchParamsKey) {
@@ -208,19 +211,25 @@ export default function ClientSearch() {
       );
     }
 
+    const trashLink = <TrashMatchesLink count={trashMatchCount} query={query} />;
+
     if (results.length === 0) {
       return (
         <div className="border-b border-paper-hairline py-14 text-center" aria-live="polite">
           <p className="font-display text-subsection">No accessible matches</p>
           <p className="mt-2 text-body-sm text-paper-muted">Try a part reference, project name, quote code, material, finish, service, or explicit dimension.</p>
+          <p className="mt-3">{trashLink}</p>
         </div>
       );
     }
 
     return (
       <div className="border-b border-paper-hairline" aria-live="polite">
-        <p className="border-b border-paper-hairline py-3 font-mono text-[10px] uppercase text-paper-muted">
-          {results.length} {results.length === 1 ? "result" : "results"}
+        <p className="flex flex-wrap justify-between gap-2 border-b border-paper-hairline py-3 font-mono text-[10px] uppercase text-paper-muted">
+          <span>
+            {results.length} {results.length === 1 ? "result" : "results"}
+          </span>
+          {trashLink}
         </p>
         {results.map((result) => {
           const Icon = RESULT_ICONS[result.kind];

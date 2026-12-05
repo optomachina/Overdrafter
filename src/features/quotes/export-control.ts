@@ -63,8 +63,9 @@ export function isExportControlUploadBlockReason(value: unknown): value is Expor
 }
 
 export class ExportControlUploadBlockedError extends Error {
-  constructor(public readonly reasonCode: ExportControlUploadBlockReason) {
-    super(getExportControlBlockMessage(reasonCode));
+  /** `message` replaces the standard text when the stop needs to say more, such as that a saved setting caused it. */
+  constructor(public readonly reasonCode: ExportControlUploadBlockReason, message?: string) {
+    super(message ?? getExportControlBlockMessage(reasonCode));
     this.name = "ExportControlUploadBlockedError";
   }
 }

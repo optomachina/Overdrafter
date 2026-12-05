@@ -31,8 +31,8 @@ vi.mock("@/hooks/use-app-session", () => ({
   useAppSession: () => mockUseAppSession(),
 }));
 
-vi.mock("@/components/workspace/ClientWorkspaceShell", () => ({
-  ClientWorkspaceShell: ({
+vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
+  QuoteIntelligenceShell: ({
     children,
     sidebarContent,
   }: {

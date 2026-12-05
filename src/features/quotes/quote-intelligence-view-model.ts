@@ -1,5 +1,6 @@
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
+import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
 
 const DISPLAY_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const DISPLAY_CODE_LENGTH = 6;
@@ -89,6 +90,8 @@ type SearchableItem = {
 export type PartCollectionItem = SearchableItem & {
   id: string;
   kind: "part" | "project_group";
+  /** True when the part has a native assembly CAD file (same rule as the PDM backfill: .sldasm/.asm). */
+  isAssembly: boolean;
   title: string;
   description: string;
   href: string;
@@ -106,6 +109,7 @@ export type PartCollectionItem = SearchableItem & {
   process: string | null;
 };
 
+/** `parts` keeps part rows that are not native assemblies (project groups live on Projects); `assemblies` keeps only native assemblies. */
 export type PartCollectionFilter = "all" | "parts" | "assemblies";
 
 export type QuoteCollectionItem = SearchableItem & {
@@ -354,6 +358,7 @@ export function buildPartCollection({
     description: "Project-backed part grouping",
     href: buildAppAwareHref(`/projects/${project.id}`, appMode),
     statusLabel: "Project group",
+    isAssembly: false,
     reference: null,
     revision: null,
     quantity: null,
@@ -384,19 +389,23 @@ export function buildPartCollection({
       ].filter(Boolean)),
     );
     const reference = summary?.partNumber ?? presentation.partNumber;
-    const description = summary?.description ?? presentation.description;
+    const description = presentation.description;
     const metadata = metadataByJobId.get(job.id);
     const tolerance =
       metadata?.tightestToleranceInch === null || metadata?.tightestToleranceInch === undefined
         ? ""
         : `${metadata.tightestToleranceInch} in tolerance`;
 
+    const isAssembly = (metadata?.fileNames ?? []).some(isAssemblyUploadFile);
+
     return {
       id: job.id,
       kind: "part",
+      isAssembly,
       title: presentation.title,
       description,
-      href: buildAppAwareHref(`/parts/${job.id}`, appMode),
+      // The same part page answers both paths; an assembly opens under Assemblies.
+      href: buildAppAwareHref(`/${isAssembly ? "assemblies" : "parts"}/${job.id}`, appMode),
       statusLabel: jobStateLabel(job.status),
       reference,
       revision: summary?.revision ?? null,
@@ -437,12 +446,10 @@ export function filterPartCollection(
   filter: PartCollectionFilter,
   query: ParsedEngineeringQuery,
 ): PartCollectionItem[] {
-  if (filter === "assemblies") {
-    return [];
-  }
-
   return items
-    .filter((item) => filter === "all" || item.kind === "part")
+    .filter((item) =>
+      filter === "all" ||
+      (filter === "assemblies" ? item.kind === "part" && item.isAssembly : item.kind === "part" && !item.isAssembly))
     .map((item) => {
       const match = matchSearchFields(item.searchFields, query);
       return match ? { ...item, ...match } : null;
@@ -490,7 +497,7 @@ export function buildQuoteCollection({
         legacyJobId: job.id,
         displayCode,
         title: presentation.title,
-        description: summary?.description ?? presentation.description,
+        description: presentation.description,
         reference,
         partReference: summary?.partNumber ?? presentation.partNumber,
         stateLabel,
@@ -508,7 +515,7 @@ export function buildQuoteCollection({
           { label: "Part reference", value: summary?.partNumber ?? "", weight: 9, revealValue: true },
           { label: "State", value: stateLabel, weight: 6, revealValue: true },
           { label: "Project", value: projectNames.join(" "), weight: 5, revealValue: true },
-          { label: "Description", value: summary?.description ?? presentation.description, weight: 4 },
+          { label: "Description", value: presentation.description, weight: 4 },
           { label: "Supplier", value: summary?.selectedSupplier ?? "", weight: 3 },
           { label: "Material", value: metadata?.material ?? "", weight: 9, revealValue: true },
           { label: "Finish", value: metadata?.finish ?? "", weight: 9, revealValue: true },

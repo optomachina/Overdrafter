@@ -12,10 +12,18 @@ const storageMock = vi.hoisted(() => ({
 }));
 
 const rpcMock = vi.hoisted(() => vi.fn());
+const authMock = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  getUser: vi.fn(),
+}));
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: rpcMock,
+    auth: {
+      getSession: authMock.getSession,
+      getUser: authMock.getUser,
+    },
     storage: {
       from: storageMock.from,
     },
@@ -39,7 +47,7 @@ const cleanDeclarationResponse = {
   error: null,
 };
 
-const cleanUploadOptions = { exportControlAnswer: "not_controlled" as const };
+const cleanUploadOptions = { exportControlAnswer: "not_controlled" as const, exportControlAnsweredAs: "user-1" };
 
 const emptyUploadRpcError = {
   code: "P0001",
@@ -50,6 +58,9 @@ const emptyUploadRpcError = {
 
 describe("job file empty-upload rejection", () => {
   beforeEach(() => {
+  authMock.getSession.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
+  authMock.getUser.mockResolvedValue({ data: { user: { id: "user-1", user_metadata: {} } }, error: null });
+
     storageMock.from.mockReturnValue({
       remove: storageMock.remove,
       upload: storageMock.upload,

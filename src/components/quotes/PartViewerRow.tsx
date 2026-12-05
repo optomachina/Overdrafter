@@ -1,6 +1,8 @@
 import { ClientCadPreviewPanel, ClientDrawingPreviewPanel } from "@/components/quotes/ClientQuoteAssetPanels";
 import { ClientArtifactWorkspace } from "@/components/quotes/ClientArtifactWorkspace";
 import type { DrawingPreviewPage, DrawingPreviewState } from "@/components/quotes/ClientQuoteAssetPanels";
+import type { BomLine } from "@/features/assembly-viewer/assembly-tree";
+import type { AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
 import type { DrawingPreviewData, JobFileRecord } from "@/features/quotes/types";
 import { isStepPreviewableFile } from "@/lib/cad-preview";
 import type { StoredFileViewerMode } from "@/lib/file-viewer";
@@ -17,6 +19,8 @@ type PartViewerRowProps = {
   readonly drawingPreviewStatusMessage: string | null;
   readonly isLoading: boolean;
   readonly onOpenDialog?: () => void;
+  readonly referenceActions?: AssemblyReferenceActions;
+  readonly onAssemblyBom?: (bom: BomLine[], previewJobFileId: string) => void;
 };
 
 export function PartViewerRow({
@@ -31,6 +35,8 @@ export function PartViewerRow({
   drawingPreviewStatusMessage,
   isLoading,
   onOpenDialog,
+  referenceActions,
+  onAssemblyBom,
 }: PartViewerRowProps) {
   const hasCadPreview = Boolean(cadFile && isStepPreviewableFile(cadFile.original_name));
 
@@ -44,6 +50,8 @@ export function PartViewerRow({
         <ClientCadPreviewPanel
           cadFile={cadFile ?? null}
           className="rounded-[8px] border-0 bg-transparent p-0"
+          referenceActions={referenceActions}
+          onAssemblyBom={onAssemblyBom}
         />
       )}
       drawingPanel={<ClientDrawingPreviewPanel

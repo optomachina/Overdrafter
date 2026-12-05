@@ -427,7 +427,7 @@ describe("buildQuoteRequestViewModel", () => {
       name: "blocks requests when the job is archived",
       job: makeJob({ archived_at: "2026-03-20T00:00:00.000Z" }),
       part: makePart(),
-      blockerReason: "Archived parts cannot request quotes.",
+      blockerReason: "Parts in Trash cannot request quotes.",
     },
     {
       name: "blocks requests when the job is closed",

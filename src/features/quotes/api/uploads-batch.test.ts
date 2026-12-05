@@ -11,14 +11,39 @@ import {
   unfinishedUploadNames,
 } from "@/features/quotes/upload-resume-store";
 
-const { rpcMock, storageUpload } = vi.hoisted(() => ({
-  rpcMock: vi.fn(),
-  storageUpload: vi.fn(),
+const { rpcMock, storageUpload, tableRows, fromMock } = vi.hoisted(() => {
+  const tableRows: Record<string, unknown[]> = {};
+  // A chainable read that resolves to the rows staged for the table.
+  const fromMock = (table: string) => {
+    const rows = () => tableRows[table] ?? [];
+    const query = {
+      select: () => query,
+      eq: () => query,
+      in: () => query,
+      is: () => query,
+      order: () => query,
+      maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
+      then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+        Promise.resolve({ data: rows(), error: null }).then(resolve, reject),
+    };
+    return query;
+  };
+  return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, fromMock };
+});
+
+const authMock = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  getUser: vi.fn(),
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: rpcMock,
+    from: fromMock,
+    auth: {
+      getSession: authMock.getSession,
+      getUser: authMock.getUser,
+    },
     storage: { from: () => ({ upload: storageUpload }) },
     functions: { invoke: vi.fn() },
   },
@@ -53,11 +78,19 @@ describe("createJobsFromUploadFiles batch isolation", () => {
   let rejectFinalizeForJobId: string | null = null;
   let holdSecondDraft: Promise<void> | null = null;
   let releaseSecondDraft: (() => void) | null = null;
+  let failUpdateProject = false;
   let draftCount = 0;
 
   beforeEach(() => {
+  authMock.getSession.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
+  authMock.getUser.mockResolvedValue({ data: { user: { id: "user-1", user_metadata: {} } }, error: null });
+
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
+    for (const table of Object.keys(tableRows)) {
+      delete tableRows[table];
+    }
+    failUpdateProject = false;
     failUploadForJobId = null;
     failReconcileForJobId = null;
     timeoutFinalizeForJobId = null;
@@ -67,6 +100,9 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     draftCount = 0;
     storageUpload.mockResolvedValue({ error: null });
     rpcMock.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+      if (name === "api_update_project" && failUpdateProject) {
+        return { data: null, error: { message: "update_rejected", code: "P0001" } };
+      }
       if (name === "api_create_project" || name === "api_update_project" || name === "api_archive_job") {
         return { data: name === "api_create_project" ? "project-1" : args?.p_project_id ?? args?.p_job_id ?? "ok", error: null };
       }
@@ -122,7 +158,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step"), stepFile("c.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result).toEqual({
@@ -149,7 +185,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result.jobIds).toEqual([]);
@@ -162,7 +198,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result.jobIds).toEqual(["job-1", "job-2"]);
@@ -181,7 +217,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     const pending = createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     await vi.waitFor(() => {
@@ -200,7 +236,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
   it("uploads assembly files first and warns when they share a stem with another CAD file", async () => {
     const result = await createJobsFromUploadFiles({
       files: [stepFile("zeta.step"), stepFile("bracket.STEP"), stepFile("bracket.SLDASM")],
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(rpcCalls("api_create_client_draft").map((args) => args.p_title)).toEqual(["bracket", "zeta"]);
@@ -222,12 +258,85 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     const result = await createJobsFromUploadFiles({
       files: [stepFile("a.step"), stepFile("b.step")],
       projectId: "project-existing",
-      exportControlAnswer: "not_controlled",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
     });
 
     expect(result.projectId).toBe("project-existing");
     expect(result.jobIds).toEqual(["job-1"]);
     expect(rpcCalls("api_create_project")).toEqual([]);
     expect(rpcCalls("api_update_project")).toEqual([]);
+  });
+
+  describe("adding parts to an existing project", () => {
+    function stageProject(name: string, jobTitles: string[]) {
+      tableRows.projects = [{ id: "project-existing", name, description: "Rev C build" }];
+      tableRows.project_jobs = jobTitles.map((_, index) => ({ project_id: "project-existing", job_id: `job-${index}` }));
+      // Staged newest first so the refresh has to order by created_at itself.
+      tableRows.jobs = jobTitles
+        .map((title, index) => ({ id: `job-${index}`, title, created_at: `2026-12-01T00:00:0${index}Z` }))
+        .reverse();
+    }
+
+    const addThreeParts = () =>
+      createJobsFromUploadFiles({
+        files: [stepFile("c.step"), stepFile("d.step"), stepFile("e.step")],
+        projectId: "project-existing",
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+      });
+
+    it("recounts an auto-generated name and keeps the description", async () => {
+      stageProject("a + 2 parts", ["a", "b", "c", "d", "e"]);
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([
+        { p_project_id: "project-existing", p_name: "a + 4 parts", p_description: "Rev C build" },
+      ]);
+    });
+
+    it("does not rename a project a person named", async () => {
+      stageProject("Frame build", ["a", "b", "c", "d", "e"]);
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("does not rename when the lead is only a later part", async () => {
+      stageProject("b + 2 parts", ["a", "b", "c", "d", "e"]);
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("does not overwrite a rename that lands between the two reads", async () => {
+      stageProject("a + 2 parts", ["a", "b", "c", "d", "e"]);
+      let projectReads = 0;
+      Object.defineProperty(tableRows, "projects", {
+        configurable: true,
+        enumerable: true,
+        get: () => {
+          projectReads += 1;
+          const name = projectReads === 1 ? "a + 2 parts" : "Frame build";
+          return [{ id: "project-existing", name, description: "Rev C build" }];
+        },
+      });
+
+      await addThreeParts();
+
+      expect(projectReads).toBeGreaterThanOrEqual(2);
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("keeps the uploaded parts when the rename fails", async () => {
+      stageProject("a + 2 parts", ["a", "b", "c", "d", "e"]);
+      failUpdateProject = true;
+
+      const result = await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toHaveLength(1);
+      expect(result).toMatchObject({ jobIds: ["job-1", "job-2", "job-3"], failed: [] });
+    });
   });
 });

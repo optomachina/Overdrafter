@@ -1,20 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Box, FolderKanban, PlusSquare, Search } from "lucide-react";
-import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
+import { Box, FolderKanban, Search } from "lucide-react";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
-import { useClientWorkspaceNotifications } from "@/features/notifications/use-client-workspace-notifications";
-import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
-import { QuoteIntelligenceLanding } from "@/components/quote-intelligence/QuoteIntelligenceLanding";
-import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
-import { SignInDialog } from "@/components/SignInDialog";
+import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
+import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
+import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { BulkSelectList } from "@/components/bulk/BulkSelectList";
+import { UnusedBadge, UnusedFilter } from "@/components/bulk/UnusedFilter";
+import { usePartCollectionBulk } from "@/features/trash/use-part-collection-bulk";
+import { ClientWorkspaceListFrame } from "@/components/quote-intelligence/ClientWorkspaceListFrame";
 import {
   buildPartCollection,
   filterPartCollection,
   parseEngineeringQuery,
-  type PartCollectionFilter,
 } from "@/features/quotes/quote-intelligence-view-model";
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
+import { summarizeLinkedPartQuotes } from "@/features/quotes/linked-part-quotes";
+import {
+  PART_QUOTE_FILTER_PARAM,
+  filterPartsByQuoteState,
+  parsePartQuoteFilter,
+  type PartQuoteFilter,
+} from "@/features/quotes/part-quote-filter";
 import { useClientHomeController } from "@/features/quotes/use-client-home-controller";
 import { useQuoteIntelligenceWorkspace } from "@/features/quotes/use-quote-intelligence-workspace";
 import type { CadPreviewAssetRecord } from "@/features/quotes/types";
@@ -24,10 +31,56 @@ import {
   type CadPreviewSource,
 } from "@/lib/cad-preview";
 
-const FILTERS: Array<{ value: PartCollectionFilter; label: string }> = [
+export type PartCollectionScope = "parts" | "assemblies";
+
+const SCOPE_COPY: Record<
+  PartCollectionScope,
+  {
+    title: string;
+    bootstrapMessage: string;
+    searchLabel: string;
+    loading: string;
+    loadError: string;
+    emptyTitle: string;
+    emptyDescription: string;
+    noMatchTitle: string;
+    noMatchDescription: string;
+    needsQuoteEmpty: string;
+    quotedEmpty: string;
+  }
+> = {
+  parts: {
+    title: "Parts",
+    bootstrapMessage: "Restoring your parts workspace.",
+    searchLabel: "Search parts",
+    loading: "Loading accessible parts…",
+    loadError: "Parts could not be loaded.",
+    emptyTitle: "No parts yet",
+    emptyDescription: "Upload a part package to add accessible artifacts.",
+    noMatchTitle: "No matching parts",
+    noMatchDescription: "Change the search or upload a part package to add accessible artifacts.",
+    needsQuoteEmpty: "No parts need a quote.",
+    quotedEmpty: "No quoted parts yet.",
+  },
+  assemblies: {
+    title: "Assemblies",
+    bootstrapMessage: "Restoring your assemblies workspace.",
+    searchLabel: "Search assemblies",
+    loading: "Loading assemblies…",
+    loadError: "Assemblies could not be loaded.",
+    emptyTitle: "No assemblies yet",
+    emptyDescription: "Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here.",
+    noMatchTitle: "No matching assemblies",
+    noMatchDescription: "Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts.",
+    needsQuoteEmpty: "No assemblies need a quote.",
+    quotedEmpty: "No quoted assemblies yet.",
+  },
+};
+
+const QUOTE_FILTERS: Array<{ value: PartQuoteFilter; label: string }> = [
   { value: "all", label: "All" },
-  { value: "parts", label: "Parts" },
-  { value: "assemblies", label: "Assemblies" },
+  { value: "needs", label: "Needs quote" },
+  { value: "quoted", label: "Quoted" },
 ];
 
 function PartPreview({
@@ -114,18 +167,30 @@ function formatUpdatedAt(value: string | null): string {
     : `Updated ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(date)}`;
 }
 
-export default function ClientParts() {
+/** One list over the part collection: native assemblies on /assemblies, everything else on /parts. */
+export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionScope }>) {
+  const copy = SCOPE_COPY[scope];
   const controller = useClientHomeController({ warmWorkspaceNavigation: false });
   const rowPrefetch = useRowPrefetch((kind, id) =>
     kind === "part" ? controller.prefetchPart(id) : controller.prefetchProject(id),
   );
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
+  const requestedQuoteFilter = parsePartQuoteFilter(searchParams.get(PART_QUOTE_FILTER_PARAM));
+  const setQuoteFilter = (next: PartQuoteFilter) =>
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      if (next === "all") params.delete(PART_QUOTE_FILTER_PARAM);
+      else params.set(PART_QUOTE_FILTER_PARAM, next);
+      return params;
+    }, { replace: true });
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<PartCollectionFilter>("all");
+  const archivedJobs = useMemo(() => controller.archivedJobsQuery.data?.filter((entry) =>
+    (entry.fileNames ?? []).some(isAssemblyUploadFile) === (scope === "assemblies"),
+  ), [controller.archivedJobsQuery.data, scope]);
+  const trashMatchCount = useTrashMatchCount(archivedJobs, undefined, query);
   const parsedQuery = useMemo(() => parseEngineeringQuery(query), [query]);
   const jobIds = useMemo(() => controller.accessibleJobs.map((job) => job.id), [controller.accessibleJobs]);
-  const notificationCenter = useClientWorkspaceNotifications(controller, jobIds);
   const quoteWorkspace = useQuoteIntelligenceWorkspace(
     jobIds,
     Boolean(controller.user),
@@ -190,62 +255,33 @@ export default function ClientParts() {
       quoteWorkspace.metadataByJobId,
     ],
   );
+  // Quote state comes only from the workspace rows already loaded for this list.
+  const quoteStateReady = jobIds.length === 0 || Boolean(quoteWorkspace.workspaceQuery.data);
+  const quotedJobIds = useMemo(
+    () => summarizeLinkedPartQuotes(quoteWorkspace.workspaceQuery.data ?? []),
+    [quoteWorkspace.workspaceQuery.data],
+  );
+  // Until quote data loads, only All can be answered; the URL keeps the requested filter for when it does.
+  const quoteFilter = quoteStateReady ? requestedQuoteFilter : "all";
+  const quoteFilterUnavailableTitle = quoteStateReady
+    ? undefined
+    : quoteWorkspace.workspaceQuery.isError
+      ? "Quote data could not be loaded, so quote filters are unavailable."
+      : "Checking quotes…";
+  const [showUnusedOnly, setShowUnusedOnly] = useState(false);
+  const bulk = usePartCollectionBulk({
+    scope,
+    collection,
+    workspaceItems: quoteWorkspace.workspaceQuery.data,
+    projectIdsByJobId: controller.navigationModel.partToProjectIds,
+    onCreateProject: controller.handleCreateProjectFromSelection,
+  });
   const rows = useMemo(
-    () => filterPartCollection(collection, filter, parsedQuery),
-    [collection, filter, parsedQuery],
-  );
-
-  if (controller.isAuthInitializing && (!controller.user || !controller.isVerifiedAuth)) {
-    return <AuthBootstrapScreen message="Restoring your parts workspace." />;
-  }
-
-  if (!controller.user) {
-    return (
-      <>
-        <QuoteIntelligenceLanding
-          onUpload={controller.newJobFilePicker.openFilePicker}
-          onSignIn={() => controller.openAuth("signin")}
-          onCreateAccount={() => controller.openAuth("signup")}
-        />
-        <SignInDialog
-          open={controller.isAuthDialogOpen}
-          onOpenChange={controller.setIsAuthDialogOpen}
-          initialMode={controller.authDialogMode}
-        />
-      </>
-    );
-  }
-
-  const uploadSlot = (
-    <>
-      <input
-        ref={controller.newJobFilePicker.inputRef}
-        type="file"
-        accept={controller.newJobFilePicker.accept}
-        multiple
-        className="sr-only"
-        onChange={controller.newJobFilePicker.handleFileInputChange}
-        aria-label="Choose part files to upload"
-      />
-      <button
-        type="button"
-        aria-label="Upload"
-        onClick={controller.newJobFilePicker.openFilePicker}
-        className="inline-flex h-11 w-11 items-center justify-center gap-2 border border-paper-hairline bg-paper-surface text-[12px] font-medium transition-colors hover:bg-paper-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red sm:h-auto sm:min-h-10 sm:w-auto sm:px-3"
-      >
-        <PlusSquare className="h-4 w-4" aria-hidden="true" />
-        <span className="hidden sm:inline">Upload</span>
-      </button>
-    </>
-  );
-  const accountSlot = (
-    <WorkspaceAccountMenu
-      notificationCenter={notificationCenter}
-      user={controller.user}
-      compact
-      activeMembership={controller.activeMembership}
-      onSignOut={controller.signOut}
-    />
+    () =>
+      filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds)
+        .filter((row) => !showUnusedOnly || bulk.unusedIds.has(row.id))
+        .map(bulk.toBulkRow),
+    [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly],
   );
 
   function renderParts() {
@@ -256,18 +292,26 @@ export default function ClientParts() {
     if (isLoading) {
       return (
         <p className="border-b border-paper-hairline py-12 text-center text-body-sm text-paper-muted" role="status">
-          Loading accessible parts…
+          {copy.loading}
         </p>
       );
     }
 
-    if (controller.accessibleJobsQuery.isError) {
+    // Assembly classification reads the workspace file metadata, so a failed metadata read
+    // must not fall through to an empty Assemblies list or assemblies listed as parts.
+    const failedQuery = controller.accessibleJobsQuery.isError
+      ? controller.accessibleJobsQuery
+      : jobIds.length > 0 && quoteWorkspace.workspaceQuery.isError
+        ? quoteWorkspace.workspaceQuery
+        : null;
+
+    if (failedQuery) {
       return (
         <div className="border-b border-paper-hairline py-12 text-center" role="alert">
-          <p className="text-body-sm">Parts could not be loaded.</p>
+          <p className="text-body-sm">{copy.loadError}</p>
           <button
             type="button"
-            onClick={() => void controller.accessibleJobsQuery.refetch()}
+            onClick={() => void failedQuery.refetch()}
             className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold"
           >
             Try again
@@ -276,38 +320,51 @@ export default function ClientParts() {
       );
     }
 
+    const isFiltered = query.trim().length > 0 || showUnusedOnly;
+
     if (rows.length === 0) {
-      const isAssembliesFilter = filter === "assemblies";
+      if (!isFiltered && quoteFilter !== "all") {
+        return (
+          <div className="border-b border-paper-hairline py-14 text-center">
+            <p className="font-display text-subsection">
+              {quoteFilter === "needs" ? copy.needsQuoteEmpty : copy.quotedEmpty}
+            </p>
+          </div>
+        );
+      }
 
       return (
         <div className="border-b border-paper-hairline py-14 text-center">
-          <p className="font-display text-subsection">
-            {isAssembliesFilter ? "No released assemblies yet" : "No matching parts"}
-          </p>
+          <p className="font-display text-subsection">{isFiltered ? copy.noMatchTitle : copy.emptyTitle}</p>
           <p className="mx-auto mt-2 max-w-lg text-body-sm text-paper-muted">
-            {isAssembliesFilter
-              ? "Project groups are not treated as assemblies. Assemblies will appear only when immutable BOM and revision data exists."
-              : "Change the search or upload a part package to add accessible artifacts."}
+            {isFiltered ? copy.noMatchDescription : copy.emptyDescription}
           </p>
         </div>
       );
     }
 
     return (
-      <div className="border-b border-paper-hairline" aria-live="polite">
-        {rows.map((row) => {
+      <BulkSelectList
+        items={rows}
+        noun={bulk.noun}
+        isFiltered={isFiltered}
+        onDelete={bulk.onDelete}
+        getDeleteWarning={bulk.getDeleteWarning}
+        projects={projects}
+        onAddToProject={bulk.onAddToProject}
+        onCreateProject={bulk.onCreateProject}
+        renderRow={(row) => {
           const previewSource = row.kind === "part" ? cadPreviewSourcesByJobId.get(row.id) : null;
           const previewAsset = row.kind === "part" ? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
 
           return (
             <Link
-              key={`${row.kind}:${row.id}`}
               to={withLocalFixtureContext(row.href)}
               onMouseEnter={() => rowPrefetch.schedule(row.kind, row.id)}
               onMouseLeave={rowPrefetch.cancel}
               onFocus={() => rowPrefetch.schedule(row.kind, row.id)}
               onBlur={rowPrefetch.cancel}
-              className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 border-t border-paper-hairline py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
+              className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
             >
               <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-[2px] border border-paper-hairline bg-paper-surface text-paper-muted sm:h-[72px] sm:w-[72px]">
                 <PartPreview asset={previewAsset} kind={row.kind} source={previewSource} />
@@ -316,6 +373,7 @@ export default function ClientParts() {
                 <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span className="truncate font-display text-[16px] font-bold">{row.title}</span>
                   <span className="font-mono text-[10px] uppercase text-paper-red">{row.statusLabel}</span>
+                  {bulk.unusedIds.has(row.id) ? <UnusedBadge /> : null}
                 </span>
                 <span className="mt-1 line-clamp-2 block text-[12px] text-paper-muted">{row.description}</span>
                 <span className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] uppercase text-paper-muted">
@@ -342,25 +400,16 @@ export default function ClientParts() {
               </span>
             </Link>
           );
-        })}
-      </div>
+        }}
+      />
     );
   }
 
   return (
-    <QuoteIntelligenceShell
-      title="Parts"
-      foundingBetaAccess={{
-        organizationId: controller.activeMembership?.organizationId,
-        userId: controller.user.id,
-        enabled: controller.isVerifiedAuth,
-      }}
-      uploadSlot={uploadSlot}
-      accountSlot={accountSlot}
-    >
-      <div className="grid gap-4 border-b border-paper-hairline pb-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+    <ClientWorkspaceListFrame controller={controller} title={copy.title} bootstrapMessage={copy.bootstrapMessage}>
+      <div className="border-b border-paper-hairline pb-5">
         <label className="block">
-          <span className="mb-2 block font-mono text-micro uppercase text-paper-muted">Search parts</span>
+          <span className="mb-2 block font-mono text-micro uppercase text-paper-muted">{copy.searchLabel}</span>
           <span className="relative block">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-paper-muted" aria-hidden="true" />
             <input
@@ -372,21 +421,28 @@ export default function ClientParts() {
             />
           </span>
         </label>
-        <div className="inline-flex w-fit rounded-[2px] border border-paper-hairline" role="group" aria-label="Part type">
-          {FILTERS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={filter === option.value}
-              onClick={() => setFilter(option.value)}
-              className={`min-h-11 border-r border-paper-hairline px-4 text-[12px] font-medium last:border-r-0 ${
-                filter === option.value ? "bg-paper-ink text-paper" : "bg-paper-surface text-paper-muted hover:text-paper-ink"
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
+        <TrashMatchesLink count={trashMatchCount} query={query} />
+        <div className="mt-3 inline-flex w-fit rounded-[2px] border border-paper-hairline" role="group" aria-label="Quote state">
+          {QUOTE_FILTERS.map((option) => {
+            const unavailable = option.value !== "all" && !quoteStateReady;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={quoteFilter === option.value}
+                disabled={unavailable}
+                title={unavailable ? quoteFilterUnavailableTitle : undefined}
+                onClick={() => setQuoteFilter(option.value)}
+                className={`min-h-11 border-r border-paper-hairline px-4 text-[12px] font-medium last:border-r-0 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  quoteFilter === option.value ? "bg-paper-ink text-paper" : "bg-paper-surface text-paper-muted hover:text-paper-ink"
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
         </div>
+        {scope === "parts" ? <UnusedFilter checked={showUnusedOnly} onChange={setShowUnusedOnly} /> : null}
       </div>
 
       {parsedQuery.chips.length > 0 ? (
@@ -401,6 +457,10 @@ export default function ClientParts() {
       ) : null}
 
       {renderParts()}
-    </QuoteIntelligenceShell>
+    </ClientWorkspaceListFrame>
   );
+}
+
+export default function ClientParts() {
+  return <PartCollectionPage scope="parts" />;
 }

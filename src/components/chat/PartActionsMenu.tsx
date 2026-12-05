@@ -169,7 +169,7 @@ function renderSharedPartActions(
                 onArchivePart();
               }}
             >
-              Archive part
+              Delete part
             </Item>
           ) : null}
           <Item

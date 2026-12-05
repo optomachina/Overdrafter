@@ -60,6 +60,21 @@ export function formatPartLabel(
 }
 
 /**
+ * The description the server fills in when a part has none (OVD-1011). It stays the editable
+ * property default, but a display surface treats it as no description.
+ */
+export const UNTITLED_PART_PLACEHOLDER = "Untitled part";
+
+/** The description itself, or null when it is missing, blank or the placeholder. */
+export function realPartDescription(value: string | null | undefined): string | null {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed.length === 0 || trimmed.toLowerCase() === UNTITLED_PART_PLACEHOLDER.toLowerCase()) {
+    return null;
+  }
+  return value!;
+}
+
+/**
  * Resolve the client-facing title and description for a job row or detail view.
  *
  * @param job The backing job record.
@@ -72,6 +87,7 @@ export function getClientItemPresentation(
 ): {
   title: string;
   description: string;
+  hasDescription: boolean;
   quantity: number | null;
   originalTitle: string | null;
   partNumber: string | null;
@@ -80,11 +96,12 @@ export function getClientItemPresentation(
   const partNumber = partSummary?.partNumber ?? titleReference?.partNumber ?? null;
   const revision = partSummary?.revision ?? null;
   const title = formatPartLabel(partNumber, revision, job.title);
-  const description = partSummary?.description ?? job.description ?? "No description provided.";
+  const description = realPartDescription(partSummary?.description) ?? realPartDescription(job.description);
 
   return {
     title,
-    description,
+    description: description ?? "No description provided.",
+    hasDescription: description !== null,
     quantity: partSummary?.quantity ?? null,
     originalTitle: title === job.title ? null : job.title,
     partNumber,

@@ -194,13 +194,13 @@ describe("diagnostics", () => {
           "Archived part delete failed",
           {
             message:
-              "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+              "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
             reporting: {
               operation: "archived_delete",
               fallbackPath: "job-archive-fallback",
               failureCategory: "edge_unreachable",
               failureSummary:
-                "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+                "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
               likelyCause: "The app could not reach the job-archive-fallback Edge Function endpoint.",
               recommendedChecks: [
                 "Verify Edge Function deployment status for job-archive-fallback in Supabase project previewref.",

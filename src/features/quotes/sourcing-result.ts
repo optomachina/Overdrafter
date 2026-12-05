@@ -346,8 +346,10 @@ export function resolveWorkspaceStoredQuoteSelection(
   return resolveStoredQuoteSelection(options, selectedOfferId, selectedPublishedOptionId);
 }
 
-/** Workspaces and review surfaces share package selection precedence and pricing. */
-export function resolveWorkspaceQuoteSelection(item: ClientQuoteWorkspaceItem) {
+function resolveWorkspaceSelection(
+  item: ClientQuoteWorkspaceItem,
+  liveOfferKeysOf: (candidates: readonly ClientQuoteSelectionOption[]) => ReadonlySet<string>,
+) {
   const requestedByDate = item.summary?.requestedByDate ?? item.job.requested_by_date ?? null;
   const vendorQuotes = item.part?.vendorQuotes ?? [];
   const candidates = buildClientQuoteSelectionOptions({
@@ -358,7 +360,7 @@ export function resolveWorkspaceQuoteSelection(item: ClientQuoteWorkspaceItem) {
   const publishedOptions = item.publishedQuoteOptions ?? [];
   const options = buildClientQuoteComparisonOptions({
     candidates,
-    liveOfferKeys: new Set(candidates.map((candidate) => candidate.key)),
+    liveOfferKeys: liveOfferKeysOf(candidates),
     publishedOptions,
     requestedByDate,
   });
@@ -367,6 +369,30 @@ export function resolveWorkspaceQuoteSelection(item: ClientQuoteWorkspaceItem) {
     options,
     ...resolveWorkspaceStoredQuoteSelection(options, item),
   };
+}
+
+/** Workspaces and review surfaces share package selection precedence and pricing. */
+export function resolveWorkspaceQuoteSelection(item: ClientQuoteWorkspaceItem) {
+  return resolveWorkspaceSelection(item, (candidates) => new Set(candidates.map((candidate) => candidate.key)));
+}
+
+/**
+ * The comparison set the part page shows a client: published package options, else only the offers
+ * `buildClientSourcingResult` admits as trusted, current live offers. Unpublished offers outside that boundary
+ * (simulated, stale, uncertified, another quantity, or older than the reviewed requirement) are left out.
+ */
+export function resolveClientVisibleWorkspaceQuoteSelection(item: ClientQuoteWorkspaceItem, now: Date = new Date()) {
+  return resolveWorkspaceSelection(item, (candidates) => {
+    // Only the live-offer admission is used, so capability profiles are not needed.
+    const result = buildClientSourcingResult({
+      part: item.part,
+      profiles: [],
+      liveOffers: candidates.map((candidate) => ({ ...candidate, offerKey: candidate.key })),
+      automaticCollectionEnabled: false,
+      now,
+    });
+    return new Set(result.outcome === "live_offers_available" ? result.liveOfferKeys : []);
+  });
 }
 
 function isTrustedLiveAdapterOffer(offer: SourcingLiveOfferCandidate) {

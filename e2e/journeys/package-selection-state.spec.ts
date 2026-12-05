@@ -10,7 +10,7 @@ const PART_REVIEW_ROUTE = "/parts/00000000-0000-4000-8000-000000000103/review";
 test.describe("published package selection", () => {
   test.use({ storageState: "playwright/.auth/client.json", viewport: { width: 375, height: 812 } });
 
-  test("replaces the choice and keeps the receipt, review, and quotes list consistent", async ({ page }, testInfo) => {
+  test("replaces the choice and keeps the receipt and part review consistent", async ({ page }, testInfo) => {
     await page.addInitScript(() => localStorage.setItem("theme", "light"));
     await page.goto(PACKAGE_ROUTE);
     const lowest = page.locator(".border").filter({ has: page.getByRole("heading", { name: "Lowest cost", exact: true }) }).last();
@@ -49,7 +49,5 @@ test.describe("published package selection", () => {
     await expect(page.getByText("Protolabs", { exact: true })).toBeVisible();
     await expect(page.getByText("$402.50", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Review handoff" })).toBeEnabled();
-    await page.goto("/quotes");
-    await expect(page.getByText("Selected: Fastest delivery · $402.50", { exact: true })).toBeVisible();
   });
 });

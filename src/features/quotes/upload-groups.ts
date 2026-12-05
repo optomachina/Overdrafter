@@ -195,6 +195,36 @@ export function buildProjectNameFromLabels(labels: string[]): string {
   return `${normalizedLabels[0]!.slice(0, 120)} + ${normalizedLabels.length - 1} parts`;
 }
 
+const AUTO_PROJECT_NAME_PATTERN = /^(.+) \+ (\d+) parts?$/;
+
+/** Reads a name in the `buildProjectNameFromLabels` "lead + N parts" form. */
+export function parseAutoProjectName(name: string): { lead: string; count: number } | null {
+  const match = AUTO_PROJECT_NAME_PATTERN.exec(name);
+  return match ? { lead: match[1]!, count: Number(match[2]) } : null;
+}
+
+/**
+ * The auto name recounted after parts were added to an existing project, or null to leave the name
+ * alone. The auto name always leads with the label of the earliest-created part, so only a name in
+ * the auto form whose lead equals that part's title counts as generated; any other name was set by
+ * a person and is never overwritten.
+ */
+export function buildRefreshedAutoProjectName(
+  currentName: string,
+  earliestPartTitle: string | null,
+  totalParts: number,
+): string | null {
+  const parsed = parseAutoProjectName(currentName);
+  if (!parsed || totalParts < 1 || earliestPartTitle === null) {
+    return null;
+  }
+  if (earliestPartTitle.trim().slice(0, 120) !== parsed.lead) {
+    return null;
+  }
+  const refreshed = totalParts === 1 ? parsed.lead : `${parsed.lead} + ${totalParts - 1} parts`;
+  return refreshed === currentName ? null : refreshed;
+}
+
 export function buildAutoProjectName(_prompt: string, groups: UploadFileGroup[]): string {
   return buildProjectNameFromLabels(
     groups.map((group) => (group.files.length === 1 ? buildDraftTitleFromPrompt("", group.files) : group.displayStem)),

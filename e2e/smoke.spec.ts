@@ -102,7 +102,7 @@ const QUOTED_PROJECT_ID = "00000000-0000-4000-8000-000000000021";
 async function gotoQuotedProjectReview(page: Page) {
   await page.goto(`/projects/${QUOTED_PROJECT_ID}/review?debug=1`);
   await expect(page.getByRole("heading", { name: "Synthetic quote comparison" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Back to project" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back to edit" })).toBeVisible();
 }
 
 async function fillHandoffForm(page: Page) {

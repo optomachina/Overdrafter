@@ -161,12 +161,13 @@ function createPartState() {
   };
 }
 
-function renderQuote(code: string) {
+function renderQuote(code: string, search = "") {
   return render(
-    <MemoryRouter initialEntries={[`/quotes/${code}`]}>
+    <MemoryRouter initialEntries={[`/quotes/${code}${search}`]}>
       <Routes>
         <Route path="/quotes/:quoteCode" element={<ClientQuoteDetail />} />
         <Route path="/quotes" element={<div>Quotes collection</div>} />
+        <Route path="/parts" element={<div>Parts collection</div>} />
       </Routes>
     </MemoryRouter>,
     { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider> },
@@ -187,6 +188,15 @@ describe("ClientQuoteDetail", () => {
     );
     mocks.useClientHomeController.mockReturnValue(createHomeState(["job-1"]));
     mocks.useClientPartController.mockReturnValue(createPartState());
+  });
+
+  it("goes back to Parts on the web and to the retained Quotes list inside the iOS app", async () => {
+    const web = renderQuote("ABC234");
+    expect(await screen.findByRole("link", { name: /^Parts$/ })).toHaveAttribute("href", "/parts");
+    web.unmount();
+
+    renderQuote("ABC234", "?app=ios");
+    expect(await screen.findByRole("link", { name: /^Quotes$/ })).toHaveAttribute("href", "/quotes?app=ios");
   });
 
   it("supplies browser permission and client preferences to the quote detail account menu", async () => {

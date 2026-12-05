@@ -81,7 +81,9 @@ const ClientQuoteDetail = () => {
   const navigate = useNavigate();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const quoteCode = routeQuoteCode.trim().toUpperCase();
-  const quotesHref = buildAppAwareHref("/quotes", appMode);
+  // The native iOS Quotes tab still lists quotes at /quotes?app=ios, so back returns there; the web returns to Parts.
+  const partsHref = buildAppAwareHref(appMode ? "/quotes" : "/parts", appMode);
+  const backLabel = appMode ? "Quotes" : "Parts";
   const [showCancelConfirmation, setShowCancelConfirmation] = useState(false);
   const {
     accessibleJobs,
@@ -221,9 +223,9 @@ const ClientQuoteDetail = () => {
             replace this collision-safe bridge without changing authorization.
           </p>
           <Button asChild variant="outline" className="mt-5 rounded-[4px]">
-            <Link to={quotesHref}>
+            <Link to={partsHref}>
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to quotes
+              Back to {backLabel.toLowerCase()}
             </Link>
           </Button>
         </div>
@@ -254,9 +256,9 @@ const ClientQuoteDetail = () => {
               short code does not bypass workspace access.
             </p>
             <Button asChild variant="outline" className="mt-5 rounded-[4px]">
-              <Link to={quotesHref}>
+              <Link to={partsHref}>
                 <ArrowLeft className="mr-2 h-4 w-4" />
-                Back to quotes
+                Back to {backLabel.toLowerCase()}
               </Link>
             </Button>
           </div>
@@ -345,9 +347,9 @@ const ClientQuoteDetail = () => {
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <Button asChild variant="ghost" className="rounded-[4px] px-2">
-          <Link to={quotesHref}>
+          <Link to={partsHref}>
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Quotes
+            {backLabel}
           </Link>
         </Button>
         <div className="flex flex-wrap items-center gap-2">
