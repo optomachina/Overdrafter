@@ -1,6 +1,7 @@
+import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
-import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useMatch, useSearchParams } from "react-router-dom";
 import {
   Archive,
   Bell,
@@ -29,6 +30,10 @@ import { requestAccountSettingsPanel } from "@/components/chat/account-settings-
 import { QuoteIntelligenceShell } from "@/components/quote-intelligence/QuoteIntelligenceShell";
 import { PartProductDataBar } from "@/components/quotes/PartProductDataBar";
 import { PartViewerRow } from "@/components/quotes/PartViewerRow";
+import { AssemblyDetailSection } from "@/features/native-conversion/AssemblyDetail";
+import type { KeyedStepBom } from "@/features/native-conversion/assembly-bom";
+import { UsedInPanel } from "@/features/native-conversion/UsedInPanel";
+import { useQuoteReferences } from "@/components/quote-intelligence/useQuoteReferences";
 import { QuoteSelectionFunctionBar } from "@/components/quotes/QuoteSelectionFunctionBar";
 import { SavedNeedByNotice } from "@/components/quotes/SavedNeedByNotice";
 import { PartInfoPanel } from "@/components/workspace/PartInfoPanel";
@@ -69,7 +74,12 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useWorkspaceNotifications } from "@/features/notifications/use-workspace-notifications";
-import { buildAppAwareHref } from "@/features/quotes/quote-intelligence-view-model";
+import {
+  buildAppAwareHref,
+  buildQuoteDetailHref,
+  createQuoteDisplayCode,
+} from "@/features/quotes/quote-intelligence-view-model";
+import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import { useClientPartController } from "@/features/quotes/use-client-part-controller";
 import { toPanelDeadline } from "@/features/quotes/api/part-deadline-api";
 import { usePartDeadline } from "@/features/quotes/use-part-deadline";
@@ -84,6 +94,8 @@ import {
 import { isOrderReviewEnabled } from "@/lib/order-review-flag";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { VersionHistoryPanel } from "@/features/pdm-history/VersionHistoryPanel";
+import { isFixtureModeEnabled } from "@/features/quotes/client-workspace-fixtures";
 
 /** OVD-991: the filter changes the view only, whether or not a Need by date is saved on the request. */
 const NEED_BY_VIEW_ONLY_HELP_TEXT =
@@ -166,6 +178,7 @@ function writeStoredSubscribed(storageScopeKey: string, jobId: string, subscribe
 }
 
 const ClientPart = () => {
+  const [confirmTrash, setConfirmTrash] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const appAwareHref = (href: string) => buildAppAwareHref(href, appMode);
@@ -173,6 +186,7 @@ const ClientPart = () => {
     activeMembership,
     automaticQuoteCollectionEnabled,
     quoteAccessState,
+    quoteAccessReasonCode,
     isQuoteCollectionModeLoading,
     isVerifiedAuth,
     activityEntries,
@@ -229,6 +243,7 @@ const ClientPart = () => {
     presentation,
     projectCollaborationUnavailable,
     projectMemberships,
+    assemblyReferenceActions,
     quoteDataMessage,
     quoteDataStatus,
     quoteDiagnostics,
@@ -241,6 +256,7 @@ const ClientPart = () => {
     clearNeedByMutation,
     revisionOptions,
     resetFieldMutation,
+    resetRefreshRequired,
     saveRequestMutation,
     singleQuantity,
     selectedQuoteOption,
@@ -259,6 +275,7 @@ const ClientPart = () => {
     showRenameDialog,
     signOut,
     summary,
+    summariesByJobId,
     user,
     accessibleJobs,
     isAuthInitializing,
@@ -276,10 +293,19 @@ const ClientPart = () => {
     refetchXometryDispatchScope,
     isXometryDispatchScopeLoading,
   } = useClientPartController(undefined, { warmNavigation: false });
-  // A pending field reset counts as a request write: until it lands, the draft still holds the
-  // override it removes, so any save would put it back (OVD-1155).
+  const quoteAccessMessage = !isVerifiedAuth
+    ? "Verify your email to request a quote."
+    : isQuoteCollectionModeLoading
+      ? "Checking automatic quote access."
+      : quoteAccessState === "unknown"
+        ? "Quote is unavailable: automatic quote access could not be verified. Reload the page to try again."
+        : quoteAccessReasonCode === "beta_access_required" || quoteAccessReasonCode === "free_policy_unavailable"
+          ? "Automatic quote collection is currently unavailable for this request."
+          : "Automatic quote collection is not enabled for this organization.";
+  // A reset remains a write until its refreshed draft is available.
   const isRequestWritePending =
     saveRequestMutation.isPending || clearNeedByMutation.isPending || resetFieldMutation.isPending;
+  const areRequestControlsDisabled = isRequestWritePending || resetRefreshRequired;
   const focusNeedByAfterRemove = useRef(false);
   useEffect(() => {
     if (focusNeedByAfterRemove.current && !saveRequestMutation.isPending && !clearNeedByMutation.isPending) {
@@ -300,6 +326,21 @@ const ClientPart = () => {
   const partDeadline = usePartDeadline(partDetail?.part?.id);
 
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(selectedQuoteOption?.key ?? null);
+  // /assemblies/:jobId renders this page under the Assemblies destination.
+  const underAssemblies = Boolean(useMatch("/assemblies/:jobId"));
+  // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
+  // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
+  const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);
+  const archivedJobIds = useMemo(
+    () => new Set((archivedJobsQuery.data ?? []).map((entry) => entry.job.id)),
+    [archivedJobsQuery.data],
+  );
+  // "Used in" names assemblies only from jobs the viewer can already read.
+  const accessibleJobNames = useMemo(
+    () => new Map(accessibleJobs.map((job) => [job.id, getClientItemPresentation(job, summariesByJobId.get(job.id)).title])),
+    [accessibleJobs, summariesByJobId],
+  );
+  const quoteReference = useQuoteReferences(jobId ? [jobId] : []).get(jobId) ?? null;
   const [comments, setComments] = useState<LocalComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [isActivityOpen, setIsActivityOpen] = useState(false);
@@ -368,7 +409,7 @@ const ClientPart = () => {
     // A persisted session means the user is probably signed in: draw the shell now and keep
     // part data and the account menu gated on the verified `user`.
     return hasCachedSession ? (
-      <QuoteIntelligenceShell title="Part">
+      <QuoteIntelligenceShell title={underAssemblies ? "Assemblies" : "Part"}>
         <div className="flex min-h-[320px] flex-1 items-center justify-center" role="status" aria-label="Restoring your part workspace">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -551,13 +592,17 @@ const ClientPart = () => {
         onSave={handleSaveRequest}
         onUploadRevision={attachFilesPicker.openFilePicker}
         isSaving={isRequestWritePending}
-        onResetField={handleResetField}
-        onResetAllFields={handleResetAllFields}
+        saveDisabled={resetRefreshRequired}
+        onResetField={resetRefreshRequired ? undefined : handleResetField}
+        onResetAllFields={resetRefreshRequired ? undefined : handleResetAllFields}
         fieldDefaults={partFieldDefaults}
         singleQuantity={singleQuantity}
         jobTags={partDetail.job.tags}
         statusContent={
           <>
+            {resetRefreshRequired && !resetFieldMutation.isPending ? (
+              <p role="alert">Request details could not be refreshed after reset. Reload this page before saving.</p>
+            ) : null}
             {revisionOptions.length > 1 ? (
               <section aria-label="Revision navigation" className="border-b border-border pb-4">
                 <div className="flex items-center justify-between gap-3">
@@ -603,11 +648,7 @@ const ClientPart = () => {
                   !automaticQuoteCollectionEnabled &&
                   (quoteRequestViewModel.action.kind === "request" ||
                     quoteRequestViewModel.action.kind === "retry")
-                    ? isQuoteCollectionModeLoading
-                      ? "Checking automatic quote access."
-                      : quoteAccessState === "unknown"
-                      ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly."
-                      : "Automatic quote collection is not enabled for this organization. Provider recommendations and official RFQ links remain available. The Founding Beta is free and invitation-only. No payment card, order, or supplier commitment is created."
+                    ? quoteAccessMessage
                     : quoteRequestViewModel.detail
                 }
                 actionLabel={
@@ -704,7 +745,7 @@ const ClientPart = () => {
         scopeError={
           automaticQuoteCollectionEnabled
             ? xometryDispatchScopeError
-            : "Quote requests aren't turned on for your organization yet."
+            : "Quote request access is currently unavailable."
         }
         scopeDenialCode={automaticQuoteCollectionEnabled ? xometryDispatchScopeDenialCode : null}
         organizationId={partDetail?.job.organization_id ?? null}
@@ -719,7 +760,7 @@ const ClientPart = () => {
         onConfirm={handleConfirmQuoteRequest}
       />
       <QuoteIntelligenceShell
-        title={displayPartTitle || "Part"}
+        title={underAssemblies ? `Assemblies / ${displayPartTitle || "Assembly"}` : displayPartTitle || "Part"}
         foundingBetaAccess={{
           organizationId: partDetail?.job.organization_id,
           userId: user.id,
@@ -784,14 +825,14 @@ const ClientPart = () => {
                       type="button"
                       onClick={() => setIsQuoteRequestFlowOpen(true)}
                       disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled}
-                      title={isQuoteCollectionModeLoading ? "Checking automatic quote access." : !automaticQuoteCollectionEnabled ? quoteAccessState === "unknown" ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly." : "Automatic quote collection is not enabled for this organization." : undefined}
+                      title={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
                       aria-describedby={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
                     >
                       Quote
                     </Button>
                     {isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
                       <span id="quote-disabled-reason" className="sr-only">
-                        {isQuoteCollectionModeLoading ? "Checking automatic quote access." : quoteAccessState === "unknown" ? "Quote is unavailable: automatic quote access could not be verified. Try again shortly." : "Quote is unavailable: automatic quote collection is not enabled."}
+                        {quoteAccessMessage}
                       </span>
                     ) : null}
                     <Button
@@ -941,14 +982,13 @@ const ClientPart = () => {
                           onSelect={(event) => {
                             event.preventDefault();
                             setIsPartOptionsOpen(false);
-                            setIsPartArchiveBusy(true);
-                            void handleArchivePart(jobId).finally(() => setIsPartArchiveBusy(false));
+                            setConfirmTrash(true);
                           }}
                           disabled={isPartArchiveBusy}
                           className={STATUS_TONE.action}
                         >
                           <Archive className="mr-2 h-4 w-4" />
-                          Archive part
+                          Delete part
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -968,7 +1008,24 @@ const ClientPart = () => {
                     drawingPreviewStatusMessage={drawingPreviewStatusMessage}
                     isLoading={isDrawingPreviewLoading}
                     onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
+                    referenceActions={assemblyReferenceActions}
+                    onAssemblyBom={(bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
                   />
+                  <AssemblyDetailSection
+                    cadFile={cadFile}
+                    stepBom={assemblyBom}
+                    accessScope={workspaceAccessScope}
+                    archivedJobIds={archivedJobIds}
+                    enabled={Boolean(user) && isVerifiedAuth}
+                  />
+                  {/* Reads native_cad_conversions directly; fixture parts have no conversion rows. */}
+                  {isFixtureModeEnabled() ? null : (
+                    <UsedInPanel
+                      jobId={jobId}
+                      namesByJobId={accessibleJobNames}
+                      enabled={Boolean(user) && isVerifiedAuth}
+                    />
+                  )}
                   <section aria-labelledby="part-information-heading" className="border-t border-border pt-4">
                     <h2 id="part-information-heading" className="sr-only">Part summary</h2>
                     <PartProductDataBar
@@ -983,16 +1040,36 @@ const ClientPart = () => {
 
               {partInformation}
 
+              {/* Version history reads Supabase directly; fixture parts have no history rows. */}
+              {isFixtureModeEnabled() ? null : (
+                <VersionHistoryPanel
+                  jobFileId={cadFile?.id ?? drawingFile?.id ?? null}
+                  className="rounded-lg"
+                />
+              )}
+
               <section
                 id="quote-information"
                 aria-label="Quote information"
                 className="scroll-mt-6 space-y-4 border-t border-border pt-5"
               >
+                {/* The quote detail page replaces the removed Quotes list; link it once the part has a quote. */}
+                {hasPublishedPackage || partDetail.latestQuoteRequest || quoteReference ? (
+                  <p className="flex flex-wrap items-baseline gap-x-3 font-mono text-[12px]">
+                    <Link
+                      to={buildQuoteDetailHref(createQuoteDisplayCode(jobId), appMode)}
+                      className="font-semibold text-paper-red underline-offset-2 hover:underline"
+                    >
+                      Quote {createQuoteDisplayCode(jobId)}
+                    </Link>
+                    {quoteReference ? <span className="text-muted-foreground">{quoteReference}</span> : null}
+                  </p>
+                ) : null}
                 {sourcingResult?.outcome === "unsupported_package" ? (
                   <ClientSourcingResultPanel
                     result={sourcingResult}
                     selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={isRequestWritePending}
+                    isProcessSaving={areRequestControlsDisabled}
                     onProcessSelect={(process) => handleSaveRequestPatch({ process })}
                   />
                 ) : null}
@@ -1067,7 +1144,7 @@ const ClientPart = () => {
                               focusNeedByAfterRemove.current = true;
                               clearNeedByMutation.mutate();
                             }}
-                            disabled={isRequestWritePending}
+                            disabled={areRequestControlsDisabled}
                           />
                         ) : null}
                         <QuoteSelectionFunctionBar
@@ -1077,7 +1154,7 @@ const ClientPart = () => {
                           deadlineCounts={viewDeadline ? deadlineCounts : null}
                           onScopeChange={(nextScope) => applyPartPreset(partPresetMode, nextScope)}
                           onRequestedByDateChange={handleNeedByFilterChange}
-                          disabled={isRequestWritePending}
+                          disabled={areRequestControlsDisabled}
                           dueDateHelpText={
                             needByFilterIsViewOnly
                               ? NEED_BY_VIEW_ONLY_HELP_TEXT
@@ -1091,7 +1168,7 @@ const ClientPart = () => {
                   <ClientSourcingResultPanel
                     result={sourcingResult}
                     selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={isRequestWritePending}
+                    isProcessSaving={areRequestControlsDisabled}
                     onProcessSelect={(process) => handleSaveRequestPatch({ process })}
                   />
                 ) : null}
@@ -1222,7 +1299,7 @@ const ClientPart = () => {
         placeholder="Part name"
         isPending={isRenamingPart}
         isSubmitDisabled={
-          resetFieldMutation.isPending ||
+          resetFieldMutation.isPending || resetRefreshRequired ||
           partRenameValue.trim().length === 0 ||
           partRenameValue.trim() === currentPartName
         }
@@ -1286,6 +1363,9 @@ const ClientPart = () => {
         </DialogContent>
       </Dialog>
 
+      {confirmTrash ? <SingleTrashDialog item={{ id: jobId, name: currentPartName, kind: "part" }} jobs={accessibleJobs}
+        isBusy={isPartArchiveBusy} onClose={() => setConfirmTrash(false)}
+        onConfirm={() => { setIsPartArchiveBusy(true); void handleArchivePart(jobId).then(() => setConfirmTrash(false)).finally(() => setIsPartArchiveBusy(false)); }} /> : null}
       <Dialog open={isVersionHistoryOpen} onOpenChange={setIsVersionHistoryOpen}>
         <DialogContent className="max-w-3xl border-border bg-ws-overlay text-foreground">
           <DialogHeader>

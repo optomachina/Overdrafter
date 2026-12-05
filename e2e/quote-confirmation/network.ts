@@ -63,6 +63,10 @@ export class QuoteBrowserBackend {
         this.calls.push({ name, input });
         return this.respond(route, name, input);
       }
+      // Used in (slice 3) reads conversions that reference this part; this fixture has none.
+      if (request.method() === "GET" && url.pathname === "/rest/v1/native_cad_conversions") {
+        return this.json(route, []);
+      }
       // Every app API, object read, upload, auth call and mutation outside the allowlist
       // is aborted before network send. Only the built entry and hashed assets go to preview.
       const isEntry = url.pathname === "/e2e/quote-confirmation/index.html";
@@ -86,6 +90,13 @@ export class QuoteBrowserBackend {
   }
   private async respond(route: Route, name: string, input: Record<string, unknown>) {
     switch (name) {
+      case "user_can_edit_job":
+        if (input.p_job_id !== ID.job) return this.denyUnexpected(route);
+        // The signed-in synthetic customer created this job.
+        return this.json(route, true);
+      case "user_can_edit_project":
+        // This fixture has no project, so no project ID is expected.
+        return this.denyUnexpected(route);
       case "api_get_quote_access":
         if (this.accessMode === "error") return this.denial(route, "Synthetic quote-access lookup unavailable");
         return this.json(route, this.accessMode === "malformed" ? { schema: "quote-access.v1" } : access(this.accessMode === "eligible"));

@@ -123,6 +123,8 @@ describe("ClientSearch", () => {
         refetch: vi.fn(),
       },
       sidebarProjects: [],
+      archivedJobsQuery: { data: [] },
+      archivedProjectsQuery: { data: [] },
       summariesByJobId: new Map(),
       navigationModel: { partToProjectIds: new Map() },
       workspaceAccessScope: "user-1:org-1:client",

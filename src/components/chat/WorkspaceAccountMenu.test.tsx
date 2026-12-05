@@ -54,6 +54,25 @@ vi.mock("@/features/quotes/organization-entitlements", () => ({
   useOrganizationQuoteCollectionMode: () => billingMocks.quoteMode,
 }));
 
+const preferenceMocks = vi.hoisted(() => ({
+  fetch: vi.fn(),
+  fetchForUser: vi.fn(),
+  save: vi.fn(),
+  userId: "user-1",
+}));
+
+vi.mock("@/features/quotes/export-control-preference", async () => {
+  const actual = await vi.importActual<typeof import("@/features/quotes/export-control-preference")>(
+    "@/features/quotes/export-control-preference",
+  );
+  return {
+    ...actual,
+    fetchExportControlPreference: preferenceMocks.fetch,
+    fetchExportControlPreferenceForUser: preferenceMocks.fetchForUser,
+    saveExportControlPreference: preferenceMocks.save,
+  };
+});
+
 vi.mock("@/features/quotes/billing-sessions", () => ({
   openBillingPortal: billingMocks.openBillingPortal,
 }));
@@ -303,6 +322,13 @@ async function openHelpSubmenu() {
 
 describe("WorkspaceAccountMenu", () => {
   beforeEach(() => {
+    preferenceMocks.userId = "user-1";
+    preferenceMocks.fetch.mockResolvedValue("ask");
+    preferenceMocks.fetchForUser.mockImplementation(async () => ({
+      preference: await preferenceMocks.fetch(),
+      userId: preferenceMocks.userId,
+    }));
+    preferenceMocks.save.mockResolvedValue(undefined);
     vi.stubGlobal("PointerEvent", MouseEvent);
     vi.stubGlobal(
       "ResizeObserver",
@@ -443,7 +469,7 @@ describe("WorkspaceAccountMenu", () => {
     );
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
     const projectHeading = await screen.findByRole("heading", { name: "Archived Project" });
     const partHeading = screen.getByRole("heading", { name: "Archived Part" });
@@ -459,19 +485,20 @@ describe("WorkspaceAccountMenu", () => {
     expect(partCard).toHaveClass("min-w-0", "overflow-hidden");
     expect(partActions).toHaveClass("absolute", "right-0", "top-0", "opacity-0");
     expect(footerActions).toHaveClass("sm:flex-row", "sm:justify-between");
-    expect(screen.getByRole("button", { name: "Unarchive" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete permanently" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Trash" })).toHaveAttribute("href", "/trash");
     expect(within(footerActions).getByRole("button", { name: "Back to Help center" })).toBeInTheDocument();
     expect(within(footerActions).getByRole("button", { name: "Delete all" })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Unarchive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() => {
       expect(onUnarchivePart).toHaveBeenCalledWith("job-1");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete archived part?")).toBeInTheDocument();
+    expect(within(dialog).getByText("Delete permanently?")).toBeInTheDocument();
     expect(onDeleteArchivedParts).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -494,10 +521,10 @@ describe("WorkspaceAccountMenu", () => {
     );
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
     const partActions = await screen.findByTestId("archived-part-actions-job-1");
-    expect(screen.getByRole("button", { name: "Unarchive" })).not.toHaveFocus();
+    expect(screen.getByRole("button", { name: "Restore" })).not.toHaveFocus();
     expect(partActions).toHaveClass("opacity-0", "group-hover/item:opacity-100", "focus-within:opacity-100");
     expect(partActions).not.toHaveClass("pointer-events-none");
     expect(partActions).not.toHaveClass("group-focus-within/item:opacity-100");
@@ -507,14 +534,14 @@ describe("WorkspaceAccountMenu", () => {
     render(<ArchiveMenuStatefulHarness initialJobs={archivedJobsWithSecondEntry} />);
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
-    fireEvent.click(within(await screen.findByTestId("archived-part-card-job-1")).getByRole("button", { name: "Unarchive" }));
+    fireEvent.click(within(await screen.findByTestId("archived-part-card-job-1")).getByRole("button", { name: "Restore" }));
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Archived Part" })).not.toBeInTheDocument();
     });
 
-    fireEvent.click(within(screen.getByTestId("archived-part-card-job-2")).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(screen.getByTestId("archived-part-card-job-2")).getByRole("button", { name: "Delete permanently" }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
 
@@ -528,18 +555,18 @@ describe("WorkspaceAccountMenu", () => {
     render(<ArchiveMenuStatefulHarness initialJobs={archivedJobsWithSecondEntry} />);
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete all" }));
 
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Delete all archived parts?")).toBeInTheDocument();
+    expect(within(dialog).getByText("Delete all parts in Trash permanently?")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete all" }));
 
     await waitFor(() => {
       expect(screen.queryByRole("heading", { name: "Archived Part" })).not.toBeInTheDocument();
       expect(screen.queryByRole("heading", { name: "Archived Part Two" })).not.toBeInTheDocument();
       expect(screen.getByRole("heading", { name: "Archived Project" })).toBeInTheDocument();
-      expect(screen.queryByText("No archived items yet.")).not.toBeInTheDocument();
+      expect(screen.queryByText("Trash is empty.")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Delete all" })).toBeDisabled();
     });
   });
@@ -548,7 +575,7 @@ describe("WorkspaceAccountMenu", () => {
     render(<ArchiveMenuStatefulHarness initialJobs={archivedJobsWithSecondEntry} />);
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete all" }));
 
     const dialog = await screen.findByRole("alertdialog");
@@ -569,8 +596,8 @@ describe("WorkspaceAccountMenu", () => {
       render(<ArchiveMenuStatefulHarness initialJobs={archivedJobs} rejectDelete />);
 
       await openMainMenu();
-      fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Delete permanently" }));
 
       const dialog = await screen.findByRole("alertdialog");
       fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -598,10 +625,10 @@ describe("WorkspaceAccountMenu", () => {
     );
 
     await openMainMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
 
-    expect(await screen.findByText("No archived items yet.")).toBeInTheDocument();
-    expect(screen.queryByText("0 archived parts")).not.toBeInTheDocument();
+    expect(await screen.findByText("Trash is empty.")).toBeInTheDocument();
+    expect(screen.queryByText("0 parts in Trash")).not.toBeInTheDocument();
     expect(screen.getByTestId("archive-footer-actions")).toContainElement(
       screen.getByRole("button", { name: "Delete all" }),
     );
@@ -712,9 +739,141 @@ describe("WorkspaceAccountMenu", () => {
     expect(await screen.findByText("Quote shipping destination: Confirmed")).toBeInTheDocument();
   });
 
+  it("shows the ITAR setting in Settings with the saved value selected", async () => {
+    preferenceMocks.fetch.mockResolvedValue("not_itar");
+    await renderAccountSettings();
+
+    const radio = await screen.findByRole("radio", { name: /I don't work with ITAR parts/ });
+    await waitFor(() => expect((radio as HTMLInputElement).checked).toBe(true));
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("saves a changed ITAR setting for the signed-in user", async () => {
+    await renderAccountSettings();
+    preferenceMocks.save.mockImplementation(async (value: string) => {
+      preferenceMocks.fetch.mockResolvedValue(value);
+    });
+
+    const itar = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(itar);
+
+    await waitFor(() => expect(preferenceMocks.save).toHaveBeenCalledWith("itar", "user-1"));
+    expect(preferenceMocks.save).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect((itar as HTMLInputElement).checked).toBe(true));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  });
+
+  it("shows what the server holds after a save when another session changed it meanwhile", async () => {
+    await renderAccountSettings();
+    preferenceMocks.save.mockImplementation(async () => {
+      preferenceMocks.fetch.mockResolvedValue("ask");
+    });
+
+    const itar = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(itar);
+
+    expect(await screen.findByText(/was changed from another session/)).toBeInTheDocument();
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true);
+    expect((itar as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("ignores an older read that finishes after a newer one", async () => {
+    await renderAccountSettings();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+
+    let finishOlder!: (value: string) => void;
+    preferenceMocks.fetch.mockReturnValueOnce(new Promise((resolve) => { finishOlder = resolve; }));
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    preferenceMocks.fetch.mockResolvedValueOnce("itar");
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /I work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true));
+
+    await act(async () => { finishOlder("not_itar"); await Promise.resolve(); });
+    expect((screen.getByRole("radio", { name: /I work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("radio", { name: /I don't work with ITAR parts/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("refuses to save a choice for the previous user after the account switches, and shows the new account's setting", async () => {
+    await renderAccountSettings();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+
+    preferenceMocks.save.mockImplementation(async (_value: string, expected?: string | null) => {
+      if (expected !== "user-2") throw new Error("The signed-in user changed, so the setting was not saved.");
+    });
+    preferenceMocks.userId = "user-2";
+    preferenceMocks.fetch.mockResolvedValue("not_itar");
+
+    fireEvent.click(screen.getByRole("radio", { name: /I work with ITAR parts/ }));
+
+    await waitFor(() => expect(preferenceMocks.save).toHaveBeenCalledWith("itar", "user-1"));
+    expect(await screen.findByText(/signed-in user changed/)).toBeInTheDocument();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /I don't work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true));
+  });
+
+  it("keeps the old ITAR setting selected and says so when saving fails", async () => {
+    preferenceMocks.save.mockRejectedValue(new Error("offline"));
+    await renderAccountSettings();
+
+    const itar = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(itar);
+
+    expect(await screen.findByText("Your ITAR setting could not be saved. Try again.")).toBeInTheDocument();
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("disables the ITAR choices and says so when the saved setting cannot be loaded", async () => {
+    preferenceMocks.fetch.mockRejectedValue(new Error("offline"));
+    await renderAccountSettings();
+
+    expect(await screen.findByText(/Your ITAR setting could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /I work with ITAR parts/ })).toBeNull();
+  });
+
+  it("shows a change made elsewhere when the tab regains focus, instead of a stale choice", async () => {
+    await renderAccountSettings();
+    await waitFor(() => expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(true));
+
+    preferenceMocks.fetch.mockResolvedValue("not_itar");
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect((screen.getByRole("radio", { name: /I don't work with ITAR parts/ }) as HTMLInputElement).checked).toBe(true),
+    );
+    expect((screen.getByRole("radio", { name: /Ask me on every upload/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("opens Settings at the ITAR setting, highlighted, when a link asks for that section", async () => {
+    render(<WorkspaceAccountMenu user={makeUser()} activeMembership={membership} onSignOut={vi.fn()} />);
+    let handled = false;
+    act(() => {
+      handled = requestAccountSettingsPanel({ section: "export-control" });
+    });
+
+    expect(handled).toBe(true);
+    const card = (await screen.findByRole("radio", { name: /I work with ITAR parts/ })).closest("#account-settings-export-control");
+    expect(card).not.toBeNull();
+    expect(card).toHaveAttribute("data-highlighted", "true");
+  });
+
+  it("does not highlight the ITAR setting when Settings is opened from the menu", async () => {
+    await renderAccountSettings();
+
+    const radio = await screen.findByRole("radio", { name: /I work with ITAR parts/ });
+    expect(radio.closest("#account-settings-export-control")).not.toHaveAttribute("data-highlighted");
+  });
+
+  it("reports that nothing handled a Settings request when no account menu is mounted", () => {
+    expect(requestAccountSettingsPanel({ section: "export-control" })).toBe(false);
+  });
+
   it("opens Settings when another surface requests it", async () => {
     render(<WorkspaceAccountMenu user={makeUser()} activeMembership={membership} onSignOut={vi.fn()} />);
-    act(() => requestAccountSettingsPanel());
+    act(() => { requestAccountSettingsPanel(); });
     expect(await screen.findByText("Organization")).toBeInTheDocument();
   });
 

@@ -32,8 +32,8 @@ document records only architectural boundaries that must survive promotion.
 - client auth bootstrap performs one browser-local Supabase session restore before protected-route decisions run, and later session refreshes use live auth reads rather than the memoized startup snapshot
 - route guards must wait for initial auth restoration before treating the user as signed out
 - workspace-facing navigation and application shell
-- client launch navigation presents `Parts | Quotes | Search`; `Project` remains the backing collaboration and
-  procurement-workflow container rather than the first navigation decision
+- client launch navigation presents `Projects | Assemblies | Parts` with a search box; `Project` remains the backing
+  collaboration and procurement-workflow container, and quotes live on the part, assembly, or project they price
 - client intake UI
 - artifact-first client workspaces with contextual intelligence rails and chat as a secondary tool
 - project browsing and creation flows remain reachable from part context and legacy routes
@@ -55,6 +55,9 @@ document records only architectural boundaries that must survive promotion.
   payment elements
 - email/password authentication is the supported first-release path inside the app; social OAuth controls are hidden
   in `?app=ios` workspaces
+- the native tabs still read Parts, Quotes, and Search; on the web `/quotes` redirects to Parts, but `/quotes?app=ios` keeps
+  the quote list for the native Quotes tab, and `?app=ios` pages show a `Projects | Assemblies | Parts` row under the
+  header. Remains: the native Quotes tab becomes Assemblies in a later iOS change, after which `/quotes?app=ios` can redirect too
 
 **Approved target**
 
@@ -762,7 +765,7 @@ Assembly authorization inherits from its project. There is no separate
 assembly-membership boundary.
 
 The client launch information architecture is collection-first. Responsive web
-uses `Parts | Quotes | Search`; the approved iOS target uses
+uses `Projects | Assemblies | Parts` with a search box; the approved iOS target uses
 `Inbox | Parts | Quotes | More` and maps Search/Projects contextually. Neither
 presentation removes or flattens Project. Project remains the scope that groups
 collaborators, mixed manufacturing requests, files, quote rounds, and later
@@ -776,9 +779,9 @@ A project is the commercial and workflow scope for mixed manufacturing requests.
 - quote rounds, curated quote packages, and downstream review or order records
 
 An assembly remains a technical structure nested inside a project. It should model engineering hierarchy such as
-subassemblies and parts, but it must not define the top-level information architecture for intake, navigation, or
-collaboration. Until immutable assembly/BOM identity ships, `All | Parts | Assemblies` is a truthful collection filter
-and must not fabricate assembly membership.
+subassemblies and parts. Projects remain the unit of intake, sharing, and collaboration; a cross-project Assemblies list
+is a sidebar destination beside Projects and Parts (owner-approved IA, 2026-12-01), not a replacement container. Until immutable assembly/BOM identity ships, the Assemblies list holds only parts whose CAD file is a native
+assembly and must not fabricate assembly membership.
 
 ## Quote launch identity bridge (As-built)
 

@@ -122,11 +122,11 @@ const JobCreate = () => {
         throw new Error("No account context is available yet.");
       }
       if (!(await requireBetaAccess())) {
-        throw new Error("Founding Beta new-part access is required.");
+        throw new Error("New-part access is required.");
       }
 
       // OVD-723: ask before the job exists so a blocked answer creates nothing.
-      const exportControlAnswer = files.length > 0 ? await resolveCleanExportControlAnswer({}) : null;
+      const resolution = files.length > 0 ? await resolveCleanExportControlAnswer({}) : null;
 
       const jobId = await createJob({
         organizationId: activeMembership.organizationId,
@@ -136,7 +136,9 @@ const JobCreate = () => {
         tags: parseJobTags(tagInput),
       });
 
-      const uploadSummary = await uploadFilesToJob(jobId, files, { exportControlAnswer });
+      const uploadSummary = await uploadFilesToJob(jobId, files, resolution
+        ? { exportControlAnswer: resolution.answer, exportControlAnsweredAs: resolution.userId }
+        : {});
       const summary =
         uploadSummary.uploadedCount > 0 || uploadSummary.reusedCount > 0
           ? await reconcileJobParts(jobId)

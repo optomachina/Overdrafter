@@ -6,6 +6,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
@@ -15,14 +16,10 @@ class OverdrafterSwConvert
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static Dictionary<string, object> config;
     static string token;
+    const int MaxResolveRounds = 8, DownloadConcurrency = 4, MaxReferencedBy = 20;
     static string Text(Dictionary<string, object> d, string key) { return Convert.ToString(d[key]); }
     static Dictionary<string, object> Map(object value) { return (Dictionary<string, object>)value; }
-    static string SafeName(string name)
-    {
-        if (String.IsNullOrWhiteSpace(name) || name == "." || name == ".." || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains("/") || name.Contains("\\"))
-            throw new InvalidOperationException("Invalid file name");
-        return name;
-    }
+    static string SafeName(string name) { return ReferencePlan.SafeName(name); }
     static object Request(string url, string method, byte[] data, string contentType, bool auth)
     {
         HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
@@ -74,6 +71,112 @@ class OverdrafterSwConvert
         string root = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
         return Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
+    // Direct references stored in a native file (full stored paths, as written on the uploader's machine).
+    static List<string> StoredReferences(SldWorks sw, string file)
+    {
+        List<string> stored = new List<string>();
+        object raw = sw.GetDocumentDependencies2(file, false, false, false);
+        object[] deps = raw as object[];
+        if (deps == null) { string[] typed = raw as string[]; if (typed != null) deps = typed; }
+        if (deps == null) return stored;
+        for (int i = 0; i + 1 < deps.Length; i += 2) {
+            string path = Convert.ToString(deps[i + 1]);
+            if (!String.IsNullOrEmpty(path)) stored.Add(path);
+        }
+        return stored;
+    }
+    // Same rule as the server's resolve validation: a bare .sldprt/.sldasm name of at most 255 characters.
+    static bool ResolvableName(string name)
+    {
+        if (String.IsNullOrEmpty(name) || name.Length > 255 || name.Contains("..") || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        string ext = Path.GetExtension(name).ToLowerInvariant();
+        return ext == ".sldprt" || ext == ".sldasm";
+    }
+    // The "error" code of an API error response, or null.
+    static string ErrorCode(WebException ex)
+    {
+        HttpWebResponse response = ex.Response as HttpWebResponse;
+        if (response == null) return null;
+        try {
+            using (Stream stream = response.GetResponseStream()) using (StreamReader reader = new StreamReader(stream)) {
+                Dictionary<string, object> body = Json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                return body != null && body.ContainsKey("error") ? Convert.ToString(body["error"]) : null;
+            }
+        } catch { return null; }
+    }
+    // Download into memory concurrently; the plan validates and writes each distinct target serially.
+    static void DownloadAll(List<ReferencePlan.Download> downloads)
+    {
+        Parallel.ForEach(downloads, new ParallelOptions { MaxDegreeOfParallelism = DownloadConcurrency }, delegate(ReferencePlan.Download download) {
+            try { download.Bytes = (byte[])Request(download.Url, "GET", null, null, false); }
+            catch (Exception ex) { download.Error = ex; download.Status = HttpStatus(ex); }
+        });
+    }
+    // The HTTP status of a failed request (the plan refreshes URLs failing with 400, 401 or 403), or 0.
+    static int HttpStatus(Exception error)
+    {
+        WebException web = error as WebException;
+        HttpWebResponse response = web == null ? null : web.Response as HttpWebResponse;
+        return response == null ? 0 : (int)response.StatusCode;
+    }
+    static Dictionary<string, object> Resolve(string id, List<string> batch, Dictionary<string, List<string>> referencers)
+    {
+        Dictionary<string, object> referencedBy = new Dictionary<string, object>();
+        foreach (string name in batch) if (referencers[name].Count > 0) referencedBy[name] = referencers[name].ToArray();
+        return Post("resolve", new { id = id, worker = Text(config, "workerId"), names = batch.ToArray(), referencedBy = referencedBy });
+    }
+    // Resolve missing references through the server's project tier, then its owner tier in the same organization.
+    // Ambiguous names stay missing. Only an unavailable resolve action uses ambiguity-checked claim siblings, and
+    // never for a name the server reported ambiguous or missing.
+    static void ResolveReferences(SldWorks sw, string id, string folder, string source, List<ReferencePlan.Sibling> siblings)
+    {
+        ReferencePlan.State state = new ReferencePlan.State();
+        state.Present.Add(source);
+        HashSet<string> asked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<string> scan = new List<string>(Directory.GetFiles(folder));
+        for (int round = 0; ; round++) {
+            List<string> wanted = new List<string>();
+            Dictionary<string, List<string>> referencers = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in scan) {
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                if (ext != ".sldasm" && ext != ".sldprt") continue;
+                string fileName = Path.GetFileName(file);
+                foreach (string stored in StoredReferences(sw, file)) {
+                    string referenceName = Path.GetFileName(stored);
+                    if (!ResolvableName(referenceName) || state.Present.Contains(referenceName)) continue;
+                    if (asked.Add(referenceName)) { wanted.Add(referenceName); referencers[referenceName] = new List<string>(); }
+                    List<string> by;
+                    if (referencers.TryGetValue(referenceName, out by) && ResolvableName(fileName) && by.Count < MaxReferencedBy
+                        && !by.Exists(delegate(string known) { return String.Equals(known, fileName, StringComparison.OrdinalIgnoreCase); })) by.Add(fileName);
+                }
+            }
+            if (wanted.Count == 0) return;
+            if (round >= MaxResolveRounds) throw new ResolveLimitException("Reference resolution exceeded " + MaxResolveRounds + " rounds");
+            ReferencePlan.Io io = new ReferencePlan.Io();
+            io.Resolve = delegate(List<string> batch) {
+                try {
+                    Dictionary<string, object> response = Resolve(id, batch, referencers);
+                    if (response == null) throw new InvalidOperationException("Invalid resolve response");
+                    return response;
+                } catch (WebException ex) {
+                    string code = ErrorCode(ex);
+                    if (code != "resolution_unavailable" && code != "invalid_action") throw;
+                    Console.Error.WriteLine("{0:o} {1} reference resolution unavailable ({2}); using siblings only", DateTime.UtcNow, id, code);
+                    return null;
+                }
+            };
+            io.Download = DownloadAll;
+            io.Save = delegate(string name, byte[] bytes) {
+                string target = Path.Combine(folder, SafeName(name));
+                if (!Inside(target, folder)) throw new InvalidOperationException("Invalid file name");
+                File.WriteAllBytes(target, bytes);
+            };
+            io.Log = delegate(string message) { Console.Error.WriteLine("{0:o} {1} {2}", DateTime.UtcNow, id, message); };
+            List<string> downloaded = new List<string>();
+            if (!ReferencePlan.ResolveRound(state, wanted, siblings, io, downloaded)) return;
+            scan = downloaded.ConvertAll(delegate(string name) { return Path.Combine(folder, name); });
+        }
+    }
     // Reference isolation: rewrite every stored reference in the downloaded files (temp copies only) to the copy in the
     // job folder, or to <job>\_missing\<name> when the job has no such file, so SOLIDWORKS never loads a file from
     // Blaine's disk via a stored absolute path.
@@ -83,13 +186,7 @@ class OverdrafterSwConvert
         foreach (string file in Directory.GetFiles(folder)) {
             string ext = Path.GetExtension(file).ToLowerInvariant();
             if (ext != ".sldasm" && ext != ".sldprt") continue;
-            object raw = sw.GetDocumentDependencies2(file, false, false, false);
-            object[] deps = raw as object[];
-            if (deps == null) { string[] typed = raw as string[]; if (typed != null) deps = typed; }
-            if (deps == null) continue;
-            for (int i = 0; i + 1 < deps.Length; i += 2) {
-                string stored = Convert.ToString(deps[i + 1]);
-                if (String.IsNullOrEmpty(stored)) continue;
+            foreach (string stored in StoredReferences(sw, file)) {
                 string referenceName = Path.GetFileName(stored);
                 if (String.IsNullOrEmpty(referenceName) || referenceName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
                 string local = Path.Combine(folder, referenceName);
@@ -118,6 +215,39 @@ class OverdrafterSwConvert
         using (SHA256 sha = SHA256.Create()) using (Stream stream = File.OpenRead(path))
             return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
     }
+    // Reporting only (as are the export-state helpers below): never fail a conversion because a state cannot be read.
+    static string ActiveConfigurationName(ModelDoc2 doc)
+    {
+        try {
+            Configuration active = (Configuration)doc.ConfigurationManager.ActiveConfiguration;
+            return active == null ? null : ReferencePlan.ReportableConfiguration(active.Name);
+        } catch (Exception) { return null; }
+    }
+    // A component's own state. Failed load is claimed only for a component SOLIDWORKS reports as resolved (not
+    // lightweight, whose model is legitimately not loaded) that still has no model; an unreadable state counts as exported.
+    static ReferencePlan.ExportState OwnExportState(Component2 component)
+    {
+        try {
+            if (component.IsSuppressed()) return ReferencePlan.ExportState.Suppressed;
+            if (component.IsEnvelope()) return ReferencePlan.ExportState.Excluded;
+            int suppression = component.GetSuppression();
+            bool resolved = suppression == (int)swComponentSuppressionState_e.swComponentResolved
+                || suppression == (int)swComponentSuppressionState_e.swComponentFullyResolved;
+            if (resolved && component.GetModelDoc2() == null) return ReferencePlan.ExportState.FailedLoad;
+            return ReferencePlan.ExportState.Exported;
+        } catch (Exception) { return ReferencePlan.ExportState.Exported; }
+    }
+    // The instance's effective state: a suppressed, envelope or unloaded ancestor decides before the component itself.
+    static ReferencePlan.ExportState InstanceExportState(Component2 component)
+    {
+        List<Component2> chain = new List<Component2>();
+        try {
+            for (Component2 current = component; current != null && chain.Count < 64; current = current.GetParent() as Component2) chain.Add(current);
+        } catch (Exception) { }
+        ReferencePlan.ExportState state = ReferencePlan.ExportState.Exported;
+        for (int i = chain.Count - 1; i >= 0; i--) state = ReferencePlan.Inherit(state, OwnExportState(chain[i]));
+        return state;
+    }
     static void RunJob(SldWorks sw, Dictionary<string, object> job)
     {
         string id = Text(job, "id"), name = "unknown", folder = null;
@@ -134,16 +264,15 @@ class OverdrafterSwConvert
             name = SafeName(Text(job, "sourceFileName"));
             string source = Path.Combine(folder, name);
             File.WriteAllBytes(source, (byte[])Request(Text(job, "sourceUrl"), "GET", null, null, false));
-            HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase); names.Add(name);
+            List<ReferencePlan.Sibling> siblings = new List<ReferencePlan.Sibling>();
             foreach (object item in (object[])job["siblings"]) {
                 Dictionary<string, object> sibling = Map(item);
-                string siblingName = SafeName(Text(sibling, "fileName"));
-                if (!names.Add(siblingName)) continue; // same name in another job of the project: keep the first copy
-                File.WriteAllBytes(Path.Combine(folder, siblingName), (byte[])Request(Text(sibling, "url"), "GET", null, null, false));
+                siblings.Add(new ReferencePlan.Sibling(SafeName(Text(sibling, "fileName")), Text(sibling, "url")));
             }
             string ext = Path.GetExtension(name).ToLowerInvariant();
             int type = ext == ".sldprt" ? (int)swDocumentTypes_e.swDocPART : ext == ".sldasm" ? (int)swDocumentTypes_e.swDocASSEMBLY : 0;
             if (type == 0) throw new InvalidOperationException("Unsupported source type");
+            ResolveReferences(sw, id, folder, name, siblings);
             IsolateReferences(sw, folder);
             EnsureNoConflictingOpenDocuments(sw, folder);
             // Folder search rules would look in Blaine's Referenced Documents folders first; off for the job, restored after.
@@ -154,7 +283,11 @@ class OverdrafterSwConvert
             doc = (ModelDoc2)sw.OpenDoc6(source, type, (int)swOpenDocOptions_e.swOpenDocOptions_Silent | (int)swOpenDocOptions_e.swOpenDocOptions_ReadOnly, "", ref errors, ref warnings);
             if (doc == null) throw new InvalidOperationException("SOLIDWORKS could not open source");
             List<string> missing = new List<string>();
+            // The configuration SOLIDWORKS opened (the one last saved) is the one exported; sent for parts too.
+            string configuration = ActiveConfigurationName(doc);
+            List<ReferencePlan.Instance> instances = new List<ReferencePlan.Instance>();
             if (type == (int)swDocumentTypes_e.swDocASSEMBLY) {
+                HashSet<string> folderNames = ReferencePlan.JobFolderNames(Directory.GetFiles(folder));
                 object[] components = ((AssemblyDoc)doc).GetComponents(false) as object[];
                 if (components != null) foreach (object entry in components) {
                     Component2 component = (Component2)entry;
@@ -162,7 +295,14 @@ class OverdrafterSwConvert
                     // missing, so a suppressed component still counts when its file does not exist.
                     string reference = component.GetPathName();
                     if (String.IsNullOrEmpty(reference)) continue;
-                    if (component.IsSuppressed() && File.Exists(reference)) continue;
+                    bool suppressed = component.IsSuppressed();
+                    // A suppressed component's path can be the as-saved one, so it is matched to the job folder by bare name.
+                    string present = ReferencePlan.JobFolderName(reference, folderNames);
+                    bool presentSuppressed = suppressed && present != null;
+                    // Files present in the job folder are checked for dropped geometry (reported by bare name only).
+                    if (presentSuppressed || (File.Exists(reference) && Inside(reference, folder)))
+                        instances.Add(new ReferencePlan.Instance(present != null ? present : Path.GetFileName(reference), InstanceExportState(component)));
+                    if (suppressed && (presentSuppressed || File.Exists(reference))) continue;
                     if (File.Exists(reference)) {
                         // Safety net for the isolation above: never export geometry loaded from outside the job folder.
                         if (!Inside(reference, folder)) throw new InvalidOperationException("A reference resolved outside the job folder");
@@ -182,10 +322,15 @@ class OverdrafterSwConvert
             Dictionary<string, object> upload = Map(job["upload"]);
             byte[] bytes = File.ReadAllBytes(step);
             Request(Text(upload, "signedUrl"), "PUT", bytes, "application/octet-stream", false);
-            Post("complete", new { id = id, worker = Text(config, "workerId"), stepPath = Text(upload, "path"), stepSha256 = HashFile(step), stepBytes = bytes.LongLength, swVersion = sw.RevisionNumber(), missingReferences = missing.ToArray() });
+            List<object> dropped = new List<object>();
+            foreach (ReferencePlan.Dropped item in ReferencePlan.DroppedReferences(instances, name))
+                dropped.Add(new { name = item.Name, reason = item.Reason, instances = item.Instances });
+            if (dropped.Count > 0) Console.Error.WriteLine("{0:o} {1} dropped references: {2}", DateTime.UtcNow, id, dropped.Count);
+            Post("complete", new { id = id, worker = Text(config, "workerId"), stepPath = Text(upload, "path"), stepSha256 = HashFile(step), stepBytes = bytes.LongLength, swVersion = sw.RevisionNumber(), missingReferences = missing.ToArray(),
+                exportedConfiguration = configuration, droppedReferences = dropped.ToArray() });
             result = "succeeded";
         } catch (Exception ex) {
-            string message = ex is WebException ? "Network request failed" : ex is COMException ? "SOLIDWORKS operation failed" : ex is IOException ? "File operation failed" : "Conversion failed";
+            string message = ex is ResolveLimitException ? ex.Message : ex is WebException ? "Network request failed" : ex is COMException ? "SOLIDWORKS operation failed" : ex is IOException ? "File operation failed" : "Conversion failed";
             Console.Error.WriteLine("{0:o} {1} job error: {2} {3}", DateTime.UtcNow, id, ex.GetType().Name, Describe(ex));
             try { Post("fail", new { id = id, worker = Text(config, "workerId"), error = message }); } catch { result = "failed (report failed)"; }
         } finally {
@@ -329,6 +474,8 @@ class OverdrafterSwConvert
             try { try { acquired = mutex.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
                 if (!acquired) return 1;
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                // Leave one connection available for the resolve POST.
+                ServicePointManager.DefaultConnectionLimit = Math.Max(ServicePointManager.DefaultConnectionLimit, DownloadConcurrency + 1);
                 config = Map(Json.DeserializeObject(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json"))));
                 token = System.Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN");
                 if (String.IsNullOrWhiteSpace(token)) token = System.Environment.GetEnvironmentVariable("OVERDRAFTER_CONVERTER_TOKEN", EnvironmentVariableTarget.User);

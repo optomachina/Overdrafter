@@ -8,8 +8,10 @@ const id = "12345678-1234-4234-8234-123456789abc";
 const source = { id: "source", original_name: "part.sldprt", storage_bucket: "files", storage_path: "source", job_id: "job" };
 const sibling = { ...source, id: "sibling", original_name: "other.sldasm", storage_path: "other" };
 const env = { NATIVE_CONVERTER_TOKEN: "synthetic-token", SUPABASE_URL: "https://example.invalid", SUPABASE_SERVICE_ROLE_KEY: "synthetic-key" };
-function fixture(options: { empty?: boolean; missing?: boolean; configured?: boolean } = {}) {
-  const rpc = vi.fn(async (name: string) => ({ data: name === "native_conversion_claim" ? (options.empty ? [] : [{ id, source_job_file_id: "source" }]) : name === "native_conversion_complete" ? "derived-id" : "queued", error: null }));
+function fixture(options: { empty?: boolean; missing?: boolean; configured?: boolean; exportError?: { code: string } } = {}) {
+  const rpc = vi.fn(async (name: string) => name === "native_conversion_record_export"
+    ? (options.exportError ? { data: null, error: options.exportError } : { data: 2, error: null })
+    : ({ data: name === "native_conversion_claim" ? (options.empty ? [] : [{ id, source_job_file_id: "source" }]) : name === "native_conversion_complete" ? "derived-id" : "queued", error: null }));
   const from = (table: string) => {
     let single = false;
     const query = {
@@ -51,6 +53,61 @@ describe("native conversion endpoint", () => {
     const f = fixture();
     for (const body of [{ ...complete, stepPath: `derived/${id}/../bad.step` }, { ...complete, stepBytes: 0 }, { ...complete, stepSha256: "bad" }, { ...complete, missingReferences: [3] }]) expect((await f.request("complete", body)).status).toBe(400);
     expect((await f.request("claim", { worker: "bad worker" })).status).toBe(400); expect(f.rpc).not.toHaveBeenCalled();
+  });
+  it("validates the optional export report", async () => {
+    const f = fixture();
+    const good = { ...complete, exportedConfiguration: "SheetMetal-Rivet", droppedReferences: [{ name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 }] };
+    expect((await f.request("complete", good)).status).toBe(200);
+    expect((await f.request("complete", { ...complete, exportedConfiguration: null, droppedReferences: [] })).status).toBe(200);
+    const tooMany = Array.from({ length: 501 }, (_, i) => ({ name: `part${i}.sldprt`, reason: "suppressed", instances: 1 }));
+    f.rpc.mockClear();
+    for (const body of [
+      { ...good, droppedReferences: [{ name: "Dolly Deck HDPE.SLDPRT", reason: "hidden", instances: 1 }] },
+      { ...good, droppedReferences: [{ name: "C:\\CAD\\Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 }] },
+      { ...good, droppedReferences: [{ name: "../Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 }] },
+      { ...good, droppedReferences: [{ name: "Dolly Deck HDPE.step", reason: "suppressed", instances: 1 }] },
+      { ...good, droppedReferences: [{ name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 0 }] },
+      { ...good, droppedReferences: [{ name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1.5 }] },
+      { ...good, droppedReferences: tooMany },
+      { ...good, droppedReferences: { name: "Dolly Deck HDPE.SLDPRT" } },
+      { ...good, exportedConfiguration: "" },
+      { ...good, exportedConfiguration: "x".repeat(256) },
+      { ...good, exportedConfiguration: "Sheet\nMetal" },
+      { ...good, exportedConfiguration: 3 },
+    ]) expect((await f.request("complete", body)).status).toBe(400);
+    expect(f.rpc).not.toHaveBeenCalled();
+  });
+  it("completes an older runner's payload without recording an export", async () => {
+    const f = fixture(); expect(await (await f.request("complete", complete)).json()).toEqual({ ok: true, jobFileId: "derived-id" });
+    expect(f.rpc.mock.calls.map(call => call[0])).toEqual(["native_conversion_complete"]);
+  });
+  it("records the export report before completing", async () => {
+    const f = fixture();
+    const dropped = [{ name: "Dolly Deck HDPE.SLDPRT", reason: "suppressed", instances: 1 }, { name: "Dolly Frame Weldment TS1.5.SLDPRT", reason: "suppressed", instances: 1 }];
+    expect(await (await f.request("complete", { ...complete, exportedConfiguration: "SheetMetal-Rivet", droppedReferences: dropped })).json()).toEqual({ ok: true, jobFileId: "derived-id" });
+    expect(f.rpc.mock.calls.map(call => call[0])).toEqual(["native_conversion_record_export", "native_conversion_complete"]);
+    expect(f.rpc).toHaveBeenCalledWith("native_conversion_record_export", { p_id: id, p_worker: "worker-1", p_configuration: "SheetMetal-Rivet", p_dropped: dropped });
+    const configOnly = fixture(); await configOnly.request("complete", { ...complete, exportedConfiguration: "8020" });
+    expect(configOnly.rpc).toHaveBeenCalledWith("native_conversion_record_export", { p_id: id, p_worker: "worker-1", p_configuration: "8020", p_dropped: [] });
+  });
+  it("still completes when the record RPC is not deployed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const code of ["PGRST202", "42883"]) {
+      const f = fixture({ exportError: { code } });
+      expect(await (await f.request("complete", { ...complete, exportedConfiguration: "SheetMetal-Rivet", droppedReferences: [] })).json()).toEqual({ ok: true, jobFileId: "derived-id" });
+      expect(f.rpc).toHaveBeenCalledWith("native_conversion_complete", expect.anything());
+    }
+    expect(warn).toHaveBeenCalledWith("native conversion export report skipped: record RPC unavailable");
+    warn.mockRestore();
+  });
+  it("still completes when recording the export fails otherwise", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = fixture({ exportError: { code: "P0001" } });
+    expect(await (await f.request("complete", { ...complete, exportedConfiguration: "SheetMetal-Rivet" })).json()).toEqual({ ok: true, jobFileId: "derived-id" });
+    expect(f.rpc.mock.calls.filter(call => call[0] === "native_conversion_complete")).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("native conversion export report skipped: record RPC failed");
+    warn.mockRestore();
   });
   it("reports failures", async () => {
     const f = fixture(); expect(await (await f.request("fail", { id, worker: "worker-1", error: "failed" })).json()).toEqual({ ok: true, status: "queued" });

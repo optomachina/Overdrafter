@@ -111,6 +111,11 @@ export function InternalJobPartRequirementCard({
   const quoteError = quotes.invalidTokens.length > 0 ? quotes.error ?? QUOTE_QUANTITIES_FORMAT_ERROR : null;
   const showQuoteError = Boolean(quoteError) && quoteQuantitiesTouched;
   const extraction = normalizeDrawingExtraction(part.extraction, part.id);
+  const reviewFields = extraction.reviewFields ?? [];
+  const toleranceAlreadyCounted = reviewFields.some((field) =>
+    ["tolerances", "tightestTolerance", "tightestToleranceInch"].includes(field),
+  );
+  const reviewFieldCount = reviewFields.length + Number(extraction.tightestTolerance.reviewNeeded && !toleranceAlreadyCounted);
   const currentDraft = draft;
   const cadPreviewable = part.cadFile ? isStepPreviewableFile(part.cadFile.original_name) : false;
   const showQuoteFields = requestedServicesSupportQuoteFields(currentDraft.requestedServiceKinds);
@@ -500,6 +505,11 @@ export function InternalJobPartRequirementCard({
               }
             />
             <p className="text-xs text-muted-foreground">Extracted: {extraction.tightestTolerance.raw || "Not found"}</p>
+            {extraction.tightestTolerance.reviewNeeded ? (
+              <p className="text-xs text-foreground">
+                {extraction.tightestTolerance.hint ?? "Review needed"}
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
@@ -602,7 +612,7 @@ export function InternalJobPartRequirementCard({
             <p>Model fallback: {extraction.model?.fallbackUsed ? "Yes" : "No"}</p>
             <p>Model: {extraction.model?.name ?? "Not recorded"}</p>
             <p>Model prompt: {extraction.model?.promptVersion ?? "Not recorded"}</p>
-            <p>Review fields: {extraction.reviewFields?.length ?? 0}</p>
+            <p>Review fields: {reviewFieldCount}</p>
           </div>
           <div className="mt-4 overflow-hidden rounded-xl border border-border">
             <table className="w-full border-collapse text-left text-xs">

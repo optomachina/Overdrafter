@@ -804,7 +804,7 @@ function createPartAggregate(input: {
   };
 }
 
-function createVendorQuoteAggregate(input: {
+export function createVendorQuoteAggregate(input: {
   id: string;
   partId: string;
   vendor: VendorName;
@@ -2514,6 +2514,7 @@ export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null
           archived_at: new Date().toISOString(),
         },
         summary,
+        fileNames: (state.workspaceByJobId[jobId]?.files ?? []).map((file) => file.original_name),
         projectNames,
       });
       syncProjectCounts(state);

@@ -766,9 +766,9 @@ export function evaluateVerdicts(given = {}) {
  * The jev-pr-screen writer uses context jev-screen, not its script name. A
  * marker counts only from a trusted writer that is independent of the PR:
  * never its author, a commit author or committer, or a merger identity
- * (QA review 6554675199). Today the only trusted writer is the builder and
- * merger account, so no marker counts and the gate blocks until the Jev
- * writer moves to a non-builder identity.
+ * (QA review 6554675199). The trusted writer is overdrafter-verifier[bot]
+ * (ALLOWED_AUTHORS), written by .github/workflows/jev-pr-screen.yml; the
+ * merger exclusion stays, so an optomachina marker never counts.
  */
 export function jevGate(snapshot, sha, { writers = ALLOWED_AUTHORS, excluded = [] } = {}) {
   if (!HEX40.test(sha ?? "") || snapshot?.sha !== sha || !Array.isArray(snapshot?.statuses)) return { ok: false, tier: null };

@@ -2,6 +2,47 @@
 // page.route deadlocks the upload: the file change waits on the paused fetch,
 // and the route cannot answer until that change command returns. A fetch
 // resolved inside the page does not pause.
+// The export-control identity checks read supabase.auth.getSession() (local
+// storage) and getUser() (the auth HTTP API). A blanket [] stub leaves no
+// user, and the upload fails closed. These journeys use the client-quoted
+// fixture, whose user is fixture-user-client.
+const FIXTURE_AUTH_USER = {
+  id: "fixture-user-client",
+  aud: "authenticated",
+  role: "authenticated",
+  email: "client.fixture@example.com",
+  user_metadata: {},
+  app_metadata: { provider: "email", providers: ["email"] },
+};
+
+function fixtureAccessToken() {
+  const encode = (value) => {
+    const chars = btoa(JSON.stringify(value));
+    return chars.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  };
+  return [encode({ alg: "HS256", typ: "JWT" }), encode({
+    sub: "fixture-user-client",
+    role: "authenticated",
+    aud: "authenticated",
+    exp: 4_102_444_800,
+  }), "sig"].join(".");
+}
+
+const FIXTURE_AUTH_SESSION = {
+  refresh_token: "fixture-refresh",
+  token_type: "bearer",
+  expires_in: 3600,
+  expires_at: 4_102_444_800,
+  user: FIXTURE_AUTH_USER,
+};
+FIXTURE_AUTH_SESSION.access_token = fixtureAccessToken();
+try {
+  window.localStorage.setItem("sb-127-auth-token", JSON.stringify(FIXTURE_AUTH_SESSION));
+} catch {
+  // Storage may be unavailable in some init-script contexts; the auth HTTP
+  // stubs below still answer getUser() if a later call reaches the network.
+}
+
 const drafts = [];
 window.__assemblyUploadDrafts = drafts;
 window.__assemblyFilePickerOpens = 0;
@@ -32,6 +73,10 @@ window.fetch = async (input, init) => {
     const rpcMatch = /^\/rest\/v1\/rpc\/(\w+)$/.exec(url.pathname);
     const rpc = rpcMatch ? rpcMatch[1] : null;
     if (!rpc) {
+      if (url.pathname.startsWith("/auth/v1/user")) return json(200, FIXTURE_AUTH_USER);
+      if (url.pathname.startsWith("/auth/v1/token") || url.pathname.startsWith("/auth/v1/session")) {
+        return json(200, FIXTURE_AUTH_SESSION);
+      }
       return json(200, url.pathname.startsWith("/storage/") ? { Key: url.pathname } : []);
     }
 

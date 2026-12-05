@@ -236,6 +236,29 @@ describe("quote collection", () => {
     ).toEqual([]);
   });
 
+  it("lists parts with a native assembly CAD file under Assemblies and keeps them out of Parts", () => {
+    // Prod repro: "Dolly Configs r3" (SLDASM + derived STEP) was missing from the Assemblies filter.
+    const assembly = makeJob({ id: "job-assembly", title: "Dolly Configs r3" });
+    const part = makeJob({ id: "job-part", title: "Dolly Deck HDPE" });
+    const metadata = (fileNames: string[]) => ({ material: null, finish: null, process: null, threads: null, tightestToleranceInch: null, fileNames });
+    const items = buildPartCollection({
+      jobs: [assembly, part],
+      summariesByJobId: new Map(),
+      projects: [{ id: "project-1", name: "Dolly", partCount: 2, updatedAt: null }],
+      projectIdsByJobId: new Map([[assembly.id, ["project-1"]], [part.id, ["project-1"]]]),
+      metadataByJobId: new Map([
+        [assembly.id, metadata(["Dolly Configs r3.SLDASM", "Dolly Configs r3.step"])],
+        [part.id, metadata(["Dolly Deck HDPE.SLDPRT", "Dolly Deck HDPE.step"])],
+      ]),
+    });
+    const ids = (filter: "all" | "parts" | "assemblies") =>
+      filterPartCollection(items, filter, parseEngineeringQuery("")).map((item) => item.id).sort();
+
+    expect(ids("assemblies")).toEqual(["job-assembly"]);
+    expect(ids("parts")).toEqual(["job-part"]);
+    expect(ids("all")).toEqual(["job-assembly", "job-part", "project-1"]);
+  });
+
   it("finds metric and inch parts for a unitless diameter query", () => {
     // No service kinds: names like "cnc_machining" contain "in" and would hide a stray inch token.
     const shaft = makeJob({

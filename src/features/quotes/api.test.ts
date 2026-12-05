@@ -554,7 +554,7 @@ const cleanUploadDeclarationResponse = {
   error: null,
 };
 
-const cleanUploadOptions = { exportControlAnswer: "not_controlled" as const };
+const cleanUploadOptions = { exportControlAnswer: "not_controlled" as const, exportControlAnsweredAs: "user-1" };
 
 function createMockFile(contents: string, name: string, options: { type?: string } = {}): File {
   const bytes = new TextEncoder().encode(contents);
@@ -1074,7 +1074,7 @@ describe("quotes api helpers", () => {
         {
           jobId: "job-123",
           message:
-            "Archived part deletion is unavailable in this environment because the cleanup service is not deployed.",
+            "Permanent deletion is unavailable in this environment because the cleanup service is not deployed.",
           reporting: {
             operation: "archived_delete",
             fallbackPath: "job-archive-fallback",
@@ -1113,7 +1113,7 @@ describe("quotes api helpers", () => {
         {
           jobId: "job-123",
           message:
-            "Archived part deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
+            "Permanent deletion is temporarily unavailable because the cleanup service could not be reached. Please try again.",
           reporting: {
             operation: "archived_delete",
             fallbackPath: "job-archive-fallback",
@@ -1383,7 +1383,7 @@ describe("quotes api helpers", () => {
               fallbackPath: "job-archive-fallback",
               failureCategory: "edge_not_deployed",
               failureSummary:
-                "Archived part deletion is unavailable in this environment because the cleanup service is not deployed.",
+                "Permanent deletion is unavailable in this environment because the cleanup service is not deployed.",
               likelyCause:
                 "The job-archive-fallback Edge Function is unavailable in the active Supabase project.",
               recommendedChecks: ["Verify that job-archive-fallback is deployed to the active Supabase project."],
@@ -1417,7 +1417,7 @@ describe("quotes api helpers", () => {
             fallbackPath: "job-archive-fallback",
             failureCategory: "edge_not_deployed",
             failureSummary:
-              "Archived part deletion is unavailable in this environment because the cleanup service is not deployed.",
+              "Permanent deletion is unavailable in this environment because the cleanup service is not deployed.",
             likelyCause:
               "The job-archive-fallback Edge Function is unavailable in the active Supabase project.",
             recommendedChecks: ["Verify that job-archive-fallback is deployed to the active Supabase project."],
@@ -1479,7 +1479,7 @@ describe("quotes api helpers", () => {
     });
 
     await expect(deleteArchivedJobs(["job-123"])).rejects.toThrow(
-      "Failed to delete archived part because related records still exist.",
+      "Failed to permanently delete part because related records still exist.",
     );
   });
 
@@ -1526,7 +1526,7 @@ describe("quotes api helpers", () => {
       });
 
     await expect(deleteArchivedJob("job-123")).rejects.toThrow(
-      "Archived part deletion is unavailable until the latest archive delete migrations are applied and the PostgREST schema cache is refreshed.",
+      "Permanent deletion is unavailable until the latest deletion migrations are applied and the PostgREST schema cache is refreshed.",
     );
 
     expect(supabaseMock.functionsInvoke).not.toHaveBeenCalledWith("job-archive-fallback", expect.anything());
@@ -1581,7 +1581,7 @@ describe("quotes api helpers", () => {
       });
 
     await expect(deleteArchivedJobs(["job-123", "job-456"])).rejects.toThrow(
-      "Archived part deletion is unavailable until the latest archive delete migrations are applied and the PostgREST schema cache is refreshed.",
+      "Permanent deletion is unavailable until the latest deletion migrations are applied and the PostgREST schema cache is refreshed.",
     );
 
     expect(supabaseMock.functionsInvoke).not.toHaveBeenCalledWith("job-archive-fallback", expect.anything());
@@ -3270,7 +3270,7 @@ describe("quotes api helpers", () => {
       createJobsFromUploadFiles({
         files,
         prompt: "I need 10 of these by April 15",
-        exportControlAnswer: "not_controlled",
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
       }),
     ).resolves.toEqual({
       jobIds: ["job-1", "job-2"],

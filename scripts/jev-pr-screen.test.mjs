@@ -617,7 +617,7 @@ const Q = hashQuestions(SCREEN_QUESTIONS);
 const F = hashScreenState(defaultState(), OTHER_SHA);
 const markerText = (fields = {}) =>
   buildMarkerDescription({ tier: "normal", jevTier: "normal", confidence: 0.9, pIncident: 0.1, model: JEV_MODEL, questionHash: Q, stateHash: F, ...fields });
-const status = (description, { context = MARKER_CONTEXT, state = "success", login = "optomachina" } = {}) => ({ context, state, description, creator: { login } });
+const status = (description, { context = MARKER_CONTEXT, state = "success", login = "overdrafter-verifier[bot]" } = {}) => ({ context, state, description, creator: { login } });
 const STATUSES_PATH = /^repos\/optomachina\/Overdrafter\/commits\/([0-9a-f]{40})\/statuses\?per_page=100&page=([1-9]\d*)$/;
 const statusesPage = (sha, page) => ["api", `repos/optomachina/Overdrafter/commits/${sha}/statuses?per_page=100&page=${page}`];
 /** n statuses from other tools (never markers), to push markers onto later pages. */

@@ -9,7 +9,7 @@ import {
 
 describe("archive delete errors", () => {
   it("falls back when an Error has a blank message", () => {
-    expect(toArchivedDeleteError(new Error("")).message).toBe("Failed to delete archived part.");
+    expect(toArchivedDeleteError(new Error("")).message).toBe("Failed to permanently delete part.");
   });
 
   it("sanitizes raw foreign-key constraint text for user-facing messages", () => {
@@ -22,10 +22,10 @@ describe("archive delete errors", () => {
     };
 
     expect(getArchivedDeleteErrorMessage(error)).toBe(
-      "Failed to delete archived part because related records still exist.",
+      "Failed to permanently delete part because related records still exist.",
     );
     expect(toArchivedDeleteError(error).message).toBe(
-      "Failed to delete archived part because related records still exist.",
+      "Failed to permanently delete part because related records still exist.",
     );
   });
 
@@ -35,7 +35,7 @@ describe("archive delete errors", () => {
       fallbackPath: "job-archive-fallback",
       failureCategory: "edge_not_deployed",
       failureSummary:
-        "Archived part deletion is unavailable in this environment because the cleanup service is not deployed.",
+        "Permanent deletion is unavailable in this environment because the cleanup service is not deployed.",
       likelyCause: "The job-archive-fallback Edge Function is unavailable in the active Supabase project.",
       recommendedChecks: ["Verify that job-archive-fallback is deployed to the active Supabase project."],
       httpStatus: 404,
@@ -54,7 +54,7 @@ describe("archive delete errors", () => {
     });
 
     expect(toArchivedDeleteError(wrapped).message).toBe(
-      "Archived part deletion is unavailable in this environment because the cleanup service is not deployed.",
+      "Permanent deletion is unavailable in this environment because the cleanup service is not deployed.",
     );
     expect(getArchivedDeleteReporting(wrapped)).toMatchObject({
       failureCategory: "edge_not_deployed",

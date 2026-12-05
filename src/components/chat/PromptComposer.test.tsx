@@ -48,7 +48,7 @@ describe("PromptComposer Founding Beta guard", () => {
     fireEvent.change(textarea, { target: { value: "Need ten brackets" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
 
-    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("invitation required")));
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("An invitation is required")));
     expect(onSubmit).not.toHaveBeenCalled();
     expect(textarea).toHaveValue("Need ten brackets");
   });
@@ -248,7 +248,7 @@ describe("PromptComposer reentrancy guards", () => {
 
     fireEvent.keyDown(textarea, { key: "Enter" });
     await refetch.release("not_enrolled");
-    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("invitation required"));
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining("An invitation is required"));
     expect(onSubmit).not.toHaveBeenCalled();
 
     fireEvent.keyDown(textarea, { key: "Enter" });
