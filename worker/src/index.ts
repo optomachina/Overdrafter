@@ -2742,7 +2742,9 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
   } catch (error) {
     // Cleanup or marking recording failed: the task retries without settling the import. Once the
     // retries are spent the import is closed as failed too, so the user is not left waiting for the
-    // stale window; the task still fails with the original error.
+    // stale window; the task still fails with the original error. ExportControlMarkingRecordError
+    // comes from ports.recordStepMarkings in runCadPackageImport (package-import.ts), which records a
+    // positive STEP header marking and fails closed when that record cannot be written.
     if (error instanceof CadImportCleanupError || error instanceof ExportControlMarkingRecordError) {
       if (nextRetryAt(task.attempts) === null) await closeExhaustedCadImport(ports, payload, error, log);
       throw error;
@@ -2758,6 +2760,8 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
     }
     outcome = { status: "failed", importId: payload.importId, attempt: payload.attempt, error: message.slice(0, 500) };
     // The import is closed now, so this attempt's unregistered uploads (a lost upload response, say) can go.
+    // A CadImportCleanupError here skips markTaskCompleted and retries the task; the retry finds the
+    // import closed, so runCadPackageImport only sweeps again (no second close, no re-run).
     const discarded = await cleanupCadImportUploads(ports, payload);
     if (discarded.length > 0) outcome.discarded = discarded;
   }
@@ -2872,6 +2876,7 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
         (task.task_type === "cad_package_import" &&
+          // ExportControlMarkingRecordError: thrown by recordStepMarkings (package-import.ts) on a positive STEP marking.
           (error instanceof ExportControlLookupError || error instanceof ExportControlMarkingRecordError || error instanceof CadImportSettleError ||
             error instanceof CadImportCleanupError || isTransientRpcError(error))) ||
         (task.task_type === "run_vendor_quote" &&

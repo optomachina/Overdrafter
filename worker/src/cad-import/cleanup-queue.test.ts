@@ -11,10 +11,15 @@ const scenario = vi.hoisted(() => ({
   markingFailure: false,
   finishError: null as string | null,
   rpcCalls: [] as { fn: string; args: Record<string, unknown> }[],
+  /** Post-close cleanup: the run throws a plain error, the worker closes the import, then sweeps. */
+  postClose: null as null | { closed: boolean; objects: string[]; discardFails: boolean; downloads: number },
 }));
 
+const IMPORT_ID = "11111111-1111-4111-8111-111111111111";
+const ORPHAN = `job/cad-imports/${IMPORT_ID}/sha/a1-part.step`;
+
 vi.mock("./supabase-ports.js", () => ({
-  createSupabaseCadImportPorts: () => ({
+  createSupabaseCadImportPorts: () => scenario.postClose ? postClosePorts(scenario.postClose) : ({
     loadImport: async () => ({ id: "11111111-1111-4111-8111-111111111111", jobId: "job", attempt: scenario.markingFailure ? 1 : 2,
       status: "running", sourceKind: "step_assembly", source: { id: "file", bucket: "job-files", path: "synthetic.step" } }),
     listObjects: async () => scenario.markingFailure ? [] : ["job/cad-imports/11111111-1111-4111-8111-111111111111/sha/a1-part.step"],
@@ -29,6 +34,27 @@ vi.mock("./supabase-ports.js", () => ({
     recordStepMarkings: async () => { throw new ExportControlMarkingRecordError(); },
   }),
 }));
+
+function postClosePorts(state: NonNullable<typeof scenario.postClose>) {
+  return {
+    loadImport: async () => ({ id: IMPORT_ID, jobId: "job", attempt: 1, status: state.closed ? "failed" : "running",
+      sourceKind: "step_assembly", source: { id: "file", bucket: "job-files", path: "synthetic.step" } }),
+    listObjects: async () => [...state.objects],
+    discardUploads: async (_bucket: string, paths: string[]) => {
+      if (state.discardFails) throw new Error("private storage error");
+      state.objects = state.objects.filter((path) => !paths.includes(path));
+      return { removed: paths, kept: [] };
+    },
+    checkExportControl: async () => ({ allowed: true }),
+    download: async () => { state.downloads += 1; throw new Error("synthetic download failure"); },
+    rpc: async (fn: string, args: Record<string, unknown>) => {
+      scenario.rpcCalls.push({ fn, args });
+      if (fn === "cad_import_finish") state.closed = true;
+      return null;
+    },
+    recordStepMarkings: async () => ({ resolved: false }),
+  };
+}
 
 const config = { workerMode: "simulate", workerName: "worker", workerLiveAdapters: [], xometryUserDataDir: null,
   xometryProfileSnapshotBucket: null, workerTempDir: "/tmp/owned-fake-stage" } as unknown as WorkerConfig;
@@ -53,6 +79,36 @@ describe("CAD import cleanup queue", () => {
     scenario.markingFailure = false;
     scenario.finishError = null;
     scenario.rpcCalls = [];
+    scenario.postClose = null;
+  });
+
+  it("retries a post-close cleanup failure without completing, and the retry only re-sweeps", async () => {
+    const state = { closed: false, objects: [ORPHAN], discardFails: true, downloads: 0 };
+    scenario.postClose = state;
+    const first = fixture(1);
+    await processClaimedTask(first.client, first.task, config, createWorkerRuntimeState());
+    // The import was closed as failed once, then the sweep threw CadImportCleanupError: the task is
+    // queued for retry, not completed.
+    expect(finishCalls()).toHaveLength(1);
+    expect(finishCalls()[0]!.args).toMatchObject({ p_attempt: 1, p_status: "failed" });
+    expect(state.closed).toBe(true);
+    expect(first.updates.at(-1)).toMatchObject({ status: "queued" });
+    expect(first.updates.at(-1)).toHaveProperty("available_at");
+    expect(first.updates.some((update) => update.status === "completed")).toBe(false);
+    expect(JSON.stringify(first.updates)).toContain("up to 1 unregistered");
+    expect(state.downloads).toBe(1);
+
+    state.discardFails = false;
+    scenario.rpcCalls = [];
+    const retry = fixture(2);
+    await processClaimedTask(retry.client, retry.task, config, createWorkerRuntimeState());
+    // The retry sees a closed import: it neither closes it again nor re-runs the import, only sweeps.
+    expect(scenario.rpcCalls).toEqual([]);
+    expect(state.downloads).toBe(1);
+    expect(state.objects).toEqual([]);
+    expect(retry.updates.at(-1)).toMatchObject({ status: "completed" });
+    expect(JSON.stringify(retry.updates.at(-1))).toContain('"status":"stale"');
+    expect(JSON.stringify(retry.updates.at(-1))).toContain(ORPHAN);
   });
 
   it.each([[1, "queued"], [4, "failed"]])("settles attempt %i as %s when cleanup fails", async (attempts, status) => {
