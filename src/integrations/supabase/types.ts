@@ -52,6 +52,7 @@ export type Database = {
           part_number: string | null
           quantity: number
           quote_quantities: number[]
+          request_details_saved_at: string | null
           requested_by_date: string | null
           revision: string | null
           spec_snapshot: Json
@@ -72,6 +73,7 @@ export type Database = {
           part_number?: string | null
           quantity?: number
           quote_quantities?: number[]
+          request_details_saved_at?: string | null
           requested_by_date?: string | null
           revision?: string | null
           spec_snapshot?: Json
@@ -92,6 +94,7 @@ export type Database = {
           part_number?: string | null
           quantity?: number
           quote_quantities?: number[]
+          request_details_saved_at?: string | null
           requested_by_date?: string | null
           revision?: string | null
           spec_snapshot?: Json
@@ -535,6 +538,7 @@ export type Database = {
       }
       drawing_extractions: {
         Row: {
+          content_read_at: string | null
           confidence: number | null
           created_at: string
           evidence: Json
@@ -549,6 +553,7 @@ export type Database = {
           warnings: Json
         }
         Insert: {
+          content_read_at?: string | null
           confidence?: number | null
           created_at?: string
           evidence?: Json
@@ -563,6 +568,7 @@ export type Database = {
           warnings?: Json
         }
         Update: {
+          content_read_at?: string | null
           confidence?: number | null
           created_at?: string
           evidence?: Json
@@ -5616,6 +5622,7 @@ export type Database = {
       }
       api_update_client_part_request: {
         Args: {
+          p_confirm_request_details?: boolean
           p_certifications?: Json
           p_description?: string
           p_finish?: string

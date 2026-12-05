@@ -3,7 +3,7 @@ import type { ClientExtractionDiagnostics, ClientPartPropertyState } from "@/fea
 type PropertyValue = string | number | null | undefined;
 
 // Postgres jsonb renders timestamptz as "2026-11-04T06:18:00.123456+00:00", while
-// projectPartProperties.updatedAt is stored as timestamptz::text ("2026-11-04 06:25:00.123456+00").
+// requestDetailsSavedAt can be stored as timestamptz::text ("2026-11-04 06:25:00.123456+00").
 // Both are normalized to ISO 8601 so every browser parses them the same way.
 const TIMESTAMP_PATTERN =
   /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?\s*(Z|[+-]\d{2}(?::?\d{2})?)$/i;
@@ -93,18 +93,14 @@ function savedAfterExtraction(
   diagnostics: ClientExtractionDiagnostics,
   propertyState: ClientPartPropertyState | null,
 ) {
-  const savedAt = parseZonedTimestampMicros(propertyState?.updatedAt);
-  const extractedAt = parseZonedTimestampMicros(diagnostics.extractedAt);
+  const savedAt = parseZonedTimestampMicros(propertyState?.requestDetailsSavedAt);
+  const extractedAt = parseZonedTimestampMicros(diagnostics.contentReadAt ?? diagnostics.extractedAt);
 
   if (savedAt === null || extractedAt === null) {
     return false;
   }
 
-  const diagnosticsUpdatedAt = parseZonedTimestampMicros(diagnostics.updatedAt);
-  const latestExtractionAt =
-    diagnosticsUpdatedAt === null ? extractedAt : Math.max(extractedAt, diagnosticsUpdatedAt);
-
-  return savedAt > latestExtractionAt;
+  return savedAt > extractedAt;
 }
 
 /**
@@ -114,7 +110,7 @@ function savedAfterExtraction(
  *
  * A request save after the drawing read confirms the remaining Verify fields and
  * acknowledges extraction warnings; Missing fields with no saved value stay listed.
- * Without such a save, overrides only narrow the lists and warnings keep the notice.
+ * Without such a save, review fields remain flagged and warnings keep the notice.
  */
 export function resolveClientExtractionReview(
   diagnostics: ClientExtractionDiagnostics | null | undefined,
@@ -133,9 +129,7 @@ export function resolveClientExtractionReview(
   const missingFields = diagnostics.missingFields.filter(
     (field) => !hasCustomerOverride(state, field) && !(confirmed && hasSavedValue(state, field)),
   );
-  const reviewFields = confirmed
-    ? []
-    : (diagnostics.reviewFields ?? []).filter((field) => !hasCustomerOverride(state, field));
+  const reviewFields = confirmed ? [] : (diagnostics.reviewFields ?? []);
 
   // Warnings alone keep the notice until the customer saves after the drawing read.
   if (missingFields.length > 0 || reviewFields.length > 0 || (!confirmed && diagnostics.warningCount > 0)) {

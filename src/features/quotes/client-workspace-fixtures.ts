@@ -735,6 +735,7 @@ function createPartAggregate(input: {
         part_id: input.id,
         organization_id: FIXTURE_ORGANIZATION_ID,
         extractor_version: "fixture-v1",
+        content_read_at: null,
         source_attempt_id: null,
         extraction: {
           partNumber: input.partNumber,
@@ -754,6 +755,7 @@ function createPartAggregate(input: {
         updated_at: FIXTURE_TIMESTAMP,
       },
       approvedRequirement: {
+        request_details_saved_at: null,
         id: `${input.id}-approved`,
         part_id: input.id,
         organization_id: FIXTURE_ORGANIZATION_ID,
@@ -2631,6 +2633,7 @@ export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null
         overrides: nextOverrides,
         createdAt: previousPropertyState?.createdAt ?? timestamp,
         updatedAt: timestamp,
+        requestDetailsSavedAt: input.confirmRequestDetails ? timestamp : previousPropertyState?.requestDetailsSavedAt ?? null,
       };
       const resolved = resolveFixtureProjectPartState(nextPropertyState);
 

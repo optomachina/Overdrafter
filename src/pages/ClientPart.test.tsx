@@ -1754,6 +1754,7 @@ describe("ClientPart", () => {
           expect.objectContaining({ jobId: "job-1", requestedByDate: "2000-01-01" }),
         ),
       );
+      expect(api.updateClientPartRequest.mock.calls[0][0]).not.toHaveProperty("confirmRequestDetails");
       queryClient.clear();
     });
 
@@ -1832,6 +1833,7 @@ describe("ClientPart", () => {
       expect(api.updateClientPartRequest.mock.calls[0]?.[0]).toMatchObject({
         quantity: 10,
         requestedQuoteQuantities: [10, 25],
+        confirmRequestDetails: true,
       });
     });
 
@@ -3479,6 +3481,7 @@ describe("ClientPart", () => {
     });
     act(() => result.current.handleSaveRequestPatch({ process: "CNC milling" }));
     await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalledTimes(1));
+    expect(api.updateClientPartRequest.mock.calls[0][0]).not.toHaveProperty("confirmRequestDetails");
     act(() => result.current.handleDraftChange({ notes: "Local unnormalized" }));
     let rename: Promise<void> | undefined;
     act(() => {
@@ -3694,6 +3697,7 @@ describe("ClientPart", () => {
       expect(api.updateClientPartRequest).toHaveBeenCalledWith(
         expect.objectContaining({ jobId: "job-1", material: "6061-T6 aluminum", finish: drawingFinish }),
       );
+      expect(api.updateClientPartRequest.mock.calls[0][0]).not.toHaveProperty("confirmRequestDetails");
       await waitFor(() => expect(api.getXometryBetaDispatchScope).toHaveBeenCalledTimes(2));
       expect(await screen.findByRole("checkbox", {
         name: "I can share these files, they aren't export-controlled, and this is a quote request only.",
@@ -4430,13 +4434,53 @@ describe("ClientPart", () => {
             overrides: { material: "6061-T6", partNumber: "BRKT-002" },
             createdAt: "2026-03-01 00:30:00+00",
             updatedAt: propertyUpdatedAt,
+            requestDetailsSavedAt: propertyUpdatedAt,
           },
         },
       },
     });
   }
 
-  it("drops fields the customer entered from the partial notice (OVD-1165)", async () => {
+  it.each(["need-by", "process", "6061 fix", "rename", "explicit save"] as const)(
+    "preserves confirmation semantics through the %s controller path",
+    async (action) => {
+      const initial = createReviewedExtractionDetail("2026-03-01 00:45:00+00");
+      mockQuoteCollectionMode.automaticEnabled = false;
+      mockQuoteCollectionMode.state = "blocked";
+      api.fetchPartDetailByJobId.mockResolvedValue(initial);
+      api.updateClientPartRequest.mockImplementation(async (input: ClientPartRequestUpdateInput) => {
+        const properties = initial.part.clientRequirement.projectPartProperties;
+        api.fetchPartDetailByJobId.mockResolvedValue({
+          ...initial,
+          part: { ...initial.part, clientRequirement: { ...initial.part.clientRequirement,
+            projectPartProperties: { ...properties, updatedAt: "2026-03-01 01:05:00+00",
+              requestDetailsSavedAt: input.confirmRequestDetails ? "2026-03-01 01:05:00+00" : properties.requestDetailsSavedAt },
+          } },
+        });
+        return "job-1";
+      });
+      const { result, queryClient } = renderPartControllerHook();
+      await waitFor(() => expect(result.current.extractionDiagnostics?.reviewFields).toEqual(["partNumber", "revision"]));
+      await act(async () => {
+        if (action === "need-by") result.current.handleNeedByFilterChange("2030-01-01");
+        if (action === "process") result.current.handleSaveRequestPatch({ process: "CNC" });
+        if (action === "6061 fix") await result.current.handleApplyQuoteRequestFix("use_6061_t6");
+        if (action === "rename") await result.current.handleRenamePart("job-1", "Synthetic-2");
+        if (action === "explicit save") result.current.handleSaveRequest();
+      });
+      await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalled());
+      const input = api.updateClientPartRequest.mock.calls.at(-1)?.[0];
+      if (action === "explicit save") expect(input).toHaveProperty("confirmRequestDetails", true);
+      else expect(input).not.toHaveProperty("confirmRequestDetails");
+      await waitFor(() => expect(api.fetchPartDetailByJobId.mock.calls.length).toBeGreaterThan(1));
+      await waitFor(() => expect(result.current.extractionDiagnostics?.reviewFields).toEqual(
+        action === "explicit save" ? [] : ["partNumber", "revision"],
+      ));
+      queryClient.clear();
+    },
+  );
+
+  it("keeps review fields until request details are confirmed (OVD-1171)", async () => {
     api.fetchPartDetailByJobId.mockResolvedValueOnce(
       createReviewedExtractionDetail("2026-03-01 00:45:00+00"),
     );
@@ -4445,7 +4489,7 @@ describe("ClientPart", () => {
     await waitFor(() => {
       expect(screen.getByText(/partial drawing metadata found/i)).toBeInTheDocument();
       expect(screen.getByText(/^missing: finish$/i)).toBeInTheDocument();
-      expect(screen.getByText(/^verify: revision$/i)).toBeInTheDocument();
+      expect(screen.getByText(/^verify: partNumber, revision$/i)).toBeInTheDocument();
     });
   });
 
@@ -4968,6 +5012,7 @@ describe("ClientPart", () => {
     expect(api.updateClientPartRequest).toHaveBeenCalledWith(
       expect.objectContaining({ partNumber: "BRKT-002", description: "Extracted bracket description" }),
     );
+    expect(api.updateClientPartRequest.mock.calls.at(-1)?.[0]).not.toHaveProperty("confirmRequestDetails");
     expect(persistedDescription).toBe("Extracted bracket description");
   });
 

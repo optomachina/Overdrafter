@@ -16,6 +16,8 @@ import type {
 } from "@/features/quotes/types";
 import { createClientQuoteWorkspaceItemFixture } from "@/features/quotes/client-workspace-fixtures";
 import { parseRequestIntake } from "@/features/quotes/request-intake";
+import { ClientExtractionStatusNotice } from "@/components/quotes/ClientExtractionStatusNotice";
+import { resolveClientExtractionReview } from "@/features/quotes/client-extraction-review";
 import ClientProject from "./ClientProject";
 import { useClientProjectController } from "@/features/quotes/use-client-project-controller";
 
@@ -817,11 +819,49 @@ describe("ClientProject", () => {
     if (expected) {
       await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalled());
       expect(api.updateClientPartRequest.mock.calls[0]?.[0]).toMatchObject({ requestedQuoteQuantities: expected });
+      expect(api.updateClientPartRequest.mock.calls[0]?.[0]).not.toHaveProperty("confirmRequestDetails");
     } else {
       expect(toastMock.error).toHaveBeenCalled();
       expect(api.updateClientPartRequest).not.toHaveBeenCalled();
       expect(toastMock.success).not.toHaveBeenCalled();
     }
+  });
+
+  it("keeps the drawing review banner after a project line-item quantity save (OVD-1171)", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Wrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/projects/project-1"]}>
+          <Routes><Route path="/projects/:projectId" element={children} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>;
+    }
+    const properties = {
+      defaults: {}, overrides: {}, createdAt: "2026-03-01T00:00:00Z",
+      updatedAt: "2026-03-01T00:00:00Z", requestDetailsSavedAt: null as string | null,
+    };
+    const diagnostics = {
+      lifecycle: "partial" as const, warningCount: 0, warnings: [], missingFields: [],
+      reviewFields: ["partNumber", "revision"], lastFailureCode: null, lastFailureMessage: null,
+      extractedAt: "2026-03-01T01:00:00Z", failedAt: null, updatedAt: "2026-03-01T01:00:00Z",
+      pageCount: 1, hasCadFile: true, hasDrawingFile: true,
+    };
+    api.updateClientPartRequest.mockImplementation(async (input) => {
+      properties.updatedAt = "2026-03-01T02:00:00Z";
+      if (input.confirmRequestDetails) properties.requestDetailsSavedAt = properties.updatedAt;
+      return "job-1";
+    });
+    const { result } = renderHook(() => useClientProjectController(), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.requestDraftsByJobId["job-1"]).toBeDefined());
+    act(() => result.current.handleQuoteQuantityInputChange("job-1", "25"));
+    await act(async () => result.current.handleSaveRequest("job-1"));
+    await waitFor(() => expect(api.updateClientPartRequest).toHaveBeenCalled());
+    expect(api.updateClientPartRequest.mock.calls[0]?.[0]).toMatchObject({ requestedQuoteQuantities: [25] });
+    expect(api.updateClientPartRequest.mock.calls[0]?.[0]).not.toHaveProperty("confirmRequestDetails");
+    render(<ClientExtractionStatusNotice diagnostics={resolveClientExtractionReview(diagnostics, properties)} />);
+    expect(screen.getByText("Review 2 drawing fields")).toBeInTheDocument();
+    expect(screen.getByText("Verify: Part number, Revision")).toBeInTheDocument();
+    queryClient.clear();
   });
 
   // OVD-992: a need-by date typed in the Add part prompt is a display filter only. The draft must not

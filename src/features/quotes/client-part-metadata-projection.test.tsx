@@ -194,7 +194,8 @@ describe("client part metadata projection (live OVD-670 body)", () => {
     const view = userView(rows, key);
     const row = rows.find((candidate) => candidate.partId === partByKey(key).partId)!;
 
-    expect(view.extraction).toEqual(row.clientExtraction);
+    // OVD-1171: the client view always carries contentReadAt; the live OVD-670 body predates it.
+    expect(view.extraction).toEqual({ contentReadAt: null, ...row.clientExtraction });
     expect(view.extraction.lifecycle).toBe(lifecycle);
     expect(keepsPolling(view.extraction.lifecycle)).toBe(polls);
   });
@@ -215,7 +216,7 @@ describe("client part metadata projection (live OVD-670 body)", () => {
       clientExtraction: diagnostics,
     });
 
-    expect(view?.extraction).toEqual({ ...diagnostics, hasDrawingFile: false });
+    expect(view?.extraction).toEqual({ contentReadAt: null, ...diagnostics, hasDrawingFile: false });
   });
 
   it.each(["complete", "noDrawing"])("does not show a waiting notice for settled %s metadata", (key) => {

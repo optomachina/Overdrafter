@@ -1736,8 +1736,9 @@ export function useClientPartController(
     patchDraftPreservationRef.current = null;
     setRequestDraft(payload);
     setQuoteQuantityInput(formatRequestedQuoteQuantitiesInput(payload.requestedQuoteQuantities));
-    fullSavePendingRef.current = payload;
-    saveRequestMutation.mutate(payload);
+    const confirmedPayload = { ...payload, confirmRequestDetails: true };
+    fullSavePendingRef.current = confirmedPayload;
+    saveRequestMutation.mutate(confirmedPayload);
   };
 
   /** Filters the results by delivery date; inside the controlled envelope this never writes the request. */

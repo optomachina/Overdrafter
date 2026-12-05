@@ -67,6 +67,7 @@ function makePart(overrides: Partial<PartAggregate> = {}): PartAggregate {
     drawingFile: null,
     extraction: null,
     approvedRequirement: {
+      request_details_saved_at: null,
       id: "requirement-1",
       part_id: "part-1",
       organization_id: "org-1",

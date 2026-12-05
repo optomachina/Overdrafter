@@ -213,6 +213,7 @@ const MANUAL_QUOTE_PARTS: PartAggregate[] = [
     created_at: "2026-03-16T09:00:00.000Z",
     updated_at: "2026-03-16T09:00:00.000Z",
     approvedRequirement: {
+      request_details_saved_at: null,
       id: "gallery-approved-quoted-sample",
       part_id: "gallery-part-quoted-sample",
       organization_id: "gallery-org-1",

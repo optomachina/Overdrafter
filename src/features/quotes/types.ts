@@ -264,6 +264,7 @@ export type ClientExtractionDiagnostics = {
   lastFailureCode: string | null;
   lastFailureMessage: string | null;
   extractedAt: string | null;
+  contentReadAt?: string | null;
   failedAt: string | null;
   updatedAt: string | null;
   pageCount: number;
@@ -868,6 +869,7 @@ export type PartDetailAggregate = {
 export type ClientPartRequestUpdateInput = {
   jobId: string;
   clearThreads?: boolean;
+  confirmRequestDetails?: boolean;
 } & ClientPartRequestEditableFields &
   RfqLineItemExtendedMetadata;
 
@@ -890,6 +892,7 @@ export type ClientPartPropertyState = {
   overrides: Partial<Record<ClientPartPropertyOverrideField, string | number | null>>;
   createdAt: string | null;
   updatedAt: string | null;
+  requestDetailsSavedAt?: string | null;
 };
 
 export type ClientQuoteWorkspaceItem = {

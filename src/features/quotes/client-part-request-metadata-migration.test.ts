@@ -41,7 +41,7 @@ describe("OVD-1151 client part request metadata migration", () => {
     const newer = readdirSync("supabase/migrations").filter((name) => name > filename);
     expect(newer.filter((name) => /create or replace function (?:public|private)\.api_list_client_part_metadata/.test(
       readFileSync(`supabase/migrations/${name}`, "utf8"),
-    ))).toEqual([]);
+    ))).toEqual(["20261204230000_ovd1171_request_details_saved_marker.sql"]);
   });
 
   it("keeps the verified-auth gate, security attributes and ACL", () => {
