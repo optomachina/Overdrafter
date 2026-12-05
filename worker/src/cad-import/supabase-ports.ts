@@ -10,6 +10,7 @@ import {
   ExportControlMarkingBlockedError,
   STEP_HEADER_SCAN_BYTES,
 } from "../exportControl.js";
+import { CAD_IMPORT_MAX_SOURCE_BYTES, CadImportSourceTooLargeError } from "./limits.js";
 import { CadImportRpcError, type CadImportPorts, type CadImportRecord } from "./package-import.js";
 
 type ImportRow = {
@@ -28,7 +29,7 @@ const GEOMETRY_BATCH = 100;
 type FileRow = { id: string; storage_bucket: string; storage_path: string; original_name: string; size_bytes: number | null };
 
 export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: { maxSourceBytes?: number } = {}): CadImportPorts {
-  const maxSourceBytes = options.maxSourceBytes ?? 1024 * 1024 * 1024;
+  const maxSourceBytes = options.maxSourceBytes ?? CAD_IMPORT_MAX_SOURCE_BYTES;
   return {
     async loadImport(importId): Promise<CadImportRecord | null> {
       const { data, error } = await supabase
@@ -96,7 +97,7 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
     async download(bucket, path) {
       const { data, error } = await supabase.storage.from(bucket).download(path);
       if (error || !data) throw error ?? new Error("The package could not be downloaded.");
-      if (data.size > maxSourceBytes) throw new Error("The package is larger than the import allows.");
+      if (data.size > maxSourceBytes) throw new CadImportSourceTooLargeError(data.size, maxSourceBytes);
       return new Uint8Array(await data.arrayBuffer());
     },
 

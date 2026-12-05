@@ -22,6 +22,7 @@
 import { createHash } from "node:crypto";
 
 import { detectExportControlMarkings } from "../exportControl.js";
+import { CadImportSourceTooLargeError, DEFAULT_CAD_IMPORT_LIMITS, type CadImportLimits } from "./limits.js";
 import { listZipEntries, readZipEntry, ZipFormatError, type ZipEntry } from "./package-zip.js";
 import {
   findSolidWorksProperty,
@@ -117,7 +118,10 @@ export function isTransientRpcError(error: unknown): boolean {
 // ---------------------------------------------------------------------------------------------
 // Plan
 
-export type PlanFile = { kind: "source" } | { kind: "bytes"; name: string; read: () => Uint8Array };
+export type PlanFile =
+  | { kind: "source" }
+  /** sha256: the content hash, when planning already computed it. */
+  | { kind: "bytes"; name: string; read: () => Uint8Array; sha256?: string };
 
 export type PlanNode = {
   key: string;
@@ -183,6 +187,8 @@ export type ImportPlan = {
   markings: ReportEntry[];
   /** Missing parts that are not purchased: the import is partial. */
   incomplete: boolean;
+  /** Pack and Go: the decompressed member bytes the plan holds (each member is read once). */
+  memberBytes?: number;
 };
 
 const REPORT_LIST_CAP = 500;
@@ -402,30 +408,46 @@ function capLines(
 // ---------------------------------------------------------------------------------------------
 // Pack and Go
 
-type ZipCadFile = { entry: ZipEntry; info: SolidWorksFileInfo | null; unreadable: string | null };
+/** A SOLIDWORKS member, read once: its bytes are parsed, hashed and later uploaded from this buffer. */
+type ZipCadFile = { entry: ZipEntry; bytes: Uint8Array; sha256: string; info: SolidWorksFileInfo | null; unreadable: string | null };
 
-export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof readSolidWorksFile } = {}): ImportPlan {
+export type PackAndGoOptions = {
+  readFile?: typeof readSolidWorksFile;
+  /** Test seam: counts how often members are inflated. */
+  readEntry?: typeof readZipEntry;
+  limits?: Partial<CadImportLimits>;
+};
+
+export function planPackAndGo(zip: Uint8Array, options: PackAndGoOptions = {}): ImportPlan {
   const read = options.readFile ?? readSolidWorksFile;
+  const readEntry = options.readEntry ?? readZipEntry;
+  const limits = { ...DEFAULT_CAD_IMPORT_LIMITS, ...options.limits };
   const report = emptyReport("packgo_zip");
   const markings: ReportEntry[] = [];
-  const entries = listZipEntries(zip);
+  const entries = listZipEntries(zip, { maxArchiveBytes: limits.maxSourceBytes });
   const files = entries.filter(
     (entry) =>
       !entry.isDirectory && !entry.name.startsWith("__MACOSX/") && !entry.baseName.startsWith("._") && entry.baseName !== ".DS_Store",
   );
+  const isCad = (entry: ZipEntry) => ["sldprt", "sldasm"].includes(extOf(entry.baseName));
+  // Every member read is kept until it is uploaded, so their declared sizes are checked before any is read.
+  const memberBytes = files.filter(isCad).reduce((total, entry) => total + entry.size, 0);
+  if (memberBytes > limits.maxMemberBytes) {
+    throw new ZipFormatError("limits_exceeded", `The SOLIDWORKS files in the archive expand past ${limits.maxMemberBytes} bytes.`);
+  }
   const byBase = new Map<string, ZipCadFile[]>();
   for (const entry of files) {
-    const ext = extOf(entry.baseName);
-    if (ext !== "sldprt" && ext !== "sldasm") {
+    if (!isCad(entry)) {
       pushCapped(report, "ignored_files", entry.name.slice(0, 300));
       continue;
     }
-    const bytes = readZipEntry(zip, entry);
+    const bytes = readEntry(zip, entry);
     const result = read(bytes, { fileName: entry.baseName });
+    const held = { entry, bytes, sha256: sha256(bytes) };
     const cad: ZipCadFile =
       result.status === "ok"
-        ? { entry, info: { ...result.file, preview: null, configurationPreviews: [] }, unreadable: null }
-        : { entry, info: null, unreadable: `${result.reason}: ${result.message}`.slice(0, 300) };
+        ? { ...held, info: { ...result.file, preview: null, configurationPreviews: [] }, unreadable: null }
+        : { ...held, info: null, unreadable: `${result.reason}: ${result.message}`.slice(0, 300) };
     if (cad.info) markings.push(...markingsIn(cad.info, entry.baseName));
     if (cad.unreadable) pushCapped(report, "warnings", `${entry.name.slice(0, 200)} could not be read (${cad.unreadable}).`);
     const key = entry.baseName.toLowerCase();
@@ -483,7 +505,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
       displayName: cad.entry.baseName.replace(/\.[^.]+$/, ""),
       fileName: cad.entry.baseName,
       partNumber,
-      file: { kind: "bytes", name: cad.entry.baseName, read: () => readZipEntry(zip, cad.entry) },
+      file: { kind: "bytes", name: cad.entry.baseName, read: () => cad.bytes, sha256: cad.sha256 },
       purchased: purchase.purchased,
       purchaseSource: purchase.source,
       configurationName: configuration,
@@ -677,7 +699,7 @@ export function planPackAndGo(zip: Uint8Array, options: { readFile?: typeof read
     else pushCapped(report, "warnings", `${cad.entry.name.slice(0, 200)} is not used by any assembly; it was imported on its own.`);
   }
 
-  return { nodes: order, rootKeys, configurationName, report, markings, incomplete };
+  return { nodes: order, rootKeys, configurationName, report, markings, incomplete, memberBytes };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -886,8 +908,9 @@ export function parseCadImportPayload(payload: Record<string, unknown>): CadImpo
 export async function runCadPackageImport(
   ports: CadImportPorts,
   payload: CadImportPayload,
-  options: { progressEvery?: number; readFile?: typeof readSolidWorksFile; split?: StepSplitter } = {},
+  options: { progressEvery?: number; split?: StepSplitter } & PackAndGoOptions = {},
 ): Promise<CadImportOutcome> {
+  const limits = { ...DEFAULT_CAD_IMPORT_LIMITS, ...options.limits };
   const { importId, attempt } = payload;
   const record = await ports.loadImport(importId);
   if (!record) return { status: "missing", importId, attempt };
@@ -929,8 +952,26 @@ export async function runCadPackageImport(
       return { status: "failed", importId, attempt, error: `export_control:${verdict.reasonCode}`, counts: {} };
     }
 
+    // An oversized source is refused before it is downloaded when its size is known, and after
+    // the download otherwise: a clean failure, never a retry.
+    const refuseTooLarge = async (sizeBytes: number) => {
+      const report = emptyReport(record.sourceKind);
+      report.errors.push({ code: "source_too_large", size_bytes: sizeBytes, max_bytes: limits.maxSourceBytes });
+      await finish("failed", null, null, report, `source_too_large: ${sizeBytes} bytes, at most ${limits.maxSourceBytes} allowed`);
+      return { status: "failed" as const, importId, attempt, error: "source_too_large", counts: {} };
+    };
+    if (record.source.sizeBytes !== null && record.source.sizeBytes > limits.maxSourceBytes) {
+      return await refuseTooLarge(record.source.sizeBytes);
+    }
     await call("cad_import_progress", { p_parts_total: 0, p_parts_done: 0 });
-    const sourceBytes = await ports.download(record.source.bucket, record.source.path);
+    let sourceBytes: Uint8Array | null;
+    try {
+      sourceBytes = await ports.download(record.source.bucket, record.source.path);
+    } catch (error) {
+      if (error instanceof CadImportSourceTooLargeError) return await refuseTooLarge(error.sizeBytes);
+      throw error;
+    }
+    if (sourceBytes.byteLength > limits.maxSourceBytes) return await refuseTooLarge(sourceBytes.byteLength);
     const sourceSha = sha256(sourceBytes);
 
     // 2. Plan (pure reading; no writes).
@@ -956,7 +997,8 @@ export async function runCadPackageImport(
         }
         plan = await planStepAssembly(sourceBytes, record.source.originalName, { split: options.split });
       } else {
-        plan = planPackAndGo(sourceBytes, { readFile: options.readFile });
+        // The plan keeps each member it read; nothing reads the archive again after this.
+        plan = planPackAndGo(sourceBytes, { readFile: options.readFile, readEntry: options.readEntry, limits });
       }
     } catch (error) {
       if (error instanceof ZipFormatError) {
@@ -967,6 +1009,9 @@ export async function runCadPackageImport(
       }
       throw error;
     }
+    // Uploads use the plan's own buffers (a STEP's source node is the stored upload): let the
+    // archive go before the write phase.
+    sourceBytes = null;
     const report = plan.report;
     if (plan.markings.length > 0) {
       report.export_control = { reason_code: "export_marking", markings: plan.markings.slice(0, 100) };
@@ -1004,7 +1049,7 @@ export async function runCadPackageImport(
           contentSha = sourceSha;
         } else if (node.file?.kind === "bytes") {
           const bytes = node.file.read();
-          contentSha = sha256(bytes);
+          contentSha = node.file.sha256 ?? sha256(bytes);
           const storagePath = `${record.jobId}/cad-imports/${record.id}/${contentSha}/${safeStorageName(node.file.name)}`;
           // Fence: a superseded attempt or a closed import never writes to storage.
           await call("cad_import_progress", { p_parts_total: total, p_parts_done: done });
