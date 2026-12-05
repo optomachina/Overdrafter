@@ -28,8 +28,66 @@ const GEOMETRY_BATCH = 100;
 
 type FileRow = { id: string; storage_bucket: string; storage_path: string; original_name: string; size_bytes: number | null };
 
-export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: { maxSourceBytes?: number } = {}): CadImportPorts {
+/** How long the download's signed URL lives: long enough to start the transfer, no longer. */
+const SIGNED_URL_SECONDS = 60;
+
+/**
+ * Fetches a signed URL and counts the bytes as they arrive: a declared Content-Length over the cap
+ * is refused before the body is read, and the transfer is aborted as soon as the count passes the
+ * cap, so at most the cap plus one chunk is ever held. The URL carries a token: it is never put in
+ * an error message.
+ */
+export async function fetchCapped(fetchImpl: typeof fetch, url: string, maxBytes: number): Promise<Uint8Array> {
+  const controller = new AbortController();
+  let response: Response;
+  try {
+    response = await fetchImpl(url, { signal: controller.signal });
+  } catch (error) {
+    throw new Error(`The package could not be downloaded (${(error as Error)?.name ?? "error"}).`);
+  }
+  if (!response.ok || !response.body) {
+    controller.abort();
+    throw new Error(`The package could not be downloaded (HTTP ${response.status}).`);
+  }
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    controller.abort();
+    throw new CadImportSourceTooLargeError(declared, maxBytes);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    let next: ReadableStreamReadResult<Uint8Array>;
+    try {
+      next = await reader.read();
+    } catch (error) {
+      throw new Error(`The package download was interrupted (${(error as Error)?.name ?? "error"}).`);
+    }
+    if (next.done) break;
+    received += next.value.byteLength;
+    if (received > maxBytes) {
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+      throw new CadImportSourceTooLargeError(received, maxBytes);
+    }
+    chunks.push(next.value);
+  }
+  const out = new Uint8Array(received);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out;
+}
+
+export function createSupabaseCadImportPorts(
+  supabase: SupabaseClient,
+  options: { maxSourceBytes?: number; fetch?: typeof fetch } = {},
+): CadImportPorts {
   const maxSourceBytes = options.maxSourceBytes ?? CAD_IMPORT_MAX_SOURCE_BYTES;
+  const fetchImpl = options.fetch ?? fetch;
   return {
     async loadImport(importId): Promise<CadImportRecord | null> {
       const { data, error } = await supabase
@@ -95,10 +153,11 @@ export function createSupabaseCadImportPorts(supabase: SupabaseClient, options: 
     },
 
     async download(bucket, path) {
-      const { data, error } = await supabase.storage.from(bucket).download(path);
-      if (error || !data) throw error ?? new Error("The package could not be downloaded.");
-      if (data.size > maxSourceBytes) throw new CadImportSourceTooLargeError(data.size, maxSourceBytes);
-      return new Uint8Array(await data.arrayBuffer());
+      // Not storage.download(): the SDK buffers the whole object into a Blob before returning, so
+      // an object larger than job_files.size_bytes claims would be held in full before any check.
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, SIGNED_URL_SECONDS);
+      if (error || !data?.signedUrl) throw error ?? new Error("The package could not be downloaded.");
+      return await fetchCapped(fetchImpl, data.signedUrl, maxSourceBytes);
     },
 
     async upload(bucket, path, bytes) {

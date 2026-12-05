@@ -6,8 +6,17 @@
  *
  * The caps come from the worker's memory budget. The Cloud Run worker has 2 GiB
  * (worker/scripts/deploy-cloud-run.sh) and the STEP sandbox child alone may take 1.5 GiB of heap
- * (docs/step-assembly-splitter.md). One import holds the source and, for a Pack and Go, each
- * SOLIDWORKS member read once, so it holds at most CAD_IMPORT_MEMORY_BUDGET_BYTES (500 MiB).
+ * (docs/step-assembly-splitter.md).
+ *
+ * What the caps bound, and what they do not:
+ * - The source: the download is counted as it arrives and aborted past CAD_IMPORT_MAX_SOURCE_BYTES,
+ *   so the worker never holds more than the cap plus one network chunk of it.
+ * - Kept member bytes: a Pack and Go's SOLIDWORKS members are inflated once and kept until upload.
+ *   Their declared sizes must total at most CAD_IMPORT_MAX_MEMBER_BYTES, checked before any is read,
+ *   and each read is checked against its declared size.
+ * - Not bounded by a total: the SOLIDWORKS and STEP parsers' own working memory. It is limited per
+ *   member by the member's size and the readers' own limits, but no test measures it, so
+ *   CAD_IMPORT_MEMORY_BUDGET_BYTES is the sum of the two caps above, not a measured peak.
  */
 
 /** The largest Pack and Go zip or assembly STEP the worker downloads: 250 MiB. */
@@ -20,7 +29,7 @@ export const CAD_IMPORT_MAX_SOURCE_BYTES = 250 * 1024 * 1024;
  */
 export const CAD_IMPORT_MAX_MEMBER_BYTES = 250 * 1024 * 1024;
 
-/** What one import holds at most: the source plus its members. */
+/** The source cap plus the kept-member cap: the import's own buffers, not parser working memory. */
 export const CAD_IMPORT_MEMORY_BUDGET_BYTES = CAD_IMPORT_MAX_SOURCE_BYTES + CAD_IMPORT_MAX_MEMBER_BYTES;
 
 export type CadImportLimits = { maxSourceBytes: number; maxMemberBytes: number };

@@ -1,6 +1,8 @@
 // @vitest-environment node
 import fs from "node:fs";
 import path from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
@@ -839,7 +841,7 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect(finishOf(calls)).toMatchObject({ p_status: "failed" });
   });
 
-  it("reads each member of a near-cap package once, uploads from that buffer and stays within budget", async () => {
+  it("reads each member of a near-cap package once and uploads from that buffer, so the reader holds the archive plus one copy per member", async () => {
     const plate = component("Plate", "Plate.SLDPRT");
     const top = assemblyInfo([
       configuration(
@@ -883,10 +885,80 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     // Every upload is a buffer planning read, never a fresh copy.
     expect(uploaded).toHaveLength(5);
     for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
-    // The import never held more than the archive and one copy of each member.
+    // Counted through the readEntry seam (the parser here is a stub, so its own allocations are not
+    // in this number): the archive and one copy of each member, never a second read.
     expect(metered.peak()).toBe(zip.byteLength + memberTotal);
     expect(metered.peak()).toBeLessThanOrEqual(limits.maxSourceBytes + limits.maxMemberBytes);
     expect(planPackAndGo(zip, { readFile, limits }).memberBytes).toBe(memberTotal);
+  });
+  it("runs the real SOLIDWORKS parser on the synthetic fixtures and still reads each member once", async () => {
+    const members = {
+      "candidate/synthetic-assembly.SLDASM": read(path.join(SW, "synthetic-assembly.SLDASM")),
+      "candidate/parts/baseline-5mm.SLDPRT": read(path.join(SW, "parts/baseline-5mm.SLDPRT")),
+      "candidate/parts/candidate-8mm.SLDPRT": read(path.join(SW, "parts/candidate-8mm.SLDPRT")),
+    };
+    const zip = buildZip([
+      ...Object.entries(members).map(([name, data]) => ({ name, data })),
+      { name: "candidate/synthetic-assembly.SLDDRW", data: "drawing" },
+    ]);
+    const memberTotal = Object.values(members).reduce((total, bytes) => total + bytes.byteLength, 0);
+    const { ports, calls, record } = fakePorts({ source: zip });
+    const uploaded: Uint8Array[] = [];
+    const upload = ports.upload;
+    ports.upload = async (bucket, storagePath, bytes) => {
+      uploaded.push(bytes);
+      await upload(bucket, storagePath, bytes);
+    };
+    const metered = meteredReads(zip);
+    // No readFile option: the real reader parses every member.
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readEntry: metered.readEntry });
+    expect(outcome).toMatchObject({ status: "succeeded" });
+    expect(resolves(calls)).toHaveLength(3);
+    // The drawing is never inflated; each SOLIDWORKS member is inflated once.
+    expect([...metered.reads].sort()).toEqual(Object.keys(members).sort());
+    expect(uploaded).toHaveLength(3);
+    for (const bytes of uploaded) expect(metered.buffers.has(bytes)).toBe(true);
+    expect(metered.peak()).toBe(zip.byteLength + memberTotal);
+  });
+
+  it("allocates about one copy of the members while importing a scaled package (measured)", async () => {
+    // Measures ArrayBuffer memory (process.memoryUsage().arrayBuffers) from just before the run to
+    // its highest sample, sampled after every member read and before every upload. The parser is a stub:
+    // the real parser's allocations are bounded by the member cap but not measured here.
+    const member = 8 * MiB;
+    const sizes = { "Top.SLDASM": member, "Plate.SLDPRT": member, "Pin.SLDPRT": member };
+    const top = assemblyInfo([configuration("Default", [component("Plate", "Plate.SLDPRT"), component("Pin", "Pin.SLDPRT")], true)]);
+    const scaled = { maxSourceBytes: 32 * MiB, maxMemberBytes: 32 * MiB };
+    const { zip, readFile } = sizedPackage(sizes, { "Top.SLDASM": top, "Plate.SLDPRT": info({}), "Pin.SLDPRT": info({}) });
+    const memberTotal = 3 * member;
+    const { ports, record } = fakePorts({ source: zip });
+    let peak = 0;
+    const sample = () => {
+      peak = Math.max(peak, process.memoryUsage().arrayBuffers);
+    };
+    const upload = ports.upload;
+    ports.upload = async (bucket, storagePath, bytes) => {
+      sample();
+      await upload(bucket, storagePath, bytes);
+    };
+    const readEntry: typeof readZipEntry = (archive, entry) => {
+      const bytes = readZipEntry(archive, entry);
+      sample();
+      return bytes;
+    };
+    // Collect the garbage left by building the package first, so a collection during the run cannot
+    // hide an extra copy by freeing it.
+    v8.setFlagsFromString("--expose-gc");
+    (vm.runInNewContext("gc") as () => void)();
+    const baseline = process.memoryUsage().arrayBuffers;
+    const outcome = await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile, readEntry, limits: scaled });
+    sample();
+    expect(outcome).toMatchObject({ status: "succeeded" });
+    // One copy of the members (24 MiB) and slack for small buffers; a second read of every member
+    // would add another 24 MiB.
+    expect(peak - baseline).toBeLessThanOrEqual(memberTotal + 4 * MiB);
+    // The members are all held at the last upload, so the measurement sees them.
+    expect(peak - baseline).toBeGreaterThanOrEqual(memberTotal);
   });
 });
 
