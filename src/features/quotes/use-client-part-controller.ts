@@ -1990,9 +1990,9 @@ export function useClientPartController(
   // RPC failures arrive as plain PostgrestError records, not Error instances.
   const xometryDispatchScopeError = xometryDispatchScopeQuery.error
     ? quantityDenial && quantityScope.status === "loading"
-      ? "Checking the approved quantity..."
+      ? "Checking the quantity for this quote request..."
       : quantityDenial && quantityScope.status === "unavailable"
-        ? "This request has a specific approved quantity. Reload to see it."
+        ? "The quantity for this quote request couldn't be confirmed. Check the quantity and try again."
         : getXometryBetaScopeFailureMessage(xometryDispatchScopeQuery.error, dispatchProvider, {
             drawingThreads: drawingHasThreads,
             request: fallbackRequestDraft ?? undefined,

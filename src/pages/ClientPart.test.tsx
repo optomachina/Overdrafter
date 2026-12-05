@@ -3792,12 +3792,14 @@ describe("ClientPart", () => {
 
   describe("scope denial copy in the confirmation dialog (OVD-991)", () => {
     it.each([
-      ["loading", "Checking the approved quantity..."],
-      ["unavailable", "This request has a specific approved quantity. Reload to see it."],
-    ] as const)("uses neutral copy while quantity scope is %s", async (status, message) => {
+      ["loading", "xometry_beta_quantity_one_required", "Checking the quantity for this quote request..."],
+      ["loading", "xometry_beta_single_quantity_required", "Checking the quantity for this quote request..."],
+      ["unavailable", "xometry_beta_quantity_one_required", "The quantity for this quote request couldn't be confirmed. Check the quantity and try again."],
+      ["unavailable", "xometry_beta_single_quantity_required", "The quantity for this quote request couldn't be confirmed. Check the quantity and try again."],
+    ] as const)("uses neutral copy while quantity scope is %s for %s", async (status, denial, message) => {
       vi.stubEnv("VITE_CONTROLLED_BETA_SINGLE_QUANTITY", "0");
       mockQuantityScope.status = status;
-      api.getXometryBetaDispatchScope.mockRejectedValue(scopeDenial("xometry_beta_quantity_one_required"));
+      api.getXometryBetaDispatchScope.mockRejectedValue(scopeDenial(denial));
       const { result } = renderPartControllerHook();
       await waitFor(() => expect(result.current.effectiveRequestDraft).not.toBeNull());
       act(() => result.current.setXometryDispatchUnits("inch"));
