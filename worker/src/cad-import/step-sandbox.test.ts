@@ -16,6 +16,7 @@ import {
   splitStep,
   splitStepInSandbox,
   STEP_READER_ERROR_EXIT_CODE,
+  removeStepSandboxSourceEntry,
   StepSandboxStartError,
   stepSandboxPermissionFlags,
   stepSandboxSourceEntry,
@@ -95,7 +96,14 @@ describe("splitStepInSandbox", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "step-sandbox-script-"));
     const file = path.join(dir, `${name}.mjs`);
     // fd 3 is written with fs.writeSync, as the real child does: Node 25+ refuses net.Socket on it under --permission.
-    fs.writeFileSync(file, `import fs from "node:fs";\nconst reply = (text, code = 0) => { fs.writeSync(3, text); fs.closeSync(3); process.exit(code); };\n${body}\n`);
+    // Like the real child, writeAll writes bytes, advances by what each write took and waits out EAGAIN.
+    const prelude = [
+      `import fs from "node:fs";`,
+      `const pause = new Int32Array(new SharedArrayBuffer(4));`,
+      `const writeAll = (bytes, from = 0, to = bytes.length) => { let at = from; while (at < to) { try { at += fs.writeSync(3, bytes, at, to - at); } catch (error) { if (error.code !== "EAGAIN") throw error; Atomics.wait(pause, 0, 0, 5); } } };`,
+      `const reply = (text, code = 0) => { writeAll(Buffer.from(text, "utf8")); fs.closeSync(3); process.exit(code); };`,
+    ].join("\n");
+    fs.writeFileSync(file, `${prelude}\n${body}\n`);
     return file;
   };
   const afterInput = (body: string) => `process.stdin.resume();\nprocess.stdin.on("end", () => { ${body} });`;
@@ -113,9 +121,11 @@ describe("splitStepInSandbox", () => {
     expect(await splitStepInSandbox(input, { entry: silent })).toMatchObject(readerError);
     const quiet = script("quiet", afterInput("process.exit(0);"));
     expect(await splitStepInSandbox(input, { entry: quiet })).toMatchObject(readerError);
-    // A complete answer from a child that then fails is not trusted.
-    const failedAfter = script("failed-after", afterInput("reply(JSON.stringify({ status: 'ok', structure: {}, files: [] }), 4);"));
-    expect(await splitStepInSandbox(input, { entry: failedAfter })).toMatchObject(readerError);
+    // A complete, valid answer from a child that then fails is not trusted; the same answer with exit 0 is.
+    const frame = { status: "unsupported", reason: "not_step", message: "A valid answer." };
+    const answered = (code: number) => script(`answered-${code}`, afterInput(`reply(${JSON.stringify(JSON.stringify(frame))}, ${code});`));
+    expect(await splitStepInSandbox(input, { entry: answered(0) })).toEqual(frame);
+    expect(await splitStepInSandbox(input, { entry: answered(4) })).toMatchObject({ ...readerError, message: expect.stringContaining("exit code 4") });
     // A missing entry is a deployment fault, reported as one and never blamed on the file.
     await expect(splitStepInSandbox(input, { entry: path.join(path.dirname(crash), "missing.mjs") })).rejects.toBeInstanceOf(StepSandboxStartError);
     // TypeScript would need a loader the sandbox cannot allow; it is refused rather than run unconfined.
@@ -189,7 +199,7 @@ describe("splitStepInSandbox", () => {
     // 8 MiB of answer against a 1 MiB cap: the parent keeps none of it and kills the child.
     const flood = script(
       "flood",
-      afterInput("const block = Buffer.alloc(1 << 20, 120); for (let n = 0; n < 8; n += 1) fs.writeSync(3, block); process.exit(0);"),
+      afterInput("const block = Buffer.alloc(1 << 20, 120); for (let n = 0; n < 8; n += 1) writeAll(block); process.exit(0);"),
     );
     const result = await splitStepInSandbox(fixture("frame-assembly.step"), { entry: flood, maxResultBytes: 1 << 20 });
     expect(result).toMatchObject({ status: "unsupported", reason: "resource_limit" });
@@ -203,7 +213,7 @@ describe("splitStepInSandbox", () => {
     const slow = script(
       "slow",
       afterInput(
-        `const text = ${JSON.stringify(JSON.stringify(real))}; let at = 0; const step = () => { if (at >= text.length) { fs.closeSync(3); return process.exit(0); } fs.writeSync(3, text.slice(at, at + 65536)); at += 65536; setTimeout(step, 2); }; step();`,
+        `const bytes = Buffer.from(${JSON.stringify(JSON.stringify(real))}, "utf8"); let at = 0; const step = () => { if (at >= bytes.length) { fs.closeSync(3); return process.exit(0); } const to = Math.min(at + 65536, bytes.length); writeAll(bytes, at, to); at = to; setTimeout(step, 2); }; step();`,
       ),
     );
     expect(await splitStepInSandbox(input, { entry: slow, extractParts: true })).toEqual(real);
@@ -436,6 +446,28 @@ describe("the sandbox child run from source", () => {
     // The lockdown is part of the bundle.
     expect(fs.readFileSync(entry, "utf8")).toContain("ERR_STEP_READER_DENIED");
     expect(await stepSandboxSourceEntry()).toBe(entry);
+  }, 60_000);
+
+  it("removes its temporary directory in the exit cleanup, and the next call builds a new bundle", async () => {
+    const entry = await stepSandboxSourceEntry();
+    expect(process.listeners("exit")).toContain(removeStepSandboxSourceEntry);
+    removeStepSandboxSourceEntry();
+    expect(fs.existsSync(path.dirname(entry))).toBe(false);
+    const again = await stepSandboxSourceEntry();
+    expect(again).not.toBe(entry);
+    expect(fs.existsSync(again)).toBe(true);
+  }, 60_000);
+
+  it("rebuilds the bundle when its file has gone, sharing one build between concurrent callers", async () => {
+    const entry = await stepSandboxSourceEntry();
+    fs.rmSync(entry);
+    const [first, second] = [stepSandboxSourceEntry(), stepSandboxSourceEntry()];
+    expect(first).toBe(second);
+    const rebuilt = await first;
+    expect(rebuilt).not.toBe(entry);
+    expect(fs.existsSync(rebuilt)).toBe(true);
+    expect(fs.existsSync(path.dirname(entry))).toBe(false);
+    expect(await splitStepInSandbox(new TextEncoder().encode("not a step file"))).toMatchObject({ status: "unsupported", reason: "not_step" });
   }, 60_000);
 
   it("reads a STEP file with no entry given, as the worker does from source", async () => {

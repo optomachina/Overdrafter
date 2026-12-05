@@ -122,17 +122,45 @@ export function stepSandboxPermissionFlags(entryDir: string, available: Readonly
 }
 
 let sourceEntry: Promise<string> | null = null;
+/** The source bundle's directory and file once built; the file is checked before each reuse. */
+let sourceEntryDir: string | null = null;
+let sourceEntryFile: string | null = null;
+let removeOnExit = false;
+
+/**
+ * Removes the source bundle's temporary directory and forgets it; the next call builds a new one.
+ * Runs on process exit. Best effort: a failure to remove leaves only a stray temporary directory.
+ */
+export function removeStepSandboxSourceEntry(): void {
+  const dir = sourceEntryDir;
+  sourceEntry = null;
+  sourceEntryDir = null;
+  sourceEntryFile = null;
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Nothing to do: the operating system's temporary-file cleanup will get it.
+  }
+}
 
 /**
  * The child run from source, as plain JavaScript: step-sandbox-child.ts and everything it imports,
  * bundled with esbuild (the compiler tsx itself runs on) into one file alone in a new private
- * temporary directory, which is all the child may read. Built once per process; a failed build is
- * retried on the next call.
+ * temporary directory, which is all the child may read. Built once per process and shared by
+ * concurrent callers while building; rebuilt if the built file has gone (temporary-file cleanup) or
+ * the build failed. The directory is removed when the process exits.
  */
 export function stepSandboxSourceEntry(): Promise<string> {
+  if (sourceEntryFile !== null && !fs.existsSync(sourceEntryFile)) removeStepSandboxSourceEntry();
+  if (!removeOnExit) {
+    removeOnExit = true;
+    process.once("exit", removeStepSandboxSourceEntry);
+  }
   sourceEntry ??= (async () => {
     const { build } = await import("esbuild");
     const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "overdrafter-step-reader-"));
+    sourceEntryDir = outDir;
     const outfile = path.join(outDir, "step-sandbox-child.mjs");
     await build({
       entryPoints: [fileURLToPath(new URL("./step-sandbox-child.ts", import.meta.url))],
@@ -143,9 +171,10 @@ export function stepSandboxSourceEntry(): Promise<string> {
       target: `node${process.versions.node.split(".")[0]}`,
       logLevel: "silent",
     });
+    sourceEntryFile = outfile;
     return outfile;
   })().catch((error: unknown) => {
-    sourceEntry = null;
+    removeStepSandboxSourceEntry();
     throw new StepSandboxStartError(`The STEP reader could not be built from source: ${(error as Error).message}`);
   });
   return sourceEntry;
@@ -474,7 +503,9 @@ export async function splitStepInSandbox(input: Uint8Array, options: StepSandbox
       {
         // No environment at all: the reader needs none, and nothing secret should reach it.
         env: {},
-        // stderr is drained solely to recognize V8 heap exhaustion; it is never logged.
+        // stderr is drained solely to recognize V8 heap exhaustion; it is never logged. The child
+        // writes that text itself, so a hostile child can mislabel its own failure (corrupt versus
+        // resource_limit); it cannot affect the result, since the file stays whole either way.
         stdio: ["pipe", "ignore", "pipe", "pipe"],
         windowsHide: true,
       },
