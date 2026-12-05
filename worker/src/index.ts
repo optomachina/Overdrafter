@@ -82,8 +82,11 @@ import {
 } from "./vendorTaskRetry.js";
 import {
   CadImportCleanupError,
+  type CadImportPayload,
+  type CadImportPorts,
   CadImportSettleError,
   cleanupCadImportUploads,
+  closeCadImportAsFailed,
   failCadImport,
   isTransientRpcError,
   parseCadImportPayload,
@@ -2689,27 +2692,61 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
   });
 }
 
+type TaskEventLog = (event: Parameters<typeof logWorkerEvent>[1]) => void;
+
+/**
+ * Closes an import whose task ran out of retries on a cleanup or marking-record failure, through the
+ * attempt-fenced cad_import_finish. A fence rejection means a newer attempt (or an earlier close)
+ * owns the row, which is fine; any other failure is only logged, so the caller's original error
+ * stays the task's error. Only fixed codes are written: no paths, URLs or storage messages.
+ */
+async function closeExhaustedCadImport(
+  ports: CadImportPorts,
+  payload: CadImportPayload,
+  error: CadImportCleanupError | ExportControlMarkingRecordError,
+  log: TaskEventLog,
+) {
+  const code = error instanceof CadImportCleanupError ? "cleanup_failed" : "marking_record_failed";
+  const result = await closeCadImportAsFailed(ports, payload, code, `${code}: retries exhausted`);
+  if (result === "closed") return;
+  log({
+    level: "warn",
+    source: "worker.cad_import.exhausted_close",
+    message: result === "fenced"
+      ? `CAD import ${payload.importId} attempt ${payload.attempt} was not closed as ${code}: the attempt is superseded or the import is already closed.`
+      : `CAD import ${payload.importId} attempt ${payload.attempt} could not be closed as ${code}; it stays open until the stale window.`,
+    context: { cadImportId: payload.importId, attempt: payload.attempt, code, closeResult: result },
+  });
+}
+
 /**
  * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
  * A stale or closed attempt completes the task without writing. Whenever an attempt is dead or the
  * import closes, unregistered uploads of dead attempts are found by listing storage and deleted
  * (OVD-1209); when that cleanup fails the task retries (CadImportCleanupError), and once retries
- * are spent it fails with the candidate count (or an unknown count if listing failed). A failed export-control lookup
+ * are spent it fails with the candidate count (or an unknown count if listing failed), and a failed
+ * marking record does the same; on that last failure the import is closed as failed as well
+ * (closeExhaustedCadImport). A failed export-control lookup
  * retries while retries remain (the import stays queued) and then closes the import as failed,
  * and so does a transient database error (the same attempt picks the import up again);
  * any other error closes the import as failed. When closing it fails too, the task retries while
  * retries remain (CadImportSettleError), and after that the database lets a new request take over
  * an import left open for an hour, so it never stays stuck.
  */
-async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueTaskRecord) {
+async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueTaskRecord, log: TaskEventLog) {
   const payload = parseCadImportPayload(task.payload);
   const ports = createSupabaseCadImportPorts(supabase);
   let outcome: Record<string, unknown>;
   try {
     outcome = { ...(await runCadPackageImport(ports, payload)) };
   } catch (error) {
-    // Cleanup or marking recording failed; do not settle the import or complete the task.
-    if (error instanceof CadImportCleanupError || error instanceof ExportControlMarkingRecordError) throw error;
+    // Cleanup or marking recording failed: the task retries without settling the import. Once the
+    // retries are spent the import is closed as failed too, so the user is not left waiting for the
+    // stale window; the task still fails with the original error.
+    if (error instanceof CadImportCleanupError || error instanceof ExportControlMarkingRecordError) {
+      if (nextRetryAt(task.attempts) === null) await closeExhaustedCadImport(ports, payload, error, log);
+      throw error;
+    }
     // A failed export-control lookup or a transient database error (connection, timeout, lock or
     // serialization conflict) retries the same attempt while retries remain: every write is idempotent.
     if ((error instanceof ExportControlLookupError || isTransientRpcError(error)) && nextRetryAt(task.attempts) !== null) throw error;
@@ -2731,7 +2768,8 @@ async function processTask(
   supabase: SupabaseClient,
   task: QueueTaskRecord,
   config: WorkerConfig,
-  operationalJev?: OperationalJevTaskCapability,
+  operationalJev: OperationalJevTaskCapability | undefined,
+  log: TaskEventLog,
 ) {
   switch (task.task_type) {
     case "extract_part":
@@ -2761,7 +2799,7 @@ async function processTask(
       await handleExportMarkingRescanTask(supabase, task, config);
       return;
     case "cad_package_import":
-      await handleCadPackageImportTask(supabase, task);
+      await handleCadPackageImportTask(supabase, task, log);
       return;
     default:
       throw new Error(`Unhandled task type: ${task.task_type}`);
@@ -2810,7 +2848,7 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
 
     try {
       await runInProviderMutationPhase(providerMutationPhase, () =>
-        processTask(supabase, task, config, advisory),
+        processTask(supabase, task, config, advisory, (event) => logWorkerEvent(runtimeState, event)),
       );
       acknowledged = true;
       runtimeState.lastTaskCompletedAt = new Date().toISOString();

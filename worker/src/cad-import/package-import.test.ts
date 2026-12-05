@@ -13,6 +13,7 @@ import {
   CadImportSettleError,
   cleanupCadImportUploads,
   EXTRACTED_STEP_TIMESTAMP,
+  closeCadImportAsFailed,
   failCadImport,
   classifyPurchase,
   duplicateIdentities,
@@ -919,6 +920,12 @@ describe("runCadPackageImport fencing and failures", () => {
     expect(await closes("cad_import_not_open")).toBe(true);
     expect(await closes("connection reset")).toBe(false);
     expect(new CadImportSettleError("x").name).toBe("CadImportSettleError");
+    const rejecting = (error: string) => ({
+      ...fakePorts({ source: new Uint8Array() }).ports,
+      rpc: async () => { throw new CadImportRpcError(error); },
+    });
+    expect(await closeCadImportAsFailed(rejecting("cad_import_stale_attempt"), payload, "cleanup_failed", "x")).toBe("fenced");
+    expect(await closeCadImportAsFailed(rejecting("connection reset"), payload, "cleanup_failed", "x")).toBe("error");
   });
 
   it("refuses a payload without a valid import id and attempt", () => {

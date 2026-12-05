@@ -1350,10 +1350,22 @@ export class CadImportSettleError extends Error {
 }
 
 /**
- * Closes the import as failed after an unexpected error; true when it was closed, or when it is
- * already closed or superseded (nothing is left to settle).
+ * How closing an import as failed went: closed by this attempt, rejected by the attempt fence
+ * (`cad_import_finish` says the attempt is stale or the import is already closed, so a newer attempt
+ * or an earlier close owns the row), or not settled at all (any other error).
  */
-export async function failCadImport(ports: CadImportPorts, payload: CadImportPayload, message: string): Promise<boolean> {
+export type CadImportCloseResult = "closed" | "fenced" | "error";
+
+/**
+ * Closes the import as failed through the attempt-fenced `cad_import_finish`. `code` goes into the
+ * report and `message` into the row's error; both must be sanitized (no URLs, paths or secrets).
+ */
+export async function closeCadImportAsFailed(
+  ports: CadImportPorts,
+  payload: CadImportPayload,
+  code: string,
+  message: string,
+): Promise<CadImportCloseResult> {
   try {
     await ports.rpc("cad_import_finish", {
       p_import_id: payload.importId,
@@ -1361,11 +1373,19 @@ export async function failCadImport(ports: CadImportPorts, payload: CadImportPay
       p_status: "failed",
       p_root_item_version_id: null,
       p_configuration_name: null,
-      p_report: { ...emptyReport("unknown"), errors: [{ code: "worker_error", detail: message.slice(0, 500) }] },
+      p_report: { ...emptyReport("unknown"), errors: [{ code, detail: message.slice(0, 500) }] },
       p_error: message.slice(0, 2000),
     });
-    return true;
+    return "closed";
   } catch (error) {
-    return error instanceof CadImportRpcError && STALE_CODES.test(error.message);
+    return error instanceof CadImportRpcError && STALE_CODES.test(error.message) ? "fenced" : "error";
   }
+}
+
+/**
+ * Closes the import as failed after an unexpected error; true when it was closed, or when it is
+ * already closed or superseded (nothing is left to settle).
+ */
+export async function failCadImport(ports: CadImportPorts, payload: CadImportPayload, message: string): Promise<boolean> {
+  return (await closeCadImportAsFailed(ports, payload, "worker_error", message)) !== "error";
 }

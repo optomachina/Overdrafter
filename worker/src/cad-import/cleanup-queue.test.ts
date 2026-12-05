@@ -1,12 +1,17 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { QueueTaskRecord, WorkerConfig } from "../types";
 import { createWorkerRuntimeState } from "../httpServer";
 import { processClaimedTask } from "../index";
 import { ExportControlMarkingRecordError } from "../exportControl";
+import { CadImportRpcError } from "./package-import";
 
-const scenario = vi.hoisted(() => ({ markingFailure: false }));
+const scenario = vi.hoisted(() => ({
+  markingFailure: false,
+  finishError: null as string | null,
+  rpcCalls: [] as { fn: string; args: Record<string, unknown> }[],
+}));
 
 vi.mock("./supabase-ports.js", () => ({
   createSupabaseCadImportPorts: () => ({
@@ -16,7 +21,11 @@ vi.mock("./supabase-ports.js", () => ({
     discardUploads: async () => { throw new Error("private storage error"); },
     checkExportControl: async () => ({ allowed: true }),
     download: async () => new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ITAR'),'2;1');\nENDSEC;"),
-    rpc: async () => null,
+    rpc: async (fn: string, args: Record<string, unknown>) => {
+      scenario.rpcCalls.push({ fn, args });
+      if (fn === "cad_import_finish" && scenario.finishError) throw new CadImportRpcError(scenario.finishError);
+      return null;
+    },
     recordStepMarkings: async () => { throw new ExportControlMarkingRecordError(); },
   }),
 }));
@@ -37,7 +46,15 @@ function fixture(attempts: number) {
   return { client, task, updates };
 }
 
+const finishCalls = () => scenario.rpcCalls.filter((call) => call.fn === "cad_import_finish");
+
 describe("CAD import cleanup queue", () => {
+  beforeEach(() => {
+    scenario.markingFailure = false;
+    scenario.finishError = null;
+    scenario.rpcCalls = [];
+  });
+
   it.each([[1, "queued"], [4, "failed"]])("settles attempt %i as %s when cleanup fails", async (attempts, status) => {
     const { client, task, updates } = fixture(attempts);
     const state = createWorkerRuntimeState();
@@ -59,5 +76,47 @@ describe("CAD import cleanup queue", () => {
     } finally {
       scenario.markingFailure = false;
     }
+  });
+
+  describe.each([
+    ["cleanup", false, "cleanup_failed", "up to 1 unregistered"],
+    ["marking record", true, "marking_record_failed", "marking block could not be recorded"],
+  ])("when %s retries are spent", (_name, markingFailure, code, originalError) => {
+    beforeEach(() => { scenario.markingFailure = markingFailure; });
+
+    it("closes the import as failed once, fenced to the attempt, with a sanitized code", async () => {
+      const { client, task, updates } = fixture(4);
+      await processClaimedTask(client, task, config, createWorkerRuntimeState());
+      expect(finishCalls()).toEqual([{ fn: "cad_import_finish", args: expect.objectContaining({
+        p_import_id: "11111111-1111-4111-8111-111111111111", p_attempt: 1, p_status: "failed", p_error: `${code}: retries exhausted`,
+      }) }]);
+      expect(JSON.stringify(finishCalls()[0]!.args.p_report)).toContain(`"code":"${code}"`);
+      expect(JSON.stringify(finishCalls())).not.toMatch(/private storage error|cad-imports|https?:/);
+      expect(updates.at(-1)).toMatchObject({ status: "failed" });
+      expect(JSON.stringify(updates)).toContain(originalError);
+    });
+
+    it("does not close the import on a retry that is not the last", async () => {
+      const { client, task, updates } = fixture(1);
+      await processClaimedTask(client, task, config, createWorkerRuntimeState());
+      expect(finishCalls()).toEqual([]);
+      expect(updates.at(-1)).toMatchObject({ status: "queued" });
+    });
+
+    it.each([["cad_import_stale_attempt", "fenced"], ["cad_import_not_open", "fenced"], ["connection reset", "error"]])(
+      "logs a rejected close (%s) and keeps the original error",
+      async (finishError, closeResult) => {
+        scenario.finishError = finishError;
+        const { client, task, updates } = fixture(4);
+        const state = createWorkerRuntimeState();
+        await processClaimedTask(client, task, config, state);
+        expect(finishCalls()).toHaveLength(1);
+        const logged = state.recentEvents.find((event) => event.source === "worker.cad_import.exhausted_close");
+        expect(logged).toMatchObject({ level: "warn", context: { code, closeResult, attempt: 1 } });
+        expect(updates.at(-1)).toMatchObject({ status: "failed" });
+        expect(JSON.stringify(updates)).toContain(originalError);
+        expect(state.lastError).toContain(originalError);
+      },
+    );
   });
 });
