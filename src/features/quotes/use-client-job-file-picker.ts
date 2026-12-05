@@ -14,6 +14,7 @@ import {
 import { useFoundingBetaAccess } from "@/features/quotes/use-founding-beta-access";
 import {
   CAD_PACKAGE_ACCEPT,
+  assertNoCadPackages,
   sortCadPackageFiles,
   type CadPackageUpload,
 } from "@/features/quotes/cad-package-import";
@@ -26,6 +27,8 @@ type UseClientJobFilePickerOptions = {
   onRequireAuth?: () => void;
   /** Accept Pack and Go zips and assembly STEPs as package imports (OVD-1205 S5). */
   acceptCadPackages?: boolean;
+  /** Refuse package imports on existing-part attachment paths. */
+  rejectCadPackages?: boolean;
   /** `cadPackages` is always empty unless `acceptCadPackages` is set. */
   onFilesSelected: (files: File[], cadPackages: CadPackageUpload[]) => Promise<void>;
 };
@@ -61,6 +64,7 @@ export function useClientJobFilePicker({
   userId,
   onRequireAuth,
   acceptCadPackages = false,
+  rejectCadPackages = false,
   onFilesSelected,
 }: UseClientJobFilePickerOptions) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -127,6 +131,7 @@ export function useClientJobFilePicker({
         return;
       }
 
+      if (rejectCadPackages) await assertNoCadPackages(incomingFiles);
       const { packages, others, errors: packageErrors } = acceptCadPackages
         ? await sortCadPackageFiles(incomingFiles)
         : { packages: [], others: incomingFiles, errors: [] };

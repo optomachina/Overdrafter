@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOUNDING_BETA_SUPPORT_EMAIL } from "./founding-beta-access";
 import { useClientJobFilePicker } from "./use-client-job-file-picker";
 
@@ -171,7 +171,7 @@ describe("upload interruption and repeated selection", () => {
     expect(mockToastError).toHaveBeenCalledWith("empty.step is empty. Choose a file with content.");
     const valid = new File(["synthetic"], "valid.step");
     await act(async () => result.current.handleFileInputChange(event([valid])));
-    expect(onFilesSelected).toHaveBeenCalledWith([valid]);
+    expect(onFilesSelected).toHaveBeenCalledWith([valid], []);
   });
 
   it("toasts the fallback instead of an upload error carrying a token or stack frame", async () => {
@@ -196,5 +196,52 @@ describe("upload interruption and repeated selection", () => {
     await act(async () => result.current.handleFileInputChange(event([new File(["synthetic"], "clean.step")])));
 
     expect(mockToastError).toHaveBeenCalledWith("Synthetic interrupted connection");
+  });
+});
+
+describe("existing-part attachment package guard", () => {
+  beforeEach(() => {
+    mockToastError.mockReset();
+    mockAccess.refetch.mockResolvedValue({ data: { state: "eligible" }, isError: false });
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  function rawFile(name: string, content: string, large = false) {
+    const file = new File([content], name);
+    const bytes = new TextEncoder().encode(content);
+    Object.defineProperty(file, "slice", { value: (start: number, end: number) => ({ text: async () => content.slice(start, end), arrayBuffer: async () => bytes.slice(start, end).buffer }) });
+    if (large) Object.defineProperty(file, "size", { value: 250 * 1024 * 1024 + 1 });
+    return file;
+  }
+
+  it.each([
+    ["part.zip", "PK\u0003\u0004", false, "new-part or composer"],
+    ["part.step", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;", false, "new-part or composer"],
+    ["large.zip", "x", true, "250 MiB"],
+  ])("refuses %s before attachment upload", async (name, content, large, message) => {
+    const upload = vi.fn();
+    const { result } = renderHook(() => useClientJobFilePicker({ isSignedIn: true, isVerifiedAuth: true, rejectCadPackages: true, onFilesSelected: upload }));
+    await act(async () => result.current.handleFileInputChange({ target: { files: [rawFile(name, content, large)] } } as never));
+    expect(upload).not.toHaveBeenCalled();
+    expect(mockToastError).toHaveBeenCalledWith(expect.stringContaining(message));
+  });
+
+  it.each(["1", "0"])("passes a single-part STEP through with flag %s", async (flag) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", flag);
+    const upload = vi.fn();
+    const file = rawFile("part.step", "DATA;#1=PRODUCT();ENDSEC;");
+    const { result } = renderHook(() => useClientJobFilePicker({ isSignedIn: true, isVerifiedAuth: true, rejectCadPackages: true, onFilesSelected: upload }));
+    await act(async () => result.current.handleFileInputChange({ target: { files: [file] } } as never));
+    expect(upload).toHaveBeenCalledWith([file], []);
+  });
+
+  it("leaves assembly STEP on the old attachment path when disabled", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "0");
+    const upload = vi.fn();
+    const file = rawFile("part.step", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;");
+    const { result } = renderHook(() => useClientJobFilePicker({ isSignedIn: true, isVerifiedAuth: true, rejectCadPackages: true, onFilesSelected: upload }));
+    await act(async () => result.current.handleFileInputChange({ target: { files: [file] } } as never));
+    expect(upload).toHaveBeenCalledWith([file], []);
   });
 });

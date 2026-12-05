@@ -8,6 +8,8 @@ The new-part picker and composer on the home and project pages accepts Pack and 
 
 The part page polls the job's latest `cad_imports` row while queued or running, retries failed status reads with backoff, and displays completion, partial completion or failure. The migration grants authenticated users SELECT subject to job access. A failed request leaves an already uploaded file in its draft; retry by uploading again. Existing ordinary uploads retain their 200 MB limit.
 
+With the flag on, the legacy create-job form and the project and part revision-attachment pickers classify files before upload. They refuse packages and assembly STEPs with a message directing users to the new-part or composer flow, because these entry points create or update a specific job or part. They also refuse oversized packages before upload. Single-part STEPs continue through their existing paths. With the flag off, these entry points retain their previous behavior.
+
 Code: `worker/src/cad-import/package-import.ts` (planning and the run), `package-zip.ts` (bounded ZIP reader), `supabase-ports.ts` (database, storage and export-control calls), wired in `worker/src/index.ts`.
 
 ## Order of work

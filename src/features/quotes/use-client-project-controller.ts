@@ -656,6 +656,7 @@ export function useClientProjectController() {
   });
 
   const attachFilesPicker = useClientJobFilePicker({
+    rejectCadPackages: true,
     isSignedIn: Boolean(user),
     isVerifiedAuth,
     organizationId: focusedWorkspaceItem?.job.organization_id,

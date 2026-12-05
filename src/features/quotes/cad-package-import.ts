@@ -154,3 +154,11 @@ export async function classifyComposerFiles(files: File[], enabled = isCadPackag
   if (sorted.errors.length) throw new Error(sorted.errors.join(" "));
   return { files: sorted.others, cadPackages: sorted.packages };
 }
+
+/** Existing jobs and revisions cannot safely turn one attachment into several parts. */
+export async function assertNoCadPackages(files: File[], enabled = isCadPackageImportEnabled()): Promise<void> {
+  const { cadPackages } = await classifyComposerFiles(files, enabled);
+  if (cadPackages.length) {
+    throw new Error("Pack and Go packages and assembly STEP files must be imported from the new-part or composer flow.");
+  }
+}
