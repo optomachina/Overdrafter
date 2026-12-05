@@ -240,6 +240,38 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     }
   });
 
+  it("imports two identical package selections once, as when the composer submits before its digest finishes", async () => {
+    // Distinct File objects with the same bytes: the composer stages both while its duplicate digest is pending.
+    const raw = (name: string, content: string) => {
+      const bytes = new TextEncoder().encode(content);
+      return { ...stepFile(name), size: bytes.length, slice: (start: number, end: number) => ({
+        text: async () => content.slice(start, end),
+        arrayBuffer: async () => bytes.slice(start, end).buffer,
+      }), arrayBuffer: async () => bytes.slice().buffer } as unknown as File;
+    };
+    const input = await classifyComposerFiles([raw("assembly.zip", "PK\u0003\u0004same"), raw("assembly.zip", "PK\u0003\u0004same")], true);
+    expect(input.cadPackages).toHaveLength(2);
+    const result = await createJobsFromUploadFiles({ ...input,
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" });
+    expect(result.jobIds).toEqual(["job-1"]);
+    expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
+    expect(storageUpload).toHaveBeenCalledTimes(1);
+    expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "file-1", p_source_kind: "packgo_zip" }]);
+    expect(result.warnings).toEqual(["assembly.zip has the same contents as assembly.zip and was imported once."]);
+  });
+
+  it("keeps two packages with the same name but different bytes", async () => {
+    const zip = (content: string) => {
+      const bytes = new TextEncoder().encode(content);
+      return { ...stepFile("assembly.zip"), size: bytes.length, arrayBuffer: async () => bytes.slice().buffer } as unknown as File;
+    };
+    const result = await createJobsFromUploadFiles({ files: [],
+      cadPackages: [{ file: zip("PK\u0003\u0004a"), kind: "packgo_zip" }, { file: zip("PK\u0003\u0004b"), kind: "packgo_zip" }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" });
+    expect(result.jobIds).toEqual(["job-1", "job-2"]);
+    expect(rpcCalls("cad_import_request")).toHaveLength(2);
+  });
+
   it("refuses an oversized raw composer package before any upload", async () => {
     const file = { ...stepFile("large.zip"), size: 250 * 1024 * 1024 + 1 };
     await expect(classifyComposerFiles([file], true)).rejects.toThrow("250 MiB");

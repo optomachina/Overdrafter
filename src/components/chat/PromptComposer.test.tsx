@@ -228,7 +228,7 @@ describe("PromptComposer reentrancy guards", () => {
       fireEvent.keyDown(textarea, { key: "Enter" });
       expect(onSubmit).not.toHaveBeenCalled();
 
-      await act(async () => resolveScan("DATA;#1=PRODUCT('a');#2=PRODUCT('b');ENDSEC;"));
+      await act(async () => resolveScan("DATA;#1=PRODUCT('a');#2=PRODUCT('b');#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;"));
       await waitFor(() => expect(stagedChips("assembly.step")).toHaveLength(1));
       expect(screen.queryByText("Checking file...")).not.toBeInTheDocument();
       fireEvent.keyDown(textarea, { key: "Enter" });

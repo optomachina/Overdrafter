@@ -106,7 +106,20 @@ export function inferFileKind(fileName: string): JobFileKind {
   return "other";
 }
 
-async function computeFileSha256(file: File): Promise<string> {
+// A File's bytes never change, so its digest is computed once per batch even when a package is
+// hashed for deduplication before its upload hashes it again.
+const fileSha256Cache = new WeakMap<File, Promise<string>>();
+
+function computeFileSha256(file: File): Promise<string> {
+  const cached = fileSha256Cache.get(file);
+  if (cached) return cached;
+  const digest = readFileSha256(file);
+  fileSha256Cache.set(file, digest);
+  digest.catch(() => fileSha256Cache.delete(file));
+  return digest;
+}
+
+async function readFileSha256(file: File): Promise<string> {
   const fileBuffer =
     typeof file.arrayBuffer === "function"
       ? await file.arrayBuffer()
@@ -372,6 +385,31 @@ async function requestUploadedCadPackageImport(jobFileId: string | null, kind: C
   await requestCadPackageImport(jobFileId, kind);
 }
 
+/**
+ * Two selections of the same package (for example, picked twice before the composer finished
+ * checking them) would create two parts and two imports. Packages are hashed one at a time, so at
+ * most one is held in memory, and only the first of each content is kept.
+ */
+async function dedupeCadPackagesByContent(
+  cadPackages: readonly CadPackageUpload[],
+): Promise<{ packages: CadPackageUpload[]; warnings: string[] }> {
+  if (cadPackages.length < 2) return { packages: [...cadPackages], warnings: [] };
+  const keptByHash = new Map<string, CadPackageUpload>();
+  const packages: CadPackageUpload[] = [];
+  const warnings: string[] = [];
+  for (const cadPackage of cadPackages) {
+    const hash = await computeFileSha256(cadPackage.file);
+    const kept = keptByHash.get(hash);
+    if (kept) {
+      warnings.push(`${cadPackage.file.name} has the same contents as ${kept.file.name} and was imported once.`);
+      continue;
+    }
+    keptByHash.set(hash, cadPackage);
+    packages.push(cadPackage);
+  }
+  return { packages, warnings };
+}
+
 export async function createJobsFromUploadFiles(input: {
   files: File[];
   /** Pack and Go zips and assembly STEPs, each uploaded to its own part and imported as one package. */
@@ -379,8 +417,10 @@ export async function createJobsFromUploadFiles(input: {
   prompt?: string;
   projectId?: string | null;
 } & ExportControlUploadOptions): Promise<UploadBatchResult> {
-  const cadPackages = input.cadPackages ?? [];
-  assertCadPackagesWithinCap(cadPackages);
+  assertCadPackagesWithinCap(input.cadPackages ?? []);
+  const { packages: cadPackages, warnings: duplicatePackageWarnings } = await dedupeCadPackagesByContent(
+    input.cadPackages ?? [],
+  );
   const partGroups = orderUploadBatch(groupUploadFiles(input.files));
   const packageKinds = new Map<UploadFileGroup, CadPackageKind>(
     cadPackages.map((cadPackage) => [cadPackageGroup(cadPackage), cadPackage.kind]),
@@ -398,9 +438,12 @@ export async function createJobsFromUploadFiles(input: {
     fileSetCount: groups.length,
   });
 
-  const warnings = findSameStemCadCollisions(partGroups)
-    .map((collision) => sameStemCadCollisionWarning(collision.fileNames))
-    .filter((warning) => warning.length > 0);
+  const warnings = [
+    ...duplicatePackageWarnings,
+    ...findSameStemCadCollisions(partGroups)
+      .map((collision) => sameStemCadCollisionWarning(collision.fileNames))
+      .filter((warning) => warning.length > 0),
+  ];
 
   // A multi-part upload from home gets one project. Its name is corrected
   // after the loop to the groups that actually finished.
