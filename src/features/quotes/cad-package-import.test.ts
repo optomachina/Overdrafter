@@ -1,5 +1,5 @@
 import { HEADER_LITERALS, RESOURCE_SECTIONS } from "../../../worker/src/cad-import/step-part21-lexing-fixtures";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { indexStep } from "../../../worker/src/cad-import/step-part21";
 import { analyzeStepAssembly } from "../../../worker/src/cad-import/step-assembly";
@@ -17,6 +17,40 @@ function file(name: string, contents: string, size = contents.length): File {
 }
 
 describe("CAD package selection", () => {
+  it("merges definitions referring to the same product, even when references follow definitions", async () => {
+    const make = (secondProduct: boolean) => file("part.step", `DATA;
+      #3=PRODUCT_DEFINITION('','',#2,#9); #6=PRODUCT_DEFINITION('','',#5,#9);
+      #2=PRODUCT_DEFINITION_FORMATION('','',#1); #5=PRODUCT_DEFINITION_FORMATION('','',#${secondProduct ? 4 : 1});
+      #1=PRODUCT('a','A','',()); ${secondProduct ? "#4=PRODUCT('b','B','',());" : ""} ENDSEC;`);
+    const single = make(false);
+    const multiple = make(true);
+    expect((await sortCadPackageFiles([single])).others).toEqual([single]);
+    expect((await sortCadPackageFiles([multiple])).packages).toEqual([{ file: multiple, kind: "step_assembly" }]);
+  });
+
+  it("resolves product references in complex entities after long unrelated parts", async () => {
+    const padding = "1,".repeat(300);
+    const step = file("part.step", `DATA;#1=PRODUCT();
+      #2=(OTHER(${padding}1) PRODUCT_DEFINITION_FORMATION('','',#1));
+      #3=(OTHER(${padding}1) PRODUCT_DEFINITION('','',#2,#9));
+      #4=(OTHER(${padding}1) PRODUCT_DEFINITION('','',#2,#9));ENDSEC;`);
+    expect((await sortCadPackageFiles([step])).others).toEqual([step]);
+  });
+
+  it("never reads an oversized STEP", async () => {
+    const slice = vi.fn(() => { throw new Error("oversized file read"); });
+    const oversized = { name: "large.step", size: CAD_PACKAGE_MAX_BYTES + 1, slice } as unknown as File;
+    expect((await sortCadPackageFiles([oversized])).errors[0]).toContain("250 MiB");
+    expect(slice).not.toHaveBeenCalled();
+  });
+
+  it("yields between STEP slices", async () => {
+    let yielded = false;
+    const step = file("large.step", "DATA;/*" + "x".repeat(1024 * 1024 + 1) + "*/ENDSEC;");
+    setTimeout(() => { yielded = true; }, 0);
+    await sortCadPackageFiles([step]);
+    expect(yielded).toBe(true);
+  });
   it("keeps a real-shaped single product and its definition on the ordinary path", async () => {
     const part = file("part.step", `ISO-10303-21;HEADER;ENDSEC;DATA;
       #1=PRODUCT('part','Part','',());

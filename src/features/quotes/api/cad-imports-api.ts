@@ -1,5 +1,6 @@
 import type { CadPackageKind } from "@/features/quotes/cad-package-import";
 import { callUntypedRpc, untypedSupabase } from "./shared/rpc";
+import { supabase } from "@/integrations/supabase/client";
 
 export type CadImportStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 
@@ -20,6 +21,14 @@ const REQUEST_ERRORS: Record<string, string> = {
 };
 
 const REQUEST_FALLBACK = "The assembly import could not be started. Retry the import from the upload result.";
+
+/** Resolve an uncertain finalize only by the original draft, content and name. */
+export async function resolveUploadedCadPackage(jobId: string, contentSha256: string, fileName: string): Promise<string> {
+  const { data, error } = await supabase.from("job_files").select("id")
+    .eq("job_id", jobId).eq("content_sha256", contentSha256).eq("original_name", fileName).maybeSingle();
+  if (error || !data?.id) throw new Error("The uploaded file could not be confirmed. Please retry.");
+  return data.id;
+}
 
 /** Queues the import of an uploaded job file and returns the import id. */
 export async function requestCadPackageImport(jobFileId: string, kind: CadPackageKind): Promise<string> {

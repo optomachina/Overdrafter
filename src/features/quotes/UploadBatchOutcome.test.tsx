@@ -19,7 +19,8 @@ import {
 } from "./upload-batch-store";
 
 const requestImport = vi.hoisted(() => vi.fn());
-vi.mock("@/features/quotes/api/cad-imports-api", () => ({ requestCadPackageImport: requestImport }));
+const resolveUpload = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/api/cad-imports-api", () => ({ requestCadPackageImport: requestImport, resolveUploadedCadPackage: resolveUpload }));
 
 function LocationProbe() {
   const location = useLocation();
@@ -84,6 +85,21 @@ describe("UploadBatchOutcome", () => {
     expect(requestImport).toHaveBeenCalledTimes(2);
     expect(requestImport).toHaveBeenLastCalledWith("file-1", "packgo_zip");
     expect(getUploadBatchSnapshot()?.result.jobIds).toEqual(["job-1"]);
+  });
+
+  it("resolves an uncertain finalize when Retry import is clicked", async () => {
+    resolveUpload.mockReset().mockResolvedValue("stored-file");
+    requestImport.mockReset().mockResolvedValue("import-1");
+    act(() => completeUploadBatch({ jobIds: ["job-1"], projectId: null, warnings: [], failed: [{
+      fileNames: ["assembly.zip"], reason: "timeout", retryImport: {
+        jobFileId: null, jobId: "job-1", contentSha256: "hash", fileName: "assembly.zip", kind: "packgo_zip",
+      },
+    }] }));
+    renderOutcome();
+    fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry import" })).toBeNull());
+    expect(resolveUpload).toHaveBeenCalledWith("job-1", "hash", "assembly.zip");
+    expect(requestImport).toHaveBeenCalledExactlyOnceWith("stored-file", "packgo_zip");
   });
 
   it("keeps a running batch visible and hides the add action until it finishes", () => {

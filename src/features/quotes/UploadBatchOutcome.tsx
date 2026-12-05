@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { requestCadPackageImport } from "@/features/quotes/api/cad-imports-api";
+import { requestCadPackageImport, resolveUploadedCadPackage } from "@/features/quotes/api/cad-imports-api";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -72,24 +72,26 @@ export function UploadBatchOutcome() {
         ) : null}
       </div>
       {snapshot.phase === "complete" ? snapshot.result.failed.map((failure) => failure.retryImport ? (
-        <div key={failure.retryImport.jobFileId} className="mt-2 flex items-center gap-3">
-          <span>{failure.fileNames.join(", ")} was uploaded; its import could not be confirmed.</span>
+        <div key={"jobId" in failure.retryImport ? failure.retryImport.jobId : failure.retryImport.jobFileId} className="mt-2 flex items-center gap-3">
+          <span>{failure.fileNames.join(", ")} upload or import could not be confirmed.</span>
           <Button type="button" size="sm" variant="outline" disabled={retrying !== null} onClick={async () => {
             const retry = failure.retryImport;
             if (!retry || retrying !== null) return;
-            setRetrying(retry.jobFileId);
+            const retryKey = "jobId" in retry ? retry.jobId : retry.jobFileId;
+            setRetrying(retryKey);
             setRetryError(null);
             try {
-              await requestCadPackageImport(retry.jobFileId, retry.kind);
+              const fileId = "jobId" in retry ? await resolveUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName) : retry.jobFileId;
+              await requestCadPackageImport(fileId, retry.kind);
               void queryClient.invalidateQueries({ queryKey: ["job-cad-imports"] });
-              completeImportRetry(snapshot, retry.jobFileId);
+              completeImportRetry(snapshot, retry);
             } catch {
               setRetryError("The import could not be started. Please retry.");
             } finally {
               setRetrying(null);
             }
           }}>
-            {retrying === failure.retryImport.jobFileId ? "Retrying…" : "Retry import"}
+            {retrying === ("jobId" in failure.retryImport ? failure.retryImport.jobId : failure.retryImport.jobFileId) ? "Retrying…" : "Retry import"}
           </Button>
         </div>
       ) : null) : null}

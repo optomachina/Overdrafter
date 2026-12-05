@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcTimeoutError } from "./shared/rpc";
 import { createJobsFromUploadFiles } from "./uploads-api";
-import { requestCadPackageImport } from "./cad-imports-api";
+import { requestCadPackageImport, resolveUploadedCadPackage } from "./cad-imports-api";
 import { classifyComposerFiles } from "../cad-package-import";
 import {
   getUploadBatchSnapshot,
@@ -13,14 +13,15 @@ import {
   unfinishedUploadNames,
 } from "@/features/quotes/upload-resume-store";
 
-const { rpcMock, storageUpload, tableRows, fromMock } = vi.hoisted(() => {
+const { rpcMock, storageUpload, tableRows, fromMock, filters } = vi.hoisted(() => {
   const tableRows: Record<string, unknown[]> = {};
+  const filters: Array<[string, string, unknown]> = [];
   // A chainable read that resolves to the rows staged for the table.
   const fromMock = (table: string) => {
     const rows = () => tableRows[table] ?? [];
     const query = {
       select: () => query,
-      eq: () => query,
+      eq: (column: string, value: unknown) => { filters.push([table, column, value]); return query; },
       in: () => query,
       is: () => query,
       order: () => query,
@@ -30,7 +31,7 @@ const { rpcMock, storageUpload, tableRows, fromMock } = vi.hoisted(() => {
     };
     return query;
   };
-  return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, fromMock };
+  return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, fromMock, filters };
 });
 
 const authMock = vi.hoisted(() => ({
@@ -89,6 +90,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
+    filters.length = 0;
     for (const table of Object.keys(tableRows)) {
       delete tableRows[table];
     }
@@ -175,6 +177,28 @@ describe("createJobsFromUploadFiles batch isolation", () => {
       { p_job_file_id: "file-1", p_source_kind: "packgo_zip" },
     ]);
     expect(storageUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers a committed finalize with a lost response without re-uploading", async () => {
+    timeoutFinalizeForJobId = "job-1";
+    tableRows.job_files = [{ id: "stored-file" }];
+    const result = await createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+    const retry = result.failed[0].retryImport;
+    expect(retry).toMatchObject({ jobFileId: null, jobId: "job-1", fileName: "assembly.zip", kind: "packgo_zip" });
+    if (!retry || !("jobId" in retry)) throw new Error("expected unresolved retry");
+    expect(retry.contentSha256).toEqual(rpcCalls("api_finalize_job_file_upload")[0].p_content_sha256);
+    const id = await resolveUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName);
+    expect(filters).toEqual(expect.arrayContaining([
+      ["job_files", "job_id", "job-1"], ["job_files", "content_sha256", retry.contentSha256],
+      ["job_files", "original_name", "assembly.zip"],
+    ]));
+    await requestCadPackageImport(id, retry.kind);
+    expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "stored-file", p_source_kind: "packgo_zip" }]);
+    expect(storageUpload).toHaveBeenCalledTimes(1);
+    expect(rpcCalls("api_archive_job")).toHaveLength(0);
   });
 
   it.each([

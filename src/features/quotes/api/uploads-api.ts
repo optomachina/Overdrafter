@@ -199,6 +199,7 @@ export type ExportControlUploadOptions = {
   exportControlAnsweredAs?: string | null;
   /** Fired once a file is stored or reused, so a later failure can tell an empty draft from one that has files. */
   onFileStored?: (fileName: string, jobFileId: string | null) => void;
+  onFileHashed?: (fileName: string, contentSha256: string) => void;
 };
 
 /** A clean answer together with the user it was collected or remembered for. */
@@ -434,6 +435,7 @@ export async function createJobsFromUploadFiles(input: {
       let draftId: string | null = null;
       let storedCount = 0;
       let storedJobFileId: string | null = null;
+      let packageHash: string | null = null;
 
       try {
         const title = buildDraftTitleFromPrompt("", group.files);
@@ -480,6 +482,7 @@ export async function createJobsFromUploadFiles(input: {
         await uploadFilesToJob(draftId, group.files, {
           exportControlAnswer,
           exportControlAnsweredAs,
+          onFileHashed: (_name, hash) => { packageHash = hash; },
           onFileStored: (_fileName, jobFileId) => {
             storedCount += 1;
             storedJobFileId = jobFileId;
@@ -509,10 +512,13 @@ export async function createJobsFromUploadFiles(input: {
         if (draftId && storedCount === 0 && !finalizeMayHaveStoredFile(error)) {
           await discardUnfinishedDraft(draftId);
         }
-        if (draftId && packageKind && storedJobFileId) {
+        if (draftId && packageKind && (storedJobFileId || (packageHash && finalizeMayHaveStoredFile(error)))) {
           jobIds.push(draftId);
           succeededGroups.push(group);
-          failed.push({ fileNames, reason: groupFailureReason(error), retryImport: { jobFileId: storedJobFileId, kind: packageKind } });
+          const retryImport = storedJobFileId
+            ? { jobFileId: storedJobFileId, kind: packageKind }
+            : { jobFileId: null, jobId: draftId, contentSha256: packageHash!, fileName: fileNames[0], kind: packageKind };
+          failed.push({ fileNames, reason: groupFailureReason(error), retryImport });
         } else {
           failed.push({ fileNames, reason: groupFailureReason(error) });
         }
@@ -597,6 +603,7 @@ export async function uploadFilesToJob(
 
   for (const hashedFile of hashedFiles) {
     const { file, contentSha256 } = hashedFile;
+    options.onFileHashed?.(file.name, contentSha256);
 
     if (seenHashes.has(contentSha256)) {
       duplicateNames.push(file.name);

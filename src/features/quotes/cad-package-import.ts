@@ -62,23 +62,31 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
   let inData = false;
   let section: "HEADER" | "ANCHOR" | "REFERENCE" | "SIGNATURE" | "DATA" | null = null;
   let products = 0;
-  let definitions = 0;
+  const definitions = new Map<string, string | null>();
+  const formations = new Map<string, string>();
   let usage = false;
   let statementTypes = new Set<string>();
   let depth = 0;
   let complex = false;
   let tail = "";
+  let part = "";
+  let parts: string[] = [];
   const append = (char: string) => {
+    if (part && part.length < 512) part += char;
     if (char === "(") {
       if (depth === 0 && /^\s*#\d+\s*=\s*$/.test(statement)) complex = true;
       // The worker's readStructure indexes each complex part against its entity ID.
       else if (inData && complex && depth === 1) {
         const type = /(?:^|[\s()])([A-Z][A-Z0-9_]*)\s*$/i.exec(tail)?.[1];
-        if (type) statementTypes.add(type.toUpperCase());
+        if (type) {
+          statementTypes.add(type.toUpperCase());
+          if (/^PRODUCT_DEFINITION(?:_FORMATION)?(?:_WITH_(?:ASSOCIATED_DOCUMENTS|SPECIFIED_SOURCE))?$/i.test(type)) part = `${type}(`;
+        }
       }
       depth++;
     } else if (char === ")") {
       depth--;
+      if (complex && depth === 1 && part) { if (parts.length < 2) parts.push(part); part = ""; }
     }
     if (complex && depth === 1) tail = (tail + (/\s/.test(char) ? (tail.endsWith(" ") ? "" : " ") : char)).slice(-80);
     else tail = "";
@@ -101,12 +109,23 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
       const match = /^#\d+\s*=\s*([A-Z0-9_]+)\s*\(/i.exec(text);
       if (match) statementTypes.add(match[1].toUpperCase());
       if (statementTypes.has("PRODUCT")) products++;
-      if (statementTypes.has("PRODUCT_DEFINITION") || statementTypes.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS")) definitions++;
+      const id = /^#(\d+)\s*=/.exec(text)?.[1];
+      const thirdRef = (type: string) => new RegExp(`\\b${type}\\s*\\([^,]*,[^,]*,\\s*#(\\d+)`, "i").exec(`${text} ${parts.join(" ")}`)?.[1] ?? null;
+      if (id && (statementTypes.has("PRODUCT_DEFINITION") || statementTypes.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS"))) {
+        definitions.set(id, thirdRef("PRODUCT_DEFINITION(?:_WITH_ASSOCIATED_DOCUMENTS)?"));
+      }
+      if (id && (statementTypes.has("PRODUCT_DEFINITION_FORMATION") || statementTypes.has("PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE"))) {
+        const product = thirdRef("PRODUCT_DEFINITION_FORMATION(?:_WITH_SPECIFIED_SOURCE)?");
+        if (product) formations.set(id, product);
+      }
       if (statementTypes.has("NEXT_ASSEMBLY_USAGE_OCCURRENCE")) usage = true;
     }
     statementTypes = new Set();
+    part = "";
+    parts = [];
   };
   for (let start = 0; start < file.size; start += SCAN_CHUNK_BYTES) {
+    if (start > 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const chunk = await file.slice(start, Math.min(file.size, start + SCAN_CHUNK_BYTES)).text();
     if (!chunk) break;
     const text = pending + chunk;
@@ -131,11 +150,15 @@ export async function isMultiProductStep(file: Blob): Promise<boolean> {
       if (char === "<") { state = "resource"; append(" "); }
       else if (char === '"') { state = "binary"; append(" "); }
       else if (char === "'") { state = "string"; append(" "); }
-      else if (char === ";") { finish(); if (products >= 2 || definitions >= 2 || usage) return true; }
+      else if (char === ";") { finish(); if (products >= 2 || usage) return true; }
       else append(char);
     }
   }
-  return false;
+  const distinct = new Set([...definitions].map(([id, formation]) => {
+    const product = formation ? formations.get(formation) : undefined;
+    return product ? `product:${product}` : `definition:${id}`;
+  }));
+  return distinct.size >= 2;
 }
 
 export type SortedCadPackageFiles = {
@@ -155,6 +178,10 @@ export async function sortCadPackageFiles(files: readonly File[]): Promise<Sorte
   const sorted: SortedCadPackageFiles = { packages: [], others: [], errors: [] };
   for (const file of files) {
     const extension = extensionOf(file.name);
+    if ((extension === "zip" || STEP_EXTENSIONS.has(extension)) && file.size > CAD_PACKAGE_MAX_BYTES) {
+      sorted.errors.push(cadPackageTooLargeMessage(file.name));
+      continue;
+    }
     if (OTHER_ARCHIVE_EXTENSIONS.has(extension)) {
       sorted.errors.push(`${file.name} is not a .zip. Save the assembly with SOLIDWORKS Pack and Go as a .zip and upload that.`);
       continue;

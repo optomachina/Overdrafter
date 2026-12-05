@@ -4,7 +4,9 @@ import { useSyncExternalStore } from "react";
 export type UploadGroupFailure = {
   fileNames: string[];
   reason: string;
-  retryImport?: { jobFileId: string; kind: CadPackageKind };
+  retryImport?: { jobFileId: string; kind: CadPackageKind } | {
+    jobFileId: null; jobId: string; contentSha256: string; fileName: string; kind: CadPackageKind;
+  };
 };
 
 export type UploadBatchResult = {
@@ -130,10 +132,10 @@ export function completeUploadBatch(result: UploadBatchResult, id?: number): voi
 }
 
 /** Remove a retry only from the same batch that initiated it. */
-export function completeImportRetry(batch: UploadBatchSnapshot, jobFileId: string): void {
+export function completeImportRetry(batch: UploadBatchSnapshot, retry: NonNullable<UploadGroupFailure["retryImport"]>): void {
   if (snapshot !== batch) return;
   snapshot = { ...batch, result: { ...batch.result, failed: batch.result.failed.filter(
-    (failure) => failure.retryImport?.jobFileId !== jobFileId,
+    (failure) => failure.retryImport !== retry,
   ) } };
   emit();
 }
