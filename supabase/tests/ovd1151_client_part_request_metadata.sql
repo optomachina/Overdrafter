@@ -44,7 +44,7 @@ select is((select proconfig from pg_proc where oid = 'public.api_list_client_par
 
 select set_config('request.jwt.claims', jsonb_build_object('sub', :'member', 'role', 'authenticated', 'aal', 'aal1')::text, true);
 select is(
-  (select jsonb_agg(item - 'requestMetadata' order by ordinality)
+  (select jsonb_agg((item - 'requestMetadata') #- '{clientExtraction,contentReadAt}' #- '{projectPartProperties,requestDetailsSavedAt}' order by ordinality)
    from jsonb_array_elements(public.api_list_client_part_metadata(array[:'job']::uuid[])) with ordinality as rows(item, ordinality)),
   private.api_list_client_part_metadata(array[:'job']::uuid[]),
   'every existing key, row and row order is unchanged');

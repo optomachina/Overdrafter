@@ -55,7 +55,7 @@ export const detail: PartDetailAggregate = {
       id: "synthetic-requirement", part_id: ID.part, organization_id: ID.organization,
       approved_by: ID.actor, description: "Synthetic quote bracket", part_number: "SYNTHETIC-001",
       revision: "A", material: "6061-T6 aluminum", finish: "As machined", tightest_tolerance_inch: 0.005,
-      quantity: 1, quote_quantities: [1], requested_by_date: null, applicable_vendors: ["xometry"],
+      quantity: 1, quote_quantities: [1], request_details_saved_at: null, requested_by_date: null, applicable_vendors: ["xometry"],
       spec_snapshot: { process: "CNC milling" }, approved_at: timestamp, created_at: timestamp, updated_at: timestamp,
     },
   },
