@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { stepSandboxEntry } from "../../test-support/stepSandboxEntry.js";
+import { stepSandboxEntry, stepSandboxHostileEntry } from "../../test-support/stepSandboxEntry.js";
 import { buildZip } from "../../test-support/zipBuilder.js";
 import {
   CadImportRpcError,
@@ -25,7 +25,7 @@ import {
   type CadImportRecord,
   type StepSplitter,
 } from "./package-import.js";
-import { splitStep, splitStepInSandbox } from "./step-sandbox.js";
+import { splitStep, splitStepInSandbox, StepSandboxStartError } from "./step-sandbox.js";
 import type { SolidWorksComponent, SolidWorksConfiguration, SolidWorksFileInfo, SolidWorksReadResult } from "./solidworks-reader.js";
 
 const REPO = path.resolve(__dirname, "../../..");
@@ -799,6 +799,29 @@ describe("assembly STEP import", () => {
     expect(starved.nodes).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
     expect(starved.report.step_fallback).toMatchObject({ reason: "resource_limit" });
   }, 60_000);
+
+  it("keeps the file whole when a hijacked reader tries to read outside its directory or connect out", async () => {
+    const entry = await stepSandboxHostileEntry();
+    const outsideFile = fs.realpathSync(path.resolve(__dirname, "../../package.json"));
+    for (const mode of ["read", "connect", "throw"]) {
+      const plan = await planStepAssembly(read(path.join(STEP, "frame-assembly.step")), "frame-assembly.step", {
+        // The hostile stand-in takes its orders from the bytes it is given in place of the STEP file.
+        split: () => splitStepInSandbox(new TextEncoder().encode(JSON.stringify({ mode, outsideFile, port: 9 })), { entry }),
+      });
+      expect(plan.nodes, mode).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
+      expect(plan.report.step_fallback, mode).toMatchObject({ reason: "corrupt" });
+    }
+  }, 60_000);
+
+  it("keeps the file whole when the sandbox cannot start, and lets any other error through", async () => {
+    const bytes = read(path.join(STEP, "frame-assembly.step"));
+    const plan = await planStepAssembly(bytes, "frame-assembly.step", {
+      split: () => Promise.reject(new StepSandboxStartError("The STEP reader is missing: /app/dist/cad-import/step-sandbox-child.js")),
+    });
+    expect(plan.nodes).toEqual([expect.objectContaining({ key: "source", kind: "part", file: { kind: "source" } })]);
+    expect(plan.report.step_fallback).toEqual({ reason: "reader_unavailable", message: "The STEP reader could not be started; the file was kept whole." });
+    await expect(planStepAssembly(bytes, "frame-assembly.step", { split: () => Promise.reject(new Error("other")) })).rejects.toThrow("other");
+  });
 
   it("stops before any write when the STEP header carries a marking", async () => {
     const { ports, calls, record } = fakePorts({

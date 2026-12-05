@@ -3,12 +3,22 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildStepText } from "../../test-support/stepBuilder.js";
-import { stepSandboxEntry } from "../../test-support/stepSandboxEntry.js";
+import net from "node:net";
+import { stepSandboxEntry, stepSandboxHostileEntry } from "../../test-support/stepSandboxEntry.js";
 import { analyzeStepAssembly, resolveStepReadLimits } from "./step-assembly.js";
-import { parseStepSandboxChildOptions, splitStep, splitStepInSandbox, StepSandboxStartError } from "./step-sandbox.js";
+import {
+  classifyStepSandboxExit,
+  parseStepSandboxChildOptions,
+  splitStep,
+  splitStepInSandbox,
+  STEP_READER_ERROR_EXIT_CODE,
+  StepSandboxStartError,
+  stepSandboxPermissionFlags,
+} from "./step-sandbox.js";
 
 const fixture = (name: string) => new Uint8Array(fs.readFileSync(path.resolve(__dirname, "fixtures", name)));
 const timestamp = "2026-01-01T00:00:00";
@@ -23,6 +33,7 @@ describe("the sandbox child in the worker build", () => {
     const parsed = ts.parseJsonConfigFileContent(config, ts.sys, path.dirname(configPath));
     const files = parsed.fileNames.map((file) => path.resolve(file));
     expect(files).toContain(path.resolve(__dirname, "step-sandbox-child.ts"));
+    expect(files).toContain(path.resolve(__dirname, "step-sandbox-lockdown.ts"));
     expect(files).toContain(path.resolve(__dirname, "step-sandbox.ts"));
     expect(parsed.options.noEmit).toBeFalsy();
   });
@@ -83,25 +94,42 @@ describe("splitStepInSandbox", () => {
   const script = (name: string, body: string) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "step-sandbox-script-"));
     const file = path.join(dir, `${name}.mjs`);
-    fs.writeFileSync(file, `import net from "node:net";\nconst reply = (text, code = 0) => { const out = new net.Socket({ fd: 3, readable: false }); out.end(text, () => process.exit(code)); };\n${body}\n`);
+    // fd 3 is written with fs.writeSync, as the real child does: Node 25+ refuses net.Socket on it under --permission.
+    fs.writeFileSync(file, `import fs from "node:fs";\nconst reply = (text, code = 0) => { fs.writeSync(3, text); fs.closeSync(3); process.exit(code); };\n${body}\n`);
     return file;
   };
   const afterInput = (body: string) => `process.stdin.resume();\nprocess.stdin.on("end", () => { ${body} });`;
 
-  it("turns a crash into resource_limit, and a child that cannot start into an error", async () => {
+  it("reports a reader that fails on its own as corrupt, never as resource_limit, and a child that cannot start as an error", async () => {
     const input = fixture("frame-assembly.step");
+    const readerError = { status: "unsupported", reason: "corrupt" };
     const crash = script("crash", afterInput("throw new Error('boom');"));
-    expect(await splitStepInSandbox(input, { entry: crash })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    const crashed = await splitStepInSandbox(input, { entry: crash });
+    expect(crashed).toMatchObject(readerError);
+    expect(crashed.status === "unsupported" && crashed.message).toContain("exit code 1");
+    const own = script("own-code", afterInput(`process.exit(${STEP_READER_ERROR_EXIT_CODE});`));
+    expect(await splitStepInSandbox(input, { entry: own })).toMatchObject({ ...readerError, message: expect.stringContaining(`exit code ${STEP_READER_ERROR_EXIT_CODE}`) });
     const silent = script("silent", "process.exit(3);");
-    expect(await splitStepInSandbox(input, { entry: silent })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    expect(await splitStepInSandbox(input, { entry: silent })).toMatchObject(readerError);
     const quiet = script("quiet", afterInput("process.exit(0);"));
-    expect(await splitStepInSandbox(input, { entry: quiet })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    expect(await splitStepInSandbox(input, { entry: quiet })).toMatchObject(readerError);
     // A complete answer from a child that then fails is not trusted.
-    const failedAfter = script("failed-after", afterInput("reply(JSON.stringify({ status: 'unsupported', reason: 'corrupt', message: 'x' }), 4);"));
-    expect(await splitStepInSandbox(input, { entry: failedAfter })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
-    // A missing entry makes node exit at once: the file is not to blame, but the import still fails closed.
+    const failedAfter = script("failed-after", afterInput("reply(JSON.stringify({ status: 'ok', structure: {}, files: [] }), 4);"));
+    expect(await splitStepInSandbox(input, { entry: failedAfter })).toMatchObject(readerError);
     // A missing entry is a deployment fault, reported as one and never blamed on the file.
     await expect(splitStepInSandbox(input, { entry: path.join(path.dirname(crash), "missing.mjs") })).rejects.toBeInstanceOf(StepSandboxStartError);
+    // TypeScript would need a loader the sandbox cannot allow; it is refused rather than run unconfined.
+    await expect(splitStepInSandbox(input, { entry: path.resolve(__dirname, "step-sandbox-child.ts") })).rejects.toBeInstanceOf(StepSandboxStartError);
+  }, 60_000);
+
+  it("keeps resource_limit for a child killed by a signal or an abort", async () => {
+    const input = fixture("frame-assembly.step");
+    const killed = script("killed", afterInput("process.kill(process.pid, 'SIGKILL');"));
+    const result = await splitStepInSandbox(input, { entry: killed });
+    expect(result).toMatchObject({ status: "unsupported", reason: "resource_limit" });
+    expect(result.status === "unsupported" && result.message).toContain("signal SIGKILL");
+    const aborted = script("aborted", afterInput("process.abort();"));
+    expect(await splitStepInSandbox(input, { entry: aborted })).toMatchObject({ status: "unsupported", reason: "resource_limit" });
   }, 60_000);
 
   it("validates every field of the answer and refuses anything inconsistent", async () => {
@@ -161,7 +189,7 @@ describe("splitStepInSandbox", () => {
     // 8 MiB of answer against a 1 MiB cap: the parent keeps none of it and kills the child.
     const flood = script(
       "flood",
-      afterInput("const out = new net.Socket({ fd: 3, readable: false }); const block = 'x'.repeat(1 << 20); let n = 0; const pump = () => { while (n < 8) { n += 1; if (!out.write(block)) return out.once('drain', pump); } out.end(() => process.exit(0)); }; pump();"),
+      afterInput("const block = Buffer.alloc(1 << 20, 120); for (let n = 0; n < 8; n += 1) fs.writeSync(3, block); process.exit(0);"),
     );
     const result = await splitStepInSandbox(fixture("frame-assembly.step"), { entry: flood, maxResultBytes: 1 << 20 });
     expect(result).toMatchObject({ status: "unsupported", reason: "resource_limit" });
@@ -175,7 +203,7 @@ describe("splitStepInSandbox", () => {
     const slow = script(
       "slow",
       afterInput(
-        `const text = ${JSON.stringify(JSON.stringify(real))}; const out = new net.Socket({ fd: 3, readable: false }); let at = 0; const step = () => { if (at >= text.length) return out.end(() => process.exit(0)); out.write(text.slice(at, at + 65536)); at += 65536; setTimeout(step, 2); }; step();`,
+        `const text = ${JSON.stringify(JSON.stringify(real))}; let at = 0; const step = () => { if (at >= text.length) { fs.closeSync(3); return process.exit(0); } fs.writeSync(3, text.slice(at, at + 65536)); at += 65536; setTimeout(step, 2); }; step();`,
       ),
     );
     expect(await splitStepInSandbox(input, { entry: slow, extractParts: true })).toEqual(real);
@@ -204,4 +232,126 @@ describe("splitStepInSandbox", () => {
     expect(code).toBe(0);
     expect(JSON.parse(Buffer.concat(parts).toString("utf8"))).toMatchObject({ status: "unsupported", reason: "too_large" });
   }, 60_000);
+});
+
+describe("the sandbox's confinement", () => {
+  let hostile: string;
+  let server: net.Server;
+  let port: number;
+  let connections = 0;
+  // Outside the child's own directory: the worker's package.json.
+  const outsideFile = fs.realpathSync(path.resolve(__dirname, "../../package.json"));
+  const input = fixture("frame-assembly.step");
+  const orders = (mode: string) => new TextEncoder().encode(JSON.stringify({ mode, outsideFile, port }));
+
+  beforeAll(async () => {
+    hostile = await stepSandboxHostileEntry();
+    server = net.createServer((socket) => {
+      connections += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    port = (server.address() as net.AddressInfo).port;
+    return () => new Promise<void>((resolve) => server.close(() => resolve()));
+  }, 60_000);
+
+  it("refuses reads outside the child's directory, writes, the network, processes and workers", async () => {
+    const result = await splitStepInSandbox(orders("probe"), { entry: hostile });
+    expect(result.status).toBe("unsupported");
+    const seen = JSON.parse(result.status === "unsupported" ? result.message : "{}") as Record<string, string>;
+    const denied = "ERR_STEP_READER_DENIED";
+    expect(seen).toEqual({
+      readOwn: "allowed",
+      readOutside: "ERR_ACCESS_DENIED",
+      write: "ERR_ACCESS_DENIED",
+      netConnect: denied,
+      namedConnect: denied,
+      socket: denied,
+      httpGet: denied,
+      fetch: denied,
+      udp: denied,
+      dns: denied,
+      spawn: denied,
+      worker: denied,
+    });
+    expect(connections).toBe(0);
+  }, 60_000);
+
+  it("turns a refused read or connection, or a thrown error, into a clean unsupported result", async () => {
+    for (const mode of ["read", "connect", "throw"]) {
+      expect(await splitStepInSandbox(orders(mode), { entry: hostile }), mode).toMatchObject({ status: "unsupported", reason: "corrupt" });
+    }
+    expect(connections).toBe(0);
+  }, 60_000);
+
+  it("denies reads outside the directory by the permission model alone, without the lockdown", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "step-sandbox-plain-"));
+    const entry = path.join(dir, "plain.mjs");
+    fs.writeFileSync(
+      entry,
+      `import fs from "node:fs";\nlet code = "allowed";\ntry { fs.readFileSync(${JSON.stringify(outsideFile)}); } catch (error) { code = error.code; }\nfs.writeSync(3, JSON.stringify({ status: "unsupported", reason: "corrupt", message: code }));\nprocess.exit(0);\n`,
+    );
+    expect(await splitStepInSandbox(input, { entry })).toMatchObject({ message: "ERR_ACCESS_DENIED" });
+  }, 60_000);
+
+  it("chooses the permission flag this Node has, grants only reads of the child's directory, and refuses a Node without one", () => {
+    expect(stepSandboxPermissionFlags("/app/dist/cad-import", new Set(["--permission", "--allow-fs-read"]))).toEqual([
+      "--permission",
+      "--allow-fs-read=/app/dist/cad-import",
+      "--no-addons",
+    ]);
+    expect(stepSandboxPermissionFlags("/x", new Set(["--experimental-permission", "--allow-fs-read"]))?.[0]).toBe("--experimental-permission");
+    expect(stepSandboxPermissionFlags("/x", new Set())).toBeNull();
+    const current = stepSandboxPermissionFlags("/x");
+    expect(current).not.toBeNull();
+    expect(current!.filter((flag) => flag.startsWith("--allow-"))).toEqual(["--allow-fs-read=/x"]);
+  });
+
+  it("labels only timeouts, oversized answers and signals as resource limits", () => {
+    const end = { code: 0, signal: null, timedOut: false, overflow: false, received: 10 };
+    expect(classifyStepSandboxExit(end)).toBe("answer");
+    expect(classifyStepSandboxExit({ ...end, code: null, signal: "SIGKILL", timedOut: true })).toBe("timeout");
+    expect(classifyStepSandboxExit({ ...end, code: null, signal: "SIGKILL", overflow: true })).toBe("answer_too_large");
+    expect(classifyStepSandboxExit({ ...end, code: null, signal: "SIGABRT" })).toBe("killed");
+    expect(classifyStepSandboxExit({ ...end, code: 134 })).toBe("killed");
+    expect(classifyStepSandboxExit({ ...end, code: 1 })).toBe("reader_error");
+    expect(classifyStepSandboxExit({ ...end, code: STEP_READER_ERROR_EXIT_CODE })).toBe("reader_error");
+    expect(classifyStepSandboxExit({ ...end, received: 0 })).toBe("reader_error");
+  });
+});
+
+describe("the compiled sandbox child", () => {
+  // Compiles the reader with the worker's own tsconfig, laid out as dist/ is (outDir/cad-import/*.js
+  // under a "type": "module" package.json), then runs it from a plain Node process through the default
+  // entry, exactly as `node dist/index.js` does in the worker image.
+  it("reads a STEP file under the permission flags of this Node", async () => {
+    const configPath = path.resolve(__dirname, "../../tsconfig.json");
+    const { config } = ts.readConfigFile(configPath, ts.sys.readFile);
+    const parsed = ts.parseJsonConfigFileContent(config, ts.sys, path.dirname(configPath));
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "step-sandbox-dist-"));
+    fs.writeFileSync(path.join(outDir, "package.json"), JSON.stringify({ type: "module" }));
+    const program = ts.createProgram([path.resolve(__dirname, "step-sandbox-child.ts")], {
+      ...parsed.options,
+      outDir,
+      rootDir: path.resolve(__dirname, ".."),
+      noEmit: false,
+    });
+    expect(program.emit().emitSkipped).toBe(false);
+    const compiled = path.join(outDir, "cad-import", "step-sandbox.js");
+    expect(fs.existsSync(path.join(outDir, "cad-import", "step-sandbox-child.js"))).toBe(true);
+
+    const fixturePath = path.resolve(__dirname, "fixtures", "frame-assembly.step");
+    const run = `const { splitStepInSandbox } = await import(${JSON.stringify(pathToFileURL(compiled).href)});
+const fs = await import("node:fs");
+const result = await splitStepInSandbox(new Uint8Array(fs.readFileSync(${JSON.stringify(fixturePath)})), { extractParts: true, timestamp: ${JSON.stringify(timestamp)} });
+process.stdout.write(JSON.stringify(result));`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", run], { cwd: outDir, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout!.on("data", (chunk: Buffer) => (out += chunk.toString("utf8")));
+    child.stderr!.on("data", (chunk: Buffer) => (err += chunk.toString("utf8")));
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+    expect(code, err).toBe(0);
+    expect(JSON.parse(out)).toEqual(splitStep({ input: fixture("frame-assembly.step"), extractParts: true, timestamp }));
+  }, 120_000);
 });

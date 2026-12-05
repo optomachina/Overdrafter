@@ -32,7 +32,7 @@ import {
 } from "./solidworks-reader.js";
 import { type StepPartInfo, type StepStructure } from "./step-assembly.js";
 import { StepFormatError } from "./step-part21.js";
-import { splitStepInSandbox, type StepSplitResult } from "./step-sandbox.js";
+import { splitStepInSandbox, StepSandboxStartError, type StepSplitResult } from "./step-sandbox.js";
 
 /** Reads and splits an assembly STEP; the default runs in a memory- and time-capped child process. */
 export type StepSplitter = (bytes: Uint8Array) => Promise<StepSplitResult>;
@@ -719,9 +719,19 @@ export async function planStepAssembly(
     return { nodes: [node], rootKeys: [node.key], configurationName: null, report, markings: [], incomplete: false };
   };
 
-  // The reader runs in the sandbox: a file that exhausts its memory or time, or crashes it, becomes
-  // an unsupported result (resource_limit), and the upload is kept as one part.
-  const analysis = await (options.split ?? sandboxSplitter)(bytes);
+  // The reader runs in the sandbox: a file that exhausts its memory or time becomes an unsupported
+  // result (resource_limit), one the reader fails on becomes corrupt, and the upload is kept as one
+  // part. A sandbox that cannot start at all is a deployment fault: it is logged, recorded as
+  // reader_unavailable, and the upload is kept as one part too.
+  let analysis: StepSplitResult;
+  try {
+    analysis = await (options.split ?? sandboxSplitter)(bytes);
+  } catch (error) {
+    if (!(error instanceof StepSandboxStartError)) throw error;
+    console.error(JSON.stringify({ service: "overdrafter-cad-worker", source: "cad_import.step_sandbox_start", message: error.message.slice(0, 500) }));
+    report.step_fallback = { reason: "reader_unavailable", message: "The STEP reader could not be started; the file was kept whole." };
+    return wholeFile(null);
+  }
   if (analysis.status !== "ok") {
     report.step_fallback = { reason: analysis.reason, message: analysis.message.slice(0, 500) };
     return wholeFile(null);
