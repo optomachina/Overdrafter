@@ -25,6 +25,11 @@ no-go stands because there are zero priced production runs.
 
 ## Dates
 
+> **December 4, 2026 (Blaine):** the dates below are history. The Oct 31, Nov 6,
+> Nov 13 and Nov 20 checkpoints have passed and are no longer targets. The 1.0
+> date is the soonest available, because a live customer is waiting. The beta is
+> free.
+
 | Date | Checkpoint | Pass condition |
 |---|---|---|
 | Sat Oct 17 | Queue quiet | Fixture PRs merged or cut; stale drafts closed or moved to 1.1 |
@@ -36,11 +41,11 @@ no-go stands because there are zero priced production runs.
 
 ## Scope
 
-* **Providers.** Superseded on Oct 20. 1.0 covers Xometry, Fictiv and
-  Quickparts on the CNC validation package and RMFG on the sheet-metal
-  validation package. Weerg, Geomiq and OSH Cut are 1.1. Shipping with fewer
-  than four, or with a substitute, is an explicit Blaine decision
-  (`TODO(Blaine)` B1), never a silent slip.
+* **Providers.** Superseded on Oct 20 and widened on Dec 4. 1.0 covers
+  Xometry, Fictiv and Quickparts on the CNC validation package and RMFG,
+  SendCutSend and OSH Cut on the sheet-metal validation package. Weerg and
+  Geomiq are 1.1. Shipping with fewer than six, or with a substitute, is an
+  explicit Blaine decision (`TODO(Blaine)` B1), never a silent slip.
 * **Fixture** is a throughput multiplier, not a third product. It is done when
   the non Xometry providers have been onboarded through `fixture:onboard` with
   a green `provider:check`. Providers as data (OVD-707) stays in the Supplier
@@ -58,7 +63,8 @@ Moved to 1.1 or the deferred backlog, not deleted:
 * OVD-413, OVD-567 and OVD-568 (capability gate hardening)
 * OVD-594, OVD-595 and OVD-596 (strictNullChecks, bundle hygiene, mobile nav)
 * OVD-647 (redaction edge cases)
-* OSH Cut (OVD-402, OVD-677)
+* OSH Cut (OVD-402, OVD-677): moved to 1.1 on Oct 20 and back into 1.0 on
+  Dec 4, 2026, so it is no longer deferred
 * Rehearsal drafts #627, #628 and #629. OVD-635's rehearsal is the only drill.
 * Full 1.0 polish and the broader JARVIS backlog.
 
