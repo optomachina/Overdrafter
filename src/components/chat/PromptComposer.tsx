@@ -140,6 +140,8 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     const [prompt, setPrompt] = useState("");
     const [files, setFiles] = useState<File[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [pendingClassifications, setPendingClassifications] = useState(0);
+    const pendingClassificationsRef = useRef(0);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     // isSubmitting only disables the controls after a render, so these refs stop a second
@@ -197,44 +199,52 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     }, [prompt]);
 
     const addFiles = async (incomingFiles: File[]) => {
-      if (!(await requireWriteAccess())) {
-        return;
-      }
-      const sorted = isCadPackageImportEnabled()
-        ? await sortCadPackageFiles(incomingFiles)
-        : { packages: [], others: incomingFiles, errors: [] };
-      const validated = validateQuoteFiles(sorted.others);
-      const accepted = [...validated.accepted, ...sorted.packages.map(({ file }) => file)];
-      const errors = [...sorted.errors, ...validated.errors];
-
-      errors.forEach((error) => toast.error(error));
-
-      // The same File object is a proven duplicate and is dropped at once; the existing chip already
-      // shows it. A different file whose name, size and mtime match a staged file is staged
-      // immediately, so it is visible and submitted, and is removed only if its digest proves it a copy.
-      const current = stagedFilesRef.current;
-      const next = [...current];
-      const colliding: File[] = [];
-      for (const file of accepted) {
-        if (next.includes(file)) {
-          continue;
+      if (incomingFiles.length === 0) return;
+      pendingClassificationsRef.current += 1;
+      setPendingClassifications(pendingClassificationsRef.current);
+      try {
+        if (!(await requireWriteAccess())) {
+          return;
         }
-        if (next.some((candidate) => hasSameMetadata(file, candidate))) {
-          colliding.push(file);
-        }
-        next.push(file);
-      }
+        const sorted = isCadPackageImportEnabled()
+          ? await sortCadPackageFiles(incomingFiles)
+          : { packages: [], others: incomingFiles, errors: [] };
+        const validated = validateQuoteFiles(sorted.others);
+        const accepted = [...validated.accepted, ...sorted.packages.map(({ file }) => file)];
+        const errors = [...sorted.errors, ...validated.errors];
 
-      if (next.length !== current.length) {
-        commitStagedFiles(next);
-      }
-      if (colliding.length > 0) {
-        await removeProvenDuplicates(
-          colliding,
-          () => stagedFilesRef.current,
-          commitStagedFiles,
-          digestQueueRef.current,
-        );
+        errors.forEach((error) => toast.error(error));
+
+        // The same File object is a proven duplicate and is dropped at once; the existing chip already
+        // shows it. A different file whose name, size and mtime match a staged file is staged
+        // immediately, so it is visible and submitted, and is removed only if its digest proves it a copy.
+        const current = stagedFilesRef.current;
+        const next = [...current];
+        const colliding: File[] = [];
+        for (const file of accepted) {
+          if (next.includes(file)) {
+            continue;
+          }
+          if (next.some((candidate) => hasSameMetadata(file, candidate))) {
+            colliding.push(file);
+          }
+          next.push(file);
+        }
+
+        if (next.length !== current.length) {
+          commitStagedFiles(next);
+        }
+        if (colliding.length > 0) {
+          void removeProvenDuplicates(
+            colliding,
+            () => stagedFilesRef.current,
+            commitStagedFiles,
+            digestQueueRef.current,
+          );
+        }
+      } finally {
+        pendingClassificationsRef.current -= 1;
+        setPendingClassifications(pendingClassificationsRef.current);
       }
     };
 
@@ -256,6 +266,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
     };
 
     const handleSubmit = async () => {
+      if (pendingClassificationsRef.current > 0) return;
       if (!prompt.trim() && files.length === 0) {
         toast.error("Please enter details or upload files.");
         return;
@@ -274,11 +285,12 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
         if (!(await requireWriteAccess())) {
           return;
         }
+        if (pendingClassificationsRef.current > 0) return;
 
         setIsSubmitting(true);
 
         try {
-          await onSubmit({ prompt, files, clear });
+          await onSubmit({ prompt, files: stagedFilesRef.current, clear });
         } catch (error) {
           if (isFoundingBetaEnforcementError(error)) {
             const refreshed = await betaAccess.refetch();
@@ -313,6 +325,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
         ) : null}
 
         <UploadPairingNotice files={files} />
+        {pendingClassifications > 0 ? <p role="status" className="px-2 pb-2 text-sm text-muted-foreground">Checking file...</p> : null}
 
         <div className="rounded-[28px] border border-border bg-ws-raised shadow-[0_8px_40px_rgba(0,0,0,0.22)]">
           <div className="flex items-end gap-2 p-2">
@@ -399,7 +412,7 @@ export const PromptComposer = forwardRef<PromptComposerHandle, PromptComposerPro
               aria-label="Submit"
               size="icon"
               className="h-10 w-10 rounded-full bg-primary text-primary-foreground hover:bg-accent disabled:bg-accent disabled:text-muted-foreground"
-              disabled={isSubmitting || (!prompt.trim() && files.length === 0)}
+              disabled={isSubmitting || pendingClassifications > 0 || (!prompt.trim() && files.length === 0)}
               onClick={() => {
                 void handleSubmit();
               }}
