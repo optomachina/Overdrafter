@@ -537,6 +537,7 @@ export function useClientPartController(
     partRouteQuery.isLoading || partDetailQuery.isLoading;
 
   const attachFilesPicker = useClientJobFilePicker({
+    rejectCadPackages: true,
     isSignedIn: Boolean(user),
     isVerifiedAuth,
     organizationId: partDetail?.job.organization_id,

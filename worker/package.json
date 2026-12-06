@@ -11,7 +11,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild src/cad-import/step-sandbox-child.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/step-sandbox-child/step-sandbox-child.mjs",
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "start:prod": "node dist/index.js",
@@ -58,6 +58,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.16.5",
+    "esbuild": "0.27.3",
     "fast-check": "4.10.2",
     "tsx": "^4.20.3",
     "typescript": "^5.8.3"
