@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { assertNoCadPackages } from "@/features/quotes/cad-package-import";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useWorkspaceNotifications } from "@/features/notifications/use-workspace-notifications";
@@ -125,6 +126,8 @@ const JobCreate = () => {
         throw new Error("New-part access is required.");
       }
 
+      await assertNoCadPackages(files);
+
       // OVD-723: ask before the job exists so a blocked answer creates nothing.
       const resolution = files.length > 0 ? await resolveCleanExportControlAnswer({}) : null;
 
@@ -201,7 +204,15 @@ const JobCreate = () => {
       }
       return;
     }
-    const { accepted, errors } = validateQuoteFiles(Array.from(event.target.files ?? []));
+    const incomingFiles = Array.from(event.target.files ?? []);
+    try {
+      await assertNoCadPackages(incomingFiles);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to select files.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    const { accepted, errors } = validateQuoteFiles(incomingFiles);
     errors.forEach((error) => toast.error(error));
     setFiles((current) => [...current, ...accepted]);
 

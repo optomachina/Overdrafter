@@ -199,6 +199,46 @@ describe("PromptComposer reentrancy guards", () => {
     }));
   });
 
+  it("stages a Pack and Go zip when package imports are enabled", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const { fileInput } = renderComposerWith();
+    const file = new File(["PK\u0003\u0004zip"], "assembly.zip");
+    const bytes = new TextEncoder().encode("PK\u0003\u0004zip");
+    Object.defineProperty(file, "slice", { value: (start: number, end: number) => ({ arrayBuffer: async () => bytes.slice(start, end).buffer }) });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    await waitFor(() => expect(stagedChips("assembly.zip")).toHaveLength(1));
+    vi.unstubAllEnvs();
+  });
+
+  it("blocks submission while an assembly STEP is classified, then includes it", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    try {
+      let resolveScan: (value: string) => void = () => { throw new Error("Scan not started"); };
+      const scan = vi.fn(() => new Promise<string>((resolve) => { resolveScan = resolve; }));
+      const file = new File(["synthetic assembly"], "assembly.step", { type: "model/step" });
+      Object.defineProperty(file, "slice", { value: () => ({ text: scan }) });
+      const { fileInput, textarea, onSubmit } = renderComposerWith();
+      fireEvent.change(textarea, { target: { value: "Quote this assembly" } });
+      fireEvent.change(fileInput, { target: { files: [file] } });
+      await waitFor(() => expect(scan).toHaveBeenCalledOnce());
+
+      expect(screen.getByText("Checking file...")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      await act(async () => resolveScan("DATA;#1=PRODUCT('a');#2=PRODUCT('b');#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;"));
+      await waitFor(() => expect(stagedChips("assembly.step")).toHaveLength(1));
+      expect(screen.queryByText("Checking file...")).not.toBeInTheDocument();
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ files: [file] }));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("creates one draft when Enter is pressed twice during the access refetch", async () => {
     const refetch = holdAccessRefetch();
     const { onSubmit, textarea } = renderComposerWith();
