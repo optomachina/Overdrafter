@@ -1133,7 +1133,7 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect(planPackAndGo(zip, { readFile, limits }).memberBytes).toBe(memberTotal);
   });
 
-  it("dedupes uploads by the attempt-scoped path, fences each new path, and the closing sweep keeps them", async () => {
+  it("dedupes uploads by the attempt-scoped path, fences each new path, and the closing sweep deletes an unregistered orphan (OVD-1223)", async () => {
     const top = assemblyInfo([
       configuration(
         "Default",
@@ -1159,6 +1159,11 @@ describe("package size cap and member buffers (OVD-1212)", () => {
       calls.push({ fn: "listObjects", args: { prefix } });
       return listed;
     };
+    const discardUploads = ports.discardUploads;
+    ports.discardUploads = async (bucket, paths) => {
+      calls.push({ fn: "discardUploads", args: { paths } });
+      return discardUploads(bucket, paths);
+    };
     expect(await runCadPackageImport(ports, { importId: record.id, attempt: 3 }, { readFile, limits })).toMatchObject({ status: "succeeded" });
 
     const uploadCalls = calls.filter((call) => call.fn === "upload");
@@ -1174,10 +1179,15 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     const members = calls.filter((call) => call.fn === "cad_import_add_member_file").map((call) => String(call.args.p_storage_path));
     expect(members).toHaveLength(3);
     expect(new Set(members)).toEqual(new Set(paths));
-    // The closing sweep covers this attempt: registered objects stay, an unregistered orphan is deleted (OVD-1223).
+    // The closing sweep, after finish, is what deletes the unregistered orphan; registered objects stay (OVD-1223).
+    const prefix = `${record.jobId}/cad-imports/${record.id}/`;
     const finishAt = calls.findIndex((call) => call.fn === "cad_import_finish");
     expect(finishAt).toBeGreaterThan(-1);
-    expect(calls.slice(finishAt + 1).some((call) => call.fn === "listObjects")).toBe(true);
+    const afterFinish = calls.slice(finishAt + 1);
+    expect(afterFinish.some((call) => call.fn === "listObjects" && String(call.args.prefix) === prefix)).toBe(true);
+    expect(calls.slice(0, finishAt).filter((call) => call.fn === "discardUploads").every((call) => !(call.args.paths as string[]).includes(orphan))).toBe(true);
+    const discardsAfterFinish = afterFinish.filter((call) => call.fn === "discardUploads");
+    expect(discardsAfterFinish.some((call) => (call.args.paths as string[]).includes(orphan))).toBe(true);
     expect(uploads.has(orphan)).toBe(false);
     for (const storagePath of paths) {
       expect(registered.has(storagePath)).toBe(true);
