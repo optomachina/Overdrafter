@@ -1173,6 +1173,38 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     }
   });
 
+  it("deletes an unregistered attempt-scoped object on the closing sweep and keeps the registered uploads (OVD-1223)", async () => {
+    const top = assemblyInfo([
+      configuration(
+        "Default",
+        [component("Bracket", "Bracket.SLDPRT"), component("Bracket", "Bracket.SLDPRT", { instanceNumber: 2, configurationName: "Long" })],
+        true,
+      ),
+    ]);
+    const { zip, readFile } = sizedPackage(
+      { "Top.SLDASM": 1024, "Bracket.SLDPRT": 2048 },
+      { "Top.SLDASM": top, "Bracket.SLDPRT": info({ configurationNames: ["Default", "Long"] }) },
+    );
+    const { ports, calls, uploads, registered, record } = fakePorts({ source: zip, record: { attempt: 3 } });
+    const orphan = `${record.jobId}/cad-imports/${record.id}/${"ab".repeat(32)}/a3-orphan.SLDPRT`;
+    uploads.set(orphan, new Uint8Array([1]));
+    const listObjects = ports.listObjects;
+    ports.listObjects = async (bucket, prefix) => {
+      const listed = await listObjects(bucket, prefix);
+      calls.push({ fn: "listObjects", args: { prefix } });
+      return listed;
+    };
+
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 3 }, { readFile, limits })).toMatchObject({ status: "succeeded" });
+
+    const finishAt = calls.findIndex((call) => call.fn === "cad_import_finish");
+    expect(finishAt).toBeGreaterThan(-1);
+    expect(calls.slice(finishAt + 1).some((call) => call.fn === "listObjects")).toBe(true);
+    expect(uploads.has(orphan)).toBe(false);
+    expect(registered.size).toBeGreaterThan(0);
+    for (const storagePath of registered) expect(uploads.has(storagePath)).toBe(true);
+  });
+
   it("runs the real SOLIDWORKS parser on the synthetic fixtures and still reads each member once", async () => {
     const members = {
       "candidate/synthetic-assembly.SLDASM": read(path.join(SW, "synthetic-assembly.SLDASM")),
