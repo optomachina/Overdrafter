@@ -40,6 +40,7 @@ import { PartInfoPanel } from "@/components/workspace/PartInfoPanel";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { ClientExtractionStatusNotice } from "@/components/quotes/ClientExtractionStatusNotice";
 import { ExportControlStatusNotice } from "@/components/quotes/ExportControlStatusNotice";
+import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ClientPartHeader } from "@/components/quotes/ClientPartHeader";
 import { DrawingPreviewDialog } from "@/components/quotes/DrawingPreviewDialog";
 import { ClientQuoteRequestStatusCard } from "@/components/quotes/ClientWorkspacePanelContent";
@@ -639,6 +640,7 @@ const ClientPart = () => {
             ) : null}
             <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
             <ExportControlStatusNotice jobId={jobId} />
+            <CadImportProgressCard jobId={jobId} />
             {quoteRequestViewModel ? (
               <ClientQuoteRequestStatusCard
                 status={quoteRequestViewModel.status}

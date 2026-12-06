@@ -15,6 +15,7 @@ import { ProjectMembersDialog } from "@/components/chat/ProjectMembersDialog";
 import { PromptComposer } from "@/components/chat/PromptComposer";
 import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
 import { ClientQuoteDecisionPanel } from "@/components/quotes/ClientQuoteDecisionPanel";
+import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ClientSourcingResultPanel } from "@/components/quotes/ClientSourcingResultPanel";
 import { ProjectNameDialog } from "@/components/projects/ProjectNameDialog";
 import { Badge } from "@/components/ui/badge";
@@ -1553,6 +1554,7 @@ const ClientProject = () => {
                           </TableCell>
                           <TableCell className="max-w-[420px] px-4 py-2.5">
                             <p className="truncate text-[13px] text-foreground">{description}</p>
+                            <CadImportProgressCard jobId={job.id} className="mt-2" />
                           </TableCell>
                           <TableCell className="w-px whitespace-nowrap px-2 py-2.5 text-center">
                             <Badge
