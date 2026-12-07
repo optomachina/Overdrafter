@@ -195,13 +195,16 @@ vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
     children,
     uploadSlot,
     accountSlot,
+    headerContent,
   }: {
     children?: ReactNode;
     uploadSlot?: ReactNode;
     accountSlot?: ReactNode;
+    headerContent?: ReactNode;
   }) => (
     <div>
       <div>{uploadSlot}</div>
+      <div>{headerContent}</div>
       <div>{children}</div>
       <div>{accountSlot}</div>
     </div>
@@ -615,6 +618,11 @@ describe("top-level create actions", () => {
   });
 
   it("uses the file picker for the ClientPart header upload action", async () => {
+    // The header upload icon is part of the desktop composition (OVD-1227); phone moves it into the actions menu.
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
     api.fetchPartDetailByJobId.mockResolvedValue({
       job: makeJob({ organization_id: "org-shared-part" }),
       part: {

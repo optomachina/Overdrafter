@@ -241,15 +241,18 @@ vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
     accountSlot,
     title,
     uploadSlot,
+    headerContent,
   }: {
     children?: ReactNode;
     accountSlot?: ReactNode;
     title?: string;
     uploadSlot?: ReactNode;
+    headerContent?: ReactNode;
   }) => {
     lastShellProps = { title };
     return <div data-testid="client-shell">
-      <h1 data-testid="shell-title">{title}</h1>
+      <p data-testid="shell-title">{title}</p>
+      <div>{headerContent}</div>
       <div>{uploadSlot}</div>
       <div>{accountSlot}</div>
       <div>{children}</div>
@@ -319,6 +322,25 @@ vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({
   VersionHistoryPanel: (props: { jobFileId: string | null }) => (
     <section data-testid="version-history" data-job-file-id={props.jobFileId ?? ""}>Version history</section>
   ),
+}));
+
+// OVD-1227: the page reads these to hide empty sections; each test sets what they return.
+const secondaryReads = vi.hoisted(() => ({
+  usedIn: [] as Array<{ jobId: string; configuration: string | null; instances: number | null; dropped: boolean }>,
+  history: null as unknown,
+}));
+
+vi.mock("@/features/native-conversion/use-used-in", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/native-conversion/use-used-in")>()),
+  useUsedIn: (jobId: string | null, enabled: boolean) => ({
+    data: jobId && enabled ? secondaryReads.usedIn : undefined,
+    isError: false,
+  }),
+}));
+
+vi.mock("@/features/pdm-history/use-item-history", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/pdm-history/use-item-history")>()),
+  useItemHistory: (jobFileId: string | null) => ({ data: jobFileId ? secondaryReads.history : undefined }),
 }));
 
 vi.mock("@/features/native-conversion/UsedInPanel", () => ({
@@ -404,8 +426,8 @@ vi.mock("@/components/quotes/ClientWorkspacePanelContent", () => ({
       {heading ? <div>{heading}</div> : null}
       {detail ? <div>{detail}</div> : null}
       {onAction ? (
-        <button type="button" disabled={Boolean(actionDisabled || isBusy)} onClick={() => onAction()}>
-          {actionLabel ?? "Request Quote"}
+        <button type="button" aria-label={(actionLabel ?? "Quote") === "Quote" ? "Quote this part" : undefined} disabled={Boolean(actionDisabled || isBusy)} onClick={() => onAction()}>
+          {actionLabel ?? "Quote"}
         </button>
       ) : null}
     </div>
@@ -635,9 +657,35 @@ async function renderClientPartOnTab(tab?: "Request" | "Activity") {
   return result;
 }
 
+// OVD-1227: activity and comments are tabs of the panel under the viewer. Radix tabs activate on mouse down.
+async function openPanelTab(name: "Activity" | "Comments" | "BOM" | "Quotes" | "Used in") {
+  const tab = await screen.findByRole("tab", { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"));
+}
+
+/**
+ * OVD-1227: while quote access loads, the page shows one workspace placeholder for up to 8 s, then each slow read
+ * falls back to its own in-place state. Renders, checks the placeholder, and moves past the timeout.
+ */
+async function renderPastCombinedLoading(path: string) {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    renderWithClient(path);
+    expect(await screen.findByRole("status", { name: "Loading part workspace" })).toBeInTheDocument();
+    // No in-place "checking" state stacks under the placeholder (the header keeps only its screen-reader reason).
+    expect(screen.queryByText("Checking automatic quote access.", { selector: "div" })).not.toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(8_000);
+    });
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Loading part workspace" })).not.toBeInTheDocument());
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 async function openActivitySection() {
-  const summary = await screen.findByText("Activity and history");
-  fireEvent.click(summary);
+  await openPanelTab("Comments");
 }
 
 async function findRequestButton(name: string | RegExp) {
@@ -646,7 +694,7 @@ async function findRequestButton(name: string | RegExp) {
 }
 
 async function findRequestQuoteButton() {
-  return findRequestButton(/request (manual )?quote/i);
+  return findRequestButton(/^quote this part$/i);
 }
 
 async function clickRequestQuoteButton() {
@@ -1254,6 +1302,60 @@ describe("ClientPart", () => {
     await waitFor(() => expect(storedFile.downloadStoredFileBlob).toHaveBeenCalledWith(zip));
   });
 
+  it("gives an imported assembly its own page: BOM first, a summary rail, no part request form or Quote (OVD-1227)", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    mockPartWithCadFile({ original_name: "package.zip" });
+    const line = (name: string, quantity: number, purchased: boolean) => ({
+      key: name, itemId: name, name, partNumber: null, configuration: null, quantity, purchased,
+    });
+    importedPreview.fetchAssembly.mockResolvedValue({
+      name: "Synthetic assembly",
+      jobFileId: null,
+      configurationName: "Default",
+      status: "succeeded",
+      lines: [line("Plate", 1, false), line("Bracket", 2, false), line("Screw", 8, true)],
+      warnings: [],
+      placements: 11,
+    });
+    mockQuoteCollectionMode.automaticEnabled = false;
+    mockQuoteCollectionMode.state = "blocked";
+    mockQuoteCollectionMode.isLoading = false;
+
+    renderWithClient("/assemblies/job-1");
+
+    const rail = await screen.findByRole("complementary", { name: "Assembly details" });
+    expect(await screen.findByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true");
+    const summary = within(rail).getByRole("region", { name: "Assembly summary" });
+    expect(summary).toHaveTextContent("Synthetic assembly");
+    expect(summary).toHaveTextContent("2 parts · 3 pcs");
+    expect(summary).toHaveTextContent("1 parts · 8 pcs");
+    expect(screen.queryByTestId("part-info-panel")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("used-in")).not.toBeInTheDocument();
+    // The quote gate is closed, so the assembly is not offered a (disabled) Quote of its own.
+    expect(screen.queryByRole("button", { name: "Quote" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Quotes" })).not.toBeInTheDocument();
+
+    const next = within(rail).getByRole("region", { name: "Next step" });
+    expect(next).toHaveTextContent("Review the 2 made parts before quoting.");
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Comments" }), { button: 0 });
+    fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true"));
+  });
+
+  it("always pairs Needs specification review with a working Review specification step (OVD-1227)", async () => {
+    const detail = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue({ ...detail, job: { ...detail.job, status: "needs_spec_review" } });
+
+    renderWithClient("/parts/job-1");
+
+    const rail = await screen.findByRole("complementary", { name: "Part details" });
+    const next = within(rail).getByRole("region", { name: "Next step" });
+    const review = within(next).getByRole("button", { name: "Review specification" });
+    await screen.findByTestId("part-info-panel");
+    fireEvent.click(review);
+    await waitFor(() => expect(document.activeElement?.closest("#part-request-details")).not.toBeNull());
+  });
+
   it.each(["flag off", "no import", "unreadable root", "import read failure"])("keeps the uploaded STEP preview with %s", async (scenario) => {
     vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", scenario === "flag off" ? "0" : "1");
     importedPreview.realViewer = true;
@@ -1412,9 +1514,24 @@ describe("ClientPart", () => {
       mime_type: "application/octet-stream",
     });
 
+    secondaryReads.history = { item: { id: "item-1", kind: "assembly" }, versions: [] };
+
+    try {
+      renderWithClient("/parts/job-1");
+      await openPanelTab("Activity");
+
+      expect(await screen.findByTestId("version-history")).toHaveAttribute("data-job-file-id", "cad-file-asm");
+    } finally {
+      secondaryReads.history = null;
+    }
+  });
+
+  it("hides an empty Used in and an empty Activity tab instead of rendering them empty (OVD-1227)", async () => {
     renderWithClient("/parts/job-1");
 
-    expect(await screen.findByTestId("version-history")).toHaveAttribute("data-job-file-id", "cad-file-asm");
+    await screen.findByRole("tab", { name: "Comments" });
+    expect(screen.queryByRole("tab", { name: "Used in" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("used-in")).not.toBeInTheDocument();
   });
 
   it("does not mount Supabase-backed version history in fixture mode", async () => {
@@ -1432,11 +1549,18 @@ describe("ClientPart", () => {
   });
 
   it("mounts Used in for this job, naming assemblies only from the viewer's accessible jobs", async () => {
-    renderWithClient("/parts/job-1");
+    secondaryReads.usedIn = [{ jobId: "job-1", configuration: "Default", instances: 2, dropped: false }];
 
-    const usedIn = await screen.findByTestId("used-in");
-    expect(usedIn).toHaveAttribute("data-job-id", "job-1");
-    expect(usedIn).toHaveTextContent("BRKT-001");
+    try {
+      renderWithClient("/parts/job-1");
+      await openPanelTab("Used in");
+
+      const usedIn = await screen.findByTestId("used-in");
+      expect(usedIn).toHaveAttribute("data-job-id", "job-1");
+      expect(usedIn).toHaveTextContent("BRKT-001");
+    } finally {
+      secondaryReads.usedIn = [];
+    }
   });
 
   it("does not mount the Supabase-backed Used in panel in fixture mode", async () => {
@@ -1657,11 +1781,12 @@ describe("ClientPart", () => {
     mockQuoteCollectionMode.state = "unknown";
     mockQuoteCollectionMode.isLoading = true;
 
-    renderWithClient("/parts/job-1");
+    await renderPastCombinedLoading("/parts/job-1");
 
     await screen.findByText("Automatic quote access");
     expect(screen.getByText("Checking automatic quote access.", { selector: "div" })).toBeInTheDocument();
-    expect(screen.queryByText(/could not be verified/i)).not.toBeInTheDocument();
+    // The new-part access notice (founding beta) shares the rail; only the quote access copy is under test.
+    expect(screen.queryByText(/quote access could not be verified/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/automatic quote collection is not enabled/i)).not.toBeInTheDocument();
     const quoteButton = screen.getByRole("button", { name: "Quote" });
     expect(quoteButton).toBeDisabled();
@@ -2053,10 +2178,10 @@ describe("ClientPart", () => {
       const button = await screen.findByRole("button", { name: "Review order" });
       expect(button).toBeDisabled();
       expect(button).toHaveAccessibleDescription("Choose a package option to continue");
+      // OVD-1227: Review order is the header's primary action; its reason stays visible beside the comparison.
       const reason = screen.getByText("Choose a package option to continue");
       expect(reason).toBeVisible();
-      expect(reason.parentElement).toBe(button.parentElement);
-      expect(button.parentElement).toHaveClass("flex", "flex-col", "lg:items-end");
+      expect(reason).toHaveAttribute("id", button.getAttribute("aria-describedby"));
       expect(lastQuoteDecisionPanelProps?.selectedOption).toBeNull();
       api.persistClientQuoteSelection.mockReturnValue(new Promise(() => {}));
       await act(async () => {
@@ -3084,7 +3209,7 @@ describe("ClientPart", () => {
     await screen.findByText(/request was refused/i);
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /request (manual )?quote/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^quote this part$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check previous quote request" })).not.toBeInTheDocument();
     expect(api.requestXometryBetaDispatch).toHaveBeenCalledTimes(1);
     expect(api.requestQuote).not.toHaveBeenCalled();
@@ -3186,7 +3311,7 @@ describe("ClientPart", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     if (!mockQuoteCollectionMode.automaticEnabled) {
-      expect(screen.queryByRole("button", { name: /request (manual )?quote/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^quote this part$/i })).not.toBeInTheDocument();
     }
     fireEvent.click(await screen.findByRole("button", { name: "Check previous quote request" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
@@ -3226,7 +3351,7 @@ describe("ClientPart", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Send quote request" })).toBeDisabled());
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByRole("button", { name: "Check previous quote request" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /request (manual )?quote/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^quote this part$/i })).not.toBeInTheDocument();
     expect(api.requestXometryBetaDispatch).not.toHaveBeenCalled();
     expect(api.requestQuote).not.toHaveBeenCalled();
   });
@@ -3630,7 +3755,11 @@ describe("ClientPart", () => {
     });
 
     it("keeps the filter view only and never writes the request", async () => {
-      renderWithClient("/parts/job-1");
+      if (access.isLoading) {
+        await renderPastCombinedLoading("/parts/job-1");
+      } else {
+        renderWithClient("/parts/job-1");
+      }
 
       await screen.findByTestId("quote-selection-function-bar");
       fireEvent.change(screen.getByLabelText("Need by date"), { target: { value: "2026-04-22" } });
@@ -3643,7 +3772,11 @@ describe("ClientPart", () => {
     });
 
     it("shows the saved notice only after access loading settles", async () => {
-      renderWithClient("/parts/job-1");
+      if (access.isLoading) {
+        await renderPastCombinedLoading("/parts/job-1");
+      } else {
+        renderWithClient("/parts/job-1");
+      }
       await screen.findByTestId("quote-selection-function-bar");
       if (access.isLoading) {
         expect(screen.queryByRole("region", { name: "Need by date on the request" })).not.toBeInTheDocument();

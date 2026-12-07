@@ -55,6 +55,14 @@ type QuoteIntelligenceShellProps = {
     userId?: string;
     enabled: boolean;
   };
+  /**
+   * `fixed` (OVD-1227) fits a detail page to one screen: the workspace does not scroll, the page lays out
+   * its own inner scrollers, the fixture controls collapse to a header chip, and the caller places the
+   * new-part access notice.
+   */
+  readonly layout?: "scroll" | "fixed";
+  /** Replaces the chrome title with the page's own single-line header, for `fixed` detail pages. */
+  readonly headerContent?: ReactNode;
 };
 
 // Quotes live on the part, assembly and project they belong to; search is the box above these.
@@ -435,6 +443,8 @@ type WorkspaceHeaderProps = Readonly<{
   title: string;
   titleAsHeading: boolean;
   uploadSlot?: ReactNode;
+  headerContent?: ReactNode;
+  fixtureSlot?: ReactNode;
 }>;
 
 function WorkspaceHeader({
@@ -446,6 +456,8 @@ function WorkspaceHeader({
   title,
   titleAsHeading,
   uploadSlot,
+  headerContent,
+  fixtureSlot,
 }: WorkspaceHeaderProps) {
   return (
     <header className="relative z-40 flex h-14 shrink-0 items-center gap-3 border-b border-paper-hairline bg-paper px-3 sm:px-4">
@@ -471,7 +483,7 @@ function WorkspaceHeader({
         </NavLink>
       )}
 
-      {titleAsHeading ? (
+      {headerContent ?? (titleAsHeading ? (
         <h1 className="min-w-0 truncate font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-ink">
           {title}
         </h1>
@@ -482,9 +494,10 @@ function WorkspaceHeader({
         >
           {title}
         </p>
-      )}
+      ))}
 
-      <div className="ml-auto flex min-w-0 items-center gap-2">
+      <div className={cn("flex shrink-0 items-center gap-2", !headerContent && "ml-auto min-w-0")}>
+        {fixtureSlot}
         {jarvisDoorEnabled ? (
           <NavLink
             to="/jarvis"
@@ -492,7 +505,7 @@ function WorkspaceHeader({
             className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] px-2 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-paper-muted transition-colors hover:bg-paper-inset hover:text-paper-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red"
           >
             <Sparkles className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            <span className="hidden sm:inline">Jarvis</span>
+            <span className={cn("hidden", headerContent ? "2xl:inline" : "sm:inline")}>Jarvis</span>
           </NavLink>
         ) : null}
         {uploadSlot}
@@ -512,7 +525,10 @@ export function QuoteIntelligenceShell({
   children,
   contentClassName,
   foundingBetaAccess,
+  layout = "scroll",
+  headerContent,
 }: QuoteIntelligenceShellProps) {
+  const fixed = layout === "fixed";
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isIosApp = searchParams.get("app") === "ios";
@@ -573,23 +589,35 @@ export function QuoteIntelligenceShell({
             title={title}
             titleAsHeading={titleAsHeading}
             uploadSlot={uploadSlot}
+            headerContent={headerContent}
+            fixtureSlot={fixed ? <FixturePanel variant="chip" /> : null}
           />
           {isIosApp ? <IosCollectionNavigation /> : null}
-          <FixturePanel />
-          <FoundingBetaAccessNotice
-            organizationId={foundingBetaAccess?.organizationId}
-            userId={foundingBetaAccess?.userId}
-            enabled={foundingBetaAccess?.enabled ?? false}
-          />
+          {fixed ? null : (
+            <>
+              <FixturePanel />
+              <FoundingBetaAccessNotice
+                organizationId={foundingBetaAccess?.organizationId}
+                userId={foundingBetaAccess?.userId}
+                enabled={foundingBetaAccess?.enabled ?? false}
+              />
+            </>
+          )}
 
           <div className="flex min-h-0 min-w-0 flex-1">
             <main
               data-workspace-scroll="primary"
-              className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+              data-workspace-layout={layout}
+              className={cn(
+                "min-h-0 min-w-0 flex-1",
+                fixed ? "relative flex flex-col overflow-hidden" : "overflow-y-auto overscroll-contain",
+              )}
             >
               <div
                 className={cn(
-                  "mx-auto w-full max-w-[1440px] px-4 pb-12 pt-6 sm:px-6 md:pt-8",
+                  fixed
+                    ? "flex min-h-0 w-full flex-1 flex-col"
+                    : "mx-auto w-full max-w-[1440px] px-4 pb-12 pt-6 sm:px-6 md:pt-8",
                   contentClassName,
                 )}
               >

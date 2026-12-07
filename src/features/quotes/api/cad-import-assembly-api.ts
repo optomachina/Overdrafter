@@ -129,6 +129,11 @@ export async function fetchAllRows<T>(
  * no finished import with a single top-level assembly.
  */
 export async function fetchImportedAssembly(jobId: string): Promise<ImportedAssembly | null> {
+  if (import.meta.env.DEV || import.meta.env.MODE === "test") {
+    const { getFixtureImportedAssembly } = await import("@/features/quotes/imported-assembly-fixture");
+    const fixture = getFixtureImportedAssembly(jobId);
+    if (fixture !== undefined) return fixture;
+  }
   const { data: imports, error: importError } = await (untypedSupabase.from("cad_imports") as LatestImportQuery)
     .select("status, root_item_version_id, configuration_name, report")
     .eq("job_id", jobId)

@@ -52,8 +52,8 @@ function UnsupportedPackagePanel({
   const showProcessSelector = requiresProcessSelection && Boolean(onProcessSelect);
 
   return (
-    <section className="rounded-[22px] border border-border bg-ws-card p-5">
-      <Badge className="border border-border bg-muted font-mono text-muted-foreground">
+    <section className="rounded-[2px] border border-border p-4">
+      <Badge className="rounded-[2px] border border-border bg-transparent font-mono text-muted-foreground hover:bg-transparent">
         Action needed
       </Badge>
       <h2 className="mt-3 text-lg font-semibold text-foreground">{result.title}</h2>
