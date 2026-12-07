@@ -4,7 +4,7 @@ import { test, expect } from "./test";
 // OVD-1227: part and assembly detail fit one screen. The document never scrolls; panes scroll inside.
 const SCENARIOS = [
   ["part-quoted", "/parts/fx-job-quoted-a?fixture=client-quoted&debug=1"],
-  ["assembly-quoted", "/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1"],
+  ["assembly-quoted", "/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1&importedFixture=1"],
   ["part-needs-attention", "/parts/fx-job-needs-attention?fixture=client-needs-attention&debug=1"],
   ["part-comparison", "/parts/fx-job-comparison?fixture=client-comparison&debug=1"],
 ] as const;
@@ -151,7 +151,7 @@ test.describe("one-screen part and assembly detail", { tag: "@fixture" }, () => 
         "The imported-assembly fixture renders only with the CAD package import flag on.",
       );
       await page.setViewportSize(viewport);
-      await openDetail(page, "/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1");
+      await openDetail(page, "/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1&importedFixture=1");
 
       await expect(page.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true");
       const bom = page.getByRole("region", { name: "Imported assembly" });

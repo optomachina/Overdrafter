@@ -66,9 +66,15 @@ function buildLines(): ImportedAssemblyLine[] {
   return [...made, ...purchased].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** `undefined` outside fixture mode, so callers fall through to the real read. */
+/** Opt-in: fixture mode plus `?importedFixture=1`, so other fixture journeys keep their own import data. */
+function isImportedFixtureRequested(): boolean {
+  return isFixtureModeEnabled() && typeof window !== "undefined"
+    && new URLSearchParams(window.location.search).get("importedFixture") === "1";
+}
+
+/** `undefined` unless the imported-assembly fixture was asked for, so callers fall through to the real read. */
 export function getFixtureImportedAssembly(jobId: string): ImportedAssembly | null | undefined {
-  if (!isFixtureModeEnabled()) return undefined;
+  if (!isImportedFixtureRequested()) return undefined;
   if (!FIXTURE_ASSEMBLY_JOB_IDS.has(jobId)) return null;
   const lines = buildLines();
   return {
@@ -82,9 +88,9 @@ export function getFixtureImportedAssembly(jobId: string): ImportedAssembly | nu
   };
 }
 
-/** `undefined` outside fixture mode, so callers fall through to the real read. */
+/** `undefined` unless the imported-assembly fixture was asked for, so callers fall through to the real read. */
 export function getFixtureCadImports(jobId: string): CadImport[] | undefined {
-  if (!isFixtureModeEnabled()) return undefined;
+  if (!isImportedFixtureRequested()) return undefined;
   if (!FIXTURE_ASSEMBLY_JOB_IDS.has(jobId)) return [];
   const total = MADE.length + PURCHASED.length;
   return [{ id: "fx-cad-import-1", sourceKind: "packgo_zip", status: "partial", partsTotal: total, partsDone: total - 1, error: null }];
