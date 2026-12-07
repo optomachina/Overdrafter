@@ -1228,6 +1228,35 @@ describe("ClientPart", () => {
     });
   });
 
+  it.each([
+    { jobSelection: null, purchased: true, quoteDisabled: false },
+    { jobSelection: "custom", purchased: true, quoteDisabled: false },
+    { jobSelection: "cots", purchased: false, quoteDisabled: true },
+  ])("bases job quoting on $jobSelection while the focused item purchased flag is $purchased", async ({ jobSelection, purchased, quoteDisabled }) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const detail = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue({
+      ...detail,
+      job: { ...detail.job, custom_or_cots_override: jobSelection },
+    });
+    importedPreview.fetchAssembly.mockResolvedValue({
+      name: "Synthetic assembly", configurationName: null, status: "succeeded",
+      lines: [{ key: "synthetic-item", itemId: "synthetic-item", name: "Synthetic part", partNumber: null, configuration: null, quantity: 1, purchased }],
+      warnings: [], placements: 1,
+    });
+    renderWithClient("/assemblies/job-1?item=synthetic-item");
+    const sourcingControls = await screen.findAllByRole("group", { name: "Custom or COTS" });
+    for (const sourcing of sourcingControls) {
+      expect(within(sourcing).getByRole("button", { name: purchased ? "COTS" : "Custom" })).toHaveAttribute("aria-pressed", "true");
+    }
+    const quote = screen.getByRole("button", { name: "Quote" });
+    if (quoteDisabled) expect(quote).toBeDisabled();
+    else expect(quote).toBeEnabled();
+    const blocker = "This part is marked COTS and is not sent for fabrication quotes.";
+    if (quoteDisabled) expect(screen.getAllByText(blocker).length).toBeGreaterThan(0);
+    else expect(screen.queryByText(blocker)).not.toBeInTheDocument();
+  });
+
   it.each([false, true])("previews the imported root with a reused file outside the current job: %s", async (reused) => {
     vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
     importedPreview.realViewer = true;

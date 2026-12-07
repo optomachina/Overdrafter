@@ -445,7 +445,6 @@ const ClientPart = () => {
   const focusedItemId = searchParams.get("item");
   const focusedImportedLine = importedAssembly.data?.lines.find((line) => line.itemId === focusedItemId);
   const jobIsCots = isCots({ override: readCustomOrCotsOverride(partDetail?.job) });
-  const isCotsPart = focusedItemId ? Boolean(focusedImportedLine?.purchased) : jobIsCots;
   const quoteRequestViewModel =
     partDetail?.job
       ? buildQuoteRequestViewModel({
@@ -453,7 +452,7 @@ const ClientPart = () => {
           part: partDetail.part,
           latestQuoteRequest: partDetail.latestQuoteRequest,
           latestQuoteRun: partDetail.latestQuoteRun,
-          isCotsPart,
+          isCotsPart: jobIsCots,
         })
       : null;
 
@@ -855,15 +854,15 @@ const ClientPart = () => {
                     <Button
                       type="button"
                       onClick={() => setIsQuoteRequestFlowOpen(true)}
-                      disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled || isCotsPart}
-                      title={isCotsPart ? "This part is marked COTS and is not sent for fabrication quotes." : isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
-                      aria-describedby={isCotsPart || isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
+                      disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled || jobIsCots}
+                      title={jobIsCots ? "This part is marked COTS and is not sent for fabrication quotes." : isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
+                      aria-describedby={jobIsCots || isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
                     >
                       Quote
                     </Button>
-                    {isCotsPart || isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
+                    {jobIsCots || isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
                       <span id="quote-disabled-reason" className="sr-only">
-                        {isCotsPart ? "This part is marked COTS and is not sent for fabrication quotes." : quoteAccessMessage}
+                        {jobIsCots ? "This part is marked COTS and is not sent for fabrication quotes." : quoteAccessMessage}
                       </span>
                     ) : null}
                     <Button

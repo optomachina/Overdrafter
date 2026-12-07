@@ -68,10 +68,7 @@ begin
 
   if p_item_id is not null then
     select item.* into v_item from public.items item where item.id = p_item_id;
-    if v_item.id is null then
-      raise exception 'Item % not found.', p_item_id;
-    end if;
-    if not public.pdm_item_editable(v_item.organization_id, v_item.project_id, v_item.job_id) then
+    if v_item.id is null or not public.pdm_item_editable(v_item.organization_id, v_item.project_id, v_item.job_id) then
       raise exception 'You do not have permission to edit this part.';
     end if;
     update public.items
@@ -166,6 +163,10 @@ security definer
 set search_path = pg_catalog
 as $$
 begin
+  perform public.require_verified_auth();
+  if not public.user_can_edit_job(p_job_id) then
+    raise exception 'You do not have permission to request quotes for job %.', p_job_id;
+  end if;
   if public.job_is_marked_cots(p_job_id) then
     raise exception 'cots_parts_are_not_quoted' using errcode = 'P0001';
   end if;

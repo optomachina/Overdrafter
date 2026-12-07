@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(26);
+select plan(31);
 
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values
@@ -96,6 +96,11 @@ select throws_ok(
   'P0001',
   'You do not have permission to edit this part.',
   'a user outside the organization cannot change the override');
+select throws_ok(
+  $$select public.api_set_custom_or_cots('cots', 'c0750000-0000-4000-8000-000000000099', null)$$,
+  'P0001',
+  'You do not have permission to edit this part.',
+  'a missing item returns the same permission error as a forbidden item');
 reset role;
 
 select is((select item.custom_or_cots_override from public.items item join public.item_versions v on v.item_id = item.id where v.id = (select id from t where key = 'bracket')),
@@ -143,6 +148,26 @@ select throws_ok(
   'P0001',
   'You do not have permission to edit job c0750000-0000-4000-8000-000000000020.',
   'a user outside the organization cannot change a job override');
+select throws_ok(
+  $$select public.api_set_custom_or_cots('custom', null, 'c0750000-0000-4000-8000-000000000099')$$,
+  'P0001',
+  'You do not have permission to edit job c0750000-0000-4000-8000-000000000099.',
+  'a missing job returns a permission error instead of revealing existence');
+select throws_ok(
+  $$select public.api_get_xometry_beta_dispatch_scope('c0750000-0000-4000-8000-000000000020', 'inch')$$,
+  'P0001',
+  'You do not have permission to request quotes for job c0750000-0000-4000-8000-000000000020.',
+  'the scope RPC denies an outsider before revealing the job COTS selection');
+select throws_ok(
+  $$select public.api_get_xometry_beta_dispatch_scope('c0750000-0000-4000-8000-000000000099', 'inch')$$,
+  'P0001',
+  'You do not have permission to request quotes for job c0750000-0000-4000-8000-000000000099.',
+  'the scope RPC returns a permission error for a missing job');
+select throws_ok(
+  $$select public.api_request_quote_scoped('c0750000-0000-4000-8000-000000000020', '{}')$$,
+  'P0001',
+  'You do not have permission to request quotes for job c0750000-0000-4000-8000-000000000020.',
+  'the quote RPC denies an outsider before revealing the job COTS selection');
 reset role;
 
 -- The quote_requests trigger refuses a COTS job even from a direct insert.

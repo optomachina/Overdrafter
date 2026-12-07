@@ -2194,6 +2194,7 @@ export type Database = {
           archived_at: string | null
           created_at: string
           created_by: string
+          custom_or_cots_override: string | null
           description: string | null
           id: string
           organization_id: string
@@ -2215,6 +2216,7 @@ export type Database = {
           archived_at?: string | null
           created_at?: string
           created_by: string
+          custom_or_cots_override?: string | null
           description?: string | null
           id?: string
           organization_id: string
@@ -2236,6 +2238,7 @@ export type Database = {
           archived_at?: string | null
           created_at?: string
           created_by?: string
+          custom_or_cots_override?: string | null
           description?: string | null
           id?: string
           organization_id?: string

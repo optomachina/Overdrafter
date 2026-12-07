@@ -18,9 +18,8 @@ export type QuoteIntelligenceJob = Pick<
   | "primary_service_kind"
   | "created_at"
   | "updated_at"
-> & {
-  custom_or_cots_override?: "custom" | "cots" | null;
-};
+  | "custom_or_cots_override"
+>;
 
 export type QuoteIntelligenceSummary = Pick<
   JobPartSummary,
