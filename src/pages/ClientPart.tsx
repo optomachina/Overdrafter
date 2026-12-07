@@ -33,6 +33,10 @@ import { PartViewerRow } from "@/components/quotes/PartViewerRow";
 import { AssemblyDetailSection } from "@/features/native-conversion/AssemblyDetail";
 import type { KeyedStepBom } from "@/features/native-conversion/assembly-bom";
 import { UsedInPanel } from "@/features/native-conversion/UsedInPanel";
+import { resolveUsedIn, useUsedIn } from "@/features/native-conversion/use-used-in";
+import { AssemblyFilesPane, useAssemblyReferences } from "@/features/native-conversion/AssemblyFilesPane";
+import { useItemHistory } from "@/features/pdm-history/use-item-history";
+import { derivePartNextAction } from "@/features/quotes/part-next-action";
 import { useQuoteReferences } from "@/components/quote-intelligence/useQuoteReferences";
 import { QuoteSelectionFunctionBar } from "@/components/quotes/QuoteSelectionFunctionBar";
 import { SavedNeedByNotice } from "@/components/quotes/SavedNeedByNotice";
@@ -182,6 +186,51 @@ function PanelContent({
     >
       {children}
     </TabsContent>
+  );
+}
+
+/** OVD-1227: past this, a slow quote-access or import read falls back to its own in-place state. */
+const DETAIL_SETTLE_TIMEOUT_MS = 8_000;
+
+/** One placeholder for the whole workspace while its reads settle, shaped like the page it becomes. */
+function DetailSkeleton({ layoutMode }: { readonly layoutMode: ReturnType<typeof useDetailLayoutMode> }) {
+  const block = "rounded-[2px] bg-paper-inset motion-safe:animate-pulse";
+  return (
+    <div
+      role="status"
+      aria-label="Loading part workspace"
+      aria-busy="true"
+      className={cn(
+        "relative min-h-0 flex-1",
+        layoutMode === "desktop"
+          ? "grid grid-cols-[minmax(0,1fr)_360px] grid-rows-[minmax(0,1fr)_minmax(200px,36%)] xl:grid-cols-[minmax(0,1fr)_380px]"
+          : "flex flex-col",
+      )}
+    >
+      <div className={cn("p-3", layoutMode === "desktop" ? "col-start-1 row-start-1" : "h-[38dvh] shrink-0")}>
+        <div className={cn(block, "h-full")} />
+      </div>
+      <div
+        className={cn(
+          "space-y-3 px-4 pt-3",
+          layoutMode === "desktop" ? "col-start-2 row-span-2 row-start-1 border-l border-border" : "border-t border-border",
+        )}
+      >
+        <div className={cn(block, "h-14")} />
+        <div className={cn(block, "h-4 w-2/3")} />
+        <div className={cn(block, "h-4 w-1/2")} />
+      </div>
+      {layoutMode === "desktop" ? (
+        <div className="col-start-1 row-start-2 space-y-2 border-t border-border px-4 pt-3">
+          <div className={cn(block, "h-4 w-1/3")} />
+          <div className={cn(block, "h-4 w-1/2")} />
+        </div>
+      ) : null}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden="true" />
+        <span className="sr-only">Loading part</span>
+      </div>
+    </div>
   );
 }
 
@@ -416,6 +465,18 @@ const ClientPart = () => {
     [accessibleJobs, summariesByJobId],
   );
   const quoteReference = useQuoteReferences(jobId ? [jobId] : []).get(jobId) ?? null;
+  // OVD-1227: secondary reads, so each section renders only when it has something to show.
+  const fixtureMode = isFixtureModeEnabled();
+  const assemblyReferences = useAssemblyReferences(cadFile);
+  // "Used in" and version history read Supabase directly; fixture parts have neither.
+  const usedInQuery = useUsedIn(fixtureMode ? null : jobId, Boolean(user) && isVerifiedAuth);
+  const usedInAssemblies = useMemo(
+    () => resolveUsedIn(usedInQuery.data ?? [], accessibleJobNames),
+    [usedInQuery.data, accessibleJobNames],
+  );
+  const versionHistory = useItemHistory(fixtureMode ? null : cadFile?.id ?? drawingFile?.id ?? null);
+  const [settleTimedOut, setSettleTimedOut] = useState(false);
+  const railRef = useRef<HTMLElement>(null);
   const [comments, setComments] = useState<LocalComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
   const [showCancelRequestDialog, setShowCancelRequestDialog] = useState(false);
@@ -447,6 +508,9 @@ const ClientPart = () => {
 
   useEffect(() => {
     setPanelTab(null);
+    setSettleTimedOut(false);
+    const timer = window.setTimeout(() => setSettleTimedOut(true), DETAIL_SETTLE_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
   }, [jobId]);
 
   useEffect(() => {
@@ -663,9 +727,18 @@ const ClientPart = () => {
   const quoteActionBlocked =
     !automaticQuoteCollectionEnabled &&
     (quoteRequestViewModel?.action.kind === "request" || quoteRequestViewModel?.action.kind === "retry");
-  const quoteStatusCard = quoteRequestViewModel ? (
+  const isNativeAssembly = Boolean(cadFile && /\.sldasm$/i.test(cadFile.original_name));
+  const assemblyData = importPreviewEnabled ? importedAssembly.data ?? null : null;
+  const hasBom = Boolean(assemblyData) || isNativeAssembly;
+  // OVD-1227: a job whose CAD is an assembly, or that imported one, gets the assembly page whatever its route.
+  const isAssemblyView = hasBom;
+  // An assembly gets a quote status only once a request exists; it is not offered a request for itself.
+  const showQuoteStatusCard = Boolean(quoteRequestViewModel) &&
+    !(isAssemblyView && quoteRequestViewModel?.status === "not_requested");
+  const quoteStatusCard = quoteRequestViewModel && showQuoteStatusCard ? (
     <ClientQuoteRequestStatusCard
       density="compact"
+      className="rounded-none border-x-0 border-b-0 px-0 pb-0"
       showLabel={layoutMode !== "desktop"}
       status={quoteRequestViewModel.status}
       tone={quoteRequestViewModel.tone}
@@ -726,6 +799,8 @@ const ClientPart = () => {
     </section>
   ) : null;
 
+  const importSourceName =
+    partDetail?.files.find((file) => /\.zip$/i.test(file.original_name))?.original_name ?? cadFile?.original_name ?? null;
   // Notices render as slim hairline rows; each component renders nothing when it has nothing to say.
   const notices = (
     <div className="divide-y divide-border border-y border-border empty:hidden [&>*]:rounded-none [&>*]:border-x-0 [&>*]:border-y-0 [&>*]:bg-transparent [&>*]:px-0 [&>*]:py-2.5">
@@ -740,7 +815,7 @@ const ClientPart = () => {
       />
       <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
       <ExportControlStatusNotice jobId={jobId} />
-      <CadImportProgressCard jobId={jobId} />
+      <CadImportProgressCard jobId={jobId} fileName={importSourceName} />
       {canRecoverQuoteRequest ? (
         <section aria-label="Previous quote request" className="space-y-2">
           <p className="text-xs text-muted-foreground">
@@ -760,8 +835,10 @@ const ClientPart = () => {
     </div>
   );
 
+  // The next action's "Review specification" scrolls here and focuses the first field.
   const partInformation =
     partDetail?.job && presentation ? (
+      <div id="part-request-details" className="scroll-mt-3">
       <PartInfoPanel
         density="compact"
         effectiveRequestDraft={effectiveRequestDraft}
@@ -778,24 +855,150 @@ const ClientPart = () => {
         singleQuantity={singleQuantity}
         jobTags={partDetail.job.tags}
       />
+      </div>
     ) : null;
 
-  const usedIn = isFixtureModeEnabled() ? null : (
-    // Reads native_cad_conversions directly; fixture parts have no conversion rows.
-    <UsedInPanel jobId={jobId} namesByJobId={accessibleJobNames} enabled={Boolean(user) && isVerifiedAuth} />
-  );
+  // Empty secondary sections are hidden: "Used in" shows only once it names an assembly (or fails to load).
+  const showUsedIn = usedInAssemblies.length > 0 || usedInQuery.isError;
+  const usedIn = showUsedIn ? (
+    <UsedInPanel jobId={jobId} namesByJobId={accessibleJobNames} enabled={Boolean(user) && isVerifiedAuth} className="border-0" />
+  ) : null;
 
-  const isNativeAssembly = Boolean(cadFile && /\.sldasm$/i.test(cadFile.original_name));
-  const hasBom = Boolean(importedAssembly.data) || isNativeAssembly;
+  const madeLines = assemblyData ? assemblyData.lines.filter((line) => !line.purchased) : null;
+  const purchasedLines = assemblyData ? assemblyData.lines.filter((line) => line.purchased) : null;
+  const quoteStatus = quoteRequestViewModel?.status ?? null;
+  const hasQuoteContent =
+    !isAssemblyView || (quoteStatus !== null && quoteStatus !== "not_requested") || rankedQuoteOptions.length > 0;
+  const hasActivity = activityEntries.length > 0 || Boolean(versionHistory.data);
   const focusedImportItem = searchParams.get("item");
-  const defaultPanelTab = hasBom && (underAssemblies || focusedImportItem) ? "bom" : layoutMode === "desktop" ? "quotes" : "overview";
+  const defaultPanelTab = hasBom && (isAssemblyView || focusedImportItem) ? "bom" : layoutMode === "desktop" ? "quotes" : "overview";
   const availablePanelTabs = new Set([
-    "quotes",
+    ...(hasQuoteContent ? ["quotes"] : []),
     ...(hasBom ? ["bom"] : []),
-    ...(layoutMode === "desktop" ? ["activity", "comments"] : ["overview", "details"]),
-    ...(layoutMode === "tablet" ? ["activity", "comments"] : []),
+    ...(assemblyReferences.show ? ["files"] : []),
+    ...(layoutMode === "desktop" ? [] : ["overview"]),
+    ...(layoutMode !== "desktop" && !isAssemblyView ? ["details"] : []),
+    ...(layoutMode !== "phone" && hasActivity ? ["activity"] : []),
+    ...(layoutMode !== "phone" ? ["comments"] : []),
+    ...(layoutMode !== "phone" && showUsedIn ? ["used-in"] : []),
   ]);
   const activePanelTab = requestedPanelTab && availablePanelTabs.has(requestedPanelTab) ? requestedPanelTab : defaultPanelTab;
+
+  const quoteUnavailable = isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled;
+  // OVD-1227: one placeholder until the part, its quote access and its imported assembly have settled, so the page
+  // never stacks "checking…" states; past the timeout each slow read shows its own normal state in place.
+  const isDetailSettling =
+    isPartDetailLoading || (!settleTimedOut && (isQuoteCollectionModeLoading || (importPreviewEnabled && importedAssembly.isLoading)));
+  const nextAction = partDetail?.job
+    ? derivePartNextAction({
+        isAssembly: isAssemblyView,
+        jobStatus: partDetail.job.status,
+        archived: Boolean(partDetail.job.archived_at),
+        quoteStatus,
+        blockerReasons: quoteRequestViewModel?.blockerReasons ?? [],
+        hasQuoteOptions: rankedQuoteOptions.length > 0,
+        missingFiles: assemblyReferences.show ? assemblyReferences.unresolved : 0,
+        madeParts: madeLines?.length ?? null,
+        sourcingIssue: sourcingResult?.outcome === "unsupported_package" ? sourcingResult.title : null,
+        quoteAvailable: !quoteUnavailable,
+        quoteUnavailableReason: quoteAccessMessage,
+      })
+    : null;
+
+  const openPanelTab = (tab: string) => {
+    setPanelTab(tab);
+  };
+  const openRequestDetails = () => {
+    if (layoutMode !== "desktop") {
+      setPanelTab("details");
+    }
+    window.requestAnimationFrame(() => {
+      const details = document.getElementById("part-request-details");
+      if (!details) return;
+      // Scroll only the pane that holds the details; the page frame itself never scrolls.
+      if (layoutMode === "desktop" && railRef.current) {
+        railRef.current.scrollTo?.({ top: Math.max(details.offsetTop - 12, 0), behavior: "smooth" });
+      }
+      details.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select, [role=combobox]")?.focus({ preventScroll: true });
+    });
+  };
+  const runNextAction = () => {
+    switch (nextAction?.kind) {
+      case "upload_missing_files":
+        openPanelTab("files");
+        return;
+      case "compare_quotes":
+      case "resolve_request":
+        openPanelTab("quotes");
+        return;
+      case "review_parts":
+        openPanelTab("bom");
+        return;
+      case "review_specification":
+        openRequestDetails();
+        return;
+      case "retry_quote":
+      case "request_quote":
+        handleQuoteRequestFlowOpenChange(true);
+        return;
+      default:
+        return;
+    }
+  };
+  const nextActionButton = (className?: string) => nextAction?.actionLabel && !nextActionCarriedByStatusCard ? (
+    <Button type="button" variant="outline" className={cn(HEADER_BUTTON, PRIMARY_BUTTON, "shrink-0", className)} onClick={runNextAction}>
+      {nextAction.actionLabel}
+    </Button>
+  ) : null;
+  // The quote status card already leads with these steps (its own line and button), so it carries them.
+  const nextActionCarriedByStatusCard = showQuoteStatusCard && (
+    nextAction?.kind === "request_quote" ||
+    nextAction?.kind === "retry_quote" ||
+    nextAction?.kind === "quote_unavailable" ||
+    nextAction?.kind === "quote_in_progress" ||
+    nextAction?.kind === "closed"
+  );
+  const nextActionBlock = nextAction && !nextActionCarriedByStatusCard ? (
+    <section
+      aria-label="Next step"
+      data-next-action={nextAction.kind}
+      className="flex items-center justify-between gap-3 border-l-2 border-paper-red py-0.5 pl-3"
+    >
+      <div className="min-w-0">
+        <p className="font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">Next step</p>
+        <p className="mt-0.5 text-[13px] leading-5 text-foreground">{nextAction.line}</p>
+      </div>
+      {layoutMode === "phone" ? null : nextActionButton()}
+    </section>
+  ) : null;
+
+  // The assembly's rail: what it is and what it is made of, instead of a part request form.
+  const summaryRow = (label: string, value: ReactNode) => (
+    <div key={label} className="contents">
+      <dt className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate text-foreground">{value}</dd>
+    </div>
+  );
+  const sumQuantity = (lines: readonly { quantity: number }[]) => lines.reduce((total, line) => total + line.quantity, 0);
+  const assemblySummary = isAssemblyView ? (
+    <section aria-label="Assembly summary" className="space-y-2">
+      <p className="break-words text-[15px] font-medium leading-5 text-foreground">{assemblyData?.name ?? displayPartTitle}</p>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 font-mono text-[12px]">
+        {summaryRow("Config", assemblyData?.configurationName ?? assemblyReferences.exportedConfiguration ?? "—")}
+        {summaryRow("Status", assemblyData
+          ? assemblyData.status === "partial" ? "Partly imported" : "Imported"
+          : assemblyReferences.status === "succeeded" ? "Converted"
+          : assemblyReferences.status === "failed" ? "Conversion failed"
+          : assemblyReferences.status ? "Converting" : "—")}
+        {madeLines ? summaryRow("Made", `${madeLines.length} parts · ${sumQuantity(madeLines)} pcs`) : null}
+        {purchasedLines ? summaryRow("Purchased", `${purchasedLines.length} parts · ${sumQuantity(purchasedLines)} pcs`) : null}
+        {assemblyData ? summaryRow("Placements", String(assemblyData.placements)) : null}
+        {assemblyReferences.show
+          ? summaryRow("Files", `${assemblyReferences.report.found.length} found · ${assemblyReferences.unresolved} missing`)
+          : null}
+      </dl>
+    </section>
+  ) : null;
 
   const viewer = (
     <PartViewerRow
@@ -937,14 +1140,17 @@ const ClientPart = () => {
     </div>
   ) : null;
 
-  const activityPane = (
+  const activityPane = hasActivity ? (
     <div className="space-y-3">
-      <ActivityLog entries={activityEntries} density="compact" />
-      {/* Version history reads Supabase directly; fixture parts have no history rows. */}
-      {isFixtureModeEnabled() ? null : (
-        <VersionHistoryPanel jobFileId={cadFile?.id ?? drawingFile?.id ?? null} className="rounded-[2px]" />
-      )}
+      {activityEntries.length > 0 ? <ActivityLog entries={activityEntries} density="compact" /> : null}
+      {versionHistory.data ? (
+        <VersionHistoryPanel jobFileId={cadFile?.id ?? drawingFile?.id ?? null} className="rounded-[2px] border-0 bg-transparent p-0" />
+      ) : null}
     </div>
+  ) : null;
+
+  const filesPane = (
+    <AssemblyFilesPane cadFile={cadFile} references={assemblyReferences} actions={assemblyReferenceActions} />
   );
 
   const commentsPane = (
@@ -1079,7 +1285,6 @@ const ClientPart = () => {
     </DropdownMenu>
   );
 
-  const quoteUnavailable = isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled;
   const quoteButton = (primary: boolean) => (
     <Button
       type="button"
@@ -1107,13 +1312,15 @@ const ClientPart = () => {
       <MoveRight className="h-4 w-4" />
     </Button>
   );
-  // One primary action: Review order once the procurement handoff is on, otherwise Quote.
-  const primaryActions = isOrderReviewEnabled() ? (
+  // The next step in the rail is the primary action; Quote stays a header tool. An assembly gets Quote only when the
+  // existing quote gate is open, never a disabled one.
+  const showQuoteButton = !isAssemblyView || !quoteUnavailable;
+  const primaryActions = (
     <>
-      {quoteButton(false)}
-      {reviewOrderButton}
+      {showQuoteButton ? quoteButton(false) : null}
+      {isOrderReviewEnabled() ? reviewOrderButton : null}
     </>
-  ) : quoteButton(true);
+  );
 
   const statusWord = quoteRequestViewModel?.label ?? null;
   const headerContent = (
@@ -1283,41 +1490,40 @@ const ClientPart = () => {
           />
         }
       >
-        {isPartDetailLoading ? (
-          <div className="flex flex-1 items-center justify-center">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : null}
-        {!isPartDetailLoading && (!partDetail?.job || !presentation) ? (
+        {isDetailSettling ? <DetailSkeleton layoutMode={layoutMode} /> : null}
+        {!isDetailSettling && (!partDetail?.job || !presentation) ? (
           <p className="m-6 border border-border px-6 py-12 text-center font-mono text-[12px] text-muted-foreground">
             This part could not be loaded.
           </p>
         ) : null}
-        {!isPartDetailLoading && partDetail?.job && presentation ? (
+        {!isDetailSettling && partDetail?.job && presentation ? (
           layoutMode === "desktop" ? (
             /*
              * OVD-1227 one-screen detail, desktop (>=1024px). The workspace never scrolls.
              * Left column: the viewer fills the free height, the spec strip sits under it, and a tabbed
-             * panel (BOM when an assembly exists, Quotes, Activity, Comments) takes the bottom third and
-             * scrolls inside. The right rail (372px) scrolls inside: quote status, notices, revision,
-             * part details; the request actions stay pinned to the rail's bottom edge.
+             * panel takes the bottom third and scrolls inside. Parts: Quotes, Used in, Activity, Comments.
+             * Assemblies: BOM (default), Files, Quotes, Activity, Comments; tabs with nothing to show are left out.
+             * The right rail (360-380px) scrolls inside: next step, then quote status, notices and revision; a part
+             * adds its request details (actions pinned to the rail's bottom), an assembly its summary instead.
              * DOM order (viewer, rail, panel) is the reading order; the grid places the panel under the viewer.
              */
             <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_360px] grid-rows-[minmax(0,1fr)_minmax(200px,36%)] xl:grid-cols-[minmax(0,1fr)_380px]">
               <div className="col-start-1 row-start-1 flex min-h-0 flex-col">
                 <div className="min-h-0 flex-1 p-3">{viewer}</div>
-                {specStrip}
+                {isAssemblyView ? null : specStrip}
               </div>
               <aside
-                aria-label="Part details"
+                ref={railRef}
+                aria-label={isAssemblyView ? "Assembly details" : "Part details"}
                 className="relative col-start-2 row-span-2 row-start-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain border-l border-border px-4 pt-3"
               >
+                {nextActionBlock}
+                {assemblySummary}
                 {quoteStatusCard}
                 {quoteLink}
                 {notices}
                 {revisionNavigation}
-                {usedIn}
-                {partInformation}
+                {isAssemblyView ? null : partInformation}
               </aside>
               <Tabs
                 value={activePanelTab}
@@ -1326,58 +1532,69 @@ const ClientPart = () => {
               >
                 <PanelTabList>
                   {hasBom ? <PanelTab value="bom">BOM</PanelTab> : null}
-                  <PanelTab value="quotes">Quotes</PanelTab>
-                  <PanelTab value="activity">Activity</PanelTab>
+                  {assemblyReferences.show ? <PanelTab value="files">Files</PanelTab> : null}
+                  {hasQuoteContent ? <PanelTab value="quotes">Quotes</PanelTab> : null}
+                  {showUsedIn ? <PanelTab value="used-in">Used in</PanelTab> : null}
+                  {hasActivity ? <PanelTab value="activity">Activity</PanelTab> : null}
                   <PanelTab value="comments">Comments</PanelTab>
                 </PanelTabList>
                 {hasBom ? <PanelContent value="bom">{bomPane}</PanelContent> : null}
-                <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent>
-                <PanelContent value="activity">{activityPane}</PanelContent>
+                {assemblyReferences.show ? <PanelContent value="files">{filesPane}</PanelContent> : null}
+                {hasQuoteContent ? <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent> : null}
+                {showUsedIn ? <PanelContent value="used-in">{usedIn}</PanelContent> : null}
+                {hasActivity ? <PanelContent value="activity">{activityPane}</PanelContent> : null}
                 <PanelContent value="comments">{commentsPane}</PanelContent>
               </Tabs>
             </div>
           ) : (
             /*
              * Below 1024px the rail folds into tabs under the viewer; panes scroll inside.
-             * Phone (<640px): Overview | Details | Quote | BOM, with activity and comments in Overview and
-             * the primary action in a bottom bar.
+             * Phone (<640px): Overview | Details | Quote | BOM (an assembly swaps Details for Files), with used-in,
+             * activity and comments in Overview and the next step in a bottom bar.
              */
             <div className="flex min-h-0 flex-1 flex-col">
               <div className={cn("shrink-0 p-2", layoutMode === "phone" ? "h-[38dvh]" : "h-[42%]")}>{viewer}</div>
-              {specStrip}
+              {isAssemblyView ? null : specStrip}
               <Tabs value={activePanelTab} onValueChange={setPanelTab} className="flex min-h-0 flex-1 flex-col border-t border-border">
                 <PanelTabList fill>
                   <PanelTab value="overview">Overview</PanelTab>
-                  <PanelTab value="details">Details</PanelTab>
-                  <PanelTab value="quotes">{layoutMode === "phone" ? "Quote" : "Quotes"}</PanelTab>
+                  {isAssemblyView ? null : <PanelTab value="details">Details</PanelTab>}
                   {hasBom ? <PanelTab value="bom">BOM</PanelTab> : null}
-                  {layoutMode === "tablet" ? <PanelTab value="activity">Activity</PanelTab> : null}
+                  {assemblyReferences.show ? <PanelTab value="files">Files</PanelTab> : null}
+                  {hasQuoteContent ? <PanelTab value="quotes">{layoutMode === "phone" ? "Quote" : "Quotes"}</PanelTab> : null}
+                  {layoutMode === "tablet" && showUsedIn ? <PanelTab value="used-in">Used in</PanelTab> : null}
+                  {layoutMode === "tablet" && hasActivity ? <PanelTab value="activity">Activity</PanelTab> : null}
                   {layoutMode === "tablet" ? <PanelTab value="comments">Comments</PanelTab> : null}
                 </PanelTabList>
                 <PanelContent value="overview">
                   <div className="space-y-4">
+                    {nextActionBlock}
+                    {assemblySummary}
                     {quoteStatusCard}
                     {quoteLink}
                     {notices}
                     {revisionNavigation}
-                    {usedIn}
                     {layoutMode === "phone" ? (
                       <>
-                        <section aria-label="Activity" className="border-t border-border pt-3">{activityPane}</section>
+                        {usedIn ? <section aria-label="Used in" className="border-t border-border pt-3">{usedIn}</section> : null}
+                        {activityPane ? <section aria-label="Activity" className="border-t border-border pt-3">{activityPane}</section> : null}
                         <section aria-label="Comments" className="border-t border-border pt-3">{commentsPane}</section>
                       </>
                     ) : null}
                   </div>
                 </PanelContent>
                 {/* No bottom padding: the request actions pin to the pane's bottom edge. */}
-                <PanelContent value="details" className="pb-0">{partInformation}</PanelContent>
-                <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent>
+                {isAssemblyView ? null : <PanelContent value="details" className="pb-0">{partInformation}</PanelContent>}
+                {hasQuoteContent ? <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent> : null}
                 {hasBom ? <PanelContent value="bom">{bomPane}</PanelContent> : null}
-                {layoutMode === "tablet" ? <PanelContent value="activity">{activityPane}</PanelContent> : null}
+                {assemblyReferences.show ? <PanelContent value="files">{filesPane}</PanelContent> : null}
+                {layoutMode === "tablet" && showUsedIn ? <PanelContent value="used-in">{usedIn}</PanelContent> : null}
+                {layoutMode === "tablet" && hasActivity ? <PanelContent value="activity">{activityPane}</PanelContent> : null}
                 {layoutMode === "tablet" ? <PanelContent value="comments">{commentsPane}</PanelContent> : null}
               </Tabs>
-              {layoutMode === "phone" ? (
+              {layoutMode === "phone" && ((nextAction?.actionLabel && !nextActionCarriedByStatusCard) || showQuoteButton || isOrderReviewEnabled()) ? (
                 <div className="flex shrink-0 items-center gap-2 border-t border-border bg-paper px-3 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 [&>button]:h-11 [&>button]:flex-1">
+                  {nextActionButton()}
                   {primaryActions}
                 </div>
               ) : null}
