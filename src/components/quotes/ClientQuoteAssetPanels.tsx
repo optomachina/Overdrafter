@@ -418,7 +418,8 @@ export function ClientCadPreviewPanel({
         ) : previewable && previewSource && previewFile ? (
           <CadModelThumbnail
             source={previewSource}
-            className={fill ? "h-full w-full" : "h-[320px] w-full"}
+            className={fill ? "h-full w-full !rounded-none !border-0 !bg-transparent !shadow-none" : "h-[320px] w-full"}
+            framing={fill ? "fit" : "default"}
             fallbackActionLabel={`Download ${previewFile.original_name}`}
             onFallbackAction={() => {
               void downloadStoredFile(previewFile).catch((error) => {
@@ -439,7 +440,8 @@ export function ClientCadPreviewPanel({
           </div>
         )}
       </div>
-      {referencesPanel(referenceActions, fill ? "mt-2 max-h-[40%] shrink-0 overflow-y-auto" : "mt-4")}
+      {/* The one-screen page (fill) shows the referenced-file report in its Files tab, not under the viewer. */}
+      {fill ? null : referencesPanel(referenceActions, "mt-4")}
     </section>
   );
 }
