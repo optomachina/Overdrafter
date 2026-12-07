@@ -16,6 +16,8 @@ test.describe("quote comparison sourcing scope", () => {
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(PART_ROUTE);
+      // Below desktop the comparison sits in the Quotes tab (OVD-1227); on desktop this is already the open tab.
+      await page.getByRole("tab", { name: /^Quotes?$/ }).first().click({ timeout: 30_000 });
       const comparison = page.getByRole("region", { name: "Quote comparison", exact: true });
       const emptyHeading = comparison.getByText("No US-sourced options", { exact: true });
       // The default build has no Review order handoff (OVD-1011).
