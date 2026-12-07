@@ -1,4 +1,5 @@
-import { refuseOshcutPortalAutomation } from "./oshcutPortalDisabled.js";
+import { assertOshcutWorkerGates } from "./oshcutPortalDisabled.js";
+import { buildOshcutProductionPortalDefinition } from "./oshcutProductionPortal.js";
 import { resolveRequirementProcess } from "../partContext.js";
 import { getAuthorizedLiveEvaluationFiles } from "../liveEvaluationFiles.js";
 import { throwIfProviderAborted } from "../providerAbort.js";
@@ -10,9 +11,7 @@ import {
 } from "../types.js";
 import { VendorAdapter } from "./base.js";
 import { oshcutDispatchAuthorizationDenial } from "./oshcutDispatchAuthorization.js";
-import { cleanupOshcutCart, OSHCUT_CART_CLEANUP_SELECTORS, OSHCUT_CART_FILE_NAME, OSHCUT_CART_ROW } from "./oshcutCartCleanup.js";
 import {
-  buildPortalWorkflowDefinition,
   PortalQuoteWorkflowAdapter,
   type PortalQuoteWorkflow,
 } from "./portalWorkflow.js";
@@ -338,28 +337,14 @@ function finiteOutput(
   };
 }
 
-/**
- * Dormant evaluation scaffolding. OVD-1022 blocks the kernel and every
- * mutating hook; cleanup also refuses before any page access.
- */
-export function buildOshcutEvaluationDefinition(workflow: PortalQuoteWorkflow): ProviderPortalDefinition {
-  const base = buildPortalWorkflowDefinition(workflow);
-  return {
-    ...base,
-    selectors: { ...base.selectors, cleanupRow: OSHCUT_CART_ROW, cleanupRowFileName: OSHCUT_CART_FILE_NAME, cleanup: { ...OSHCUT_CART_CLEANUP_SELECTORS } },
-    hooks: {
-      ...base.hooks,
-      beforeUpload: async () => { refuseOshcutPortalAutomation(); },
-      configure: async () => { refuseOshcutPortalAutomation(); },
-      cleanup: cleanupOshcutCart,
-    },
-  };
+/** Evaluation uses the same row-bound quote path; it grants no production authority. */
+export function buildOshcutEvaluationDefinition(_workflow: PortalQuoteWorkflow): ProviderPortalDefinition {
+  return buildOshcutProductionPortalDefinition();
 }
 
 /**
  * Provider-local OSH Cut adapter behind the common `VendorAdapter.quote`
- * interface. OVD-1022 unconditionally refuses quote() before the retained
- * implementation below can run. Live evaluation stays local evidence that is never a customer
+ * interface. Live evaluation stays local evidence that is never a customer
  * offer. Production dispatch (OVD-677) is default-off: it reaches the
  * production portal only behind a current generic provider-dispatch
  * authorization for the reviewed OSH Cut envelope, which in turn needs an
@@ -380,7 +365,7 @@ export class OshcutAdapter extends VendorAdapter {
   }
 
   async quote(input: VendorQuoteAdapterInput): Promise<VendorQuoteAdapterOutput> {
-    refuseOshcutPortalAutomation();
+    assertOshcutWorkerGates(this.config);
     const eligibility = assessOshcutEligibility(input);
     if (eligibility.state !== "eligible") {
       return finiteOutput(

@@ -191,7 +191,7 @@ describe("resolvePortalCadUploadFile", () => {
     }
   });
 
-  it("refuses OSH Cut even with an authorized drawing before generic portal interaction", async () => {
+  it("refuses an authorized OSH Cut drawing before generic portal interaction", async () => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "portal-drawing-test-"));
     const cadPath = path.join(tempDir, "part.step");
     const drawingPath = path.join(tempDir, "part.pdf");
@@ -229,15 +229,17 @@ describe("resolvePortalCadUploadFile", () => {
       expect(authorizedInput).not.toBeNull();
       const adapter = new PortalQuoteWorkflowAdapter(
         "oshcut",
-        { workerMode: "live" } as WorkerConfig,
+        { workerMode: "live", workerLiveAdapters: ["oshcut"] } as WorkerConfig,
         getExtendedVendorWorkflow("oshcut")!,
       );
 
       await expect(adapter.quote(authorizedInput!)).rejects.toMatchObject({
-        code: "unexpected_ui_state",
+        code: "upload_failure",
         payload: {
           vendor: "oshcut",
-          reason: "oshcut_portal_automation_disabled",
+          reason: "evaluation_drawing_not_supported",
+          terminalState: "unsupported",
+          providerInteractionAttempted: false,
         },
       });
     } finally {

@@ -19,6 +19,7 @@ export class UploadedPortalRows {
     private readonly documentRoot: ElementHandle<Node>,
     readonly stagedFileName: string,
     private readonly fileNameSelector?: string,
+    private readonly fileNameReader?: (node: Node) => string | null,
   ) {}
 
   static async snapshot(
@@ -28,6 +29,7 @@ export class UploadedPortalRows {
     fileNameSelector?: string,
     page?: Page,
     rowSelector?: string,
+    fileNameReader?: (node: Node) => string | null,
   ): Promise<UploadedPortalRows> {
     const documentRoot = await root.elementHandle();
     if (!documentRoot) throw new Error("CleanupDocumentMissing");
@@ -37,7 +39,7 @@ export class UploadedPortalRows {
         if (frame !== page.mainFrame()) before.push(...await frame.locator(rowSelector).elementHandles());
       }
     }
-    const snapshot = new UploadedPortalRows(rows, before, documentRoot, stagedFileName, fileNameSelector);
+    const snapshot = new UploadedPortalRows(rows, before, documentRoot, stagedFileName, fileNameSelector, fileNameReader);
     for (const row of before) snapshot.preUploadRows.push({ row, fileName: await snapshot.fileName(row) });
     return snapshot;
   }
@@ -46,6 +48,7 @@ export class UploadedPortalRows {
     if (!this.fileNameSelector) return null;
     const fields = await row.$$(this.fileNameSelector);
     if (fields.length !== 1) return null;
+    if (this.fileNameReader) return fields[0].evaluate(this.fileNameReader);
     // Compare the entire field. Trimming, dropping descendants, or stripping
     // apparent controls can turn an unrelated filename into a false match.
     // Mixed filename/control markup must be left for manual cleanup.

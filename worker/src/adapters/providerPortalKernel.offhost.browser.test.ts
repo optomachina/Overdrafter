@@ -24,7 +24,6 @@ import {
 
 import { getExtendedVendorWorkflow } from "./extendedVendorWorkflows";
 import { buildOshcutEvaluationDefinition } from "./oshcut";
-import { OSHCUT_PORTAL_DISABLED_MESSAGE } from "./oshcutPortalDisabled";
 import { buildOshcutProductionPortalDefinition } from "./oshcutProductionPortal";
 
 /**
@@ -202,17 +201,17 @@ describe("provider portal kernel off-host boundary in a browser fixture (OVD-773
 
 afterEach(() => vi.restoreAllMocks());
 
-// OVD-1022: the former portal replay must not launch even a fixture browser.
+// OSH Cut without live worker gates must not launch even a fixture browser.
 describe("OSH Cut off-host fixture refusal before browser launch", () => {
   it.each(["production_dispatch", "live_evaluation"] as const)("refuses %s without page or session access", async (executionContext) => {
     const launch = vi.spyOn(chromium, "launch");
     const launchBrowser = vi.fn();
     const access = vi.fn(() => { throw new Error("Unexpected session access"); });
-    const config = new Proxy({}, { get: access }) as WorkerConfig;
+    const config = { workerMode: "simulate", get vendorStorageStateJson() { return access(); } } as unknown as WorkerConfig;
     const definitions = [buildOshcutProductionPortalDefinition(), buildOshcutEvaluationDefinition(getExtendedVendorWorkflow("oshcut")!)];
     for (const definition of definitions) {
       await expect(runProviderPortalKernel(definition, config, { executionContext } as VendorQuoteAdapterInput, { launchBrowser }))
-        .rejects.toThrow(OSHCUT_PORTAL_DISABLED_MESSAGE);
+        .rejects.toMatchObject({ payload: { reason: "oshcut_live_worker_required" } });
     }
     expect(access).not.toHaveBeenCalled();
     expect(launch).not.toHaveBeenCalled();

@@ -214,6 +214,7 @@ describe("vendorWorkflowSmoke argument parsing", () => {
       "aluminum_6061_t6",
       "--oshcut-geometry",
       "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
     ]);
 
     expect(args.vendors).toEqual(["oshcut"]);
@@ -221,10 +222,38 @@ describe("vendorWorkflowSmoke argument parsing", () => {
     expect(args.drawingPath).toMatch(/part\.pdf$/);
     expect(args.quantities).toEqual([1, 5, 25]);
     expect(args.oshcutPackage).toEqual({
+      sheetThicknessInch: 0.25,
       process: "laser_cutting",
       material: "aluminum_6061_t6",
       geometryFamily: "flat_sheet",
     });
+  });
+
+  it.each(["0.125", "0.250"])("passes explicit OSH Cut plate thickness %s through to the adapter", async (thickness) => {
+    const args = parseSmokeArgs([
+      "--vendor", "oshcut", "--cad", "/evaluation/plate.step", "--confirm-non-export-controlled",
+      "--oshcut-process", "laser_cutting", "--oshcut-material", "aluminum_6061_t6", "--oshcut-geometry", "flat_sheet",
+      "--oshcut-thickness-in", thickness,
+    ]);
+    const quote = vi.fn<VendorAdapter["quote"]>().mockRejectedValue(new VendorAutomationError("fixture stop", "selector_failure", {
+      terminalState: "selector_drift", reason: "fixture_stop", providerMutationPossible: false,
+    }));
+    await runQuote({ workerMode: "live", workerLiveAdapters: ["oshcut"], workerTempDir: "/private/runtime" } as WorkerConfig,
+      args, "oshcut", 1, {
+        authorization: { nonExportControlled: true, cadFileSha256: "a".repeat(64), drawingFileSha256: null },
+        cadPath: "/evaluation/plate.step", drawingPath: null, cleanup: vi.fn(),
+      }, () => ({ oshcut: { quote } }));
+    expect(quote).toHaveBeenCalledOnce();
+    expect(quote.mock.calls[0][0].requirement).toMatchObject({ material: "Aluminum 6061-T6", spec_snapshot: {
+      process: "laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: Number(thickness),
+    } });
+  });
+
+  it.each([null, "", "0", "1.5", "0.25in", "0x1", "1e-1", "0.2501"])("rejects missing or invalid OSH Cut part thickness %s before staging", (thickness) => {
+    const flags = ["--vendor", "oshcut", "--cad", "./part.step", "--oshcut-process", "laser_cutting",
+      "--oshcut-material", "aluminum_6061_t6", "--oshcut-geometry", "flat_sheet"];
+    if (thickness !== null) flags.push("--oshcut-thickness-in", thickness);
+    expect(() => parseSmokeArgs(flags)).toThrow(/requires explicit exact package metadata/);
   });
 
   it("rejects OSH Cut selection without explicit package metadata", () => {
@@ -248,6 +277,7 @@ describe("vendorWorkflowSmoke argument parsing", () => {
       "aluminum_6061",
       "--oshcut-geometry",
       "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
     ])).toThrow(/requires explicit exact package metadata/i);
   });
 
@@ -267,6 +297,7 @@ describe("vendorWorkflowSmoke argument parsing", () => {
         "aluminum_6061_t6",
         "--oshcut-geometry",
         "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
       ])).toThrow(/complete positive integer tokens/i);
     },
   );
@@ -285,6 +316,7 @@ describe("vendorWorkflowSmoke argument parsing", () => {
       "aluminum_6061_t6",
       "--oshcut-geometry",
       "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
     ])).toThrow(/quantity must be a whole number from 1 through 10000/i);
   });
 
@@ -379,15 +411,20 @@ describe("vendorWorkflowSmoke argument parsing", () => {
       "6061-T6 aluminum",
       "--fabworks-geometry",
       "bent_sheet_3d",
+      "--oshcut-process", "laser_cutting",
+      "--oshcut-material", "aluminum_6061_t6",
+      "--oshcut-geometry", "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
       "--sendcutsend-manifest",
       "./reviewed.json",
     ]);
 
-    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/Skipping oshcut:.*disabled/));
+    expect(notice).not.toHaveBeenCalled();
     expect(args.vendors).toEqual([
       "xometry",
       "fictiv",
       "sendcutsend",
+      "oshcut",
       "fabworks",
       "ponoko",
       "quickparts",
@@ -444,6 +481,10 @@ describe("vendorWorkflowSmoke argument parsing", () => {
       "oshcut,fabworks",
       "--cad",
       "./part.step",
+      "--oshcut-process", "laser_cutting",
+      "--oshcut-material", "aluminum_6061_t6",
+      "--oshcut-geometry", "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
       "--fabworks-process",
       "sheet_metal_bending",
       "--fabworks-material",
@@ -452,7 +493,7 @@ describe("vendorWorkflowSmoke argument parsing", () => {
       "bent_sheet_3d",
     ]);
 
-    expect(args.vendors).toEqual(["fabworks"]);
+    expect(args.vendors).toEqual(["oshcut", "fabworks"]);
   });
 
   it("accepts Xometry and Fictiv for direct live evaluation", () => {
@@ -662,13 +703,14 @@ describe("runQuote", () => {
       "aluminum_6061_t6",
       "--oshcut-geometry",
       "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
       "--confirm-non-export-controlled",
     ]);
     const quote = vi.fn<VendorAdapter["quote"]>();
     const buildRegistry = vi.fn(() => ({ oshcut: { quote } }));
 
     await expect(runQuote(
-      {} as WorkerConfig,
+      { workerMode: "live", workerLiveAdapters: ["oshcut"] } as WorkerConfig,
       { ...args, oshcutPackage: metadata as never },
       "oshcut",
       1,
@@ -683,7 +725,7 @@ describe("runQuote", () => {
         cleanup: vi.fn(),
       },
       buildRegistry,
-    )).rejects.toThrow(/OSH Cut portal automation is disabled.*OVD-1022/);
+    )).rejects.toThrow(/exact operator-supplied package metadata/);
 
     expect(buildRegistry).not.toHaveBeenCalled();
     expect(quote).not.toHaveBeenCalled();
@@ -1380,7 +1422,7 @@ describe("runQuote", () => {
 });
 
 describe("runEvaluationBatch", () => {
-  it("skips OSH Cut in a programmatic batch before approval validation and runs Quickparts", async () => {
+  it("requires OSH Cut metadata in a programmatic batch before staging or registry construction", async () => {
     const fixture = await providerApprovalFixture();
     const args = parseSmokeArgs([
       "--vendor", "quickparts", "--cad", "./part.step",
@@ -1389,36 +1431,23 @@ describe("runEvaluationBatch", () => {
       "--confirm-non-export-controlled",
     ]);
     args.vendors.unshift("oshcut");
-    const notice = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const quote = vi.fn<VendorAdapter["quote"]>().mockResolvedValue({
-      vendor: "quickparts", status: "submitted", totalPriceUsd: null,
-      unitPriceUsd: null, leadTimeBusinessDays: null, quoteUrl: null,
-      rawPayload: { providerMutationPossible: false }, artifacts: [],
-    });
-    const makeVendorConfig = vi.fn(() => ({} as WorkerConfig));
-    const cleanup = vi.fn();
-    const rows = await runEvaluationBatch(args, {
-      buildRegistry: () => ({ quickparts: { quote } }),
-      makeVendorConfig,
-      prepareConfig: async (config) => config,
-      stageFiles: async () => ({
-        authorization: { nonExportControlled: true, cadFileSha256: "a".repeat(64), drawingFileSha256: null },
-        cadPath: "/private/staged/part.step", drawingPath: null, cleanup,
-      }),
-    });
-    expect(rows).toMatchObject([{ vendor: "quickparts", status: "submitted", error: null }]);
-    expect(quote).toHaveBeenCalledOnce();
-    expect(makeVendorConfig).toHaveBeenCalledOnce();
-    expect(makeVendorConfig).toHaveBeenCalledWith("quickparts", expect.any(String));
-    expect(cleanup).toHaveBeenCalledOnce();
+    const stageFiles = vi.fn();
+    const buildRegistry = vi.fn();
+    await expect(runEvaluationBatch(args, { stageFiles, buildRegistry })).rejects.toThrow(/exact operator-supplied package metadata/);
+    expect(stageFiles).not.toHaveBeenCalled();
+    expect(buildRegistry).not.toHaveBeenCalled();
     expect(args.vendors).toEqual(["oshcut", "quickparts"]);
-    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/Skipping oshcut:.*disabled/));
   });
 
-  it("parses a mixed CLI batch without requiring disabled-provider metadata", () => {
+  it("requires exact OSH Cut metadata in a mixed CLI batch", () => {
+    expect(() => parseSmokeArgs([
+      "--vendor", "oshcut,quickparts,weerg", "--cad", "./part.step",
+    ])).toThrow(/requires explicit exact package metadata/);
     expect(parseSmokeArgs([
       "--vendor", "oshcut,quickparts,weerg", "--cad", "./part.step",
-    ]).vendors).toEqual(["quickparts", "weerg"]);
+      "--oshcut-process", "laser_cutting", "--oshcut-material", "aluminum_6061_t6", "--oshcut-geometry", "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
+    ]).vendors).toEqual(["oshcut", "quickparts", "weerg"]);
   });
 
   it("refuses on the kill switch before staging, config, or registry construction", async () => {
@@ -1845,6 +1874,7 @@ describe("runEvaluationBatch", () => {
         "aluminum_6061_t6",
         "--oshcut-geometry",
         "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
         "--confirm-non-export-controlled",
       ]);
       const stageFiles = vi.fn();
@@ -1856,7 +1886,7 @@ describe("runEvaluationBatch", () => {
       }, {
         stageFiles,
         buildRegistry,
-      })).rejects.toThrow(/OSH Cut portal automation is disabled.*OVD-1022/);
+      })).rejects.toThrow(/OSH Cut adapter invocation denied/);
 
       expect(stageFiles).not.toHaveBeenCalled();
       expect(buildRegistry).not.toHaveBeenCalled();
@@ -1876,6 +1906,7 @@ describe("runEvaluationBatch", () => {
       "aluminum_6061_t6",
       "--oshcut-geometry",
       "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
       "--confirm-non-export-controlled",
     ]);
 
@@ -1885,12 +1916,12 @@ describe("runEvaluationBatch", () => {
     }, {
       buildRegistry: () => ({ oshcut: { quote } }),
       makeVendorConfig: () => ({} as WorkerConfig),
-    })).rejects.toThrow(/OSH Cut portal automation is disabled.*OVD-1022/);
+    })).rejects.toThrow(/OSH Cut adapter invocation denied/);
 
     expect(quote).not.toHaveBeenCalled();
   });
 
-  it("refuses even explicitly approved OSH Cut metadata before invoking the adapter", async () => {
+  it("requires live worker gates even with explicitly approved OSH Cut metadata", async () => {
     const approval = await providerApprovalFixture({
       providerKey: "oshcut",
       allowedOrigins: ["https://app.oshcut.com", "https://www.oshcut.com"],
@@ -1906,6 +1937,7 @@ describe("runEvaluationBatch", () => {
       "aluminum_6061_t6",
       "--oshcut-geometry",
       "flat_sheet",
+      "--oshcut-thickness-in", "0.250",
       "--confirm-non-export-controlled",
       "--approval-file",
       approval.approvalPath,
@@ -1929,10 +1961,10 @@ describe("runEvaluationBatch", () => {
       buildRegistry: () => ({ oshcut: { quote } }),
       makeVendorConfig,
       stageFiles,
-    })).rejects.toThrow(/OSH Cut portal automation is disabled.*OVD-1022/);
+    })).rejects.toThrow(/OSH Cut live worker gates/);
     expect(quote).not.toHaveBeenCalled();
-    expect(stageFiles).not.toHaveBeenCalled();
-    expect(makeVendorConfig).not.toHaveBeenCalled();
+    expect(stageFiles).toHaveBeenCalledOnce();
+    expect(makeVendorConfig).toHaveBeenCalledOnce();
   });
 
   it("stages once and reuses the same captured files for every vendor and quantity", async () => {

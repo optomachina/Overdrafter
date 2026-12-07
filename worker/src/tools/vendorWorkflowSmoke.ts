@@ -1,4 +1,4 @@
-import { refuseOshcutPortalAutomation } from "../adapters/oshcutPortalDisabled.js";
+import { assertOshcutWorkerGates } from "../adapters/oshcutPortalDisabled.js";
 import "dotenv/config";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ import {
   readProviderPortalApprovalFile,
   scrubProviderEvidenceText,
 } from "../adapters/providerPortalKernel.js";
-import { OSHCUT_PROVIDER_ENVELOPE } from "../adapters/oshcut.js";
+import { OSHCUT_PROVIDER_ENVELOPE, OSHCUT_SHEET_THICKNESS_RULE } from "../adapters/oshcut.js";
 import {
   parseSendCutSendEvaluationManifest,
   safeSendCutSendEvaluationError,
@@ -40,7 +40,6 @@ import {
   type LiveHarnessRunArtifacts,
 } from "./liveHarnessArtifacts.js";
 import { reportSupplierCartCleanup, type SupplierCartCleanupRecord } from "./liveHarnessSupplierCleanup.js";
-import { enabledPortalVendors } from "./enabledPortalVendors.js";
 import { assertOperatorProvidersEnabled, guardOperatorQuote } from "./operatorKillSwitchGate.js";
 import {
   hasNonExportControlledConfirmation,
@@ -109,7 +108,7 @@ const OSHCUT_PACKAGE_METADATA = {
   geometryFamily: OSHCUT_PROVIDER_ENVELOPE.geometryFamilies[0],
 } as const;
 
-type OshcutPackageMetadata = typeof OSHCUT_PACKAGE_METADATA;
+type OshcutPackageMetadata = typeof OSHCUT_PACKAGE_METADATA & { sheetThicknessInch: number };
 
 /** OVD-1177: explicit packages drawn only from the frozen sheet stock table. */
 const SENDCUTSEND_SHEET_PACKAGES = Object.freeze(SENDCUTSEND_SHEET_ENVELOPE.stocks.map((stock) => Object.freeze({
@@ -190,7 +189,7 @@ function usage() {
   return [
     "Usage: npm --prefix worker run eval:live-provider -- --vendor <vendor|all|vendor1,vendor2> --cad <path> [--drawing <path>] [--quantities 1,5] [--sendcutsend-manifest <reviewed.json>] [--approval-file <reviewed.json> --approval-file-sha256 <sha256>] --confirm-non-export-controlled",
     "Fabworks additionally requires explicit exact matrix metadata, for example: --fabworks-process sheet_metal_bending --fabworks-material \"6061-T6 aluminum\" --fabworks-geometry bent_sheet_3d",
-    "OSH Cut additionally requires: --oshcut-process laser_cutting --oshcut-material aluminum_6061_t6 --oshcut-geometry flat_sheet",
+    "OSH Cut additionally requires: --oshcut-process laser_cutting --oshcut-material aluminum_6061_t6 --oshcut-geometry flat_sheet --oshcut-thickness-in <inches>",
     "SendCutSend additionally requires either a complete reviewed digest-bound manifest (local envelope evaluation only) or, for the quote-only sheet lane, the approval file plus: --sendcutsend-process sheet_laser_cutting --sendcutsend-material \"6061-T6 aluminum\" --sendcutsend-thickness-in 0.125 or 0.250",
     "RMFG runs only when named and requires the stated stock, for example: --rmfg-grade 6061-T6 --rmfg-thickness-in 0.125",
     "",
@@ -353,6 +352,12 @@ function assertFabworksPackageMetadata(
   }
 }
 
+function validOshcutThickness(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value)
+    && value >= OSHCUT_SHEET_THICKNESS_RULE.minimumInch && value <= OSHCUT_SHEET_THICKNESS_RULE.maximumInch
+    && Math.abs(Math.round(value * 1000) - value * 1000) <= 1e-6;
+}
+
 function parseOshcutPackageMetadata(
   argv: string[],
   vendors: LiveAutomationVendorName[],
@@ -360,7 +365,10 @@ function parseOshcutPackageMetadata(
   const process = readFlag(argv, "--oshcut-process")?.trim() ?? null;
   const material = readFlag(argv, "--oshcut-material")?.trim() ?? null;
   const geometryFamily = readFlag(argv, "--oshcut-geometry")?.trim() ?? null;
-  const hasOshcutMetadata = process !== null || material !== null || geometryFamily !== null;
+  const rawThickness = readFlag(argv, "--oshcut-thickness-in")?.trim() ?? null;
+  const sheetThicknessInch = rawThickness && rawThickness.length <= 16
+    && /^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(rawThickness) ? Number(rawThickness) : null;
+  const hasOshcutMetadata = process !== null || material !== null || geometryFamily !== null || rawThickness !== null;
   const includesOshcut = vendors.includes("oshcut");
 
   if (!includesOshcut) {
@@ -373,17 +381,17 @@ function parseOshcutPackageMetadata(
   if (
     process !== OSHCUT_PACKAGE_METADATA.process ||
     material !== OSHCUT_PACKAGE_METADATA.material ||
-    geometryFamily !== OSHCUT_PACKAGE_METADATA.geometryFamily
+    geometryFamily !== OSHCUT_PACKAGE_METADATA.geometryFamily || !validOshcutThickness(sheetThicknessInch)
   ) {
     throw new Error(
       "OSH Cut evaluation requires explicit exact package metadata: " +
       "--oshcut-process laser_cutting " +
       "--oshcut-material aluminum_6061_t6 " +
-      "--oshcut-geometry flat_sheet.",
+      "--oshcut-geometry flat_sheet --oshcut-thickness-in <inches>.",
     );
   }
 
-  return OSHCUT_PACKAGE_METADATA;
+  return { ...OSHCUT_PACKAGE_METADATA, sheetThicknessInch };
 }
 
 function parseRmfgStock(argv: string[], vendors: LiveAutomationVendorName[]): RmfgStockMetadata | null {
@@ -412,6 +420,7 @@ function assertExactOshcutPackageMetadata(
     oshcutPackage?.process !== OSHCUT_PACKAGE_METADATA.process ||
     oshcutPackage.material !== OSHCUT_PACKAGE_METADATA.material ||
     oshcutPackage.geometryFamily !== OSHCUT_PACKAGE_METADATA.geometryFamily
+    || !validOshcutThickness(oshcutPackage.sheetThicknessInch)
   ) {
     throw new Error(
       "OSH Cut adapter invocation denied: exact operator-supplied package metadata is missing or invalid.",
@@ -646,8 +655,7 @@ function assertSendCutSendCliAdmission(input: {
  */
 export function parseSmokeArgs(argv: string[], env: NodeJS.ProcessEnv = process.env): SmokeArgs {
   const rawVendor = readFlag(argv, "--vendor")?.trim() ?? env.QUOTE_VENDOR_SMOKE_VENDOR?.trim();
-  const requestedVendors = parseVendors(rawVendor);
-  const vendors = requestedVendors ? enabledPortalVendors(requestedVendors) : null;
+  const vendors = parseVendors(rawVendor);
   const cadPath = readFlag(argv, "--cad") ?? env.QUOTE_VENDOR_LIVE_TEST_CAD_PATH ?? null;
   const drawingPath = readFlag(argv, "--drawing") ?? env.QUOTE_VENDOR_LIVE_TEST_DRAWING_PATH ?? null;
   const rawQuantities = readFlag(argv, "--quantities") ?? env.QUOTE_VENDOR_SMOKE_QUANTITIES ?? null;
@@ -681,8 +689,7 @@ export function parseSmokeArgs(argv: string[], env: NodeJS.ProcessEnv = process.
     sheetPackage: sendCutSendSheetPackage,
   });
 
-  const skippedOshcut = requestedVendors?.includes("oshcut") && !vendors.includes("oshcut");
-  const oshcutPackage = skippedOshcut ? null : parseOshcutPackageMetadata(argv, vendors);
+  const oshcutPackage = parseOshcutPackageMetadata(argv, vendors);
   if (vendors.includes("rmfg") && quantities.some((quantity) => quantity !== 1)) {
     throw new Error("RMFG quotes only quantity 1; pass --quantities 1 when --vendor includes rmfg.");
   }
@@ -847,6 +854,7 @@ function vendorRequirementSpec(input: {
     specSnapshot = {
       process: oshcutPackage.process,
       geometryFamily: oshcutPackage.geometryFamily,
+      sheetThicknessInch: oshcutPackage.sheetThicknessInch,
     };
   } else if (vendor === "sendcutsend" && isExactSendCutSendSheetPackage(sendCutSendSheetPackage)) {
     material = sendCutSendSheetPackage.material;
@@ -1626,7 +1634,7 @@ export async function runQuote(
   killSwitchReader?: ProviderKillSwitchReader,
   runArtifacts: LiveHarnessRunArtifacts | null = null,
 ): Promise<SmokeRow> {
-  if (vendor === "oshcut") refuseOshcutPortalAutomation();
+  if (vendor === "oshcut") assertOshcutWorkerGates(config);
   await assertQuoteAdmission(args, vendor, quantity, stagedFiles, sendCutSendManifest);
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
@@ -1802,8 +1810,6 @@ export async function runEvaluationBatch(
   args: SmokeArgs,
   dependencies: EvaluationBatchDependencies = {},
 ): Promise<SmokeRow[]> {
-  if (args.vendors.length === 1 && args.vendors[0] === "oshcut") refuseOshcutPortalAutomation();
-  args = { ...args, vendors: enabledPortalVendors(args.vendors) };
   assertFabworksPackageMetadata(args);
   assertOshcutBatch(args);
   await assertOperatorProvidersEnabled(
