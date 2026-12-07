@@ -5,7 +5,9 @@ import type { CadImportStatus } from "./api/cad-imports-api";
 export type WatchedCadImport = { id: string; status: CadImportStatus };
 
 export async function invalidateImportedPartQueries(queryClient: QueryClient) {
-  await Promise.all(["imported-part-collection", "job-imported-assembly", "imported-part-focus"].map((key) =>
+  const keys = ["imported-part-collection", "job-imported-assembly", "imported-part-focus"];
+  await Promise.all(keys.map((key) => queryClient.cancelQueries({ queryKey: [key] })));
+  await Promise.all(keys.map((key) =>
     queryClient.invalidateQueries({ queryKey: [key] })));
 }
 

@@ -383,6 +383,32 @@ describe("Imported parts and assemblies", () => {
     expect(screen.queryByText("Synthetic standalone part")).not.toBeInTheDocument();
   });
 
+  it("hides a purchased standalone imported part until Show purchased is enabled", async () => {
+    fetchImports.mockResolvedValue([{ jobId: "package-a", rootKind: "part", purchased: true, name: "Synthetic purchased standalone part", parts: [] }]);
+    const view = renderAt("/parts", <ClientParts />);
+    await waitFor(() => expect(view.queryClient.getQueryCache().find({ queryKey: ["imported-part-collection"], exact: false })?.state.status).toBe("success"));
+    expect(screen.queryByText("Synthetic purchased standalone part")).not.toBeInTheDocument();
+    expect(screen.getByText("Ordinary part")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(screen.getByText("Synthetic purchased standalone part").closest("a")).toHaveAttribute("href", "/parts/package-a");
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(screen.queryByText("Synthetic purchased standalone part")).not.toBeInTheDocument();
+  });
+
+  it.each(["parts", "assemblies"])("warns on import read failure on /%s, retains job rows and retries", async (scope) => {
+    fetchImports.mockRejectedValueOnce(new Error("Read unavailable")).mockResolvedValue(importedAssemblies);
+    workspaceMock.mockReturnValue({ metadataByJobId: new Map([["package-a", metadata(["synthetic.sldasm"])]]),
+      workspaceQuery: { data: [], isLoading: false }, factsByJobId: new Map() });
+    renderAt(`/${scope}`, scope === "parts" ? <ClientParts /> : <ClientAssemblies />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Imported parts and assemblies could not be loaded.");
+    expect(screen.queryByText(scope === "parts" ? "Loading accessible parts…" : "Loading assemblies…")).not.toBeInTheDocument();
+    expect(screen.getByText(scope === "parts" ? "Ordinary part" : "fixture-package.zip")).toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("recategorizes the source job as the assembly without a duplicate package or root part", async () => {
     const view = renderAt("/assemblies", <ClientAssemblies />);
     expect(await screen.findByText("Synthetic fixture assembly")).toBeInTheDocument();

@@ -27,6 +27,26 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe("imported collection completion refresh", () => {
+  it.each(["succeeded", "partial"])("replaces an in-flight pre-completion collection read on %s", async (status) => {
+    let finishOldRead!: (value: unknown[]) => void;
+    reads.collection.mockReturnValueOnce(new Promise((resolve) => { finishOldRead = resolve; }))
+      .mockResolvedValue([{ jobId: "synthetic-package", rootKind: "assembly", name: "Synthetic completed assembly", parts: [] }]);
+    reads.statuses.mockResolvedValueOnce([{ id: "synthetic-import", status: "running" }])
+      .mockResolvedValue([{ id: "synthetic-import", status }]);
+    const { result } = setup();
+    await flush();
+    expect(result.current.isPending).toBe(true);
+    expect(reads.collection).toHaveBeenCalledTimes(1);
+    await flush(5_050);
+    expect(reads.collection).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(result.current.data).toMatchObject([{ name: "Synthetic completed assembly" }]);
+    await act(async () => { finishOldRead([]); });
+    await flush(10_000);
+    expect(result.current.data).toMatchObject([{ name: "Synthetic completed assembly" }]);
+    expect(reads.collection).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["succeeded", "partial"])("polls status only while open, invalidates previews and refreshes lists on %s", async (status) => {
     reads.statuses.mockResolvedValueOnce([{ id: "synthetic-import", status: "queued" }])
       .mockResolvedValueOnce([{ id: "synthetic-import", status: "running" }])

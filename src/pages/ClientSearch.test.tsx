@@ -1,7 +1,7 @@
 import { buildPartCollection, buildGlobalSearchResults, parseEngineeringQuery } from "@/features/quotes/quote-intelligence-view-model";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
   MemoryRouter,
@@ -110,10 +110,11 @@ function renderSearch() {
 }
 
 describe("ClientSearch", () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    importedCollection.mockResolvedValue([]);
     vi.mocked(buildPartCollection).mockReturnValue([]);
     vi.mocked(buildGlobalSearchResults).mockReturnValue([]);
     vi.mocked(parseEngineeringQuery).mockReturnValue({ raw: "", normalized: "", tokens: [], chips: [] });
@@ -225,5 +226,49 @@ describe("ClientSearch", () => {
       expect(input).toHaveValue("first");
       expect(screen.getByTestId("location-search")).toHaveTextContent("?q=first&app=ios");
     });
+  });
+
+  it("warns on import read failure, retains ordinary search results and retries", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const actual = await vi.importActual<typeof import("@/features/quotes/quote-intelligence-view-model")>("@/features/quotes/quote-intelligence-view-model");
+    vi.mocked(buildPartCollection).mockImplementation(actual.buildPartCollection);
+    vi.mocked(buildGlobalSearchResults).mockImplementation(actual.buildGlobalSearchResults);
+    vi.mocked(parseEngineeringQuery).mockImplementation(actual.parseEngineeringQuery);
+    const controller = useClientHomeControllerMock.getMockImplementation()!();
+    useClientHomeControllerMock.mockReturnValue({ ...controller, accessibleJobs: [{
+      id: "synthetic-package", title: "Synthetic ordinary bracket", description: null, status: "uploaded", tags: [],
+      requested_service_kinds: [], primary_service_kind: null, created_at: "2026-12-01", updated_at: "2026-12-01",
+    }] });
+    importedCollection.mockRejectedValueOnce(new Error("Read unavailable")).mockResolvedValue([
+      { jobId: "synthetic-package", rootKind: "assembly", name: "Synthetic assembly", parts: [
+        { itemId: "made", name: "Synthetic imported bracket", partNumber: null, purchased: false, preview: null },
+      ] },
+    ]);
+    render(<MemoryRouter initialEntries={["/search?q=bracket"]}><ClientSearch /></MemoryRouter>, { wrapper: QueryWrapper });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Imported parts and assemblies could not be loaded.");
+    expect(screen.getByText("Synthetic ordinary bracket")).toBeInTheDocument();
+    expect(screen.queryByText("Building your accessible index…")).not.toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Synthetic imported bracket")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each(["  updated query  ", "   "])("keeps the current input %j when purchased toggles before debounce", async (query) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    vi.useFakeTimers();
+    renderSearch();
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: query } });
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(input).toHaveValue(query);
+    const expectedSearch = query.trim() ? "?q=updated+query&app=ios&purchased=show" : "?app=ios&purchased=show";
+    expect(screen.getByTestId("location-search").textContent).toBe(expectedSearch);
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(input).toHaveValue(query);
+    expect(screen.getByTestId("location-search").textContent).toBe(expectedSearch);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(input).toHaveValue("first");
   });
 });

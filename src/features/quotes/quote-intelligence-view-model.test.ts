@@ -336,7 +336,7 @@ describe("imported collection merging", () => {
       summariesByJobId: new Map(), appMode: "ios",
       importedAssemblies: [
         { jobId: "package-a", rootKind: "assembly", name: "Synthetic first assembly", parts: [part, part] },
-        { jobId: "package-b", rootKind: "assembly", name: "Synthetic second assembly", parts: [{ ...part, purchased: true }] },
+        { jobId: "package-b", rootKind: "assembly", name: "Synthetic second assembly", parts: [{ ...part, purchased: true, jobFileId: "synthetic-child-file" }, { ...part, jobFileId: "synthetic-later-file" }] },
         { jobId: "inaccessible", rootKind: "assembly", name: "Omitted assembly", parts: [part] },
       ],
     });
@@ -350,7 +350,24 @@ describe("imported collection merging", () => {
     expect(filterPartCollection(collection, "parts", parseEngineeringQuery("second"))).toHaveLength(1);
     expect(parts[0].searchFields.filter((field) => field.label === "Assembly").map((field) => field.value))
       .toEqual(["Synthetic first assembly", "Synthetic second assembly"]);
-    expect(parts[0]).toMatchObject({ updatedAt: null, partCount: null, statusLabel: "Purchased", kind: "part" });
+    expect(parts[0]).toMatchObject({ updatedAt: null, partCount: null, statusLabel: "Purchased", kind: "part", previewJobFileId: "synthetic-child-file" });
     expect(assemblies[0].updatedAt).not.toBeNull();
+  });
+
+  it("applies purchased root state only to standalone imported part rows", () => {
+    const collection = buildPartCollection({
+      jobs: [makeJob({ id: "synthetic-part" }), makeJob({ id: "synthetic-assembly" })],
+      summariesByJobId: new Map(),
+      importedAssemblies: [
+        { jobId: "synthetic-part", name: "Synthetic purchased part", rootKind: "part", purchased: true, parts: [] },
+        { jobId: "synthetic-assembly", name: "Synthetic purchased assembly", rootKind: "assembly", purchased: true, parts: [] },
+      ],
+    });
+    expect(filterPartCollection(collection, "parts", parseEngineeringQuery(""))).toMatchObject([
+      { id: "synthetic-part", purchased: true, isAssembly: false, href: "/parts/synthetic-part" },
+    ]);
+    expect(filterPartCollection(collection, "assemblies", parseEngineeringQuery(""))).toMatchObject([
+      { id: "synthetic-assembly", purchased: undefined, isAssembly: true },
+    ]);
   });
 });

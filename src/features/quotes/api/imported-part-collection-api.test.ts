@@ -56,12 +56,12 @@ describe("imported collection session reader", () => {
     db.tables = {
       cad_imports: [imported("part-job", "part-root"), imported("assembly-job", "assembly-root")],
       item_versions: [version("part-root", "bracket"), version("assembly-root", "assembly")],
-      items: [item("bracket"), item("assembly", "assembly")],
+      items: [item("bracket", "part", true), item("assembly", "assembly")],
       assembly_bom_lines: [edge("assembly-root", "part-root")],
     };
     const result = await fetchImportedPartCollection(["part-job", "assembly-job"]);
-    expect(result.find((entry) => entry.jobId === "part-job")).toMatchObject({ rootKind: "part", parts: [] });
-    expect(result.find((entry) => entry.jobId === "assembly-job")).toMatchObject({ rootKind: "assembly", parts: [{ itemId: "bracket" }] });
+    expect(result.find((entry) => entry.jobId === "part-job")).toMatchObject({ rootKind: "part", purchased: true, parts: [] });
+    expect(result.find((entry) => entry.jobId === "assembly-job")).toMatchObject({ rootKind: "assembly", purchased: false, parts: [{ itemId: "bracket", purchased: true }] });
   });
 
   it("reads only the latest status per visible job without loading BOM data", async () => {
@@ -108,7 +108,7 @@ describe("imported collection session reader", () => {
     db.tables.item_versions = [version("root", "assembly")];
     db.tables.items = [item("assembly", "assembly")];
     db.tables.assembly_bom_lines = [edge("root", "missing-child")];
-    expect(await fetchImportedPartCollection(["package"])).toEqual([{ jobId: "package", name: "assembly", rootKind: "assembly", jobFileId: null, parts: [] }]);
+    expect(await fetchImportedPartCollection(["package"])).toEqual([{ jobId: "package", name: "assembly", rootKind: "assembly", purchased: false, jobFileId: null, parts: [] }]);
     db.failure = "cad_imports";
     await expect(fetchImportedPartCollection(["package"])).rejects.toThrow("Read unavailable");
   });

@@ -416,6 +416,7 @@ export function buildPartCollection({
       kind: "part",
       isAssembly,
       importedRoot: imported?.rootKind === "assembly",
+      purchased: imported && !isAssembly ? imported.purchased : undefined,
       previewJobFileId: imported?.jobFileId,
       title,
       description,
@@ -470,6 +471,7 @@ export function buildPartCollection({
           existing.searchFields.push({ label: "Assembly", value: source.title, weight: 5 });
         }
         existing.importedPreview ??= part.preview;
+        existing.previewJobFileId ??= part.jobFileId;
         continue;
       }
       const separator = source.href.includes("?") ? "&" : "?";

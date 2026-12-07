@@ -42,12 +42,11 @@ export function usePartCollectionBulk({
   const assemblies = useMemo<AssemblySource[]>(() => {
     const filesByJobId = new Map((workspaceItems ?? []).map((item) => [item.job.id, item.files]));
     return collection
-      .filter((item) => item.kind === "part" && item.isAssembly && !item.importedRoot)
-      .map((item) => ({
-        id: item.id,
-        title: item.title,
-        sourceJobFileId: filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null,
-      }));
+      .filter((item) => item.kind === "part" && item.isAssembly)
+      .flatMap((item) => {
+        const sourceJobFileId = filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null;
+        return item.importedRoot && !sourceJobFileId ? [] : [{ id: item.id, title: item.title, sourceJobFileId }];
+      });
   }, [collection, workspaceItems]);
   const { assemblyUsesByPartId, isLoading: isUsageLoading, isError: isUsageError, isIncomplete: isUsageIncomplete } = usePartUsage(assemblies);
 

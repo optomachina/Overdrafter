@@ -22,7 +22,7 @@ export type ImportedCollectionPart = {
   preview: CadPreviewAssetRecord | null;
   jobFileId?: string | null;
 };
-export type ImportedCollectionAssembly = { jobId: string; name: string; rootKind: string; jobFileId?: string | null; parts: ImportedCollectionPart[] };
+export type ImportedCollectionAssembly = { jobId: string; name: string; rootKind: string; purchased?: boolean; jobFileId?: string | null; parts: ImportedCollectionPart[] };
 
 function table<T>(name: string): Query<T> {
   return untypedSupabase.from(name) as unknown as Query<T>;
@@ -90,7 +90,7 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
       }
     };
     visit(row.root_item_version_id, false);
-    return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
+    return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: root.is_purchased, jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
   });
 }
 

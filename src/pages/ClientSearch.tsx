@@ -343,12 +343,24 @@ export default function ClientSearch() {
         <button type="button" aria-pressed={showPurchased}
           onClick={() => setSearchParams((current) => {
             const params = new URLSearchParams(current);
+            const normalizedQuery = query.trim();
+            if (normalizedQuery) params.set("q", normalizedQuery); else params.delete("q");
             if (showPurchased) params.delete("purchased"); else params.set("purchased", "show");
+            lastWrittenSearchParamsRef.current = params.toString();
             return params;
           }, { replace: true })}
           className="my-3 min-h-11 rounded-[2px] border border-paper-hairline px-3 text-xs text-paper-muted aria-pressed:bg-paper-ink aria-pressed:text-paper">
           Show purchased
         </button>
+      ) : null}
+      {importedCollection.isError ? (
+        <div className="border-b border-paper-hairline py-12 text-center" role="alert">
+          <p className="text-body-sm">Imported parts and assemblies could not be loaded. Existing jobs are still available.</p>
+          <button type="button" onClick={() => void importedCollection.refetch()}
+            className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold">
+            Try again
+          </button>
+        </div>
       ) : null}
       {renderResults()}
     </QuoteIntelligenceShell>
