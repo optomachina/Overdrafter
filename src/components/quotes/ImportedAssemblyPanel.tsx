@@ -12,6 +12,7 @@ import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly
 import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { cn } from "@/lib/utils";
+import { PartSourcingControl } from "@/components/quotes/PartSourcingControl";
 
 const INITIAL_ROWS = 25;
 
@@ -64,7 +65,11 @@ export function ImportedAssemblyPanel({ jobId, files = [], className }: Imported
       {focusedItemId ? <section ref={focusRef} tabIndex={-1} aria-label="Imported part detail" className="mb-4 rounded-[2px] border border-border p-3 focus:outline-none">
         {part ? <>
           <h2 className="text-base font-semibold">{part.name}</h2>
-          <p className="mt-1 text-xs text-muted-foreground">{part.partNumber ? `${part.partNumber} · ` : ""}{part.purchased ? "Purchased" : "Made"} · Used in {data.name}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {part.partNumber ? <span>{part.partNumber}</span> : null}
+            <PartSourcingControl target={{ itemId: part.itemId }} value={part.purchased ? "cots" : "custom"} />
+            <span>Used in {data.name}</span>
+          </div>
           {partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
             : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null}
           {part.jobFileId ? <VersionHistoryPanel jobFileId={part.jobFileId} className="mt-3" /> : null}
@@ -97,7 +102,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className }: Imported
                 </td>
                 <td className="py-1 pr-2 text-muted-foreground">{line.configuration ?? "—"}</td>
                 <td className="py-1 pr-2 text-right font-mono">{line.quantity}</td>
-                <td className="py-1 text-muted-foreground">{line.purchased ? "Purchased" : "Made"}</td>
+                <td className="py-1">{line.itemId ? <PartSourcingControl target={{ itemId: line.itemId }} value={line.purchased ? "cots" : "custom"} /> : (line.purchased ? "COTS" : "Custom")}</td>
               </tr>
             ))}
           </tbody>

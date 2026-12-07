@@ -97,6 +97,32 @@ describe("fetchImportedAssembly", () => {
     expect(assembly?.placements).toBe(12);
   });
 
+  it("treats a bought-part BOM line as purchased unless the item has an explicit Custom override", async () => {
+    tables.imports = {
+      data: [{ status: "succeeded", root_item_version_id: "rv", configuration_name: null, report: null }],
+      error: null,
+    };
+    tables.rows = {
+      item_versions: { data: [{ id: "v-bought", item_id: "i-bought" }, { id: "v-custom", item_id: "i-custom" }], error: null },
+      items: {
+        data: [
+          { id: "i-bought", display_name: "BOUGHT", part_number: null, is_purchased: false, custom_or_cots_override: null },
+          { id: "i-custom", display_name: "CUSTOM", part_number: null, is_purchased: false, custom_or_cots_override: "custom" },
+        ],
+        error: null,
+      },
+      assembly_bom_lines: {
+        data: [
+          { child_item_version_id: "v-bought", quantity: 1, is_bought_part: true, configuration_name: null },
+          { child_item_version_id: "v-custom", quantity: 1, is_bought_part: true, configuration_name: null },
+        ],
+        error: null,
+      },
+    };
+    const assembly = await fetchImportedAssembly("job-1");
+    expect(assembly?.lines.map((line) => [line.name, line.purchased])).toEqual([["BOUGHT", true], ["CUSTOM", false]]);
+  });
+
   it("pages assembly_bom_lines past the PostgREST 1000-row cap", async () => {
     tables.imports = {
       data: [{ status: "succeeded", root_item_version_id: "rv", configuration_name: null, report: null }],

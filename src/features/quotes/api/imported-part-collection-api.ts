@@ -1,5 +1,6 @@
 import type { CadImportStatus } from "./cad-imports-api";
 import { untypedSupabase } from "./shared/rpc";
+import { isCots } from "@/features/quotes/part-sourcing";
 import { BOM_LOOKUP_CHUNK, BOM_LOOKUP_CONCURRENCY, fetchAllRows, mapWithConcurrency } from "./cad-import-assembly-api";
 import type { CadPreviewAssetRecord } from "../types";
 
@@ -12,7 +13,7 @@ type Query<T> = PromiseLike<{ data: T[] | null; error: unknown }> & {
 };
 type ImportRow = { id: string; job_id: string; root_item_version_id: string; created_at: string };
 type Version = { id: string; item_id: string; source_part_id: string | null; job_file_id: string | null };
-type Item = { id: string; display_name: string; part_number: string | null; kind: string; is_purchased: boolean };
+type Item = { id: string; display_name: string; part_number: string | null; kind: string; is_purchased: boolean; custom_or_cots_override: string | null };
 type Bom = { assembly_item_version_id: string; child_item_version_id: string; is_bought_part: boolean };
 export type ImportedCollectionPart = {
   itemId: string;
@@ -62,7 +63,7 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
     pending = [...new Set(lines.map((line) => line.child_item_version_id))].filter((id) => !edges.has(id));
   }
   const items = new Map((await loadChunks([...versions.values()].map((version) => version.item_id), (ids) =>
-    fetchAllRows<Item>((from, to) => table<Item>("items").select("id, display_name, part_number, kind, is_purchased")
+    fetchAllRows<Item>((from, to) => table<Item>("items").select("id, display_name, part_number, kind, is_purchased, custom_or_cots_override")
       .in("id", ids).order("id").range(from, to)))).map((item) => [item.id, item]));
   const previews = await loadChunks([...versions.values()].flatMap((version) => version.source_part_id ? [version.source_part_id] : []),
     (ids) => fetchAllRows<CadPreviewAssetRecord>((from, to) => table<CadPreviewAssetRecord>("cad_preview_assets").select("*")
@@ -81,7 +82,10 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
         const version = versions.get(line.child_item_version_id);
         const item = items.get(version?.item_id ?? "");
         if (!item || !version) continue;
-        const purchased = inheritedPurchased || item.is_purchased || line.is_bought_part;
+        const purchased = isCots({
+          override: item.custom_or_cots_override,
+          importedPurchased: inheritedPurchased || item.is_purchased || line.is_bought_part,
+        });
         if (item.kind !== "assembly" && item.id !== root.id) {
           const existing = parts.get(item.id);
           parts.set(item.id, { itemId: item.id, name: item.display_name, partNumber: item.part_number,
@@ -91,7 +95,7 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
       }
     };
     visit(row.root_item_version_id, false);
-    return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: root.is_purchased, jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
+    return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: isCots({ override: root.custom_or_cots_override, importedPurchased: root.is_purchased }), jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
   });
 }
 

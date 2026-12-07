@@ -6,6 +6,7 @@ import type {
   QuoteRunRecord,
 } from "@/features/quotes/types";
 import type { JobRecord } from "@/features/quotes/types";
+import { COTS_QUOTE_BLOCKER, isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 
 export type QuoteRequestActionKind = "request" | "retry" | "cancel" | "none";
 
@@ -62,11 +63,16 @@ function buildBlockerReasons(input: {
   part: PartAggregate | null;
   files?: JobFileRecord[];
   preparing?: boolean;
+  isCotsPart?: boolean;
 }): string[] {
   const { job, part } = input;
   const reasons: string[] = [];
   const requirement = part?.approvedRequirement ?? null;
   const clientRequirement = part?.clientRequirement ?? null;
+
+  if (input.isCotsPart || isCots({ override: readCustomOrCotsOverride(job) })) {
+    reasons.push(COTS_QUOTE_BLOCKER);
+  }
 
   if (job.archived_at) {
     reasons.push("Parts in Trash cannot request quotes.");
@@ -191,12 +197,14 @@ export function buildQuoteRequestViewModel(input: {
   preparing?: boolean;
   latestQuoteRequest: QuoteRequestRecord | null;
   latestQuoteRun: QuoteRunRecord | null;
+  isCotsPart?: boolean;
 }): QuoteRequestViewModel {
   const blockerReasons = buildBlockerReasons({
     job: input.job,
     part: input.part,
     files: input.files,
     preparing: input.preparing,
+    isCotsPart: input.isCotsPart,
   });
   const latestRequest = input.latestQuoteRequest;
   const status = latestRequest?.status ?? deriveFallbackStatus(input);
