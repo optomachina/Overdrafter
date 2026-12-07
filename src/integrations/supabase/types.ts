@@ -1907,11 +1907,13 @@ export type Database = {
           filename: string | null
           id: string
           identity_key: string
+          is_purchased: boolean
           job_id: string | null
           kind: string
           organization_id: string
           part_number: string | null
           project_id: string | null
+          purchase_source: string | null
           updated_at: string
         }
         Insert: {
@@ -1921,11 +1923,13 @@ export type Database = {
           filename?: string | null
           id?: string
           identity_key: string
+          is_purchased?: boolean
           job_id?: string | null
           kind: string
           organization_id: string
           part_number?: string | null
           project_id?: string | null
+          purchase_source?: string | null
           updated_at?: string
         }
         Update: {
@@ -1935,11 +1939,13 @@ export type Database = {
           filename?: string | null
           id?: string
           identity_key?: string
+          is_purchased?: boolean
           job_id?: string | null
           kind?: string
           organization_id?: string
           part_number?: string | null
           project_id?: string | null
+          purchase_source?: string | null
           updated_at?: string
         }
         Relationships: [
