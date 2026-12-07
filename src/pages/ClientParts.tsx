@@ -301,7 +301,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
   const rows = useMemo(
     () =>
       filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds)
-        .filter((row) => showPurchased || !row.purchased)
+        .filter((row) => scope !== "parts" || showPurchased || !row.purchased)
         .filter((row) => !showUnusedOnly || bulk.unusedIds.has(row.id))
         .map(bulk.toBulkRow),
     [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly, showPurchased],

@@ -427,6 +427,12 @@ describe("Imported parts and assemblies", () => {
     expect(screen.getByTestId("location")).toHaveTextContent(/^\/parts\?app=ios$/);
   });
 
+  it("leaves the Assemblies list unfiltered and omits the purchased toggle", async () => {
+    renderAt("/assemblies?purchased=show", <ClientAssemblies />);
+    expect(await screen.findByText("Synthetic fixture assembly")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show purchased" })).not.toBeInTheDocument();
+  });
+
   it("keeps imported children under All only and excludes them from Unused", async () => {
     renderAt("/parts", <ClientParts />);
     await screen.findByText("Synthetic bracket");
