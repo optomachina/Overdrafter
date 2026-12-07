@@ -43,11 +43,13 @@ export function usePartCollectionBulk({
     const filesByJobId = new Map((workspaceItems ?? []).map((item) => [item.job.id, item.files]));
     return collection
       .filter((item) => item.kind === "part" && item.isAssembly)
-      .map((item) => ({
-        id: item.id,
-        title: item.title,
-        sourceJobFileId: filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null,
-      }));
+      .flatMap((item) => {
+        // An imported root carries its own version's file id; a filename search could pick a child subassembly first.
+        const sourceJobFileId = item.importedRoot
+          ? item.previewJobFileId ?? null
+          : filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null;
+        return item.importedRoot && !sourceJobFileId ? [] : [{ id: item.id, title: item.title, sourceJobFileId }];
+      });
   }, [collection, workspaceItems]);
   const { assemblyUsesByPartId, isLoading: isUsageLoading, isError: isUsageError, isIncomplete: isUsageIncomplete } = usePartUsage(assemblies);
 
@@ -56,14 +58,14 @@ export function usePartCollectionBulk({
     if (isUsageLoading || isUsageError || isUsageIncomplete) return new Set<string>();
     return new Set(
       collection
-        .filter((item) => item.kind === "part" && !item.isAssembly)
+        .filter((item) => item.kind === "part" && !item.importedItemId && !item.isAssembly)
         .filter((item) => isPartUnused(item.id, assemblyUsesByPartId, projectIdsByJobId))
         .map((item) => item.id),
     );
   }, [assemblyUsesByPartId, collection, isUsageLoading, isUsageError, isUsageIncomplete, projectIdsByJobId]);
 
   const toBulkRow = useCallback(
-    (item: PartCollectionItem): BulkPartRow => ({ ...item, name: item.title, meta: item.projectNames[0] ?? null }),
+    (item: PartCollectionItem): BulkPartRow => ({ ...item, name: item.title, meta: item.projectNames[0] ?? null, selectable: !item.importedItemId }),
     [],
   );
 
@@ -112,9 +114,10 @@ export function usePartCollectionBulk({
 
   const onDelete = useCallback(
     async (items: BulkPartRow[]) => {
-      const jobIds = items.filter((item) => item.kind === "part").map((item) => item.id);
+      const jobIds = items.filter((item) => item.kind === "part" && !item.importedItemId).map((item) => item.id);
       const projectIds = items.filter((item) => item.kind === "project_group").map((item) => item.id);
-      const count = items.length;
+      const count = jobIds.length + projectIds.length;
+      if (count === 0) return;
       await moveToTrash({ jobIds, projectIds }, `${count} ${count === 1 ? noun.one : noun.many}`);
     },
     [moveToTrash, noun],
@@ -122,7 +125,8 @@ export function usePartCollectionBulk({
 
   const onAddToProject = useCallback(
     async (items: BulkPartRow[], projectId: string) => {
-      const jobIds = items.filter((item) => item.kind === "part").map((item) => item.id);
+      const jobIds = items.filter((item) => item.kind === "part" && !item.importedItemId).map((item) => item.id);
+      if (jobIds.length === 0) return;
       await Promise.all(jobIds.map((jobId) => assignJobToProject({ jobId, projectId })));
       await invalidateClientWorkspaceQueries(queryClient);
       toast.success(`Added ${jobIds.length} ${jobIds.length === 1 ? noun.one : noun.many} to the project.`);
@@ -131,7 +135,10 @@ export function usePartCollectionBulk({
   );
 
   const onCreateProjectFromRows = useCallback(
-    (items: BulkPartRow[]) => onCreateProject(items.filter((item) => item.kind === "part").map((item) => item.id)),
+    (items: BulkPartRow[]) => {
+      const jobIds = items.filter((item) => item.kind === "part" && !item.importedItemId).map((item) => item.id);
+      return jobIds.length ? onCreateProject(jobIds) : Promise.resolve();
+    },
     [onCreateProject],
   );
 

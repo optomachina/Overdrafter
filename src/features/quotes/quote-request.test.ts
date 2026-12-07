@@ -132,7 +132,7 @@ function makeRun(overrides: Partial<QuoteRunRecord> = {}): QuoteRunRecord {
 function expectRequestAction(model: QuoteRequestViewModel, disabled: boolean) {
   expect(model.action).toEqual({
     kind: "request",
-    label: "Request quote",
+    label: "Quote",
     disabled,
   });
 }
@@ -173,7 +173,7 @@ describe("buildQuoteRequestViewModel", () => {
     expect(model.status).toBe("not_requested");
     expect(model.action).toEqual({
       kind: "request",
-      label: "Request quote",
+      label: "Quote",
       disabled: false,
     });
   });

@@ -8,6 +8,7 @@ import { ExportControlUploadBlockedError } from "@/features/quotes/export-contro
 import { useNavigate } from "react-router-dom";
 import { QueryClientContext } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { ImportStepper } from "@/components/quotes/CadImportProgressCard";
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
 import {
   clearUploadBatch,
@@ -104,7 +105,21 @@ export function UploadBatchOutcome() {
       className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card px-4 py-3 text-[13px] leading-relaxed text-foreground md:px-6"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <p className="min-w-0 flex-1 font-mono text-[12px]">{formatUploadBatchMessage(snapshot)}</p>
+        {snapshot.phase === "running" ? (
+          // OVD-1227: uploading is step 1 of the import steps; each part's import card carries on from step 2.
+          <div className="min-w-0 flex-1 md:max-w-xl">
+            <ImportStepper
+              label="Upload progress"
+              fileName={formatUploadBatchMessage(snapshot)}
+              step={{
+                index: 0,
+                percent: Math.round((snapshot.finishedGroups / Math.max(snapshot.totalGroups, 1)) * 25),
+              }}
+            />
+          </div>
+        ) : (
+          <p className="min-w-0 flex-1 font-mono text-[12px]">{formatUploadBatchMessage(snapshot)}</p>
+        )}
         {canAdd && projectId ? (
           <Button
             type="button"
