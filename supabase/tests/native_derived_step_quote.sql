@@ -46,6 +46,8 @@ select is(private.quote_cad_file_id('00000000-0000-4000-8000-0000006f2003'), '00
   'a native part that has not converted quotes its own CAD file');
 select is(private.quote_cad_file_id(null), null::uuid, 'no part, no file');
 
+-- Only the first file's conversion is claimed; the other native file stays unconverted.
+update public.native_cad_conversions set status = 'failed' where source_job_file_id = '00000000-0000-4000-8000-0000006f1003';
 select is((select count(*)::int from public.native_conversion_claim('worker-a') where source_job_file_id = '00000000-0000-4000-8000-0000006f1001'), 1, 'worker claims the conversion');
 select is(
   (select private.quote_cad_file_id('00000000-0000-4000-8000-0000006f2001')),
