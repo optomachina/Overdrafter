@@ -803,7 +803,7 @@ const ClientPart = () => {
     partDetail?.files.find((file) => /\.zip$/i.test(file.original_name))?.original_name ?? cadFile?.original_name ?? null;
   // Notices render as slim hairline rows; each component renders nothing when it has nothing to say.
   const notices = (
-    <div className="divide-y divide-border border-y border-border empty:hidden [&>*]:rounded-none [&>*]:border-x-0 [&>*]:border-y-0 [&>*]:bg-transparent [&>*]:px-0 [&>*]:py-2.5">
+    <div className="divide-y divide-border border-y border-border empty:hidden [&>*:empty]:hidden [&>*]:rounded-none [&>*]:border-x-0 [&>*]:border-y-0 [&>*]:bg-transparent [&>*]:px-0 [&>*]:py-2.5">
       {resetRefreshRequired && !resetFieldMutation.isPending ? (
         <p role="alert" className="text-sm">Request details could not be refreshed after reset. Reload this page before saving.</p>
       ) : null}
