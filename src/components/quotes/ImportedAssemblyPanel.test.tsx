@@ -1,0 +1,88 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ImportedAssemblyPanel } from "./ImportedAssemblyPanel";
+import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
+
+const fetchAssembly = vi.hoisted(() => vi.fn());
+const flag = vi.hoisted(() => ({ enabled: true }));
+vi.mock("@/features/quotes/api/cad-import-assembly-api", () => ({ fetchImportedAssembly: fetchAssembly }));
+vi.mock("@/features/quotes/cad-package-import", () => ({ isCadPackageImportEnabled: () => flag.enabled }));
+afterEach(() => { cleanup(); vi.clearAllMocks(); flag.enabled = true; });
+
+const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): ImportedAssembly => ({
+  name: "Synthetic Assembly",
+  configurationName: "Default",
+  status: "succeeded",
+  placements: count * 2,
+  warnings: [],
+  lines: Array.from({ length: count }, (_, index) => ({
+    key: `k${index}`,
+    name: `PART ${String(index).padStart(3, "0")}`,
+    partNumber: index === 0 ? "PN-0" : null,
+    configuration: null,
+    quantity: 2,
+    purchased: index % 2 === 1,
+  })),
+  ...overrides,
+});
+
+function renderPanel() {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
+  return render(<QueryClientProvider client={client}><ImportedAssemblyPanel jobId="job-1" /></QueryClientProvider>);
+}
+
+describe("ImportedAssemblyPanel", () => {
+  it("shows the assembly, its configuration, counts and the bill of materials", async () => {
+    fetchAssembly.mockResolvedValue(assembly(3));
+    renderPanel();
+    expect(await screen.findByText("Synthetic Assembly")).toBeTruthy();
+    expect(screen.getByText(/Configuration Default · 3 parts · 6 placements/)).toBeTruthy();
+    expect(screen.getByText("PART 000")).toBeTruthy();
+    expect(screen.getByText("PN-0")).toBeTruthy();
+    expect(screen.getAllByText("Purchased")).toHaveLength(1);
+    expect(screen.getAllByText("Made")).toHaveLength(2);
+  });
+
+  it("caps a long bill of materials and expands on request", async () => {
+    fetchAssembly.mockResolvedValue(assembly(40));
+    renderPanel();
+    await screen.findByText("Synthetic Assembly");
+    expect(screen.getAllByRole("row")).toHaveLength(26);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 40 parts" }));
+    expect(screen.getAllByRole("row")).toHaveLength(41);
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(screen.getAllByRole("row")).toHaveLength(26);
+  });
+
+  it("says when the import was partial and lists the importer's warnings", async () => {
+    fetchAssembly.mockResolvedValue(assembly(1, { status: "partial", warnings: ["A part is not used by any assembly; it was imported on its own."] }));
+    renderPanel();
+    expect(await screen.findByText(/some files were missing or unreadable/)).toBeTruthy();
+    expect(screen.getByText(/imported on its own/)).toBeTruthy();
+  });
+
+  it("explains an empty bill of materials", async () => {
+    fetchAssembly.mockResolvedValue(assembly(0));
+    renderPanel();
+    expect(await screen.findByText("No bill of materials was recorded.")).toBeTruthy();
+  });
+
+  it("renders nothing without an import, on a read error, or with the flag off", async () => {
+    fetchAssembly.mockResolvedValue(null);
+    const first = renderPanel();
+    await vi.waitFor(() => expect(fetchAssembly).toHaveBeenCalled());
+    expect(first.container.textContent).toBe("");
+    cleanup();
+    fetchAssembly.mockRejectedValue(new Error("offline"));
+    const second = renderPanel();
+    await vi.waitFor(() => expect(fetchAssembly).toHaveBeenCalledTimes(2));
+    expect(second.container.textContent).toBe("");
+    cleanup();
+    flag.enabled = false;
+    fetchAssembly.mockClear();
+    const third = renderPanel();
+    expect(third.container.textContent).toBe("");
+    expect(fetchAssembly).not.toHaveBeenCalled();
+  });
+});
