@@ -4638,6 +4638,10 @@ export type Database = {
         Args: { p_id: string; p_worker: string; p_error: string }
         Returns: string
       }
+      native_conversion_pending_step_scans: {
+        Args: { p_limit?: number }
+        Returns: { job_file_id: string; job_id: string; part_id: string }[]
+      }
       native_conversion_record_export: {
         Args: { p_id: string; p_worker: string; p_configuration: string | null; p_dropped: Json }
         Returns: number
