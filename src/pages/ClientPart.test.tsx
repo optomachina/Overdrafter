@@ -2013,6 +2013,18 @@ describe("ClientPart", () => {
       });
     });
 
+    it("approves the request details exactly as shown, including unsaved edits", async () => {
+      const { result } = renderPartControllerHook();
+      await waitFor(() => expect(result.current.effectiveRequestDraft?.quantity).toBe(10));
+      act(() => result.current.handleDraftChange({ quantity: 7 }));
+      await waitFor(() => expect(result.current.effectiveRequestDraft?.quantity).toBe(7));
+      await act(async () => {
+        await result.current.handleApplyQuoteRequestFix("save_request_details");
+      });
+      expect(api.updateClientPartRequest).toHaveBeenCalledTimes(1);
+      expect(api.updateClientPartRequest.mock.calls[0]?.[0]).toMatchObject({ quantity: 7 });
+    });
+
     it.each([
       ["1,000/2,000", [1000, 2000]], ["0,500/10", [500, 10]], ["10,25,50", [10, 25, 50]],
     ])("saves valid Quote quantities %j without truncation", async (text, quantities) => {

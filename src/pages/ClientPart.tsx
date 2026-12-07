@@ -364,6 +364,7 @@ const ClientPart = () => {
     jobId,
     navigate,
     partDetail,
+    partDetailQuery,
     partRenameValue,
     pinnedJobIds,
     presentation,
@@ -587,6 +588,7 @@ const ClientPart = () => {
           job: partDetail.job,
           part: partDetail.part,
           files: partDetail.files,
+          preparing: isPartDetailLoading || partDetailQuery.isFetching,
           latestQuoteRequest: partDetail.latestQuoteRequest,
           latestQuoteRun: partDetail.latestQuoteRun,
         })
