@@ -5,7 +5,7 @@ import { exportArModel, meshesFromOcct, type ArMesh } from "./export-ar-model";
 import { loadCadArModelViewer } from "./model-viewer-loader";
 import { CAD_AR_SAFARI, CAD_AR_UNAVAILABLE, deviceStatus, fileBaseName, type ArDeviceHint } from "./view-in-ar-helpers";
 
-type Status = "idle" | "preparing" | "ready" | "launching" | "failed" | "unsupported" | "safari";
+type Status = "idle" | "preparing" | "ready" | "launching" | "launch-failed" | "failed" | "unsupported" | "safari";
 
 type ModelViewerHost = HTMLElement & {
   src: string;
@@ -58,15 +58,20 @@ export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>
     if (!controller)
       return;
     const id = generation.current;
-    try {
-      if (host.current) {
-        setStatus("launching");
+    if (host.current) {
+      setStatus("launching");
+      try {
         // Invoke before any await so Quick Look/WebXR keep this click's user gesture.
         await host.current.activateAR();
         if (id === generation.current)
           setStatus("idle");
-        return;
+      } catch {
+        if (id === generation.current)
+          setStatus("launch-failed");
       }
+      return;
+    }
+    try {
       setStatus("preparing");
       const prepared = await prepareArFiles(meshes, name);
       if (id !== generation.current)
@@ -86,6 +91,8 @@ export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>
     return null;
   if (status === "failed")
     return <div className="flex items-center gap-2 text-sm"><p>AR view could not open.</p><Button variant="ghost" size="sm" onClick={onViewInAr}>Try again</Button></div>;
+  if (status === "launch-failed")
+    return <div className="flex items-center gap-2 text-sm"><p role="status">Couldn't open AR. Tap to try again.</p><Button variant="ghost" size="sm" onClick={onViewInAr}>Try again</Button></div>;
 
   return (
     <div className="flex max-w-full flex-wrap items-center gap-2">

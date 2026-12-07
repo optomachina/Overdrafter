@@ -7,6 +7,15 @@ export type ArDeviceHint = {
   standalone?: boolean;
 };
 
+export function getArDeviceHint(): ArDeviceHint {
+  return {
+    userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
+    maxTouchPoints: typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints,
+    standalone: (typeof navigator !== "undefined" && (navigator as Navigator & { standalone?: boolean }).standalone === true)
+      || (typeof window !== "undefined" && window.matchMedia?.("(display-mode: standalone)").matches === true),
+  };
+}
+
 export function deviceStatus(input: {
   userAgent?: string;
   maxTouchPoints?: number;

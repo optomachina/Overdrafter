@@ -10,6 +10,7 @@ import type { CadPreviewSource } from "@/lib/cad-preview";
 import { buildAssemblyTree, explodeOffsets, isAssemblyResult, summarizeBom, type AssemblyNode, type BomLine, type MeshBounds } from "./assembly-tree";
 import { loadAssembly } from "./parse-step";
 import { ViewInArButton } from "./ViewInArButton";
+import { getArDeviceHint } from "./view-in-ar-helpers";
 const CostedBomDialog = lazy(() => import("../assembly-bom/CostedBomDialog").then((module) => ({ default: module.CostedBomDialog })));
 
 type SceneHandle = {
@@ -323,9 +324,10 @@ type ToolbarProps = {
   onClose?: () => void;
 };
 function ViewerToolbar({ result, hidden, name, explode, setExplode, clip, setClip, axis, setAxis, clipPosition, setClipPosition, colorParts, setColorParts, onFit, onShowAll, onClose }: Readonly<ToolbarProps>) {
+  const device = useMemo(getArDeviceHint, []);
   return (<div className="absolute left-2 top-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-background/90 p-2 text-sm">
     <Button variant="outline" size="sm" aria-label="Fit to view" onClick={onFit}><Maximize /></Button>
-    <ViewInArButton result={result} hidden={hidden} name={name} />
+    <ViewInArButton result={result} hidden={hidden} name={name} device={device} />
     <span className="hidden items-center gap-2 md:flex">
       <Button variant="ghost" size="sm" aria-label="Show all components" onClick={onShowAll}>Show all</Button>
       {isAssemblyResult(result) && <label>Explode <input className="accent-primary" aria-label="Explode" type="range" min="0" max="100" value={explode} onChange={(event) => setExplode(+event.target.value)} /></label>}

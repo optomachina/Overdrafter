@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OcctReadResult } from "occt-import-js";
 import { ViewInArButton } from "./ViewInArButton";
-import { CAD_AR_SAFARI, CAD_AR_UNAVAILABLE, deviceStatus, fileBaseName } from "./view-in-ar-helpers";
+import { CAD_AR_SAFARI, CAD_AR_UNAVAILABLE, deviceStatus, fileBaseName, getArDeviceHint } from "./view-in-ar-helpers";
 
 const exportArModel = vi.hoisted(() => vi.fn());
 const loadCadArModelViewer = vi.hoisted(() => vi.fn(async () => ({})));
@@ -25,6 +25,7 @@ afterEach(() => {
   exportArModel.mockReset();
   loadCadArModelViewer.mockClear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   document.querySelectorAll("model-viewer").forEach((node) => node.remove());
 });
@@ -74,6 +75,27 @@ async function activateViewer(activateAR: ReturnType<typeof vi.fn>, buttonName =
 }
 
 describe("deviceStatus and file names", () => {
+  it.each([
+    { standalone: true, displayMode: false, expected: true },
+    { standalone: false, displayMode: true, expected: true },
+    { standalone: false, displayMode: false, expected: false },
+  ])("reads navigator standalone=$standalone and display-mode=$displayMode", ({ standalone, displayMode, expected }) => {
+    vi.stubGlobal("navigator", { ...mobileDevice, maxTouchPoints: 5, standalone });
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: displayMode })));
+    const device = getArDeviceHint();
+    expect(device).toEqual({ ...mobileDevice, maxTouchPoints: 5, standalone: expected });
+    expect(deviceStatus(device)).toBe(expected ? "safari" : "ready");
+  });
+
+  it("reads a browser without matchMedia and is safe without browser globals", () => {
+    vi.stubGlobal("navigator", { ...mobileDevice, maxTouchPoints: 1 });
+    vi.stubGlobal("matchMedia", undefined);
+    expect(getArDeviceHint()).toEqual({ ...mobileDevice, maxTouchPoints: 1, standalone: false });
+    vi.stubGlobal("navigator", undefined);
+    vi.stubGlobal("window", undefined);
+    expect(deviceStatus(getArDeviceHint())).toBe("unsupported");
+  });
+
   it("selects Quick Look, WebXR, Safari fallback and desktop", () => {
     expect(deviceStatus({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605" })).toBe("ready");
     expect(deviceStatus({ userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/131.0.0.0" })).toBe("ready");
@@ -229,18 +251,46 @@ describe("ViewInArButton", () => {
     expect(activateAR).toHaveBeenCalledOnce();
   });
 
-  it("discards a prepared model after activation fails and prepares again on retry", async () => {
+  it("shows a distinct activation error and retries the prepared model within the click", async () => {
     mockExport();
     render(<ViewInArButton result={result} hidden={[]} name="Plate.step" device={mobileDevice} />);
     const viewer = await openViewer();
     const activateAR = await finishViewer(viewer);
     activateAR.mockRejectedValueOnce(new Error("AR failed"));
     await activateViewer(activateAR);
-    expect(screen.getByText("AR view could not open.")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Couldn't open AR. Tap to try again.");
+    expect(viewer.isConnected).toBe(true);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await activateViewer(activateAR, "Try again");
+    expect(screen.getByRole("button", { name: "View in AR" })).toBeEnabled();
+    expect(document.querySelector("model-viewer")).toBe(viewer);
+    expect(exportArModel).toHaveBeenCalledOnce();
+    expect(loadCadArModelViewer).toHaveBeenCalledOnce();
+  });
+
+  it.each(["visible set", "result", "name", "unmount"])("invalidates a failed activation's model after a change to %s", async (change) => {
+    mockExport();
+    const props = { result: assembly, hidden: [], name: "Plate.step", device: mobileDevice };
+    const { rerender, unmount } = render(<ViewInArButton {...props} />);
+    const viewer = await openViewer();
+    const activateAR = await finishViewer(viewer);
+    activateAR.mockRejectedValueOnce(new Error("AR failed"));
+    await activateViewer(activateAR);
+    if (change === "unmount") {
+      unmount();
+    } else {
+      rerender(<ViewInArButton {...props}
+        hidden={change === "visible set" ? [0] : []}
+        result={change === "result" ? { ...assembly } : assembly}
+        name={change === "name" ? "Updated.step" : props.name}
+      />);
+      expect(screen.queryByText("Couldn't open AR. Tap to try again.")).not.toBeInTheDocument();
+      await finishViewer(await openViewer());
+      expect(exportArModel).toHaveBeenCalledTimes(2);
+    }
     expect(viewer.isConnected).toBe(false);
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
-    await finishViewer(await openViewer("Try again"));
-    expect(exportArModel).toHaveBeenCalledTimes(2);
+    expect(activateAR).toHaveBeenCalledOnce();
   });
 
   it.each(["unmount", "visible-set change"])("clears the load timeout and listeners on %s", async (action) => {
