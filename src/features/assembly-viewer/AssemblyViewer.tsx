@@ -9,6 +9,8 @@ import type { OcctReadResult } from "occt-import-js";
 import type { CadPreviewSource } from "@/lib/cad-preview";
 import { buildAssemblyTree, explodeOffsets, isAssemblyResult, summarizeBom, type AssemblyNode, type BomLine, type MeshBounds } from "./assembly-tree";
 import { loadAssembly } from "./parse-step";
+import { ViewInArButton } from "./ViewInArButton";
+import { getArDeviceHint } from "./view-in-ar-helpers";
 const CostedBomDialog = lazy(() => import("../assembly-bom/CostedBomDialog").then((module) => ({ default: module.CostedBomDialog })));
 
 type SceneHandle = {
@@ -262,7 +264,7 @@ export default function AssemblyViewer({ source, className, onClose, references,
       {!result && !error && <p className="absolute inset-0 grid place-items-center">Loading and meshing STEP file…</p>}
       {error && <p className="absolute inset-0 grid place-items-center">Couldn't read this STEP file</p>}
       {webglError && <p className="absolute inset-0 grid place-items-center">3D needs WebGL</p>}
-      {result && <ViewerToolbar result={result} explode={explode} setExplode={setExplode} clip={clip} setClip={setClip} axis={axis} setAxis={setAxis} clipPosition={clipPosition} setClipPosition={setClipPosition} colorParts={colorParts} setColorParts={setColorParts} onFit={() => scene.current?.fit()} onShowAll={() => setHidden([])} onClose={onClose} />}
+      {result && <ViewerToolbar result={result} hidden={hidden} name={tree ? findPartName(tree) : source.fileName} explode={explode} setExplode={setExplode} clip={clip} setClip={setClip} axis={axis} setAxis={setAxis} clipPosition={clipPosition} setClipPosition={setClipPosition} colorParts={colorParts} setColorParts={setColorParts} onFit={() => scene.current?.fit()} onShowAll={() => setHidden([])} onClose={onClose} />}
     </div>
   </div>);
 }
@@ -305,6 +307,8 @@ function findPartName(node: AssemblyNode): string {
 }
 type ToolbarProps = {
   result: OcctReadResult;
+  hidden: number[];
+  name: string;
   explode: number;
   setExplode: (value: number) => void;
   clip: boolean;
@@ -319,9 +323,11 @@ type ToolbarProps = {
   onShowAll: () => void;
   onClose?: () => void;
 };
-function ViewerToolbar({ result, explode, setExplode, clip, setClip, axis, setAxis, clipPosition, setClipPosition, colorParts, setColorParts, onFit, onShowAll, onClose }: Readonly<ToolbarProps>) {
+function ViewerToolbar({ result, hidden, name, explode, setExplode, clip, setClip, axis, setAxis, clipPosition, setClipPosition, colorParts, setColorParts, onFit, onShowAll, onClose }: Readonly<ToolbarProps>) {
+  const device = useMemo(getArDeviceHint, []);
   return (<div className="absolute left-2 top-2 flex max-w-full flex-wrap items-center gap-2 rounded bg-background/90 p-2 text-sm">
     <Button variant="outline" size="sm" aria-label="Fit to view" onClick={onFit}><Maximize /></Button>
+    <ViewInArButton result={result} hidden={hidden} name={name} device={device} />
     <span className="hidden items-center gap-2 md:flex">
       <Button variant="ghost" size="sm" aria-label="Show all components" onClick={onShowAll}>Show all</Button>
       {isAssemblyResult(result) && <label>Explode <input className="accent-primary" aria-label="Explode" type="range" min="0" max="100" value={explode} onChange={(event) => setExplode(+event.target.value)} /></label>}
