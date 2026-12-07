@@ -89,6 +89,11 @@ revoke all on function private.quote_cad_file_id(uuid) from public, anon, authen
 grant execute on function private.quote_cad_file_id(uuid) to service_role;
 
 -- 2. converter-reported hash becomes the derived STEP's trusted hash
+-- trusted_content_sha256 is set from the converter-reported p_step_sha256
+-- before anyone hashes the stored bytes. That trust comes from the
+-- service-role converter (this function is service_role only). The hash is
+-- re-checked against the staged bytes by the scan recorder
+-- (api_record_export_control_clean_scan) and by dispatch authorization.
 create or replace function public.native_conversion_complete(p_id uuid, p_worker text, p_step_path text, p_step_sha256 text, p_step_bytes bigint, p_sw_version text, p_missing jsonb) returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare v_conversion public.native_cad_conversions%rowtype; v_source public.job_files%rowtype; v_file_id uuid;

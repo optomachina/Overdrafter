@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { sweepDerivedStepScans } from "./derivedStepScan.js";
+import { MAX_SETTLED_KEYS, sweepDerivedStepScans } from "./derivedStepScan.js";
 import type { JobFileRecord, StagedFile } from "./types.js";
 
 const tempDir = mkdtempSync(path.join(tmpdir(), "derived-step-scan-"));
@@ -183,6 +183,21 @@ describe("sweepDerivedStepScans", () => {
     });
     expect(summary).toMatchObject({ failed: 1, clean: 0 });
     expect(settled.size).toBe(0);
+  });
+
+  it("sends settled keys to the listing and keeps the settled set bounded", async () => {
+    const { supabase, calls } = fixture({});
+    const settled = new Set<string>(Array.from({ length: MAX_SETTLED_KEYS }, (_, index) => `old-${index}:${HASH}`));
+    await sweepDerivedStepScans(supabase, config, {
+      stage: async () => staged(),
+      readPrefix: async () => new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('x'"),
+      settled,
+    });
+    const listed = calls.find((call) => call.name === "native_conversion_pending_step_scans");
+    expect(listed?.args.p_settled).toHaveLength(MAX_SETTLED_KEYS);
+    expect(settled.size).toBe(MAX_SETTLED_KEYS);
+    expect(settled.has(`${FILE}:${HASH}`)).toBe(true);
+    expect(settled.has(`old-0:${HASH}`)).toBe(false);
   });
 
   it("does nothing when no derived STEP is waiting", async () => {

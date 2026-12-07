@@ -5,13 +5,20 @@
 -- step_header scan of record before a quote can leave the platform. This
 -- migration adds what lets the worker produce that scan, and finishes the
 -- dispatch path:
---   1. public.native_conversion_pending_step_scans(p_limit): service_role only.
---      Lists derived STEPs (the quote CAD file of a part, from a succeeded
---      conversion) that have no step_header scan of record for their current
---      content hash, with one part that quotes through each. The worker stages
---      each file, scans its header and records the result through the existing
---      api_record_export_control_clean_scan. Nothing here writes a scan, and
---      export_control_scan_denial is untouched.
+--   1. public.native_conversion_pending_step_scans(p_limit, p_settled):
+--      service_role only. Lists derived STEPs (the quote CAD file of a part,
+--      from a succeeded conversion) that have no step_header scan of record for
+--      their current content hash, with one part that quotes through each. The
+--      worker stages each file, scans its header and records the result through
+--      the existing api_record_export_control_clean_scan. Nothing here writes a
+--      scan, and export_control_scan_denial is untouched. A blocked or
+--      incomplete header never becomes a scan row, so the list must not keep
+--      returning those files first: a file with an open marking block for the
+--      step_header source is not listed (the outcome is recorded; an admin
+--      clearance writes the scan row), and the worker passes the
+--      '<job_file_id>:<content_sha256>' keys it already settled (an incomplete
+--      header) in p_settled so those rows rotate out of the window. Neither
+--      makes anything clean: both only skip a file that already has no scan.
 --   2. private.request_scoped_automatic_quote_impl: the files-still-verifying
 --      check now tests the quote CAD file (private.quote_cad_file_id), so a
 --      converted part is judged by its derived STEP's hash, not the native
@@ -35,7 +42,10 @@ begin
 end;
 $native_scan_queue_guard$;
 
-create or replace function public.native_conversion_pending_step_scans(p_limit integer default 10)
+create or replace function public.native_conversion_pending_step_scans(
+  p_limit integer default 10,
+  p_settled text[] default '{}'
+)
 returns table (job_file_id uuid, job_id uuid, part_id uuid)
 language sql
 stable
@@ -59,11 +69,20 @@ as $$
         and scan.content_sha256 = derived.content_sha256
         and scan.source = 'step_header'
     )
+    and not exists (
+      select 1
+      from private.job_export_marking_blocks block
+      where block.job_id = derived.job_id
+        and block.job_file_id = derived.id
+        and block.source = 'step_header'
+        and block.state in ('blocked_pending_review', 'confirmed_controlled')
+    )
+    and (derived.id::text || ':' || derived.content_sha256) <> all (coalesce(p_settled, '{}'::text[]))
   order by conversion.updated_at, derived.id, part.id
   limit greatest(1, least(coalesce(p_limit, 10), 100));
 $$;
-revoke all on function public.native_conversion_pending_step_scans(integer) from public, anon, authenticated;
-grant execute on function public.native_conversion_pending_step_scans(integer) to service_role;
+revoke all on function public.native_conversion_pending_step_scans(integer, text[]) from public, anon, authenticated;
+grant execute on function public.native_conversion_pending_step_scans(integer, text[]) to service_role;
 
 create or replace function private.request_scoped_automatic_quote_impl(
   p_job_id uuid,

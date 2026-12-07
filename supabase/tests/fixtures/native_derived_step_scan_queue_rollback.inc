@@ -18,7 +18,7 @@ begin
 end;
 $native_scan_queue_rollback_guard$;
 
-drop function if exists public.native_conversion_pending_step_scans(integer);
+drop function if exists public.native_conversion_pending_step_scans(integer, text[]);
 
 create or replace function private.request_scoped_automatic_quote_impl(
   p_job_id uuid,

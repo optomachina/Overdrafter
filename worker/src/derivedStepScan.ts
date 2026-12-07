@@ -41,10 +41,25 @@ export type DerivedStepScanDeps = {
   limit?: number;
 };
 
-/** Per process memory of final outcomes, so a held file is not downloaded every minute. */
+/**
+ * Per process memory of final outcomes, so a held file is not downloaded every
+ * minute. It is also sent to the listing, which skips those keys so held files
+ * cannot fill the window ahead of newer ones. Bounded: past the cap the oldest
+ * key is forgotten and that file is scanned once more.
+ */
+export const MAX_SETTLED_KEYS = 500;
 const defaultSettled = new Set<string>();
 
 const settledKey = (file: Pick<JobFileRecord, "id" | "content_sha256">) => `${file.id}:${file.content_sha256 ?? ""}`;
+
+function rememberSettled(settled: Set<string>, key: string): void {
+  settled.delete(key);
+  settled.add(key);
+  for (const oldest of settled) {
+    if (settled.size <= MAX_SETTLED_KEYS) break;
+    settled.delete(oldest);
+  }
+}
 
 const FILE_FIELDS = "id, job_id, storage_bucket, storage_path, original_name, content_sha256, trusted_content_sha256, mime_type, size_bytes, file_kind";
 
@@ -57,7 +72,10 @@ export async function sweepDerivedStepScans(
   const settled = deps.settled ?? defaultSettled;
   const stage = deps.stage ?? stageStorageObject;
 
-  const { data, error } = await supabase.rpc("native_conversion_pending_step_scans", { p_limit: deps.limit ?? 10 });
+  const { data, error } = await supabase.rpc("native_conversion_pending_step_scans", {
+    p_limit: deps.limit ?? 10,
+    p_settled: [...settled],
+  });
   if (error) throw error;
   const rows = Array.isArray(data) ? (data as PendingDerivedStepScan[]) : [];
   summary.listed = rows.length;
@@ -101,14 +119,14 @@ export async function sweepDerivedStepScans(
       if (outcomes[record.id]?.outcome === "clean") {
         summary.clean += 1;
       } else {
-        settled.add(key);
+        rememberSettled(settled, key);
         summary.incomplete += 1;
       }
     } catch (scanError) {
       if (scanError instanceof ExportControlMarkingBlockedError) {
         summary.blocked += 1;
         // The block is recorded; scanning the same bytes again changes nothing.
-        if (record) settled.add(settledKey(record));
+        if (record) rememberSettled(settled, settledKey(record));
       } else {
         // A hash conflict, a storage error or a record error is not an answer
         // about the file: nothing clean is recorded and the next sweep retries.
