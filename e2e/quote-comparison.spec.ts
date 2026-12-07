@@ -76,6 +76,9 @@ function unplottedOffers(panel: Locator) {
 
 async function openComparison(page: Page, route = COMPARISON_ROUTE) {
   await page.goto(route);
+  // Below desktop the comparison sits in the Quotes tab under the viewer (OVD-1227).
+  const quotesTab = page.getByRole("tab", { name: /^Quotes?$/ });
+  await quotesTab.first().click({ timeout: APP_ENTRY_TIMEOUT_MS });
   const panel = decisionPanel(page);
   await expect(panel.getByRole("button", { name: "US-only sourcing" })).toBeVisible({
     timeout: APP_ENTRY_TIMEOUT_MS,

@@ -41,14 +41,14 @@ describe("ClientQuoteRequestStatusCard", () => {
         tone="blocked"
         label="Not requested"
         detail="Upload a CAD model before requesting a quote."
-        actionLabel="Request quote"
+        actionLabel="Quote"
         actionDisabled
         blockerReasons={["Upload a CAD model before requesting a quote."]}
         onAction={() => undefined}
       />,
     );
 
-    const button = screen.getByRole("button", { name: /request quote/i });
+    const button = screen.getByRole("button", { name: /quote this part/i });
 
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("aria-disabled", "true");
@@ -62,12 +62,12 @@ describe("ClientQuoteRequestStatusCard", () => {
         tone="ready"
         label="Not requested"
         detail="Request a quote to start vendor quote collection for this part."
-        actionLabel="Request quote"
+        actionLabel="Quote"
         onAction={() => undefined}
       />,
     );
 
-    const button = screen.getByRole("button", { name: /request quote/i });
+    const button = screen.getByRole("button", { name: /quote this part/i });
 
     expect(button).toBeEnabled();
     expect(button).not.toHaveAttribute("aria-disabled");
@@ -80,7 +80,7 @@ describe("ClientQuoteRequestStatusCard", () => {
         tone="ready"
         label="Not requested"
         detail="Request a quote to send this part to Xometry."
-        actionLabel="Request quote"
+        actionLabel="Quote"
         isBusy
         onAction={() => undefined}
       />,
@@ -88,7 +88,7 @@ describe("ClientQuoteRequestStatusCard", () => {
 
     expect(screen.getByLabelText("Submitting…")).toBeInTheDocument();
     expect(screen.queryByText("Request a quote to send this part to Xometry.")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /request quote/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /quote this part/i })).toBeDisabled();
   });
 
   it("renders cancel request actions without disabling them by default", () => {

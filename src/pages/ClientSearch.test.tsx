@@ -1,6 +1,7 @@
+import { buildPartCollection, buildGlobalSearchResults, parseEngineeringQuery } from "@/features/quotes/quote-intelligence-view-model";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
   MemoryRouter,
@@ -14,6 +15,12 @@ import ClientSearch from "./ClientSearch";
 import ClientParts from "./ClientParts";
 import ClientQuotes from "./ClientQuotes";
 import type { WorkspaceNotificationsController } from "@/features/notifications/use-workspace-notifications";
+
+const importedCollection = vi.hoisted(() => vi.fn(async (): Promise<import("@/features/quotes/api/imported-part-collection-api").ImportedCollectionAssembly[]> => []));
+vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({
+  fetchImportedPartCollection: importedCollection,
+  fetchVisibleCadImportStatuses: vi.fn(async () => []),
+}));
 
 const useClientHomeControllerMock = vi.fn();
 const accountMenuMock = vi.fn();
@@ -42,12 +49,12 @@ vi.mock("@/components/quote-intelligence/useQuoteReferences", () => ({
 }));
 
 vi.mock("@/features/quotes/quote-intelligence-view-model", () => ({
-  buildGlobalSearchResults: () => [],
-  buildPartCollection: () => [],
+  buildGlobalSearchResults: vi.fn(() => []),
+  buildPartCollection: vi.fn(() => []),
   buildQuoteCollection: () => [],
   filterPartCollection: () => [],
   filterQuoteCollection: () => [],
-  parseEngineeringQuery: () => ({ chips: [] }),
+  parseEngineeringQuery: vi.fn(() => ({ chips: [] })),
 }));
 
 vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
@@ -103,10 +110,14 @@ function renderSearch() {
 }
 
 describe("ClientSearch", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
 
   beforeEach(() => {
     vi.clearAllMocks();
+    importedCollection.mockResolvedValue([]);
+    vi.mocked(buildPartCollection).mockReturnValue([]);
+    vi.mocked(buildGlobalSearchResults).mockReturnValue([]);
+    vi.mocked(parseEngineeringQuery).mockReturnValue({ raw: "", normalized: "", tokens: [], chips: [] });
     fetchActivityMock.mockResolvedValue([]);
     fetchPlatformAdminNotificationsMock.mockResolvedValue([]);
     window.localStorage.clear();
@@ -157,6 +168,45 @@ describe("ClientSearch", () => {
     await waitFor(() => expect(fetchActivityMock).toHaveBeenCalledWith(["job-1"], 12));
   });
 
+  it.each(["on", "off"])("applies purchased search visibility and preserves URL state with the import flag %s", async (flag) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", flag === "on" ? "1" : "0");
+    const actual = await vi.importActual<typeof import("@/features/quotes/quote-intelligence-view-model")>("@/features/quotes/quote-intelligence-view-model");
+    vi.mocked(buildPartCollection).mockImplementation(actual.buildPartCollection);
+    vi.mocked(buildGlobalSearchResults).mockImplementation(actual.buildGlobalSearchResults);
+    vi.mocked(parseEngineeringQuery).mockImplementation(actual.parseEngineeringQuery);
+    const controller = useClientHomeControllerMock.getMockImplementation()!();
+    useClientHomeControllerMock.mockReturnValue({ ...controller, accessibleJobs: [{
+      id: "synthetic-package", title: "Synthetic package", description: null, status: "uploaded", tags: [],
+      requested_service_kinds: [], primary_service_kind: null, created_at: "2026-12-01", updated_at: "2026-12-01",
+    }] });
+    importedCollection.mockResolvedValue([{ jobId: "synthetic-package", rootKind: "assembly", name: "Synthetic assembly", parts: [
+      { itemId: "made", name: "Synthetic made bracket", partNumber: null, purchased: false, preview: null },
+      { itemId: "bought", name: "Synthetic purchased bracket", partNumber: null, purchased: true, preview: null },
+    ] }]);
+    const renderAt = (path: string) => render(<MemoryRouter initialEntries={[path]}><SearchHistoryControls /><ClientSearch /></MemoryRouter>, { wrapper: QueryWrapper });
+    const view = renderAt("/search?q=bracket&app=ios");
+    if (flag === "off") {
+      expect(screen.queryByRole("button", { name: "Show purchased" })).not.toBeInTheDocument();
+      expect(importedCollection).not.toHaveBeenCalled();
+      expect(screen.getByText("No accessible matches")).toBeInTheDocument();
+      return;
+    }
+    expect(await screen.findByText("Synthetic made bracket")).toBeInTheDocument();
+    expect(screen.queryByText("Synthetic purchased bracket")).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "Show purchased" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Synthetic purchased bracket")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("location-search")).toHaveTextContent("?q=bracket&app=ios&purchased=show");
+    view.unmount();
+    renderAt("/search?q=bracket&app=ios&purchased=show");
+    expect(await screen.findByText("Synthetic purchased bracket")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(screen.queryByText("Synthetic purchased bracket")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search")).toHaveTextContent(/^\?q=bracket&app=ios$/);
+  });
+
   it("writes a trimmed query while letting browser history restore the input", async () => {
     renderSearch();
 
@@ -176,5 +226,49 @@ describe("ClientSearch", () => {
       expect(input).toHaveValue("first");
       expect(screen.getByTestId("location-search")).toHaveTextContent("?q=first&app=ios");
     });
+  });
+
+  it("warns on import read failure, retains ordinary search results and retries", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const actual = await vi.importActual<typeof import("@/features/quotes/quote-intelligence-view-model")>("@/features/quotes/quote-intelligence-view-model");
+    vi.mocked(buildPartCollection).mockImplementation(actual.buildPartCollection);
+    vi.mocked(buildGlobalSearchResults).mockImplementation(actual.buildGlobalSearchResults);
+    vi.mocked(parseEngineeringQuery).mockImplementation(actual.parseEngineeringQuery);
+    const controller = useClientHomeControllerMock.getMockImplementation()!();
+    useClientHomeControllerMock.mockReturnValue({ ...controller, accessibleJobs: [{
+      id: "synthetic-package", title: "Synthetic ordinary bracket", description: null, status: "uploaded", tags: [],
+      requested_service_kinds: [], primary_service_kind: null, created_at: "2026-12-01", updated_at: "2026-12-01",
+    }] });
+    importedCollection.mockRejectedValueOnce(new Error("Read unavailable")).mockResolvedValue([
+      { jobId: "synthetic-package", rootKind: "assembly", name: "Synthetic assembly", parts: [
+        { itemId: "made", name: "Synthetic imported bracket", partNumber: null, purchased: false, preview: null },
+      ] },
+    ]);
+    render(<MemoryRouter initialEntries={["/search?q=bracket"]}><ClientSearch /></MemoryRouter>, { wrapper: QueryWrapper });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Imported parts and assemblies could not be loaded.");
+    expect(screen.getByText("Synthetic ordinary bracket")).toBeInTheDocument();
+    expect(screen.queryByText("Building your accessible index…")).not.toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Synthetic imported bracket")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each(["  updated query  ", "   "])("keeps the current input %j when purchased toggles before debounce", async (query) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    vi.useFakeTimers();
+    renderSearch();
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: query } });
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(input).toHaveValue(query);
+    const expectedSearch = query.trim() ? "?q=updated+query&app=ios&purchased=show" : "?app=ios&purchased=show";
+    expect(screen.getByTestId("location-search").textContent).toBe(expectedSearch);
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(input).toHaveValue(query);
+    expect(screen.getByTestId("location-search").textContent).toBe(expectedSearch);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(input).toHaveValue("first");
   });
 });

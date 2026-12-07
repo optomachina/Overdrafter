@@ -241,8 +241,9 @@ it("keeps compiled status, assignee and stat-label pairs above AA in both themes
     pairs[`review-${label}`] = `${match![1]} ${match![2]}`;
   }
   const activity = source("components/quotes/ActivityLog.tsx");
-  expect(activity).toMatch(/className="[^"]*text-muted-foreground"\s*>\s*\{occurredAtLabel\}/);
-  expect(activity).toMatch(/className="[^"]*text-muted-foreground">\{entry.detail\}/);
+  // The compact density (OVD-1227) builds its classes with cn(), so match the muted token in either form.
+  expect(activity).toMatch(/text-muted-foreground[^>]*>\s*\{occurredAtLabel\}/);
+  expect(activity).toMatch(/text-muted-foreground[^>]*>\{entry\.detail\}/);
   for (const tone of ["active", "attention"]) {
     const classes = activity.match(new RegExp(`case "${tone}":\\s*return "([^"]+)"`))![1];
     for (const label of ["timestamp", "detail"]) pairs[`activity-${tone}-${label}`] = `${classes.replace("text-foreground", "")} text-muted-foreground`;
