@@ -1251,4 +1251,17 @@ begin
 end;
 $$;
 
+do $native_derived_step_dependents_guard$
+begin
+  if exists (
+    select 1 from pg_catalog.pg_proc p
+    where p.pronamespace in ('private'::regnamespace, 'public'::regnamespace)
+      and p.prosrc like '%quote_cad_file_id%'
+  ) then
+    raise exception 'native-derived STEP rollback refused: a function still calls private.quote_cad_file_id; roll back 20261207110000_native_derived_step_scan_queue first'
+      using errcode = '55000';
+  end if;
+end;
+$native_derived_step_dependents_guard$;
+
 drop function if exists private.quote_cad_file_id(uuid);

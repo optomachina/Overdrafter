@@ -11,10 +11,11 @@
 begin;
 select plan(59);
 
--- The native-derived STEP migration (20261207100000) restates functions these
+-- The native-derived STEP migrations (20261207100000, then 20261207110000) restate functions these
 -- suites pin. Its rollback (a byte copy of
--- supabase/rollbacks/20261207100000_native_derived_step_quote.rollback.sql)
--- restores their previous bodies inside this rolled-back transaction.
+-- supabase/rollbacks/*native_derived_step*.rollback.sql, newest first)
+-- restore their previous bodies inside this rolled-back transaction.
+\ir fixtures/native_derived_step_scan_queue_rollback.inc
 \ir fixtures/native_derived_step_quote_rollback.inc
 
 -- OVD-1163 restates S1 on top of OVD-1007. Its rollback (a byte copy of
