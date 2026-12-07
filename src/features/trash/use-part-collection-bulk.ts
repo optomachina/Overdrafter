@@ -44,7 +44,10 @@ export function usePartCollectionBulk({
     return collection
       .filter((item) => item.kind === "part" && item.isAssembly)
       .flatMap((item) => {
-        const sourceJobFileId = filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null;
+        // An imported root carries its own version's file id; a filename search could pick a child subassembly first.
+        const sourceJobFileId = item.importedRoot
+          ? item.previewJobFileId ?? null
+          : filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null;
         return item.importedRoot && !sourceJobFileId ? [] : [{ id: item.id, title: item.title, sourceJobFileId }];
       });
   }, [collection, workspaceItems]);

@@ -47,7 +47,8 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
   const versions = new Map<string, Version>();
   const edges = new Map<string, Bom[]>();
   let pending = [...new Set([...latest.values()].map((row) => row.root_item_version_id))];
-  // Building the lists requires this BOM walk; paging, chunks and concurrency bound its requests.
+  // Building the lists requires this BOM walk. Total requests grow with package size (accepted trade-off);
+  // paging, chunks and concurrency bound each request's size and how many run at once.
   // Visit every version once, including nested subassemblies; cycles cannot grow the request set.
   while (pending.length) {
     const loaded = await loadChunks(pending, (ids) => fetchAllRows<Version>((from, to) =>
