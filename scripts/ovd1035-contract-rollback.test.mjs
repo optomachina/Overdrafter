@@ -15,30 +15,6 @@ for (const file of readdirSync('supabase/migrations').filter((f) => f.endsWith('
     if (event.action === 'define') latest.set(event.signature, { ...event, file });
   }
 }
-// A migration may change a function in place through private.patch_function_body instead of
-// restating it. Replay those patches over the newest restated body, as the helper does: the
-// base md5 must name the body so far, every fragment must occur exactly once and the result
-// must match the pinned md5. The returned md5 is what is deployed.
-const patchCalls = (sql) => [...sql.matchAll(/select private\.patch_function_body\(\s*'([^']+)',\s*'([0-9a-f]{32})',\s*'([0-9a-f]{32})',\s*array\[([\s\S]*?)\]\s*\);/g)]
-  .map(([, signature, from, to, fragments]) => ({
-    signature, from, to,
-    fragments: [...fragments.matchAll(/\$(old|new)\$([\s\S]*?)\$\1\$/g)].map((match) => match[2]),
-  }));
-function deployedBody(signature, restated) {
-  let body = restated.body;
-  for (const file of readdirSync('supabase/migrations').filter((f) => f.endsWith('.sql')).sort()) {
-    if (file <= restated.file) continue;
-    for (const call of patchCalls(read(`supabase/migrations/${file}`)).filter((entry) => entry.signature === signature)) {
-      assert.equal(call.from, prosrcMd5(body), `${file} patches ${signature} from a body other than the one before it`);
-      for (let index = 0; index < call.fragments.length; index += 2) {
-        assert.equal(body.split(call.fragments[index]).length, 2, `${file}: fragment ${index / 2 + 1} of ${signature} is missing or ambiguous`);
-        body = body.replace(call.fragments[index], () => call.fragments[index + 1]);
-      }
-      assert.equal(prosrcMd5(body), call.to, `${file}: patched ${signature} does not match its pinned result`);
-    }
-  }
-  return body;
-}
 const cores = {
   api_prepare_job_file_upload: 'job_file_prepare_core',
   api_finalize_job_file_upload: 'job_file_finalize_core',
@@ -53,11 +29,10 @@ for (const event of replacements) {
   const signature = event.signature.replaceAll('job_file_kind', 'public.job_file_kind');
   const publicName = signature.split('(')[0];
   const core = cores[publicName.split('.')[1]];
-  const deployed = deployedBody(signature, prior);
-  test(`${signature}: guards pin the newest migration body, as patched in place (${prior.file})`, () => {
-    const pin = `('${signature}', '${prosrcMd5(deployed)}')`;
+  test(`${signature}: guards pin the newest migration body (${prior.file})`, () => {
+    const pin = `('${signature}', '${prosrcMd5(prior.body)}')`;
     assert.ok(forward.includes(pin));
-    assert.equal(JSON.parse(/v_baseline constant jsonb := '([^']+)'::jsonb/.exec(rollback)[1])[signature], prosrcMd5(deployed));
+    assert.equal(JSON.parse(/v_baseline constant jsonb := '([^']+)'::jsonb/.exec(rollback)[1])[signature], prosrcMd5(prior.body));
     assert.ok(rollback.includes(`('${signature}', '${prosrcMd5(event.body)}')`));
   });
   if (core) {
@@ -65,14 +40,14 @@ for (const event of replacements) {
       assert.ok(forward.includes(`pg_catalog.pg_get_functiondef(pg_catalog.to_regprocedure('${signature}'))`));
       assert.ok(forward.includes(`'FUNCTION ${publicName}(', 'FUNCTION private.${core}('`));
       assert.ok(rollback.includes(`'FUNCTION private.${core}(', 'FUNCTION ${publicName}('`));
-      assert.ok(rollback.includes(`('private.${core}${signature.slice(signature.indexOf('('))}', '${prosrcMd5(deployed)}')`));
+      assert.ok(rollback.includes(`('private.${core}${signature.slice(signature.indexOf('('))}', '${prosrcMd5(prior.body)}')`));
       assert.doesNotMatch(rollback, new RegExp(`drop function ${publicName.replace('.', '\\.')}\\(`, 'i'));
     });
   } else {
     test(`${signature}: restored delegate body is byte-identical`, () => {
       const restored = scanFunctionEvents(rollback.slice(rollback.indexOf('-- C.2:')))
         .find((entry) => entry.signature === event.signature);
-      assert.equal(restored.body, deployed);
+      assert.equal(restored.body, prior.body);
     });
   }
 }

@@ -20,8 +20,16 @@ describe("resolveRequirementProcess", () => {
 
 type Row = Record<string, unknown>;
 
-function fakeSupabase(tables: Record<string, Row[]>) {
+function fakeSupabase(
+  tables: Record<string, Row[]>,
+  rpcResult: { data: unknown; error: unknown } = { data: null, error: null },
+) {
+  const rpcCalls: Array<{ fn: string; args: unknown }> = [];
   const client = {
+    rpc(fn: string, args: unknown) {
+      rpcCalls.push({ fn, args });
+      return Promise.resolve(rpcResult);
+    },
     from(table: string) {
       let rows = tables[table] ?? [];
       let single = false;
@@ -53,7 +61,7 @@ function fakeSupabase(tables: Record<string, Row[]>) {
       return builder;
     },
   };
-  return { client: client as unknown as SupabaseClient };
+  return { client: client as unknown as SupabaseClient, rpcCalls };
 }
 
 const file = (id: string, name: string, extra: Row = {}): Row => ({
@@ -66,61 +74,55 @@ const file = (id: string, name: string, extra: Row = {}): Row => ({
 });
 
 describe("fetchPartContext quote CAD file", () => {
-  const nativeTables = (): Record<string, Row[]> => ({
-    parts: [{ id: "part-1", cad_file_id: "native-1", drawing_file_id: null }],
+  const tables = (): Record<string, Row[]> => ({
+    parts: [
+      { id: "part-1", job_id: "job-1", organization_id: "org-1", cad_file_id: "native-1", drawing_file_id: null },
+    ],
     job_files: [
       file("native-1", "bracket.SLDPRT"),
-      file("step-old", "bracket.step", { derived_from_job_file_id: "native-1", created_at: "2026-12-01T00:00:00Z" }),
-      file("step-new", "bracket.step", { derived_from_job_file_id: "native-1", created_at: "2026-12-02T00:00:00Z" }),
-      file("step-other", "other.step", { derived_from_job_file_id: "native-2", created_at: "2026-12-03T00:00:00Z" }),
-    ],
-    native_cad_conversions: [
-      { source_job_file_id: "native-1", status: "succeeded", output_job_file_id: "step-old" },
-      { source_job_file_id: "native-1", status: "succeeded", output_job_file_id: "step-new" },
-      { source_job_file_id: "native-1", status: "failed", output_job_file_id: null },
+      file("step-new", "bracket.step", { derived_from_job_file_id: "native-1" }),
+      file("step-foreign-job", "bracket.step", { job_id: "job-2" }),
+      file("step-foreign-org", "bracket.step", { organization_id: "org-2" }),
     ],
     approved_part_requirements: [],
   });
 
-  it("quotes a converted native part from its newest derived STEP, never the native file", async () => {
-    const { client } = fakeSupabase(nativeTables());
+  it("quotes from the file the database chooses, never recomputing it", async () => {
+    const { client, rpcCalls } = fakeSupabase(tables(), { data: "step-new", error: null });
     const quote = await fetchPartContext(client, "part-1", { quoteCad: true });
     expect(quote.cadFile?.id).toBe("step-new");
+    expect(rpcCalls).toEqual([{ fn: "api_worker_quote_cad_file_id", args: { p_part_id: "part-1" } }]);
+  });
+
+  it("keeps the part's own CAD file when the database chooses it", async () => {
+    const { client } = fakeSupabase(tables(), { data: "native-1", error: null });
+    const quote = await fetchPartContext(client, "part-1", { quoteCad: true });
+    expect(quote.cadFile?.id).toBe("native-1");
+  });
+
+  it("falls back to the part's own CAD file when the database names none", async () => {
+    const { client } = fakeSupabase(tables(), { data: null, error: null });
+    const quote = await fetchPartContext(client, "part-1", { quoteCad: true });
+    expect(quote.cadFile?.id).toBe("native-1");
+  });
+
+  it("does not ask the database unless the quote path opts in", async () => {
+    const { client, rpcCalls } = fakeSupabase(tables(), { data: "step-new", error: null });
     const own = await fetchPartContext(client, "part-1");
     expect(own.cadFile?.id).toBe("native-1");
+    expect(rpcCalls).toEqual([]);
   });
 
-  it("falls back to the native file while no conversion has succeeded", async () => {
-    const tables = nativeTables();
-    tables.native_cad_conversions = [{ source_job_file_id: "native-1", status: "failed", output_job_file_id: null }];
-    const { client } = fakeSupabase(tables);
-    const quote = await fetchPartContext(client, "part-1", { quoteCad: true });
-    expect(quote.cadFile?.id).toBe("native-1");
+  it("refuses a chosen file from another job or organization or one that does not exist", async () => {
+    for (const id of ["step-foreign-job", "step-foreign-org", "missing"]) {
+      const { client } = fakeSupabase(tables(), { data: id, error: null });
+      await expect(fetchPartContext(client, "part-1", { quoteCad: true })).rejects.toThrow(/outside its job/);
+    }
   });
 
-  it("ignores a derived file from another job or one that is not a STEP", async () => {
-    const tables = nativeTables();
-    tables.job_files = [
-      file("native-1", "bracket.SLDPRT"),
-      file("step-foreign", "bracket.step", { job_id: "job-2", derived_from_job_file_id: "native-1" }),
-      file("mesh", "bracket.stl", { derived_from_job_file_id: "native-1" }),
-    ];
-    tables.native_cad_conversions = [
-      { source_job_file_id: "native-1", status: "succeeded", output_job_file_id: "step-foreign" },
-      { source_job_file_id: "native-1", status: "succeeded", output_job_file_id: "mesh" },
-    ];
-    const { client } = fakeSupabase(tables);
-    const quote = await fetchPartContext(client, "part-1", { quoteCad: true });
-    expect(quote.cadFile?.id).toBe("native-1");
-  });
-
-  it("leaves a plain STEP part unchanged and does not look for conversions", async () => {
-    const tables = nativeTables();
-    tables.parts = [{ id: "part-1", cad_file_id: "plain-1", drawing_file_id: null }];
-    tables.job_files = [file("plain-1", "plate.step")];
-    tables.native_cad_conversions = [{ source_job_file_id: "plain-1", status: "succeeded", output_job_file_id: "step-new" }];
-    const { client } = fakeSupabase(tables);
-    const quote = await fetchPartContext(client, "part-1", { quoteCad: true });
-    expect(quote.cadFile?.id).toBe("plain-1");
+  it("surfaces an RPC failure instead of quoting the native file", async () => {
+    const failure = new Error("rpc failed");
+    const { client } = fakeSupabase(tables(), { data: null, error: failure });
+    await expect(fetchPartContext(client, "part-1", { quoteCad: true })).rejects.toBe(failure);
   });
 });

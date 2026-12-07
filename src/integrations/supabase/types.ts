@@ -5668,6 +5668,10 @@ export type Database = {
         Args: { p_description?: string; p_name: string; p_project_id: string }
         Returns: string
       }
+      api_worker_quote_cad_file_id: {
+        Args: { p_part_id: string }
+        Returns: string
+      }
       api_worker_session_eligibility: {
         Args: {
           p_boot_id: string

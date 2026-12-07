@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(26);
+select plan(27);
 
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 
@@ -38,15 +38,15 @@ select ok(not has_function_privilege('anon', 'private.quote_cad_file_id(uuid)', 
   and has_function_privilege('service_role', 'private.quote_cad_file_id(uuid)', 'execute'),
   'only the service role can execute the quote CAD helper');
 
-select ok(not has_function_privilege('anon', 'private.patch_function_body(text,text,text,text[])', 'execute')
-  and not has_function_privilege('authenticated', 'private.patch_function_body(text,text,text,text[])', 'execute')
-  and not has_function_privilege('service_role', 'private.patch_function_body(text,text,text,text[])', 'execute'),
-  'only the migration owner can run the body patch helper');
-select throws_ok($$select private.patch_function_body('private.quote_cad_file_id(uuid)', repeat('0', 32), repeat('1', 32), array['x', 'y'])$$,
-  '55000', null, 'the helper refuses a body that does not match its pin');
-select lives_ok(format($$select private.patch_function_body('private.quote_cad_file_id(uuid)', repeat('0', 32), %L, array['x', 'y'])$$,
-  (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = 'private.quote_cad_file_id(uuid)'::regprocedure)),
-  'a body that already is the pinned result is left alone');
+select ok(not has_function_privilege('anon', 'public.api_worker_quote_cad_file_id(uuid)', 'execute')
+  and not has_function_privilege('authenticated', 'public.api_worker_quote_cad_file_id(uuid)', 'execute')
+  and has_function_privilege('service_role', 'public.api_worker_quote_cad_file_id(uuid)', 'execute'),
+  'only the service role can execute the worker quote CAD RPC');
+select ok((select p.prosecdef and p.proconfig = array['search_path=pg_catalog'] from pg_catalog.pg_proc p
+  where p.oid = 'public.api_worker_quote_cad_file_id(uuid)'::regprocedure),
+  'the worker quote CAD RPC is security definer with a pinned search path');
+select is(public.api_worker_quote_cad_file_id('00000000-0000-4000-8000-0000006f2001'), '00000000-0000-4000-8000-0000006f1001'::uuid,
+  'the worker RPC returns the part own CAD file before conversion');
 
 select is(private.quote_cad_file_id('00000000-0000-4000-8000-0000006f2001'), '00000000-0000-4000-8000-0000006f1001'::uuid,
   'a native part without a conversion quotes its own CAD file');
@@ -82,6 +82,9 @@ select is((select content_sha256 from public.job_files where derived_from_job_fi
 select is(private.quote_cad_file_id('00000000-0000-4000-8000-0000006f2001'),
   (select output_job_file_id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006f1001'),
   'after conversion the part quotes the derived STEP');
+select is(public.api_worker_quote_cad_file_id('00000000-0000-4000-8000-0000006f2001'),
+  (select output_job_file_id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-0000006f1001'),
+  'the worker RPC returns the derived STEP the database chose after conversion');
 select is((select cad_file_id from public.parts where id = '00000000-0000-4000-8000-0000006f2001'), '00000000-0000-4000-8000-0000006f1001'::uuid,
   'the part keeps the native file as its official CAD file');
 
