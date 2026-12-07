@@ -134,6 +134,29 @@ export async function readStoredFilePrefix(file: StoredFileLike, limit: number):
   return result;
 }
 
+/** Read the last `limit` bytes, even when the server ignores the Range header. */
+export async function readStoredFileTail(file: StoredFileLike, limit: number): Promise<Uint8Array> {
+  const access = await resolveStoredFileAccess(file);
+  const response = await fetch(access.url, { headers: { Range: `bytes=-${limit}` } });
+  if (!response.ok || !response.body) throw new Error("Unable to read file tail.");
+  const reader = response.body.getReader();
+  let tail = new Uint8Array(0);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const merged = new Uint8Array(Math.min(limit, tail.length + value.length));
+      const keepTail = merged.length - Math.min(value.length, merged.length);
+      merged.set(tail.subarray(tail.length - keepTail), 0);
+      merged.set(value.subarray(value.length - (merged.length - keepTail)), keepTail);
+      tail = merged;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return tail;
+}
+
 export async function downloadStoredFileBlob(file: StoredFileLike): Promise<Blob> {
   if (isFixtureStoredFile(file)) {
     const response = await fetch(resolveFixtureAssetUrl(file.storage_path));

@@ -132,7 +132,7 @@ function makeRun(overrides: Partial<QuoteRunRecord> = {}): QuoteRunRecord {
 function expectRequestAction(model: QuoteRequestViewModel, disabled: boolean) {
   expect(model.action).toEqual({
     kind: "request",
-    label: "Request quote",
+    label: "Quote",
     disabled,
   });
 }
@@ -162,6 +162,11 @@ describe("buildQuoteRequestViewModel", () => {
     expect(build([{ original_name: "package.zip" } as import("./types").JobFileRecord])).toContain("This zip has not been imported as an assembly. Upload it again to import it.");
     expect(build()).toContain("This part is still being prepared.");
   });
+  it("does not claim nothing was uploaded while the part is still being prepared", () => {
+    const reasons = buildQuoteRequestViewModel({ job: makeJob(), part: null, files: [], preparing: true, latestQuoteRequest: null, latestQuoteRun: null }).blockerReasons;
+    expect(reasons).toContain("Still preparing this part.");
+    expect(reasons.join(" ")).not.toContain("Nothing was uploaded");
+  });
   it("allows new requests when the part is quote-ready", () => {
     const model = buildQuoteRequestViewModel({
       job: makeJob(),
@@ -173,7 +178,7 @@ describe("buildQuoteRequestViewModel", () => {
     expect(model.status).toBe("not_requested");
     expect(model.action).toEqual({
       kind: "request",
-      label: "Request quote",
+      label: "Quote",
       disabled: false,
     });
   });

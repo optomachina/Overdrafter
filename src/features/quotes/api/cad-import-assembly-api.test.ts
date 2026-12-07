@@ -62,6 +62,15 @@ describe("fetchImportedAssembly", () => {
     await expect(fetchImportedAssembly("job-1")).rejects.toThrow("denied");
   });
 
+  it("returns the root version's native member file for preview provenance", async () => {
+    tables.imports = { data: [{ status: "succeeded", root_item_version_id: "root-version" }], error: null };
+    tables.rows = {
+      item_versions: { data: { item_id: "root-item", job_file_id: "native-member" }, error: null },
+      items: { data: { display_name: "Synthetic assembly" }, error: null },
+    };
+    expect(await fetchImportedAssembly("synthetic-package")).toMatchObject({ name: "Synthetic assembly", jobFileId: "native-member" });
+  });
+
   it("builds the assembly, merged lines and warnings", async () => {
     tables.imports = {
       data: [{ status: "partial", root_item_version_id: "rv", configuration_name: "Lip", report: { warnings: ["w1", 7, "w2"] } }],

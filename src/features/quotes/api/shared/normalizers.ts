@@ -167,6 +167,22 @@ export function buildClientPartAggregateFromMetadata(input: {
   };
 }
 
-export function findDerivedStepFile(files: JobFileRecord[], cadFile: JobFileRecord | null): JobFileRecord | null {
-  return files.find((file) => file.file_kind === "cad" && !!cadFile && file.derived_from_job_file_id === cadFile.id && /\.st(?:ep|p)$/i.test(file.original_name)) ?? null;
+const STEP_NAME = /\.st(?:ep|p)$/i;
+
+/** Derived STEP files keyed by the CAD file they came from; build once per aggregate, not per part. */
+export function indexDerivedStepFiles(files: JobFileRecord[]): Map<string, JobFileRecord> {
+  const index = new Map<string, JobFileRecord>();
+  for (const file of files) {
+    if (file.file_kind !== "cad" || !file.derived_from_job_file_id || !STEP_NAME.test(file.original_name)) continue;
+    if (!index.has(file.derived_from_job_file_id)) index.set(file.derived_from_job_file_id, file);
+  }
+  return index;
+}
+
+export function findDerivedStepFile(
+  files: JobFileRecord[] | Map<string, JobFileRecord>,
+  cadFile: JobFileRecord | null,
+): JobFileRecord | null {
+  if (!cadFile) return null;
+  return (files instanceof Map ? files : indexDerivedStepFiles(files)).get(cadFile.id) ?? null;
 }

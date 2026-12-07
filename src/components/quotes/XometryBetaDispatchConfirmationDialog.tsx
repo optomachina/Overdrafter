@@ -274,6 +274,10 @@ export function XometryBetaDispatchConfirmationDialog({
   const unitsEditedRef = useRef(false);
   const stepFileRef = useRef(stepFile);
   stepFileRef.current = stepFile;
+  const onDeclaredModelUnitsChangeRef = useRef(onDeclaredModelUnitsChange);
+  onDeclaredModelUnitsChangeRef.current = onDeclaredModelUnitsChange;
+  const uncertainAttemptRef = useRef(uncertainAttempt);
+  uncertainAttemptRef.current = uncertainAttempt;
   const [detectedUnits, setDetectedUnits] = useState(false);
   const displayedScope = uncertainAttempt?.scope ?? scope;
   const displayedUnits = uncertainAttempt?.input.declaredModelUnits ?? declaredModelUnits;
@@ -330,15 +334,21 @@ export function XometryBetaDispatchConfirmationDialog({
     unitsEditedRef.current = false;
     setDetectedUnits(false);
     onDeclaredModelUnitsChange(null);
+  }, [onDeclaredModelUnitsChange, open, uncertainAttempt]);
+
+  // Detection is keyed on `open` alone, with callbacks read from refs, so a parent
+  // re-render never cancels a pending run and a StrictMode remount simply restarts it.
+  useEffect(() => {
+    if (!open || uncertainAttemptRef.current) return;
     let active = true;
     void detectCadUnits(stepFileRef.current).then((units) => {
       if (active && !unitsEditedRef.current && units) {
         setDetectedUnits(true);
-        onDeclaredModelUnitsChange(units);
+        onDeclaredModelUnitsChangeRef.current(units);
       }
     });
     return () => { active = false; };
-  }, [onDeclaredModelUnitsChange, open, uncertainAttempt]);
+  }, [open]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     onOpenChange(nextOpen);

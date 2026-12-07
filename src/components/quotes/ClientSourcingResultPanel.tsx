@@ -54,10 +54,10 @@ function UnsupportedPackagePanel({
 
   return (
     <section
-      className="rounded-[22px] border border-border bg-ws-card p-5"
+      className="rounded-[2px] border border-border p-4"
       {...(isInformational ? { role: "status" } : {})}
     >
-      <Badge className="border border-border bg-muted font-mono text-muted-foreground">
+      <Badge className="rounded-[2px] border border-border bg-transparent font-mono text-muted-foreground hover:bg-transparent">
         {isInformational ? "In progress" : "Action needed"}
       </Badge>
       <h2 className="mt-3 text-lg font-semibold text-foreground">{result.title}</h2>

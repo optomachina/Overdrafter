@@ -37,7 +37,7 @@ describe("getXometryBetaScopeDenialCode", () => {
   it.each(["xometry_beta_approved_requirements_required", "provider_dispatch_approved_requirements_required"] as const)("offers a request save for %s", (code) => {
     expect(getXometryBetaScopeDenialCode(postgrestError(code))).toBe(code);
     expect(getQuoteRequestFix(code)).toBe("save_request_details");
-    expect(getXometryBetaScopeFailureMessage(postgrestError(code))).toContain("Save this part");
+    expect(getXometryBetaScopeFailureMessage(postgrestError(code))).toContain("approve them exactly as shown");
   });
   it.each(["xometry_beta_trusted_step_required", "provider_dispatch_trusted_cad_required"] as const)("explains an unverified STEP for %s without offering a fix", (code) => {
     expect(getXometryBetaScopeDenialCode(postgrestError(code))).toBe(code);

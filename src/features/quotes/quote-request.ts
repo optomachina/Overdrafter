@@ -61,6 +61,7 @@ function buildBlockerReasons(input: {
   job: JobRecord;
   part: PartAggregate | null;
   files?: JobFileRecord[];
+  preparing?: boolean;
 }): string[] {
   const { job, part } = input;
   const reasons: string[] = [];
@@ -76,7 +77,9 @@ function buildBlockerReasons(input: {
   }
 
   if (!part) {
-    reasons.push(input.files?.length === 0
+    reasons.push(input.preparing
+      ? "Still preparing this part."
+      : input.files?.length === 0
       ? "Nothing was uploaded to this part. The upload was interrupted; upload the files again."
       : input.files?.length === 1 && /\.zip$/i.test(input.files[0].original_name)
         ? "This zip has not been imported as an assembly. Upload it again to import it."
@@ -184,6 +187,8 @@ export function buildQuoteRequestViewModel(input: {
   job: JobRecord;
   part: PartAggregate | null;
   files?: JobFileRecord[];
+  /** True while the upload or the part detail is still in flight; blocks the "nothing was uploaded" copy. */
+  preparing?: boolean;
   latestQuoteRequest: QuoteRequestRecord | null;
   latestQuoteRun: QuoteRunRecord | null;
 }): QuoteRequestViewModel {
@@ -191,6 +196,7 @@ export function buildQuoteRequestViewModel(input: {
     job: input.job,
     part: input.part,
     files: input.files,
+    preparing: input.preparing,
   });
   const latestRequest = input.latestQuoteRequest;
   const status = latestRequest?.status ?? deriveFallbackStatus(input);
@@ -273,7 +279,7 @@ export function buildQuoteRequestViewModel(input: {
             : "Request a quote to start vendor quote collection for this part.",
         action: {
           kind: "request",
-          label: "Request quote",
+          label: "Quote",
           disabled: blockerReasons.length > 0,
         },
         blockerReasons,

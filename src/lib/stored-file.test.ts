@@ -25,7 +25,7 @@ vi.mock("@/lib/workspace-session-diagnostics", () => ({
   recordWorkspaceSessionDiagnostic,
 }));
 
-import { readStoredFilePrefix, downloadStoredFileBlob, loadStoredDrawingPreviewPages, loadStoredPdfObjectUrl } from "./stored-file";
+import { readStoredFilePrefix, readStoredFileTail, downloadStoredFileBlob, loadStoredDrawingPreviewPages, loadStoredPdfObjectUrl } from "./stored-file";
 
 describe("stored-file", () => {
   beforeEach(() => {
@@ -54,6 +54,14 @@ describe("stored-file", () => {
     const bytes = await readStoredFilePrefix({ storage_bucket: "synthetic", storage_path: "part.step" }, 3);
     expect([...bytes]).toEqual([1, 2, 3]);
     expect(fetchMock).toHaveBeenCalledWith("https://example.test/file", { headers: { Range: "bytes=0-2" } });
+  });
+
+  it("reads the last bytes if storage ignores the Range header", async () => {
+    createSignedUrl.mockResolvedValue({ data: { signedUrl: "https://example.test/file" }, error: null });
+    fetchMock.mockResolvedValue(new Response(new Uint8Array([1, 2, 3, 4, 5])));
+    const bytes = await readStoredFileTail({ storage_bucket: "synthetic", storage_path: "part.step" }, 3);
+    expect([...bytes]).toEqual([3, 4, 5]);
+    expect(fetchMock).toHaveBeenCalledWith("https://example.test/file", { headers: { Range: "bytes=-3" } });
   });
 
   it("wraps storage errors in a real Error with a readable message", async () => {

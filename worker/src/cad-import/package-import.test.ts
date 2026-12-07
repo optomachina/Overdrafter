@@ -331,6 +331,11 @@ describe("Pack and Go planning (approved defaults)", () => {
     expect(uploads.size).toBe(0);
     expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
   });
+  it("ignores __MACOSX metadata at any depth, like the browser", () => {
+    const { zip, readFile } = fakeZip({ "Plate.SLDPRT": info({}), "pack/__MACOSX/Plate.SLDPRT": info({}), "pack/__macosx/Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.nodes.map((node) => node.fileName)).toEqual(["Plate.SLDPRT"]);
+  });
   it("builds the BOM from the last-saved configuration and keeps the others", () => {
     const top = assemblyInfo([
       configuration("Long", [component("Plate", "Plate.SLDPRT"), component("Plate", "Plate.SLDPRT", { instanceNumber: 2 })], false),
