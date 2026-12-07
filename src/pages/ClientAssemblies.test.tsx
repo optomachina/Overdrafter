@@ -348,8 +348,9 @@ describe("Imported parts and assemblies", () => {
     renderAt(`/${scope}`, scope === "parts" ? <ClientParts /> : <ClientAssemblies />);
     expect(await screen.findByText(scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly")).toBeInTheDocument();
     const title = scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly";
-    const row = screen.getByText(title).closest("[role='listitem']")!;
-    expect(within(row).getByTestId("cad-thumbnail")).toHaveTextContent(scope === "parts" ? "bracket-derived.step" : "assembly-derived.step");
+    const row = screen.getByText(title).closest<HTMLElement>("[role='listitem']");
+    expect(row).not.toBeNull();
+    expect(within(row!).getByTestId("cad-thumbnail")).toHaveTextContent(scope === "parts" ? "bracket-derived.step" : "assembly-derived.step");
   });
 
   it("keeps lists unchanged and omits the control and import reads with the flag off", () => {
