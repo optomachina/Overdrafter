@@ -168,7 +168,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
   );
 
   const childVersionIds = [...new Set(bomRows.map((line) => line.child_item_version_id))];
-  const names = new Map<string, { itemId: string; name: string; partNumber: string | null; purchased: boolean }>();
+  const names = new Map<string, { itemId: string; name: string; partNumber: string | null; override: string | null; isPurchased: boolean }>();
   // Chunked so a large assembly never builds a request URL a proxy would refuse.
   // Lookups for different chunks run in parallel, capped so a huge BOM cannot open hundreds of requests at once.
   const chunks: string[][] = [];
@@ -183,16 +183,23 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     if (items.error) throw items.error;
     return versions.data.flatMap((version) => {
       const item = items.data.find((entry) => entry.id === version.item_id);
-      return item ? [{ versionId: version.id, itemId: item.id, name: item.display_name, partNumber: item.part_number, purchased: isCots({ override: item.custom_or_cots_override, importedPurchased: item.is_purchased }) }] : [];
+      return item ? [{ versionId: version.id, itemId: item.id, name: item.display_name, partNumber: item.part_number, override: item.custom_or_cots_override, isPurchased: item.is_purchased }] : [];
     });
   });
-  for (const row of loaded.flat()) names.set(row.versionId, { itemId: row.itemId, name: row.name, partNumber: row.partNumber, purchased: row.purchased });
+  for (const row of loaded.flat()) names.set(row.versionId, { itemId: row.itemId, name: row.name, partNumber: row.partNumber, override: row.override, isPurchased: row.isPurchased });
 
   const lines = mergeBomLines(
     bomRows.flatMap((line) => {
       const child = names.get(line.child_item_version_id);
       return child
-        ? [{ ...child, configuration: line.configuration_name, quantity: line.quantity, purchased: child.purchased }]
+        ? [{
+            itemId: child.itemId,
+            name: child.name,
+            partNumber: child.partNumber,
+            configuration: line.configuration_name,
+            quantity: line.quantity,
+            purchased: isCots({ override: child.override, importedPurchased: child.isPurchased || line.is_bought_part }),
+          }]
         : [];
     }),
   );
