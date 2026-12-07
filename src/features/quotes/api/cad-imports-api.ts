@@ -1,6 +1,7 @@
 import type { CadPackageKind } from "@/features/quotes/cad-package-import";
 import { callUntypedRpc, untypedSupabase } from "./shared/rpc";
 import { supabase } from "@/integrations/supabase/client";
+import { getFixtureCadImports } from "@/features/quotes/imported-assembly-fixture";
 
 export type CadImportStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 
@@ -82,6 +83,8 @@ type CadImportsQuery = {
 
 /** The job's imports, newest first. RLS returns only imports of jobs the user can access. */
 export async function fetchJobCadImports(jobId: string): Promise<CadImport[]> {
+  const fixture = getFixtureCadImports(jobId);
+  if (fixture !== undefined) return fixture;
   const { data, error } = await (untypedSupabase.from("cad_imports") as CadImportsQuery)
     .select("id, source_kind, status, parts_total, parts_done, error")
     .eq("job_id", jobId)

@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { untypedSupabase } from "./shared/rpc";
+import { getFixtureImportedAssembly } from "@/features/quotes/imported-assembly-fixture";
 
 /** One row of the imported assembly's bill of materials, merged across placements. */
 export type ImportedAssemblyLine = {
@@ -129,6 +130,8 @@ export async function fetchAllRows<T>(
  * no finished import with a single top-level assembly.
  */
 export async function fetchImportedAssembly(jobId: string): Promise<ImportedAssembly | null> {
+  const fixture = getFixtureImportedAssembly(jobId);
+  if (fixture !== undefined) return fixture;
   const { data: imports, error: importError } = await (untypedSupabase.from("cad_imports") as LatestImportQuery)
     .select("status, root_item_version_id, configuration_name, report")
     .eq("job_id", jobId)
