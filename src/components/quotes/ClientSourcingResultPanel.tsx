@@ -50,11 +50,15 @@ function UnsupportedPackagePanel({
   const requiresProcessSelection =
     result.reason === "process_unresolved" || result.reason === "unsupported_process";
   const showProcessSelector = requiresProcessSelection && Boolean(onProcessSelect);
+  const isInformational = result.reason === "step_converting";
 
   return (
-    <section className="rounded-[22px] border border-border bg-ws-card p-5">
+    <section
+      className="rounded-[22px] border border-border bg-ws-card p-5"
+      {...(isInformational ? { role: "status" } : {})}
+    >
       <Badge className="border border-border bg-muted font-mono text-muted-foreground">
-        Action needed
+        {isInformational ? "In progress" : "Action needed"}
       </Badge>
       <h2 className="mt-3 text-lg font-semibold text-foreground">{result.title}</h2>
       <p className="mt-2 text-sm leading-6 text-foreground/80">{result.explanation}</p>

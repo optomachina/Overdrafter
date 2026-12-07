@@ -7,6 +7,7 @@ import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
 import {
   buildClientQuoteComparisonOptions,
   buildClientSourcingResult,
+  type NativeConversionStatus,
   resolveWorkspaceStoredQuoteSelection,
   PRODUCTION_CERTIFIED_LIVE_OFFER_VENDORS,
 } from "@/features/quotes/sourcing-result";
@@ -663,6 +664,58 @@ describe("buildClientSourcingResult", () => {
     expect(result).toMatchObject({
       outcome: "unsupported_package",
       reason: "step_required",
+    });
+  });
+
+  describe("native SolidWorks upload without a derived STEP", () => {
+    const nativePart = () => {
+      const part = makeSupportedPart();
+      part.cadFile = { ...part.cadFile!, original_name: "Plate.SLDPRT" };
+      part.derivedStepFile = null;
+      return part;
+    };
+    const build = (part: ReturnType<typeof makeSupportedPart>, nativeConversionStatus?: NativeConversionStatus | null) =>
+      buildClientSourcingResult({
+        part,
+        profiles: [makeProfile("xometry")],
+        liveOffers: [],
+        automaticCollectionEnabled: false,
+        nativeConversionStatus,
+      });
+
+    it.each(["queued", "claimed", "loading"] as const)("shows a non-blocking generating status while %s", (status) => {
+      expect(build(nativePart(), status)).toEqual({
+        outcome: "unsupported_package",
+        reason: "step_converting",
+        title: "Generating STEP from SolidWorks\u2026",
+        explanation: "The converted STEP model is being generated from the SolidWorks file.",
+        nextAction: "No action needed; this updates when conversion finishes.",
+      });
+    });
+
+    it("shows a checking status when conversion succeeded but the derived STEP is not on the part yet", () => {
+      expect(build(nativePart(), "succeeded")).toMatchObject({
+        reason: "step_converting",
+        title: "Checking converted STEP\u2026",
+        nextAction: "No action needed; this updates when conversion finishes.",
+      });
+    });
+
+    it.each(["failed", null, undefined] as const)("keeps the attach-STEP card when conversion is %s", (status) => {
+      expect(build(nativePart(), status)).toMatchObject({ reason: "step_required", title: "A STEP model is required" });
+    });
+
+    it("leaves a non-native non-STEP part on the attach-STEP card", () => {
+      const part = makeSupportedPart();
+      part.cadFile = { ...part.cadFile!, original_name: "bracket.iges" };
+      expect(build(part, "queued")).toMatchObject({ reason: "step_required" });
+    });
+
+    it("ignores the conversion status once a derived STEP is present", () => {
+      const part = nativePart();
+      part.derivedStepFile = { ...part.cadFile!, original_name: "Plate.step", derived_from_job_file_id: part.cadFile!.id };
+      expect(build(part, "queued")).not.toMatchObject({ reason: "step_converting" });
+      expect(build(part, "queued")).not.toMatchObject({ reason: "step_required" });
     });
   });
 
