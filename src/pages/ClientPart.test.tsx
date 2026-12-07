@@ -582,23 +582,20 @@ vi.mock("@/components/quotes/PartProductDataBar", () => ({
 vi.mock("@/components/quotes/PartViewerRow", async (importOriginal) => {
   const { PartViewerRow } = await importOriginal<typeof import("@/components/quotes/PartViewerRow")>();
   return {
-  PartViewerRow: (props: Parameters<typeof PartViewerRow>[0]) => {
-    if (importedPreview.realViewer) return <PartViewerRow {...props} />;
-    const {
-    drawingFile,
-    drawingPdfUrl,
-    } = props;
-    return drawingPdfUrl ? (
-      <iframe
-        title={`${drawingFile?.original_name ?? "Drawing"} PDF preview`}
-        src={drawingPdfUrl}
-        data-testid="part-viewer-row"
-      />
-    ) : (
-      <div data-testid="part-viewer-row">Viewer row</div>
-    );
-  },
-};
+    PartViewerRow: (props: Parameters<typeof PartViewerRow>[0]) => {
+      if (importedPreview.realViewer) return <PartViewerRow {...props} />;
+      const { drawingFile, drawingPdfUrl } = props;
+      return drawingPdfUrl ? (
+        <iframe
+          title={`${drawingFile?.original_name ?? "Drawing"} PDF preview`}
+          src={drawingPdfUrl}
+          data-testid="part-viewer-row"
+        />
+      ) : (
+        <div data-testid="part-viewer-row">Viewer row</div>
+      );
+    },
+  };
 });
 
 function renderWithClient(initialEntry: string) {

@@ -229,6 +229,22 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
 
     return assets;
   }, [quoteWorkspace.workspaceQuery.data]);
+  const cadPreviewSourcesByFileId = useMemo(() => {
+    const sources = new Map<string, CadPreviewSource>();
+    for (const item of quoteWorkspace.workspaceQuery.data ?? []) {
+      const nativeIds = new Set(item.files.filter((file) => /\.(sldprt|sldasm)$/i.test(file.original_name)).map((file) => file.id));
+      for (const file of item.files) {
+        if (!isStepPreviewableFile(file.original_name)) continue;
+        const source = createCadPreviewSourceFromJobFile(file);
+        sources.set(file.id, source);
+        // Only native conversions replace their source; split STEP children also point at their package.
+        if (file.derived_from_job_file_id && nativeIds.has(file.derived_from_job_file_id)) {
+          sources.set(file.derived_from_job_file_id, source);
+        }
+      }
+    }
+    return sources;
+  }, [quoteWorkspace.workspaceQuery.data]);
   const importedCollection = useImportedPartCollection(jobIds, Boolean(controller.user), controller.workspaceAccessScope);
   const projects = useMemo(
     () =>
@@ -361,7 +377,9 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         onAddToProject={bulk.onAddToProject}
         onCreateProject={bulk.onCreateProject}
         renderRow={(row) => {
-          const previewSource = row.kind === "part" ? cadPreviewSourcesByJobId.get(row.id) : null;
+          const previewSource = row.kind === "part" ? row.previewJobFileId
+            ? cadPreviewSourcesByFileId.get(row.previewJobFileId)
+            : cadPreviewSourcesByJobId.get(row.id) : null;
           const previewAsset = row.kind === "part" ? row.importedPreview ?? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
 
           return (

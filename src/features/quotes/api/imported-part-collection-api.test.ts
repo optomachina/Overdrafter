@@ -52,6 +52,18 @@ describe("imported collection session reader", () => {
     expect(result[1].parts.map((part) => part.itemId)).toEqual(["bracket"]);
   });
 
+  it("carries distinct root and child source file IDs for previews", async () => {
+    db.tables = {
+      cad_imports: [imported("package", "root")],
+      item_versions: [{ ...version("root", "assembly"), job_file_id: "root-native" }, { ...version("child", "bracket"), job_file_id: "child-native" }],
+      items: [item("assembly", "assembly"), item("bracket")],
+      assembly_bom_lines: [edge("root", "child")],
+    };
+    const [assembly] = await fetchImportedPartCollection(["package"]);
+    expect(assembly.jobFileId).toBe("root-native");
+    expect(assembly.parts[0].jobFileId).toBe("child-native");
+  });
+
   it("pages a BOM past 1000 rows, batches hundreds of unique parts and carries existing previews", async () => {
     const count = 1001;
     db.tables = {
@@ -73,7 +85,7 @@ describe("imported collection session reader", () => {
     db.tables.item_versions = [version("root", "assembly")];
     db.tables.items = [item("assembly", "assembly")];
     db.tables.assembly_bom_lines = [edge("root", "missing-child")];
-    expect(await fetchImportedPartCollection(["package"])).toEqual([{ jobId: "package", name: "assembly", parts: [] }]);
+    expect(await fetchImportedPartCollection(["package"])).toEqual([{ jobId: "package", name: "assembly", jobFileId: null, parts: [] }]);
     db.failure = "cad_imports";
     await expect(fetchImportedPartCollection(["package"])).rejects.toThrow("Read unavailable");
   });

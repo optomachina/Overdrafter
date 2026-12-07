@@ -101,6 +101,7 @@ export type PartCollectionItem = SearchableItem & {
   purchased?: boolean;
   assemblyLinks?: { title: string; href: string }[];
   importedPreview?: import("./types").CadPreviewAssetRecord | null;
+  previewJobFileId?: string | null;
   title: string;
   description: string;
   href: string;
@@ -387,6 +388,7 @@ export function buildPartCollection({
     matchScore: 0,
     matchExplanations: [],
   }));
+  const importedByJobId = new Map(importedAssemblies.map((assembly) => [assembly.jobId, assembly]));
   const partRows = jobs.map((job): PartCollectionItem => {
     const summary = summariesByJobId.get(job.id);
     const presentation = getClientItemPresentation(job, summary);
@@ -407,7 +409,7 @@ export function buildPartCollection({
         ? ""
         : `${metadata.tightestToleranceInch} in tolerance`;
 
-    const imported = importedAssemblies.find((assembly) => assembly.jobId === job.id);
+    const imported = importedByJobId.get(job.id);
     const isAssembly = Boolean(imported) || (metadata?.fileNames ?? []).some(isAssemblyUploadFile);
     const title = imported?.name || presentation.title;
 
@@ -415,6 +417,7 @@ export function buildPartCollection({
       id: job.id,
       kind: "part",
       isAssembly,
+      previewJobFileId: imported?.jobFileId,
       title,
       description,
       // The same part page answers both paths; an assembly opens under Assemblies.
@@ -452,9 +455,10 @@ export function buildPartCollection({
     };
   });
 
+  const partRowById = new Map(partRows.map((row) => [row.id, row]));
   const importedRows = new Map<string, PartCollectionItem>();
   for (const assembly of importedAssemblies) {
-    const source = partRows.find((row) => row.id === assembly.jobId);
+    const source = partRowById.get(assembly.jobId);
     if (!source) continue;
     for (const part of assembly.parts) {
       const link = { title: source.title, href: source.href };
@@ -469,18 +473,37 @@ export function buildPartCollection({
       }
       const separator = source.href.includes("?") ? "&" : "?";
       importedRows.set(part.itemId, {
-        ...source, id: `imported:${part.itemId}`, importedItemId: part.itemId, sourceJobId: source.id, isAssembly: false,
-        title: part.name, description: "Imported assembly part", reference: part.partNumber,
+        id: `imported:${part.itemId}`,
+        kind: "part",
+        isAssembly: false,
+        importedItemId: part.itemId,
+        sourceJobId: source.id,
+        purchased: part.purchased,
+        assemblyLinks: [link],
+        importedPreview: part.preview,
+        previewJobFileId: part.jobFileId,
+        title: part.name,
+        description: "Imported assembly part",
+        reference: part.partNumber,
         href: `${source.href}${separator}item=${encodeURIComponent(part.itemId)}`,
-        statusLabel: part.purchased ? "Purchased" : "Imported", purchased: part.purchased,
-        assemblyLinks: [link], importedPreview: part.preview,
-        revision: null, quantity: null, tags: [], services: [], projectNames: [],
-        material: null, finish: null, process: null,
+        statusLabel: part.purchased ? "Purchased" : "Imported",
+        revision: null,
+        quantity: null,
+        tags: [],
+        services: [],
+        projectNames: [],
+        partCount: null,
+        updatedAt: null,
+        material: null,
+        finish: null,
+        process: null,
         searchFields: [
           { label: "Title", value: part.name, weight: 10, revealValue: true },
           { label: "Part reference", value: part.partNumber ?? "", weight: 10, revealValue: true },
           { label: "Assembly", value: source.title, weight: 5 },
         ],
+        matchScore: 0,
+        matchExplanations: [],
       });
     }
   }
