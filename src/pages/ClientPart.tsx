@@ -831,14 +831,6 @@ const ClientPart = () => {
       <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
       <ExportControlStatusNotice jobId={jobId} />
       <CadImportProgressCard jobId={jobId} fileName={importSourceName} />
-      {importPreviewEnabled && importedAssembly.isError ? (
-        <section aria-label="Imported assembly" role="alert" className="space-y-2">
-          <p className="text-xs text-muted-foreground">The imported assembly could not be loaded.</p>
-          <Button type="button" variant="outline" size="sm" className="h-9 rounded-[2px]" onClick={() => void importedAssembly.refetch()}>
-            Try again
-          </Button>
-        </section>
-      ) : null}
       {canRecoverQuoteRequest ? (
         <section aria-label="Previous quote request" className="space-y-2">
           <p className="text-xs text-muted-foreground">
@@ -857,6 +849,15 @@ const ClientPart = () => {
       ) : null}
     </div>
   );
+
+  const importFailure = importPreviewEnabled && importedAssembly.isError ? (
+        <section aria-label="Imported assembly" role="alert" className="space-y-2 border-b border-border px-4 py-2.5">
+          <p className="text-xs text-muted-foreground">The imported assembly could not be loaded.</p>
+          <Button type="button" variant="outline" size="sm" className="h-9 rounded-[2px]" onClick={() => void importedAssembly.refetch()}>
+            Try again
+          </Button>
+        </section>
+      ) : null;
 
   // The next action's "Review specification" scrolls here and focuses the first field.
   const partInformation =
@@ -942,7 +943,7 @@ const ClientPart = () => {
       if (layoutMode === "desktop" && !isAssemblyView && railRef.current) {
         railRef.current.scrollTo?.({ top: Math.max(details.offsetTop - 12, 0), behavior: "smooth" });
       }
-      details.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select, [role=combobox]")?.focus({ preventScroll: true });
+      details.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select, [role=combobox]")?.focus();
     });
   };
   const runNextAction = () => {
@@ -1540,6 +1541,7 @@ const ClientPart = () => {
                 aria-label={isAssemblyView ? "Assembly details" : "Part details"}
                 className="relative col-start-2 row-span-2 row-start-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain border-l border-border px-4 pt-3"
               >
+                {importFailure}
                 {nextActionBlock}
                 {assemblySummary}
                 {quoteStatusCard}
@@ -1580,6 +1582,7 @@ const ClientPart = () => {
             <div className="flex min-h-0 flex-1 flex-col">
               <div className={cn("shrink-0 p-2", layoutMode === "phone" ? "h-[38dvh]" : "h-[42%]")}>{viewer}</div>
               {isAssemblyView ? null : specStrip}
+              {importFailure}
               <Tabs value={activePanelTab} onValueChange={setPanelTab} className="flex min-h-0 flex-1 flex-col border-t border-border">
                 <PanelTabList fill>
                   <PanelTab value="overview">Overview</PanelTab>
