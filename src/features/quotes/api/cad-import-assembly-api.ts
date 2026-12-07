@@ -75,6 +75,35 @@ export function mergeBomLines(
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+
+/** One request lists at most this many version ids, so the URL stays under proxy limits. */
+export const BOM_LOOKUP_CHUNK = 100;
+/** At most this many version/item lookups run at once. */
+export const BOM_LOOKUP_CONCURRENCY = 4;
+
+/** Run `work` over `items` with at most `concurrency` calls in flight. Results stay in input order. */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  work: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      for (;;) {
+        const index = next;
+        next += 1;
+        if (index >= items.length) return;
+        out[index] = await work(items[index], index);
+      }
+    }),
+  );
+  return out;
+}
+
 /**
  * The top-level assembly the latest finished import of this job recorded, with its bill of
  * materials. Reads only tables the signed-in user can already see (RLS); `null` when the job has
@@ -108,17 +137,23 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
   const childVersionIds = [...new Set(bom.data.map((line) => line.child_item_version_id))];
   const names = new Map<string, { itemId: string; name: string; partNumber: string | null }>();
   // Chunked so a large assembly never builds a request URL a proxy would refuse.
-  for (let at = 0; at < childVersionIds.length; at += 100) {
-    const versions = await supabase.from("item_versions").select("id, item_id").in("id", childVersionIds.slice(at, at + 100));
+  // Lookups for different chunks run in parallel, capped so a huge BOM cannot open hundreds of requests at once.
+  const chunks: string[][] = [];
+  for (let at = 0; at < childVersionIds.length; at += BOM_LOOKUP_CHUNK) {
+    chunks.push(childVersionIds.slice(at, at + BOM_LOOKUP_CHUNK));
+  }
+  const loaded = await mapWithConcurrency(chunks, BOM_LOOKUP_CONCURRENCY, async (ids) => {
+    const versions = await supabase.from("item_versions").select("id, item_id").in("id", ids);
     if (versions.error) throw versions.error;
     const itemIds = [...new Set(versions.data.map((version) => version.item_id))];
     const items = await supabase.from("items").select("id, display_name, part_number").in("id", itemIds);
     if (items.error) throw items.error;
-    for (const version of versions.data) {
+    return versions.data.flatMap((version) => {
       const item = items.data.find((entry) => entry.id === version.item_id);
-      if (item) names.set(version.id, { itemId: item.id, name: item.display_name, partNumber: item.part_number });
-    }
-  }
+      return item ? [{ versionId: version.id, itemId: item.id, name: item.display_name, partNumber: item.part_number }] : [];
+    });
+  });
+  for (const row of loaded.flat()) names.set(row.versionId, { itemId: row.itemId, name: row.name, partNumber: row.partNumber });
 
   const lines = mergeBomLines(
     bom.data.flatMap((line) => {

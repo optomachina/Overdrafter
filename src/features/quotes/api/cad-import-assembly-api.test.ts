@@ -16,7 +16,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 vi.mock("./shared/rpc", () => ({ untypedSupabase: { from: () => chain(() => tables.imports) } }));
 
-import { fetchImportedAssembly, mergeBomLines } from "./cad-import-assembly-api";
+import { BOM_LOOKUP_CONCURRENCY, fetchImportedAssembly, mapWithConcurrency, mergeBomLines } from "./cad-import-assembly-api";
 
 beforeEach(() => {
   tables.rows = {};
@@ -74,5 +74,35 @@ describe("fetchImportedAssembly", () => {
     expect(assembly?.lines).toHaveLength(1);
     expect(assembly?.lines[0]).toMatchObject({ name: "CHILD", quantity: 3 });
     expect(assembly?.placements).toBe(12);
+  });
+});
+
+describe("mapWithConcurrency", () => {
+  it("keeps order and never has more work in flight than the cap", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const items = Array.from({ length: 10 }, (_, index) => index);
+    const out = await mapWithConcurrency(items, 3, async (item) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      inFlight -= 1;
+      return item * 2;
+    });
+    expect(out).toEqual(items.map((item) => item * 2));
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(peak).toBe(3);
+  });
+
+  it("returns an empty list without calling work, and caps a larger request to the item count", async () => {
+    const work = vi.fn(async (item: number) => item);
+    expect(await mapWithConcurrency([], 4, work)).toEqual([]);
+    expect(work).not.toHaveBeenCalled();
+    expect(await mapWithConcurrency([7], 8, work)).toEqual([7]);
+    expect(work).toHaveBeenCalledTimes(1);
+  });
+
+  it("is used by the assembly loader so a 4-way cap is the published bound", () => {
+    expect(BOM_LOOKUP_CONCURRENCY).toBe(4);
   });
 });
