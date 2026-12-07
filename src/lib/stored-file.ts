@@ -149,10 +149,14 @@ export async function readStoredFileTail(file: StoredFileLike, limit: number): P
     return null;
   }
   let tail = new Uint8Array(0);
+  let received = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      received += value.length;
+      // A chunked 200 has no content-length; cap the streamed total the same way.
+      if (response.status === 200 && received > limit * 4) return null;
       const merged = new Uint8Array(Math.min(limit, tail.length + value.length));
       const keepTail = merged.length - Math.min(value.length, merged.length);
       merged.set(tail.subarray(tail.length - keepTail), 0);

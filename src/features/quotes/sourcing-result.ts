@@ -151,6 +151,25 @@ function isStepFileName(fileName: string | null | undefined) {
   return normalized.endsWith(".step") || normalized.endsWith(".stp");
 }
 
+/**
+ * The server dispatch resolvers still read parts.cad_file_id and refuse a native part
+ * (.sldprt/.sldasm) whose STEP is only derived (xometry_beta_trusted_step_required).
+ * Until PR #1129 ships server acceptance, the client must not show such a part as quote-ready.
+ * #1129 flips this to true.
+ */
+export const SERVER_ACCEPTS_NATIVE_DERIVED_STEP = false;
+
+let nativeDerivedStepOverride: boolean | null = null;
+
+/** Test seam: pass a boolean to override the flag, or null to restore it. */
+export function setNativeDerivedStepOverrideForTest(value: boolean | null) {
+  nativeDerivedStepOverride = value;
+}
+
+function acceptsNativeDerivedStep() {
+  return nativeDerivedStepOverride ?? SERVER_ACCEPTS_NATIVE_DERIVED_STEP;
+}
+
 function asRecord(value: Json | undefined): Record<string, Json | undefined> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -488,7 +507,19 @@ function resolveSupportedRequirement(
     };
   }
 
-  if (!isStepFileName(part.cadFile?.original_name) && !isStepFileName(part.derivedStepFile?.original_name)) {
+  const ownCadIsStep = isStepFileName(part.cadFile?.original_name);
+  const hasDerivedStep = isStepFileName(part.derivedStepFile?.original_name);
+  if (!ownCadIsStep && hasDerivedStep && !acceptsNativeDerivedStep()) {
+    return {
+      outcome: "unsupported_package",
+      reason: "part_not_ready",
+      title: "Checking converted STEP…",
+      explanation: "The converted STEP is being checked before it can be quoted.",
+      nextAction: "Nothing needs to be done; this part will become quotable once the check completes.",
+    };
+  }
+
+  if (!ownCadIsStep && !hasDerivedStep) {
     return {
       outcome: "unsupported_package",
       reason: "step_required",

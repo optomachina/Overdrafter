@@ -76,6 +76,18 @@ describe("stored-file", () => {
     expect(pull).not.toHaveBeenCalled();
   });
 
+  it("aborts a chunked 200 tail response without content-length once it passes the cap", async () => {
+    createSignedUrl.mockResolvedValue({ data: { signedUrl: "https://example.test/file" }, error: null });
+    let pulls = 0;
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ pull: (c) => { pulls += 1; c.enqueue(new Uint8Array(5)); }, cancel }, { highWaterMark: 0 });
+    fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
+    const bytes = await readStoredFileTail({ storage_bucket: "synthetic", storage_path: "part.step" }, 3);
+    expect(bytes).toBeNull();
+    expect(cancel).toHaveBeenCalled();
+    expect(pulls).toBeLessThan(10);
+  });
+
   it("reads a 206 tail response", async () => {
     createSignedUrl.mockResolvedValue({ data: { signedUrl: "https://example.test/file" }, error: null });
     fetchMock.mockResolvedValue(new Response(new Uint8Array([3, 4, 5]), { status: 206, headers: { "content-length": "3" } }));
