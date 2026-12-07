@@ -35,7 +35,7 @@ function rows<T>(result: Result): T[] {
   if (result.error || !Array.isArray(result.data)) throw new Error("unavailable");
   return result.data as T[];
 }
-async function paged<T>(page: Page): Promise<T[]> {
+export async function paged<T>(page: Page): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += PAGE) {
     const batch = rows<T>(await page(from, from + PAGE - 1));

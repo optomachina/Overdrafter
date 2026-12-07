@@ -2072,6 +2072,7 @@ export type Database = {
           missing_references: Json
           reference_resolutions: Json
           exported_configuration: string | null
+          queue_priority: number
           created_at: string
           updated_at: string
         }
@@ -2091,6 +2092,7 @@ export type Database = {
           missing_references?: Json
           reference_resolutions?: Json
           exported_configuration?: string | null
+          queue_priority?: number
           created_at?: string
           updated_at?: string
         }
@@ -2110,6 +2112,7 @@ export type Database = {
           missing_references?: Json
           reference_resolutions?: Json
           exported_configuration?: string | null
+          queue_priority?: number
           created_at?: string
           updated_at?: string
         }
@@ -4619,6 +4622,10 @@ export type Database = {
       }
     }
     Functions: {
+      native_conversion_backfill_package_members: {
+        Args: never
+        Returns: number
+      }
       native_conversion_claim: {
         Args: { p_worker: string }
         Returns: Database["public"]["Tables"]["native_cad_conversions"]["Row"][]

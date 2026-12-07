@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createNativeConversionHandler } from "./handler.js";
 import { createNativeConversionRuntime } from "./service-auth.js";
+import { paged } from "./resolve.js";
 
 type Row = Record<string, unknown>;
 const id = "12345678-1234-4234-8234-123456789abc";
@@ -222,5 +223,25 @@ describe("native conversion reference resolution", () => {
     }
     const other = await fixture({ rpcError: { code: "XX000" } }).resolve(resolveBody([FRAME]));
     expect(other.status).toBe(503); expect(await other.json()).toEqual({ error: "conversion_unavailable" });
+  });
+});
+
+describe("paged PostgREST lists", () => {
+  it("loads every row past the 1000-row cap and stops on a short page", async () => {
+    const rows = Array.from({ length: 1001 }, (_, index) => ({ id: `row-${index}` }));
+    const ranges: Array<[number, number]> = [];
+    const loaded = await paged<{ id: string }>(async (from, to) => {
+      ranges.push([from, to]);
+      return { data: rows.slice(from, to + 1), error: null };
+    });
+    expect(loaded).toHaveLength(1001);
+    expect(loaded[0]?.id).toBe("row-0");
+    expect(loaded[1000]?.id).toBe("row-1000");
+    expect(ranges).toEqual([[0, 999], [1000, 1999]]);
+  });
+
+  it("throws unavailable when a page errors or the list exceeds the safety cap", async () => {
+    await expect(paged(async () => ({ data: null, error: { message: "denied" } }))).rejects.toThrow("unavailable");
+    await expect(paged(async (from) => ({ data: Array.from({ length: 1000 }, (_, i) => from + i), error: null }))).rejects.toThrow("unavailable");
   });
 });
