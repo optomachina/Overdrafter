@@ -91,13 +91,15 @@ async function expectContainedBy(container: Locator, content: Locator) {
   expect(contentBounds).not.toBeNull();
   expect(contentBounds!.height).toBeGreaterThan(0);
   expect(contentBounds!.width).toBeGreaterThan(0);
-  expect(contentBounds!.x).toBeGreaterThanOrEqual(containerBounds!.x);
-  expect(contentBounds!.y).toBeGreaterThanOrEqual(containerBounds!.y);
+  // One pixel of slack absorbs sub-pixel layout rounding in the fractional one-screen grid (OVD-1227).
+  const slack = 1;
+  expect(contentBounds!.x).toBeGreaterThanOrEqual(containerBounds!.x - slack);
+  expect(contentBounds!.y).toBeGreaterThanOrEqual(containerBounds!.y - slack);
   expect(contentBounds!.x + contentBounds!.width).toBeLessThanOrEqual(
-    containerBounds!.x + containerBounds!.width,
+    containerBounds!.x + containerBounds!.width + slack,
   );
   expect(contentBounds!.y + contentBounds!.height).toBeLessThanOrEqual(
-    containerBounds!.y + containerBounds!.height,
+    containerBounds!.y + containerBounds!.height + slack,
   );
 }
 
