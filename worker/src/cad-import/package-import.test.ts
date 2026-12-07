@@ -1133,7 +1133,7 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect(planPackAndGo(zip, { readFile, limits }).memberBytes).toBe(memberTotal);
   });
 
-  it("dedupes uploads by the attempt-scoped path, fences each new path, and the closing sweep keeps them", async () => {
+  it("dedupes uploads by the attempt-scoped path, fences each new path, and the closing sweep deletes an unregistered orphan (OVD-1223)", async () => {
     const top = assemblyInfo([
       configuration(
         "Default",
@@ -1146,10 +1146,23 @@ describe("package size cap and member buffers (OVD-1212)", () => {
       { "Top.SLDASM": top, "Bracket.SLDPRT": info({ configurationNames: ["Default", "Long"] }) },
     );
     const { ports, calls, uploads, registered, record } = fakePorts({ source: zip, record: { attempt: 3 } });
+    const orphan = `${record.jobId}/cad-imports/${record.id}/${"ab".repeat(32)}/a3-orphan.SLDPRT`;
+    uploads.set(orphan, new Uint8Array([1]));
     const upload = ports.upload;
     ports.upload = async (bucket, storagePath, bytes) => {
       calls.push({ fn: "upload", args: { storagePath } });
       await upload(bucket, storagePath, bytes);
+    };
+    const listObjects = ports.listObjects;
+    ports.listObjects = async (bucket, prefix) => {
+      const listed = await listObjects(bucket, prefix);
+      calls.push({ fn: "listObjects", args: { prefix } });
+      return listed;
+    };
+    const discardUploads = ports.discardUploads;
+    ports.discardUploads = async (bucket, paths) => {
+      calls.push({ fn: "discardUploads", args: { paths } });
+      return discardUploads(bucket, paths);
     };
     expect(await runCadPackageImport(ports, { importId: record.id, attempt: 3 }, { readFile, limits })).toMatchObject({ status: "succeeded" });
 
@@ -1166,7 +1179,16 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     const members = calls.filter((call) => call.fn === "cad_import_add_member_file").map((call) => String(call.args.p_storage_path));
     expect(members).toHaveLength(3);
     expect(new Set(members)).toEqual(new Set(paths));
-    // The closing sweep covers this attempt, but registered objects are referenced and stay.
+    // The closing sweep, after finish, is what deletes the unregistered orphan; registered objects stay (OVD-1223).
+    const prefix = `${record.jobId}/cad-imports/${record.id}/`;
+    const finishAt = calls.findIndex((call) => call.fn === "cad_import_finish");
+    expect(finishAt).toBeGreaterThan(-1);
+    const afterFinish = calls.slice(finishAt + 1);
+    expect(afterFinish.some((call) => call.fn === "listObjects" && String(call.args.prefix) === prefix)).toBe(true);
+    expect(calls.slice(0, finishAt).filter((call) => call.fn === "discardUploads").every((call) => !(call.args.paths as string[]).includes(orphan))).toBe(true);
+    const discardsAfterFinish = afterFinish.filter((call) => call.fn === "discardUploads");
+    expect(discardsAfterFinish.some((call) => (call.args.paths as string[]).includes(orphan))).toBe(true);
+    expect(uploads.has(orphan)).toBe(false);
     for (const storagePath of paths) {
       expect(registered.has(storagePath)).toBe(true);
       expect(uploads.has(storagePath)).toBe(true);

@@ -110,14 +110,14 @@ const OSHCUT_PACKAGE_METADATA = {
 
 type OshcutPackageMetadata = typeof OSHCUT_PACKAGE_METADATA & { sheetThicknessInch: number };
 
-/** OVD-1056: the only package the SendCutSend quote-only sheet lane admits. */
-const SENDCUTSEND_SHEET_PACKAGE = Object.freeze({
+/** OVD-1177: explicit packages drawn only from the frozen sheet stock table. */
+const SENDCUTSEND_SHEET_PACKAGES = Object.freeze(SENDCUTSEND_SHEET_ENVELOPE.stocks.map((stock) => Object.freeze({
   process: SENDCUTSEND_SHEET_ENVELOPE.process,
   material: SENDCUTSEND_SHEET_ENVELOPE.material,
-  thicknessInch: SENDCUTSEND_SHEET_ENVELOPE.thicknessInch,
-});
+  thicknessInch: stock.thicknessInch,
+})));
 
-type SendCutSendSheetPackage = typeof SENDCUTSEND_SHEET_PACKAGE;
+type SendCutSendSheetPackage = typeof SENDCUTSEND_SHEET_PACKAGES[number];
 
 type SmokeRow = {
   executionContext: "live_evaluation";
@@ -190,7 +190,7 @@ function usage() {
     "Usage: npm --prefix worker run eval:live-provider -- --vendor <vendor|all|vendor1,vendor2> --cad <path> [--drawing <path>] [--quantities 1,5] [--sendcutsend-manifest <reviewed.json>] [--approval-file <reviewed.json> --approval-file-sha256 <sha256>] --confirm-non-export-controlled",
     "Fabworks additionally requires explicit exact matrix metadata, for example: --fabworks-process sheet_metal_bending --fabworks-material \"6061-T6 aluminum\" --fabworks-geometry bent_sheet_3d",
     "OSH Cut additionally requires: --oshcut-process laser_cutting --oshcut-material aluminum_6061_t6 --oshcut-geometry flat_sheet --oshcut-thickness-in <inches>",
-    "SendCutSend additionally requires either a complete reviewed digest-bound manifest (local envelope evaluation only) or, for the quote-only sheet lane, the approval file plus: --sendcutsend-process sheet_laser_cutting --sendcutsend-material \"6061-T6 aluminum\" --sendcutsend-thickness-in 0.125",
+    "SendCutSend additionally requires either a complete reviewed digest-bound manifest (local envelope evaluation only) or, for the quote-only sheet lane, the approval file plus: --sendcutsend-process sheet_laser_cutting --sendcutsend-material \"6061-T6 aluminum\" --sendcutsend-thickness-in 0.125 or 0.250",
     "RMFG runs only when named and requires the stated stock, for example: --rmfg-grade 6061-T6 --rmfg-thickness-in 0.125",
     "",
     `Live evaluation vendors: ${[...LIVE_EVALUATION_VENDORS, ...NAMED_ONLY_EVALUATION_VENDORS].join(", ")}`,
@@ -467,27 +467,25 @@ function parseSendCutSendSheetPackage(
   if (!vendors.includes("sendcutsend")) {
     throw new Error("SendCutSend sheet package metadata may only be supplied when --vendor includes sendcutsend.");
   }
-  if (
-    process !== SENDCUTSEND_SHEET_PACKAGE.process
-    || material !== SENDCUTSEND_SHEET_PACKAGE.material
-    || thickness !== String(SENDCUTSEND_SHEET_PACKAGE.thicknessInch)
-  ) {
+  const sheetPackage = thickness && /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(thickness)
+    ? SENDCUTSEND_SHEET_PACKAGES.find((candidate) => candidate.process === process && candidate.material === material && candidate.thicknessInch === Number(thickness))
+    : null;
+  if (!sheetPackage) {
     throw new Error(
       "SendCutSend sheet evaluation requires explicit exact package metadata: " +
       "--sendcutsend-process sheet_laser_cutting " +
       "--sendcutsend-material \"6061-T6 aluminum\" " +
-      "--sendcutsend-thickness-in 0.125.",
+      "--sendcutsend-thickness-in 0.125 or 0.250.",
     );
   }
-  return SENDCUTSEND_SHEET_PACKAGE;
+  return sheetPackage;
 }
 
 function isExactSendCutSendSheetPackage(
   sheetPackage: SendCutSendSheetPackage | null | undefined,
 ): sheetPackage is SendCutSendSheetPackage {
-  return sheetPackage?.process === SENDCUTSEND_SHEET_PACKAGE.process
-    && sheetPackage.material === SENDCUTSEND_SHEET_PACKAGE.material
-    && sheetPackage.thicknessInch === SENDCUTSEND_SHEET_PACKAGE.thicknessInch;
+  return SENDCUTSEND_SHEET_PACKAGES.some((candidate) => sheetPackage?.process === candidate.process
+    && sheetPackage.material === candidate.material && sheetPackage.thicknessInch === candidate.thicknessInch);
 }
 
 function isSendCutSendSheetLane(args: Pick<SmokeArgs, "vendors" | "sendCutSendSheetPackage">): boolean {
