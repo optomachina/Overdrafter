@@ -1437,7 +1437,9 @@ export async function handleVendorQuoteTask(
     return;
   }
 
-  const context = await fetchPartContext(supabase, task.part_id);
+  // The quote is made from the derived STEP of a native part (the file lane
+  // registration and dispatch authorization check), never the native file.
+  const context = await fetchPartContext(supabase, task.part_id, { quoteCad: true });
   if (!context.requirement) {
     throw new Error(`No approved requirement found for part ${task.part_id}.`);
   }

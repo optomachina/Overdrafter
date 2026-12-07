@@ -16,8 +16,8 @@
     {
       "signature": "public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)",
       "file": "docs/migration-drafts/ovd-723-contract.sql",
-      "supersedesSha256": "d1c65d26c4b6e870d1af212399ea16f02f8b1e6d808b0eb251d7ff1de152b1cb",
-      "reason": "OVD-723 contract draft (window 2): written against the body deployed today. Recorded as the baseline when this check was added; if a newer migration changes this function before the draft is promoted, this entry stops matching and the draft must be rebased onto it."
+      "supersedesSha256": "59b32c6e5c96859299c5c02496f5aa04c0b18360f88959aa94477caccf8574e0",
+      "reason": "OVD-723 contract draft (window 2): written against the body deployed today. Recorded as the baseline when this check was added; if a newer migration changes this function before the draft is promoted, this entry stops matching and the draft must be rebased onto it. Migration 20261207100000 changes this body in place through private.patch_function_body (md5 3ad07612834580a009b8b695f5e57321 afterwards), which this offline check does not read as a restatement; the draft's own runtime body pin names that md5."
     },
     {
       "signature": "public.api_authorize_xometry_beta_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)",

@@ -88,6 +88,7 @@ describe("sweepDerivedStepScans", () => {
       stage,
       readPrefix: async () => new TextEncoder().encode(CLEAN_HEADER),
       settled: new Set(),
+      failures: new Map(),
     });
     expect(summary).toMatchObject({ listed: 1, clean: 1, blocked: 0, incomplete: 0, failed: 0 });
     expect(stage).toHaveBeenCalledOnce();
@@ -113,6 +114,7 @@ describe("sweepDerivedStepScans", () => {
       stage,
       readPrefix: async () => new TextEncoder().encode(CLEAN_HEADER),
       settled: new Set(),
+      failures: new Map(),
     });
     expect(summary.clean).toBe(1);
     expect(stage).toHaveBeenCalledOnce();
@@ -126,6 +128,7 @@ describe("sweepDerivedStepScans", () => {
       stage: vi.fn(async () => staged()),
       readPrefix: async () => new TextEncoder().encode(MARKED_HEADER),
       settled,
+      failures: new Map(),
     };
     const first = await sweepDerivedStepScans(supabase, config, deps);
     expect(first).toMatchObject({ blocked: 1, clean: 0, failed: 0 });
@@ -143,12 +146,13 @@ describe("sweepDerivedStepScans", () => {
       stage: async () => staged(),
       readPrefix: async () => new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('x'"),
       settled: new Set(),
+      failures: new Map(),
     });
     expect(summary).toMatchObject({ incomplete: 1, clean: 0 });
     expect(names(calls)).not.toContain("api_record_export_control_clean_scan");
   });
 
-  it("fails closed and retries next sweep when staging fails, for example on a hash conflict", async () => {
+  it("fails closed and settles a hash conflict so it cannot starve the queue", async () => {
     const { supabase, calls } = fixture({});
     const onError = vi.fn();
     const settled = new Set<string>();
@@ -159,11 +163,28 @@ describe("sweepDerivedStepScans", () => {
       readPrefix: async () => new TextEncoder().encode(CLEAN_HEADER),
       onError,
       settled,
+      failures: new Map(),
     });
     expect(summary).toMatchObject({ failed: 1, clean: 0 });
     expect(onError).toHaveBeenCalledOnce();
     expect(names(calls)).not.toContain("api_record_export_control_clean_scan");
-    expect(settled.size).toBe(0);
+    expect(settled.has(`${FILE}:${HASH}`)).toBe(true);
+  });
+
+  it("backs off a transient failure instead of retrying every sweep", async () => {
+    const { supabase } = fixture({});
+    const failures = new Map<string, { attempts: number; retryAt: number }>();
+    const stage = vi.fn(async () => {
+      throw new Error("storage unavailable");
+    });
+    const run = (at: number) =>
+      sweepDerivedStepScans(supabase, config, { stage, settled: new Set(), failures, now: () => at, onError: vi.fn() });
+    expect(await run(0)).toMatchObject({ failed: 1 });
+    expect(await run(30_000)).toMatchObject({ failed: 0, skipped: 1 });
+    expect(stage).toHaveBeenCalledTimes(1);
+    expect(await run(60_000)).toMatchObject({ failed: 1 });
+    expect(stage).toHaveBeenCalledTimes(2);
+    expect(failures.get(`${FILE}:${HASH}`)?.retryAt).toBe(60_000 + 120_000);
   });
 
   it("fails closed and retries next sweep when the clean scan cannot be recorded", async () => {
@@ -180,6 +201,7 @@ describe("sweepDerivedStepScans", () => {
       readPrefix: async () => new TextEncoder().encode(CLEAN_HEADER),
       onError: vi.fn(),
       settled,
+      failures: new Map(),
     });
     expect(summary).toMatchObject({ failed: 1, clean: 0 });
     expect(settled.size).toBe(0);
@@ -192,6 +214,7 @@ describe("sweepDerivedStepScans", () => {
       stage: async () => staged(),
       readPrefix: async () => new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('x'"),
       settled,
+      failures: new Map(),
     });
     const listed = calls.find((call) => call.name === "native_conversion_pending_step_scans");
     expect(listed?.args.p_settled).toHaveLength(MAX_SETTLED_KEYS);
@@ -219,6 +242,7 @@ describe("sweepDerivedStepScans", () => {
       stage: async () => staged(),
       readPrefix: async () => new TextEncoder().encode(CLEAN_HEADER),
       settled: new Set(),
+      failures: new Map(),
     });
     expect(summary.clean).toBe(0);
     expect(names(calls)).not.toContain("api_record_export_control_clean_scan");

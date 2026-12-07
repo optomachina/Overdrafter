@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(18);
+select plan(23);
 
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 
@@ -62,6 +62,23 @@ select isnt(private.request_scoped_automatic_quote_impl('00000000-0000-4000-8000
 -- The scan of record removes the file from the queue; the gate itself is unchanged.
 select is(private.export_control_scan_denial('00000000-0000-4000-8000-000000700101', '00000000-0000-4000-8000-000000702001'), 'export_scan_missing',
   'export control still refuses the converted part before its derived STEP is scanned');
+-- The part page scan state and the owner's requeue cover the file the dispatch
+-- denial checks. With the uploaded STEP scanned, the unscanned derived STEP is
+-- the only thing left, and it must not read as complete.
+set local role service_role;
+select lives_ok($$select public.api_record_export_control_clean_scan('00000000-0000-4000-8000-000000700101', '00000000-0000-4000-8000-000000702002', '00000000-0000-4000-8000-000000701002', 'step_header', repeat('b', 64))$$,
+  'the uploaded STEP part gets its clean header scan');
+reset role;
+select is(private.job_export_scan_state('00000000-0000-4000-8000-000000700101'), 'missing',
+  'the scan state reports the unscanned derived STEP, matching the dispatch denial');
+select is(private.queue_export_marking_rescans('00000000-0000-4000-8000-000000700101'), 1,
+  'the requeue picks up exactly the derived STEP');
+select is((select payload ->> 'jobFileId' from public.work_queue
+  where job_id = '00000000-0000-4000-8000-000000700101' and task_type::text = 'export_marking_rescan'),
+  (select output_job_file_id::text from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-000000701001'),
+  'the queued rescan names the derived STEP, not the native file');
+delete from public.work_queue where job_id = '00000000-0000-4000-8000-000000700101';
+
 set local role service_role;
 select lives_ok(format($$select public.api_record_export_control_clean_scan(%L::uuid, '00000000-0000-4000-8000-000000702001', %L::uuid, 'step_header', %L)$$,
   '00000000-0000-4000-8000-000000700101', (select output_job_file_id from public.native_cad_conversions where source_job_file_id = '00000000-0000-4000-8000-000000701001'), repeat('d', 64)),
@@ -71,6 +88,8 @@ select is((select count(*)::int from public.native_conversion_pending_step_scans
   'a scanned derived STEP leaves the queue');
 select is(private.export_control_scan_denial('00000000-0000-4000-8000-000000700101', '00000000-0000-4000-8000-000000702001'), null,
   'the unchanged gate clears the converted part once its derived STEP has a clean scan');
+select is(private.job_export_scan_state('00000000-0000-4000-8000-000000700101'), 'complete',
+  'the scan state is complete once the derived STEP has its scan');
 
 -- A blocked or incomplete header never becomes a scan row. Ten such files must
 -- not hide a newer converted file from the queue.

@@ -38,8 +38,13 @@ export type DerivedStepScanDeps = {
   onError?: (error: unknown, context: { jobFileId: string }) => void;
   /** Files whose last scan was final for those bytes (blocked or incomplete header). */
   settled?: Set<string>;
+  /** Retry state for files whose last attempt failed without an answer. */
+  failures?: Map<string, FailureState>;
+  now?: () => number;
   limit?: number;
 };
+
+type FailureState = { attempts: number; retryAt: number };
 
 /**
  * Per process memory of final outcomes, so a held file is not downloaded every
@@ -49,6 +54,28 @@ export type DerivedStepScanDeps = {
  */
 export const MAX_SETTLED_KEYS = 500;
 const defaultSettled = new Set<string>();
+
+/**
+ * A failure that is not an answer about the file (storage error, record error)
+ * backs off per process, 1 minute doubling to 1 hour, so it cannot be
+ * retried every sweep. A hash conflict will not change by retrying and is
+ * settled like a final outcome. Bounded like the settled set.
+ */
+export const FAILURE_BACKOFF_BASE_MS = 60_000;
+export const FAILURE_BACKOFF_MAX_MS = 3_600_000;
+const defaultFailures = new Map<string, FailureState>();
+const HASH_CONFLICT = /conflicts with previously verified content/i;
+
+function rememberFailure(failures: Map<string, FailureState>, key: string, now: number): void {
+  const attempts = (failures.get(key)?.attempts ?? 0) + 1;
+  const delay = Math.min(FAILURE_BACKOFF_BASE_MS * 2 ** (attempts - 1), FAILURE_BACKOFF_MAX_MS);
+  failures.delete(key);
+  failures.set(key, { attempts, retryAt: now + delay });
+  for (const oldest of failures.keys()) {
+    if (failures.size <= MAX_SETTLED_KEYS) break;
+    failures.delete(oldest);
+  }
+}
 
 const settledKey = (file: Pick<JobFileRecord, "id" | "content_sha256">) => `${file.id}:${file.content_sha256 ?? ""}`;
 
@@ -70,6 +97,8 @@ export async function sweepDerivedStepScans(
 ): Promise<DerivedStepScanSummary> {
   const summary: DerivedStepScanSummary = { listed: 0, clean: 0, blocked: 0, incomplete: 0, failed: 0, skipped: 0 };
   const settled = deps.settled ?? defaultSettled;
+  const failures = deps.failures ?? defaultFailures;
+  const now = (deps.now ?? Date.now)();
   const stage = deps.stage ?? stageStorageObject;
 
   const { data, error } = await supabase.rpc("native_conversion_pending_step_scans", {
@@ -98,7 +127,7 @@ export async function sweepDerivedStepScans(
       if (fileError || !file) throw fileError ?? new Error("Derived STEP file not found.");
       record = file as JobFileRecord;
       const key = settledKey(record);
-      if (settled.has(key)) {
+      if (settled.has(key) || (failures.get(key)?.retryAt ?? 0) > now) {
         summary.skipped += 1;
         continue;
       }
@@ -116,6 +145,7 @@ export async function sweepDerivedStepScans(
         },
         outcomes,
       );
+      failures.delete(key);
       if (outcomes[record.id]?.outcome === "clean") {
         summary.clean += 1;
       } else {
@@ -128,9 +158,18 @@ export async function sweepDerivedStepScans(
         // The block is recorded; scanning the same bytes again changes nothing.
         if (record) rememberSettled(settled, settledKey(record));
       } else {
-        // A hash conflict, a storage error or a record error is not an answer
-        // about the file: nothing clean is recorded and the next sweep retries.
+        // A storage or record error is not an answer about the file: nothing
+        // clean is recorded and the file is retried after a backoff. A hash
+        // conflict is permanent for these bytes, so it is settled instead.
         summary.failed += 1;
+        if (record) {
+          const key = settledKey(record);
+          if (HASH_CONFLICT.test(scanError instanceof Error ? scanError.message : String((scanError as { message?: unknown })?.message ?? ""))) {
+            rememberSettled(settled, key);
+          } else {
+            rememberFailure(failures, key, now);
+          }
+        }
         deps.onError?.(scanError, { jobFileId: row.job_file_id });
       }
     } finally {

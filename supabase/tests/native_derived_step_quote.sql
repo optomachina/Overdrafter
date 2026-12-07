@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(23);
+select plan(26);
 
 update public.native_cad_conversions set status = 'failed' where status in ('queued', 'claimed');
 
@@ -37,6 +37,16 @@ select ok(not has_function_privilege('anon', 'private.quote_cad_file_id(uuid)', 
   and not has_function_privilege('authenticated', 'private.quote_cad_file_id(uuid)', 'execute')
   and has_function_privilege('service_role', 'private.quote_cad_file_id(uuid)', 'execute'),
   'only the service role can execute the quote CAD helper');
+
+select ok(not has_function_privilege('anon', 'private.patch_function_body(text,text,text,text[])', 'execute')
+  and not has_function_privilege('authenticated', 'private.patch_function_body(text,text,text,text[])', 'execute')
+  and not has_function_privilege('service_role', 'private.patch_function_body(text,text,text,text[])', 'execute'),
+  'only the migration owner can run the body patch helper');
+select throws_ok($$select private.patch_function_body('private.quote_cad_file_id(uuid)', repeat('0', 32), repeat('1', 32), array['x', 'y'])$$,
+  '55000', 'the helper refuses a body that does not match its pin');
+select lives_ok(format($$select private.patch_function_body('private.quote_cad_file_id(uuid)', repeat('0', 32), %L, array['x', 'y'])$$,
+  (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = 'private.quote_cad_file_id(uuid)'::regprocedure)),
+  'a body that already is the pinned result is left alone');
 
 select is(private.quote_cad_file_id('00000000-0000-4000-8000-0000006f2001'), '00000000-0000-4000-8000-0000006f1001'::uuid,
   'a native part without a conversion quotes its own CAD file');
