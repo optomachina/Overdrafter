@@ -309,7 +309,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
 
   function renderParts() {
     const isLoading =
-      controller.accessibleJobsQuery.isLoading ||
+      controller.accessibleJobsQuery.isLoading || importedCollection.isPending ||
       (jobIds.length > 0 && quoteWorkspace.workspaceQuery.isLoading);
 
     if (isLoading) {

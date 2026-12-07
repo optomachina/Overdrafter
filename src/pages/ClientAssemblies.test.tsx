@@ -316,12 +316,12 @@ describe("Needs quote / Quoted filter", () => {
 });
 
 const fetchImports = vi.hoisted(() => vi.fn());
-vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: fetchImports }));
+vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: fetchImports, fetchVisibleCadImportStatuses: vi.fn(async () => []) }));
 
 const importedBracket = { itemId: "bracket", name: "Synthetic bracket", partNumber: "BR-1", purchased: false, preview: null };
 const importedAssemblies = [
-  { jobId: "package-a", name: "Synthetic fixture assembly", parts: [importedBracket, { ...importedBracket, itemId: "catalog", name: "Synthetic catalog fastener", purchased: true }] },
-  { jobId: "package-b", name: "Synthetic second assembly", parts: [importedBracket] },
+  { jobId: "package-a", rootKind: "assembly", name: "Synthetic fixture assembly", parts: [importedBracket, { ...importedBracket, itemId: "catalog", name: "Synthetic catalog fastener", purchased: true }] },
+  { jobId: "package-b", rootKind: "assembly", name: "Synthetic second assembly", parts: [importedBracket] },
 ];
 
 describe("Imported parts and assemblies", () => {
@@ -360,6 +360,27 @@ describe("Imported parts and assemblies", () => {
     expect(rowTitles().sort()).toEqual(["Ordinary part", "fixture-assembly.step", "fixture-package.zip"]);
     expect(screen.queryByRole("button", { name: "Show purchased" })).not.toBeInTheDocument();
     expect(fetchImports).not.toHaveBeenCalled();
+  });
+
+  it.each(["parts", "assemblies"])("waits for enabled import data on /%s before showing rows or empty state", async (scope) => {
+    fetchImports.mockReturnValue(new Promise(() => {}));
+    renderAt(`/${scope}`, scope === "parts" ? <ClientParts /> : <ClientAssemblies />);
+    expect(screen.getByText(scope === "parts" ? "Loading accessible parts…" : "Loading assemblies…")).toHaveAttribute("role", "status");
+    expect(screen.queryByText("fixture-package.zip")).not.toBeInTheDocument();
+    expect(screen.queryByText("No assemblies yet")).not.toBeInTheDocument();
+  });
+
+  it("keeps a finished standalone part import on Parts even with assembly filename metadata", async () => {
+    fetchImports.mockResolvedValue([{ jobId: "package-a", rootKind: "part", name: "Synthetic standalone part", parts: [] }]);
+    workspaceMock.mockReturnValue({ metadataByJobId: new Map([["package-a", metadata(["package.sldasm"])]]),
+      workspaceQuery: { data: [], isLoading: false }, factsByJobId: new Map() });
+    const view = renderAt("/parts", <ClientParts />);
+    expect(await screen.findByText("Synthetic standalone part")).toBeInTheDocument();
+    expect(screen.getByText("Synthetic standalone part").closest("a")).toHaveAttribute("href", "/parts/package-a");
+    view.unmount();
+    const assemblies = renderAt("/assemblies", <ClientAssemblies />);
+    await waitFor(() => expect(assemblies.queryClient.getQueryCache().find({ queryKey: ["imported-part-collection"], exact: false })?.state.status).toBe("success"));
+    expect(screen.queryByText("Synthetic standalone part")).not.toBeInTheDocument();
   });
 
   it("recategorizes the source job as the assembly without a duplicate package or root part", async () => {

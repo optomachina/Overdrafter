@@ -1,3 +1,4 @@
+import type { CadImportStatus } from "./cad-imports-api";
 import { untypedSupabase } from "./shared/rpc";
 import { BOM_LOOKUP_CHUNK, BOM_LOOKUP_CONCURRENCY, fetchAllRows, mapWithConcurrency } from "./cad-import-assembly-api";
 import type { CadPreviewAssetRecord } from "../types";
@@ -21,7 +22,7 @@ export type ImportedCollectionPart = {
   preview: CadPreviewAssetRecord | null;
   jobFileId?: string | null;
 };
-export type ImportedCollectionAssembly = { jobId: string; name: string; jobFileId?: string | null; parts: ImportedCollectionPart[] };
+export type ImportedCollectionAssembly = { jobId: string; name: string; rootKind: string; jobFileId?: string | null; parts: ImportedCollectionPart[] };
 
 function table<T>(name: string): Query<T> {
   return untypedSupabase.from(name) as unknown as Query<T>;
@@ -46,6 +47,7 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
   const versions = new Map<string, Version>();
   const edges = new Map<string, Bom[]>();
   let pending = [...new Set([...latest.values()].map((row) => row.root_item_version_id))];
+  // Building the lists requires this BOM walk; paging, chunks and concurrency bound its requests.
   // Visit every version once, including nested subassemblies; cycles cannot grow the request set.
   while (pending.length) {
     const loaded = await loadChunks(pending, (ids) => fetchAllRows<Version>((from, to) =>
@@ -65,7 +67,6 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
     (ids) => fetchAllRows<CadPreviewAssetRecord>((from, to) => table<CadPreviewAssetRecord>("cad_preview_assets").select("*")
       .in("part_id", ids).order("id").range(from, to)));
   const previewByPart = new Map(previews.map((asset) => [asset.part_id, asset]));
-  const rootItems = new Set([...latest.values()].map((row) => versions.get(row.root_item_version_id)?.item_id));
   return [...latest.values()].flatMap((row) => {
     const root = items.get(versions.get(row.root_item_version_id)?.item_id ?? "");
     if (!root) return [];
@@ -80,7 +81,7 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
         const item = items.get(version?.item_id ?? "");
         if (!item || !version) continue;
         const purchased = inheritedPurchased || item.is_purchased || line.is_bought_part;
-        if (item.kind !== "assembly" && !rootItems.has(item.id)) {
+        if (item.kind !== "assembly" && item.id !== root.id) {
           const existing = parts.get(item.id);
           parts.set(item.id, { itemId: item.id, name: item.display_name, partNumber: item.part_number,
             jobFileId: version.job_file_id, purchased: Boolean(purchased || existing?.purchased), preview: previewByPart.get(version.source_part_id ?? "") ?? existing?.preview ?? null });
@@ -89,6 +90,18 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
       }
     };
     visit(row.root_item_version_id, false);
-    return [{ jobId: row.job_id, name: root.display_name, jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
+    return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
   });
+}
+
+export type VisibleCadImportStatus = { id: string; job_id: string; status: CadImportStatus };
+
+/** Status-only session/RLS reads; never walks the BOM while waiting for imports. */
+export async function fetchVisibleCadImportStatuses(jobIds: readonly string[]): Promise<VisibleCadImportStatus[]> {
+  const rows = await loadChunks(jobIds, (ids) => fetchAllRows<VisibleCadImportStatus>((from, to) =>
+    table<VisibleCadImportStatus>("cad_imports").select("id, job_id, status")
+      .in("job_id", ids).order("created_at", { ascending: false }).order("id").range(from, to)));
+  const latest = new Map<string, VisibleCadImportStatus>();
+  for (const row of rows) if (!latest.has(row.job_id)) latest.set(row.job_id, row);
+  return [...latest.values()];
 }

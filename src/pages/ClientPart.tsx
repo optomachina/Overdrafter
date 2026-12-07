@@ -1,3 +1,4 @@
+import { useImportedJobFile } from "@/features/quotes/use-imported-job-file";
 import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -341,9 +342,9 @@ const ClientPart = () => {
     retry: false,
   });
   // Preview provenance follows the imported root; quoting and downloads keep the official CAD.
-  const previewCadFile = (importPreviewEnabled && !importedAssembly.isError
-    ? partDetail?.files.find((file) => file.id === importedAssembly.data?.jobFileId)
-    : null) ?? cadFile;
+  const importedRootFile = useImportedJobFile(importedAssembly.data?.jobFileId, partDetail?.files ?? [],
+    importPreviewEnabled && Boolean(partDetail) && !importedAssembly.isError);
+  const previewCadFile = importedRootFile ?? cadFile;
   // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
   // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
   const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);

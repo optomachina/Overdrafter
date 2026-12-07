@@ -91,9 +91,10 @@ type SearchableItem = {
 export type PartCollectionItem = SearchableItem & {
   id: string;
   kind: "part" | "project_group";
-  /** True when the part has a native assembly CAD file (same rule as the PDM backfill: .sldasm/.asm). */
+  /** True for imported assembly roots or native assembly CAD files (.sldasm/.asm). */
   isAssembly: boolean;
   importedItemId?: string;
+  importedRoot?: boolean;
   sourceJobId?: string;
   purchased?: boolean;
   assemblyLinks?: { title: string; href: string }[];
@@ -407,13 +408,14 @@ export function buildPartCollection({
         : `${metadata.tightestToleranceInch} in tolerance`;
 
     const imported = importedByJobId.get(job.id);
-    const isAssembly = Boolean(imported) || (metadata?.fileNames ?? []).some(isAssemblyUploadFile);
+    const isAssembly = imported ? imported.rootKind === "assembly" : (metadata?.fileNames ?? []).some(isAssemblyUploadFile);
     const title = imported?.name || presentation.title;
 
     return {
       id: job.id,
       kind: "part",
       isAssembly,
+      importedRoot: imported?.rootKind === "assembly",
       previewJobFileId: imported?.jobFileId,
       title,
       description,
@@ -460,10 +462,13 @@ export function buildPartCollection({
       const link = { title: source.title, href: source.href };
       const existing = importedRows.get(part.itemId);
       if (existing) {
+        // Any purchased instance hides the shared item from the default Parts list.
         existing.purchased ||= part.purchased;
         if (existing.purchased) existing.statusLabel = "Purchased";
-        if (!existing.assemblyLinks?.some((entry) => entry.href === link.href)) existing.assemblyLinks?.push(link);
-        existing.searchFields.push({ label: "Assembly", value: source.title, weight: 5 });
+        if (!existing.assemblyLinks?.some((entry) => entry.href === link.href)) {
+          existing.assemblyLinks?.push(link);
+          existing.searchFields.push({ label: "Assembly", value: source.title, weight: 5 });
+        }
         existing.importedPreview ??= part.preview;
         continue;
       }

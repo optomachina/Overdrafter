@@ -22,7 +22,7 @@ vi.mock("./shared/rpc", () => ({ untypedSupabase: { from: (table: string) => {
   };
   return query;
 } } }));
-import { fetchImportedPartCollection } from "./imported-part-collection-api";
+import { fetchImportedPartCollection, fetchVisibleCadImportStatuses } from "./imported-part-collection-api";
 const item = (id: string, kind = "part", purchased = false) => ({ id, display_name: id, kind, part_number: null, is_purchased: purchased });
 const version = (id: string, itemId: string) => ({ id, item_id: itemId, source_part_id: null, job_file_id: null });
 const edge = (parent: string, child: string, bought = false) => ({ id: `${parent}-${child}`, assembly_item_version_id: parent, child_item_version_id: child, is_bought_part: bought });
@@ -50,6 +50,29 @@ describe("imported collection session reader", () => {
     expect(result[0]).toMatchObject({ jobId: "package", name: "assembly" });
     expect(result[0].parts.map((part) => [part.itemId, part.purchased]).sort()).toEqual([["bought", true], ["bracket", false], ["catalog", true]]);
     expect(result[1].parts.map((part) => part.itemId)).toEqual(["bracket"]);
+  });
+
+  it("keeps a standalone part root when another import reuses it as an assembly child", async () => {
+    db.tables = {
+      cad_imports: [imported("part-job", "part-root"), imported("assembly-job", "assembly-root")],
+      item_versions: [version("part-root", "bracket"), version("assembly-root", "assembly")],
+      items: [item("bracket"), item("assembly", "assembly")],
+      assembly_bom_lines: [edge("assembly-root", "part-root")],
+    };
+    const result = await fetchImportedPartCollection(["part-job", "assembly-job"]);
+    expect(result.find((entry) => entry.jobId === "part-job")).toMatchObject({ rootKind: "part", parts: [] });
+    expect(result.find((entry) => entry.jobId === "assembly-job")).toMatchObject({ rootKind: "assembly", parts: [{ itemId: "bracket" }] });
+  });
+
+  it("reads only the latest status per visible job without loading BOM data", async () => {
+    db.tables.cad_imports = [imported("package", "old"), imported("package", "new", "2026-02-01", "running"), imported("hidden", "hidden-root")];
+    const statuses = await fetchVisibleCadImportStatuses(["package"]);
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]).toMatchObject({ job_id: "package", status: "running" });
+    expect(db.calls).toEqual(["cad_imports"]);
+    expect(await fetchVisibleCadImportStatuses([])).toEqual([]);
+    db.failure = "cad_imports";
+    await expect(fetchVisibleCadImportStatuses(["package"])).rejects.toThrow("Read unavailable");
   });
 
   it("carries distinct root and child source file IDs for previews", async () => {
@@ -85,7 +108,7 @@ describe("imported collection session reader", () => {
     db.tables.item_versions = [version("root", "assembly")];
     db.tables.items = [item("assembly", "assembly")];
     db.tables.assembly_bom_lines = [edge("root", "missing-child")];
-    expect(await fetchImportedPartCollection(["package"])).toEqual([{ jobId: "package", name: "assembly", jobFileId: null, parts: [] }]);
+    expect(await fetchImportedPartCollection(["package"])).toEqual([{ jobId: "package", name: "assembly", rootKind: "assembly", jobFileId: null, parts: [] }]);
     db.failure = "cad_imports";
     await expect(fetchImportedPartCollection(["package"])).rejects.toThrow("Read unavailable");
   });

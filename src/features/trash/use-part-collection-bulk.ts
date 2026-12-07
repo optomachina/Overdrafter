@@ -42,7 +42,7 @@ export function usePartCollectionBulk({
   const assemblies = useMemo<AssemblySource[]>(() => {
     const filesByJobId = new Map((workspaceItems ?? []).map((item) => [item.job.id, item.files]));
     return collection
-      .filter((item) => item.kind === "part" && item.isAssembly)
+      .filter((item) => item.kind === "part" && item.isAssembly && !item.importedRoot)
       .map((item) => ({
         id: item.id,
         title: item.title,
