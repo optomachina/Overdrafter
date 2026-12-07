@@ -90,7 +90,7 @@ export function buildArScene(meshes: ArMesh[]): {
     group.add(new THREE.Mesh(
       geometry,
       new THREE.MeshStandardMaterial({
-        color: mesh.color ? new THREE.Color(...mesh.color) : new THREE.Color(0xbac7d5),
+        color: mesh.color ? new THREE.Color().setRGB(...mesh.color, THREE.SRGBColorSpace) : new THREE.Color(0xbac7d5),
         roughness: 0.75,
         metalness: 0,
       }),

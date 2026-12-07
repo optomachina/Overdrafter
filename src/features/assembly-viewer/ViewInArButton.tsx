@@ -5,7 +5,7 @@ import { exportArModel, meshesFromOcct, type ArMesh } from "./export-ar-model";
 import { loadCadArModelViewer } from "./model-viewer-loader";
 import { CAD_AR_SAFARI, CAD_AR_UNAVAILABLE, deviceStatus, fileBaseName, type ArDeviceHint } from "./view-in-ar-helpers";
 
-type Status = "preparing" | "ready" | "launching" | "failed" | "unsupported" | "safari";
+type Status = "idle" | "preparing" | "ready" | "launching" | "failed" | "unsupported" | "safari";
 
 type ModelViewerHost = HTMLElement & {
   src: string;
@@ -23,8 +23,7 @@ type Props = {
 };
 
 export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>) {
-  const [status, setStatus] = useState<Status>("ready");
-  const files = useRef<ArFiles | null>(null);
+  const [status, setStatus] = useState<Status>("idle");
   const objectUrls = useRef<string[]>([]);
   const host = useRef<ModelViewerHost | null>(null);
   const generation = useRef(0);
@@ -35,8 +34,7 @@ export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>
   useEffect(() => {
     const controller = new AbortController();
     cancellation.current = controller;
-    files.current = null;
-    setStatus((previous) => previous === "unsupported" || previous === "safari" ? previous : "ready");
+    setStatus((previous) => previous === "unsupported" || previous === "safari" ? previous : "idle");
     return () => {
       generation.current += 1;
       controller.abort();
@@ -61,35 +59,42 @@ export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>
       return;
     const id = generation.current;
     try {
-      if (!files.current) {
-        setStatus("preparing");
-        const prepared = await prepareArFiles(meshes, name);
-        if (id !== generation.current)
-          return;
-        files.current = prepared;
+      if (host.current) {
+        setStatus("launching");
+        // Invoke before any await so Quick Look/WebXR keep this click's user gesture.
+        await host.current.activateAR();
+        if (id === generation.current)
+          setStatus("idle");
+        return;
       }
-      setStatus("launching");
-      await launchAr(files.current, name, host, objectUrls, () => id !== generation.current, controller.signal);
+      setStatus("preparing");
+      const prepared = await prepareArFiles(meshes, name);
+      if (id !== generation.current)
+        return;
+      await prepareArViewer(prepared, name, host, objectUrls, () => id !== generation.current, controller.signal);
       if (id === generation.current)
         setStatus("ready");
     } catch {
-      if (id === generation.current)
+      if (id === generation.current) {
+        clearHost(host, objectUrls);
         setStatus("failed");
+      }
     }
   };
 
   if (meshes.length === 0)
     return null;
-  if (status === "preparing")
-    return <output className="px-2 text-sm">Preparing AR view</output>;
   if (status === "failed")
     return <div className="flex items-center gap-2 text-sm"><p>AR view could not open.</p><Button variant="ghost" size="sm" onClick={onViewInAr}>Try again</Button></div>;
 
   return (
     <div className="flex max-w-full flex-wrap items-center gap-2">
-      <Button variant="outline" size="sm" onClick={onViewInAr} disabled={status === "launching"}>
-        {status === "launching" ? "Opening AR…" : "View in AR"}
+      <Button variant="outline" size="sm" onClick={onViewInAr} disabled={status === "preparing" || status === "launching"}>
+        {status === "preparing" ? "Preparing AR…" : status === "ready" ? "Ready, tap to open" : status === "launching" ? "Opening AR…" : "View in AR"}
       </Button>
+      <output aria-live="polite" className="text-sm">
+        {status === "preparing" ? "Preparing AR view" : status === "ready" ? "AR view ready. Tap to open." : ""}
+      </output>
       {status === "unsupported" && <p className="max-w-xs text-xs text-muted-foreground">{CAD_AR_UNAVAILABLE}</p>}
       {status === "safari" && <p className="max-w-xs text-xs text-muted-foreground">{CAD_AR_SAFARI}</p>}
     </div>
@@ -105,7 +110,7 @@ async function prepareArFiles(meshes: ArMesh[], name: string): Promise<ArFiles> 
   };
 }
 
-async function launchAr(
+async function prepareArViewer(
   files: ArFiles,
   name: string,
   hostRef: { current: ModelViewerHost | null },
@@ -140,7 +145,6 @@ async function launchAr(
     return;
   if (!element.canActivateAR)
     throw new Error("AR is not available on this device.");
-  await element.activateAR();
 }
 
 function waitForViewerLoad(element: HTMLElement, signal: AbortSignal): Promise<void> {

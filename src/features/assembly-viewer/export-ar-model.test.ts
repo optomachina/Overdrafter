@@ -80,6 +80,17 @@ describe("exportArModel", () => {
     expect(exported.sizeMeters.z).toBeCloseTo(0.1);
   });
 
+  it("exports sRGB mesh colors as linear GLB material values", async () => {
+    const exported = await exportArModel([cubeMm(100, [0, 0, 0], [0.5, 0.25, 0.75])]);
+    const jsonLength = new DataView(exported.glb).getUint32(12, true);
+    const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(exported.glb, 20, jsonLength)));
+    const [r, g, b, a] = gltf.materials[0].pbrMetallicRoughness.baseColorFactor;
+    expect(r).toBeCloseTo(0.21404114);
+    expect(g).toBeCloseTo(0.05087609);
+    expect(b).toBeCloseTo(0.52252155);
+    expect(a).toBe(1);
+  });
+
   it("rejects an empty visible set", async () => {
     await expect(exportArModel([])).rejects.toThrow(/visible/i);
   });

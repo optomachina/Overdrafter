@@ -58,7 +58,19 @@ async function finishViewer(viewer: HTMLElement) {
   await act(async () => {
     viewer.dispatchEvent(new Event("load"));
   });
-  expect(activateAR).toHaveBeenCalledOnce();
+  expect(activateAR).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Ready, tap to open" })).toBeEnabled();
+  expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+  expect(screen.getByRole("status")).toHaveTextContent("AR view ready. Tap to open.");
+  return activateAR;
+}
+
+async function activateViewer(activateAR: ReturnType<typeof vi.fn>, buttonName = "Ready, tap to open") {
+  const calls = activateAR.mock.calls.length;
+  // Assert before flushing promises: activation must happen within the click.
+  fireEvent.click(screen.getByRole("button", { name: buttonName }));
+  expect(activateAR).toHaveBeenCalledTimes(calls + 1);
+  await act(async () => {});
 }
 
 describe("deviceStatus and file names", () => {
@@ -89,7 +101,7 @@ describe("ViewInArButton", () => {
     expect(exportArModel).toHaveBeenCalledOnce();
     expect(loadCadArModelViewer).not.toHaveBeenCalled();
     await act(async () => finishExport(exported));
-    expect(screen.getByRole("button", { name: "Opening AR…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Preparing AR…" })).toBeDisabled();
     await finishViewer(document.querySelector("model-viewer") as HTMLElement);
   });
 
@@ -104,12 +116,12 @@ describe("ViewInArButton", () => {
     expect(screen.getByText(explanation)).toBeInTheDocument();
     rerender(<ViewInArButton result={assembly} hidden={[]} name="Plate.step" device={device} />);
     expect(screen.getByText(explanation)).toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(exportArModel).not.toHaveBeenCalled();
     expect(loadCadArModelViewer).not.toHaveBeenCalled();
   });
 
-  it("launches model-viewer AR from the exported files", async () => {
+  it("prepares the exported files, then activates synchronously on the second tap", async () => {
     mockExport();
     render(<ViewInArButton result={result} hidden={[]} name="Plate.step" device={mobileDevice} />);
     const viewer = await openViewer();
@@ -118,7 +130,8 @@ describe("ViewInArButton", () => {
     expect(viewer.getAttribute("ar-scale")).toBe("fixed");
     expect(viewer.getAttribute("ios-src")).toMatch(/^blob:/);
     expect(viewer.getAttribute("src")).toMatch(/^blob:/);
-    await finishViewer(viewer);
+    const activateAR = await finishViewer(viewer);
+    await activateViewer(activateAR);
   });
 
   it.each([
@@ -127,21 +140,28 @@ describe("ViewInArButton", () => {
   ])("reuses cached files with a new $label hidden-set array", async ({ hidden, equalHidden }) => {
     mockExport();
     const { rerender } = render(<ViewInArButton result={assembly} hidden={hidden} name="Plate.step" device={mobileDevice} />);
-    await finishViewer(await openViewer());
-    await finishViewer(await openViewer());
-    expect(exportArModel).toHaveBeenCalledOnce();
+    const viewer = await openViewer();
+    const activateAR = await finishViewer(viewer);
+    await activateViewer(activateAR);
+    await activateViewer(activateAR, "View in AR");
     rerender(<ViewInArButton result={assembly} hidden={equalHidden} name="Plate.step" device={mobileDevice} />);
-    await finishViewer(await openViewer());
+    await activateViewer(activateAR, "View in AR");
     expect(exportArModel).toHaveBeenCalledOnce();
+    expect(loadCadArModelViewer).toHaveBeenCalledOnce();
+    expect(document.querySelector("model-viewer")).toBe(viewer);
   });
 
   it("invalidates cached files only when the visible set changes and waits for another click", async () => {
     mockExport();
     const { rerender } = render(<ViewInArButton result={assembly} hidden={[]} name="Plate.step" device={mobileDevice} />);
-    await finishViewer(await openViewer());
+    const viewer = await openViewer();
+    const activateAR = await finishViewer(viewer);
     rerender(<ViewInArButton result={assembly} hidden={[0]} name="Plate.step" device={mobileDevice} />);
     expect(screen.getByRole("button", { name: "View in AR" })).toBeInTheDocument();
     expect(exportArModel).toHaveBeenCalledOnce();
+    expect(viewer.isConnected).toBe(false);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    expect(activateAR).not.toHaveBeenCalled();
     await finishViewer(await openViewer());
     expect(exportArModel).toHaveBeenCalledTimes(2);
     expect(exportArModel.mock.calls[0][0]).toHaveLength(3);
@@ -153,7 +173,8 @@ describe("ViewInArButton", () => {
     render(<ViewInArButton result={result} hidden={[]} name="Plate.step" device={mobileDevice} />);
     fireEvent.click(screen.getByRole("button", { name: "View in AR" }));
     expect(await screen.findByText("AR view could not open.")).toBeInTheDocument();
-    await finishViewer(await openViewer("Try again"));
+    const activateAR = await finishViewer(await openViewer("Try again"));
+    await activateViewer(activateAR);
     expect(screen.getByRole("button", { name: "View in AR" })).toBeInTheDocument();
     expect(exportArModel).toHaveBeenCalledTimes(2);
   });
@@ -197,12 +218,29 @@ describe("ViewInArButton", () => {
   it("does not restart AR when the button is clicked again while opening", async () => {
     mockExport();
     render(<ViewInArButton result={result} hidden={[]} name="Plate.step" device={mobileDevice} />);
-    await openViewer();
+    const activateAR = await finishViewer(await openViewer());
+    activateAR.mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "Ready, tap to open" }));
     expect(screen.getByRole("button", { name: "Opening AR…" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Opening AR…" }));
     expect(document.querySelectorAll("model-viewer")).toHaveLength(1);
     expect(loadCadArModelViewer).toHaveBeenCalledOnce();
     expect(exportArModel).toHaveBeenCalledOnce();
+    expect(activateAR).toHaveBeenCalledOnce();
+  });
+
+  it("discards a prepared model after activation fails and prepares again on retry", async () => {
+    mockExport();
+    render(<ViewInArButton result={result} hidden={[]} name="Plate.step" device={mobileDevice} />);
+    const viewer = await openViewer();
+    const activateAR = await finishViewer(viewer);
+    activateAR.mockRejectedValueOnce(new Error("AR failed"));
+    await activateViewer(activateAR);
+    expect(screen.getByText("AR view could not open.")).toBeInTheDocument();
+    expect(viewer.isConnected).toBe(false);
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+    await finishViewer(await openViewer("Try again"));
+    expect(exportArModel).toHaveBeenCalledTimes(2);
   });
 
   it.each(["unmount", "visible-set change"])("clears the load timeout and listeners on %s", async (action) => {
@@ -249,9 +287,14 @@ describe("ViewInArButton", () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(removeListener).toHaveBeenCalledWith("load", expect.any(Function));
     expect(removeListener).toHaveBeenCalledWith("error", expect.any(Function));
-    if (event === "load")
-      expect(screen.getByRole("button", { name: "View in AR" })).toBeInTheDocument();
-    else
+    if (event === "load") {
+      expect(screen.getByRole("button", { name: "Ready, tap to open" })).toBeEnabled();
+    } else {
       expect(screen.getByText("AR view could not open.")).toBeInTheDocument();
+      expect(viewer.isConnected).toBe(false);
+      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+      await finishViewer(await openViewer("Try again"));
+      expect(exportArModel).toHaveBeenCalledTimes(2);
+    }
   });
 });
