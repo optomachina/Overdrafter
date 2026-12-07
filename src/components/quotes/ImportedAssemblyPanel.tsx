@@ -1,3 +1,4 @@
+import { useImportedJobFile } from "@/features/quotes/use-imported-job-file";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { fetchImportedPartCollection } from "@/features/quotes/api/imported-part-collection-api";
@@ -45,13 +46,14 @@ export function ImportedAssemblyPanel({ jobId, files = [], className }: Imported
     retry: false,
   });
   const part = focused.data?.[0]?.parts.find((entry) => entry.itemId === focusedItemId);
-  const partFile = files.find((file) => file.id === part?.jobFileId) ?? null;
+  const partFile = useImportedJobFile(part?.jobFileId, files, enabled);
+  const detailReady = Boolean(data && part);
   useEffect(() => {
-    if (part) {
+    if (detailReady) {
       focusRef.current?.scrollIntoView?.({ block: "start" });
       focusRef.current?.focus({ preventScroll: true });
     }
-  }, [part]);
+  }, [detailReady, focusedItemId]);
   if (!enabled || !data) return null;
 
   const shown = expanded || focusedItemId ? data.lines : data.lines.slice(0, INITIAL_ROWS);

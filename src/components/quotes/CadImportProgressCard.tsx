@@ -1,3 +1,4 @@
+import { useImportedPartInvalidation } from "@/features/quotes/imported-part-invalidation";
 import { useQuery } from "@tanstack/react-query";
 import { Boxes } from "lucide-react";
 import { fetchJobCadImports, type CadImport } from "@/features/quotes/api/cad-imports-api";
@@ -162,6 +163,7 @@ export function CadImportProgressCard({ jobId, fileName, className }: CadImportP
   });
 
   const latest = enabled ? importsQuery.data?.[0] : undefined;
+  useImportedPartInvalidation(latest ? [latest] : undefined, jobId);
   if (!latest) {
     return enabled && importsQuery.isError ? (
       <div role="status" aria-label="Assembly import" className={cn(STATUS_TONE.callout, "px-3 py-2", className)}>

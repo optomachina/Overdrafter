@@ -1,3 +1,5 @@
+const fileLookup = vi.hoisted(() => vi.fn(async (): Promise<import("@/features/quotes/types").JobFileRecord | null> => null));
+vi.mock("@/features/quotes/api/imported-job-file-api", () => ({ fetchImportedJobFile: fileLookup }));
 import type { ClientPartRequestUpdateInput } from "@/features/quotes/types";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -604,23 +606,20 @@ vi.mock("@/components/quotes/PartProductDataBar", () => ({
 vi.mock("@/components/quotes/PartViewerRow", async (importOriginal) => {
   const { PartViewerRow } = await importOriginal<typeof import("@/components/quotes/PartViewerRow")>();
   return {
-  PartViewerRow: (props: Parameters<typeof PartViewerRow>[0]) => {
-    if (importedPreview.realViewer) return <PartViewerRow {...props} />;
-    const {
-    drawingFile,
-    drawingPdfUrl,
-    } = props;
-    return drawingPdfUrl ? (
-      <iframe
-        title={`${drawingFile?.original_name ?? "Drawing"} PDF preview`}
-        src={drawingPdfUrl}
-        data-testid="part-viewer-row"
-      />
-    ) : (
-      <div data-testid="part-viewer-row">Viewer row</div>
-    );
-  },
-};
+    PartViewerRow: (props: Parameters<typeof PartViewerRow>[0]) => {
+      if (importedPreview.realViewer) return <PartViewerRow {...props} />;
+      const { drawingFile, drawingPdfUrl } = props;
+      return drawingPdfUrl ? (
+        <iframe
+          title={`${drawingFile?.original_name ?? "Drawing"} PDF preview`}
+          src={drawingPdfUrl}
+          data-testid="part-viewer-row"
+        />
+      ) : (
+        <div data-testid="part-viewer-row">Viewer row</div>
+      );
+    },
+  };
 });
 
 function renderWithClient(initialEntry: string) {
@@ -1126,6 +1125,7 @@ describe("ClientPart", () => {
     vi.resetAllMocks();
     importedPreview.realViewer = false;
     importedPreview.fetchAssembly.mockResolvedValue(null);
+    fileLookup.mockResolvedValue(null);
     mockQuoteCollectionMode.automaticEnabled = true;
     mockQuoteCollectionMode.state = "eligible";
     mockQuoteCollectionMode.reasonCode = null;
@@ -1276,14 +1276,15 @@ describe("ClientPart", () => {
     });
   });
 
-  it("previews the imported root's derived STEP instead of the uploaded ZIP", async () => {
+  it.each([false, true])("previews the imported root with a reused file outside the current job: %s", async (reused) => {
     vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
     importedPreview.realViewer = true;
     const zip = mockPartWithCadFile({ original_name: "package.zip" });
     const root = { ...zip, id: "synthetic-root-file", original_name: "assembly.sldasm" };
     const step = { ...zip, id: "synthetic-root-step", original_name: "assembly-derived.step" };
     const detail = createPartDetail();
-    api.fetchPartDetailByJobId.mockResolvedValue({ ...detail, files: [zip, root, step] });
+    api.fetchPartDetailByJobId.mockResolvedValue({ ...detail, files: reused ? [zip] : [zip, root, step] });
+    fileLookup.mockResolvedValue(root);
     importedPreview.fetchAssembly.mockResolvedValue({ name: "Synthetic assembly", jobFileId: root.id, lines: [], warnings: [], placements: 0, status: "succeeded" });
     importedPreview.conversion.mockImplementation((id: string) => ({
       data: id === root.id ? { conversion: { status: "succeeded" }, derivedFile: step } : null, isLoading: false,
@@ -1295,6 +1296,10 @@ describe("ClientPart", () => {
     expect(importedPreview.conversion).toHaveBeenCalledWith(root.id, true);
     // The download action still uses the job's official CAD.
     expect(screen.getByTitle("Download package.zip")).toBeInTheDocument();
+    if (reused) expect(fileLookup).toHaveBeenCalledWith(root.id);
+    else expect(fileLookup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTitle("Download package.zip"));
+    await waitFor(() => expect(storedFile.downloadStoredFileBlob).toHaveBeenCalledWith(zip));
   });
 
   it("gives an imported assembly its own page: BOM first, a summary rail, no part request form or Quote (OVD-1227)", async () => {

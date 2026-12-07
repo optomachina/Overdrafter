@@ -21,7 +21,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); resetUpload
 const base: CadImport = { id: "synthetic", sourceKind: "packgo_zip", status: "queued", partsDone: 1, partsTotal: 3, error: null };
 function renderCard() {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-  return render(<QueryClientProvider client={client}><CadImportProgressCard jobId="job-1" /></QueryClientProvider>);
+  return { client, ...render(<QueryClientProvider client={client}><CadImportProgressCard jobId="job-1" /></QueryClientProvider>) };
 }
 
 describe("CAD import progress", () => {
@@ -67,6 +67,24 @@ describe("CAD import progress", () => {
     expect(await screen.findByText("1 of 3 parts imported.", {}, { timeout: 8000 })).toBeTruthy();
     expect(fetchImports).toHaveBeenCalledTimes(2);
   }, 10000);
+
+  it.each(["succeeded", "partial"] as const)("invalidates cached lists and previews when the latest import becomes %s", async (status) => {
+    vi.useFakeTimers();
+    fetchImports.mockResolvedValueOnce([{ ...base, status: "running" }]).mockResolvedValue([{ ...base, status }]);
+    const { client } = renderCard();
+    for (const key of ["imported-part-collection", "job-imported-assembly", "imported-part-focus"]) {
+      client.setQueryDefaults([key], { gcTime: Infinity });
+      client.setQueryData([key, "synthetic-scope"], null);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(client.getQueryState(["job-imported-assembly", "synthetic-scope"])?.isInvalidated).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    for (const key of ["imported-part-collection", "job-imported-assembly", "imported-part-focus"]) {
+      expect(client.getQueryState([key, "synthetic-scope"])?.isInvalidated).toBe(true);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(fetchImports).toHaveBeenCalledTimes(2);
+  });
 
   it("shows the limit for a worker size error with details", () => {
     expect(getCadImportCopy({ ...base, status: "failed", error: "source_too_large: 262144001 bytes, over cap" }).detail).toContain("250 MiB");

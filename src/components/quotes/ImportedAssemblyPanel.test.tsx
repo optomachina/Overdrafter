@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+const fileLookup = vi.hoisted(() => vi.fn(async (): Promise<JobFileRecord | null> => null));
+vi.mock("@/features/quotes/api/imported-job-file-api", () => ({ fetchImportedJobFile: fileLookup }));
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -39,7 +41,7 @@ const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): Imp
 
 function renderPanel(path = "/assemblies/package", files: JobFileRecord[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} /></MemoryRouter></QueryClientProvider>);
+  return { client, ...render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} /></MemoryRouter></QueryClientProvider>) };
 }
 
 describe("ImportedAssemblyPanel", () => {
@@ -103,7 +105,7 @@ describe("focused imported part detail", () => {
     const data = assembly(40);
     data.lines[30].itemId = "selected-part";
     fetchAssembly.mockResolvedValue(data);
-    fetchParts.mockResolvedValue([{ jobId: "job-1", name: data.name, parts: [{ itemId: "selected-part", name: "PART 030", partNumber: "BR-30", purchased: false, preview: null, jobFileId: "synthetic-cad-file" }] }]);
+    fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", name: data.name, parts: [{ itemId: "selected-part", name: "PART 030", partNumber: "BR-30", purchased: false, preview: null, jobFileId: "synthetic-cad-file" }] }]);
     renderPanel("/assemblies/package?item=selected-part");
     const detail = await screen.findByRole("region", { name: "Imported part detail" });
     await vi.waitFor(() => expect(detail.textContent).toContain("BR-30"));
@@ -113,17 +115,19 @@ describe("focused imported part detail", () => {
     expect(document.activeElement).toBe(detail);
   });
 
-  it.each(["succeeded", "queued", "failed", "missing", "failed with prior STEP"])("uses the child's conversion for focused detail: %s", async (status) => {
+  it.each(["succeeded", "queued", "failed", "missing", "failed with prior STEP", "reused"])("uses the child's conversion for focused detail: %s", async (status) => {
     const child = { id: "synthetic-child-file", original_name: "bracket.sldprt", storage_bucket: "job-files", storage_path: "synthetic/bracket.sldprt" } as JobFileRecord;
     const step = { ...child, id: "synthetic-child-step", original_name: "bracket-derived.step" };
     fetchAssembly.mockResolvedValue(assembly(1));
-    fetchParts.mockResolvedValue([{ jobId: "job-1", parts: [{ itemId: "child", name: "Synthetic child", jobFileId: child.id, preview: { id: "stored-thumbnail" } }] }]);
-    conversion.mockReturnValue({ data: { conversion: status === "missing" ? null : { status: status.startsWith("failed") ? "failed" : status }, derivedFile: ["succeeded", "failed with prior STEP"].includes(status) ? step : null }, isLoading: false } as never);
-    renderPanel("/assemblies/package?item=child", [child]);
+    fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", parts: [{ itemId: "child", name: "Synthetic child", jobFileId: child.id, preview: { id: "stored-thumbnail" } }] }]);
+    conversion.mockReturnValue({ data: { conversion: status === "missing" ? null : { status: status.startsWith("failed") ? "failed" : status === "reused" ? "succeeded" : status }, derivedFile: ["succeeded", "failed with prior STEP", "reused"].includes(status) ? step : null }, isLoading: false } as never);
+    fileLookup.mockResolvedValue(child);
+    renderPanel("/assemblies/package?item=child", status === "reused" ? [] : [child]);
     const detail = await screen.findByRole("region", { name: "Imported part detail" });
     await vi.waitFor(() => expect(detail.textContent).toContain("Synthetic child"));
     expect(conversion).toHaveBeenCalledWith(child.id, true);
-    if (["succeeded", "failed with prior STEP"].includes(status)) {
+    if (status === "reused") expect(fileLookup).toHaveBeenCalledWith(child.id);
+    if (["succeeded", "failed with prior STEP", "reused"].includes(status)) {
       expect(screen.getByTestId("cad-model").textContent).toBe("bracket-derived.step");
       expect(screen.getByRole("button", { name: "Open 3D viewer" })).toBeTruthy();
     } else {
@@ -131,6 +135,24 @@ describe("focused imported part detail", () => {
       expect(screen.queryByTestId("cad-model")).toBeNull();
     }
     expect(screen.queryByText(/Interactive preview currently supports/)).toBeNull();
+  });
+
+  it("focuses when assembly data arrives after the part, without refocusing on assembly refetch", async () => {
+    let resolveAssembly!: (value: ImportedAssembly) => void;
+    fetchAssembly.mockReturnValue(new Promise<ImportedAssembly>((resolve) => { resolveAssembly = resolve; }));
+    fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", parts: [{ itemId: "child", name: "Synthetic child", preview: null }] }]);
+    const { client } = renderPanel("/assemblies/package?item=child");
+    await vi.waitFor(() => expect(client.getQueryData(["imported-part-focus", "job-1"])).toBeDefined());
+    expect(screen.queryByRole("region", { name: "Imported part detail" })).toBeNull();
+    await act(async () => { resolveAssembly(assembly(1)); });
+    const detail = await screen.findByRole("region", { name: "Imported part detail" });
+    expect(document.activeElement).toBe(detail);
+    const scroll = vi.fn();
+    detail.scrollIntoView = scroll;
+    const focus = vi.spyOn(detail, "focus");
+    await act(async () => { client.setQueryData(["job-imported-assembly", "job-1"], assembly(2)); });
+    expect(focus).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
   });
 
   it("keeps the assembly usable if the selected part cannot be read", async () => {

@@ -335,9 +335,9 @@ describe("imported collection merging", () => {
       jobs: [makeJob({ id: "package-a" }), makeJob({ id: "package-b" })],
       summariesByJobId: new Map(), appMode: "ios",
       importedAssemblies: [
-        { jobId: "package-a", name: "Synthetic first assembly", parts: [part, part] },
-        { jobId: "package-b", name: "Synthetic second assembly", parts: [{ ...part, purchased: true }] },
-        { jobId: "inaccessible", name: "Omitted assembly", parts: [part] },
+        { jobId: "package-a", rootKind: "assembly", name: "Synthetic first assembly", parts: [part, part] },
+        { jobId: "package-b", rootKind: "assembly", name: "Synthetic second assembly", parts: [{ ...part, purchased: true, jobFileId: "synthetic-child-file" }, { ...part, jobFileId: "synthetic-later-file" }] },
+        { jobId: "inaccessible", rootKind: "assembly", name: "Omitted assembly", parts: [part] },
       ],
     });
     const assemblies = filterPartCollection(collection, "assemblies", parseEngineeringQuery(""));
@@ -348,5 +348,26 @@ describe("imported collection merging", () => {
     expect(parts[0]).toMatchObject({ importedItemId: "shared", purchased: true, href: "/assemblies/package-a?app=ios&item=shared",
       assemblyLinks: [{ title: "Synthetic first assembly", href: "/assemblies/package-a?app=ios" }, { title: "Synthetic second assembly", href: "/assemblies/package-b?app=ios" }] });
     expect(filterPartCollection(collection, "parts", parseEngineeringQuery("second"))).toHaveLength(1);
+    expect(parts[0].searchFields.filter((field) => field.label === "Assembly").map((field) => field.value))
+      .toEqual(["Synthetic first assembly", "Synthetic second assembly"]);
+    expect(parts[0]).toMatchObject({ updatedAt: null, partCount: null, statusLabel: "Purchased", kind: "part", previewJobFileId: "synthetic-child-file" });
+    expect(assemblies[0].updatedAt).not.toBeNull();
+  });
+
+  it("applies purchased root state only to standalone imported part rows", () => {
+    const collection = buildPartCollection({
+      jobs: [makeJob({ id: "synthetic-part" }), makeJob({ id: "synthetic-assembly" })],
+      summariesByJobId: new Map(),
+      importedAssemblies: [
+        { jobId: "synthetic-part", name: "Synthetic purchased part", rootKind: "part", purchased: true, parts: [] },
+        { jobId: "synthetic-assembly", name: "Synthetic purchased assembly", rootKind: "assembly", purchased: true, parts: [] },
+      ],
+    });
+    expect(filterPartCollection(collection, "parts", parseEngineeringQuery(""))).toMatchObject([
+      { id: "synthetic-part", purchased: true, isAssembly: false, href: "/parts/synthetic-part" },
+    ]);
+    expect(filterPartCollection(collection, "assemblies", parseEngineeringQuery(""))).toMatchObject([
+      { id: "synthetic-assembly", purchased: undefined, isAssembly: true },
+    ]);
   });
 });
