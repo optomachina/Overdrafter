@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { OcctReadResult } from "occt-import-js";
 import { Button } from "@/components/ui/button";
-import { exportArModel, meshesFromOcct } from "./export-ar-model";
+import { exportArModel, meshesFromOcct, type ArMesh } from "./export-ar-model";
 import { loadCadArModelViewer } from "./model-viewer-loader";
 import { CAD_AR_SAFARI, CAD_AR_UNAVAILABLE, deviceStatus, fileBaseName, type ArDeviceHint } from "./view-in-ar-helpers";
 
-type Status = "preparing" | "ready" | "launching" | "failed" | "unsupported" | "safari" | "empty";
+type Status = "preparing" | "ready" | "launching" | "failed" | "unsupported" | "safari";
 
 type ModelViewerHost = HTMLElement & {
   src: string;
@@ -23,41 +23,29 @@ type Props = {
 };
 
 export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>) {
-  const [status, setStatus] = useState<Status>("preparing");
+  const [status, setStatus] = useState<Status>("ready");
   const files = useRef<ArFiles | null>(null);
   const objectUrls = useRef<string[]>([]);
   const host = useRef<ModelViewerHost | null>(null);
   const generation = useRef(0);
-
-  const prepare = useCallback(() => {
-    const id = ++generation.current;
-    files.current = null;
-    if (meshesFromOcct(result, hidden).length === 0) {
-      setStatus("empty");
-      return;
-    }
-    setStatus("preparing");
-    void prepareArFiles(result, hidden, name).then((prepared) => {
-      if (id !== generation.current)
-        return;
-      files.current = prepared;
-      setStatus("ready");
-    }).catch(() => {
-      if (id === generation.current)
-        setStatus("failed");
-    });
-  }, [result, hidden, name]);
+  const cancellation = useRef<AbortController | null>(null);
+  const hiddenKey = [...new Set(hidden)].sort((a, b) => a - b).join(",");
+  const meshes = useMemo(() => meshesFromOcct(result, hiddenKey ? hiddenKey.split(",").map(Number) : []), [result, hiddenKey]);
 
   useEffect(() => {
-    prepare();
+    const controller = new AbortController();
+    cancellation.current = controller;
+    files.current = null;
+    setStatus((previous) => previous === "unsupported" || previous === "safari" ? previous : "ready");
     return () => {
       generation.current += 1;
+      controller.abort();
       clearHost(host, objectUrls);
     };
-  }, [prepare]);
+  }, [meshes, name]);
 
-  const onViewInAr = () => {
-    if (status === "launching")
+  const onViewInAr = async () => {
+    if (status === "preparing" || status === "launching")
       return;
     const current = deviceStatus(device ?? {});
     if (current === "unsupported") {
@@ -68,27 +56,34 @@ export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>
       setStatus("safari");
       return;
     }
-    if (!files.current) {
-      setStatus("failed");
+    const controller = cancellation.current;
+    if (!controller)
       return;
-    }
     const id = generation.current;
-    setStatus("launching");
-    void launchAr(files.current, name, host, objectUrls, () => id !== generation.current).then(() => {
+    try {
+      if (!files.current) {
+        setStatus("preparing");
+        const prepared = await prepareArFiles(meshes, name);
+        if (id !== generation.current)
+          return;
+        files.current = prepared;
+      }
+      setStatus("launching");
+      await launchAr(files.current, name, host, objectUrls, () => id !== generation.current, controller.signal);
       if (id === generation.current)
         setStatus("ready");
-    }).catch(() => {
+    } catch {
       if (id === generation.current)
         setStatus("failed");
-    });
+    }
   };
 
-  if (status === "empty")
+  if (meshes.length === 0)
     return null;
   if (status === "preparing")
     return <output className="px-2 text-sm">Preparing AR view</output>;
   if (status === "failed")
-    return <div className="flex items-center gap-2 text-sm"><p>AR view could not open.</p><Button variant="ghost" size="sm" onClick={prepare}>Try again</Button></div>;
+    return <div className="flex items-center gap-2 text-sm"><p>AR view could not open.</p><Button variant="ghost" size="sm" onClick={onViewInAr}>Try again</Button></div>;
 
   return (
     <div className="flex max-w-full flex-wrap items-center gap-2">
@@ -101,8 +96,8 @@ export function ViewInArButton({ result, hidden, name, device }: Readonly<Props>
   );
 }
 
-async function prepareArFiles(result: OcctReadResult, hidden: number[], name: string): Promise<ArFiles> {
-  const exported = await exportArModel(meshesFromOcct(result, hidden));
+async function prepareArFiles(meshes: ArMesh[], name: string): Promise<ArFiles> {
+  const exported = await exportArModel(meshes);
   const base = fileBaseName(name);
   return {
     glb: new File([exported.glb], `${base}.glb`, { type: "model/gltf-binary" }),
@@ -116,6 +111,7 @@ async function launchAr(
   hostRef: { current: ModelViewerHost | null },
   urlsRef: { current: string[] },
   isCancelled: () => boolean,
+  signal: AbortSignal,
 ) {
   await loadCadArModelViewer();
   if (isCancelled())
@@ -139,7 +135,7 @@ async function launchAr(
   element.style.pointerEvents = "none";
   document.body.appendChild(element);
   hostRef.current = element;
-  await waitForViewerLoad(element);
+  await waitForViewerLoad(element, signal);
   if (isCancelled())
     return;
   if (!element.canActivateAR)
@@ -147,19 +143,35 @@ async function launchAr(
   await element.activateAR();
 }
 
-function waitForViewerLoad(element: HTMLElement): Promise<void> {
+function waitForViewerLoad(element: HTMLElement, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timeout = window.setTimeout(() => reject(new Error("AR model timed out")), 20000);
-    const onLoad = () => {
+    const cleanup = () => {
       window.clearTimeout(timeout);
+      element.removeEventListener("load", onLoad);
+      element.removeEventListener("error", onError);
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onLoad = () => {
+      cleanup();
       resolve();
     };
     const onError = () => {
-      window.clearTimeout(timeout);
+      cleanup();
       reject(new Error("AR model failed to load"));
     };
+    const onAbort = () => {
+      cleanup();
+      reject(new Error("AR model cancelled"));
+    };
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error("AR model timed out"));
+    }, 20000);
     element.addEventListener("load", onLoad, { once: true });
     element.addEventListener("error", onError, { once: true });
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted)
+      onAbort();
   });
 }
 
