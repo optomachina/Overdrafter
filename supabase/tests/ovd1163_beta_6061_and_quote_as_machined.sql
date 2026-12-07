@@ -11,6 +11,12 @@
 begin;
 select plan(66);
 
+-- The native-derived STEP migration (20261207100000) restates functions these
+-- suites pin. Its rollback (a byte copy of
+-- supabase/rollbacks/20261207100000_native_derived_step_quote.rollback.sql)
+-- restores their previous bodies inside this rolled-back transaction.
+\ir fixtures/native_derived_step_quote_rollback.inc
+
 \set meter_fixture_limit 20
 \ir fixtures/free_quote_meter_setup.inc
 
