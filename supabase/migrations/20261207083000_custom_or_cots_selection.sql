@@ -4,7 +4,10 @@
 -- re-import (cad_import_resolve_item only updates is_purchased and purchase_source).
 -- Plain-upload jobs have no importer guess; null means Custom (fabrication-quotable).
 -- COTS jobs are refused at the quote-request gate, the Xometry scope RPC, and by
--- insert triggers on quote_requests and xometry_beta_dispatch_permits.
+-- insert triggers on quote_requests and xometry_beta_dispatch_permits. A batch
+-- request returns a not_requested entry (cots_parts_are_not_quoted) for a COTS
+-- job instead of aborting the other jobs. Item-level COTS only hides the item
+-- from the purchased/fabrication lists; quoting is per job.
 --
 -- Do not apply this to production without a verified backup and an explicit go.
 
@@ -24,7 +27,7 @@ alter table public.jobs
 comment on column public.jobs.custom_or_cots_override is
   'User-selected Custom or COTS for a plain-upload part. Null means Custom. COTS jobs are not sent for fabrication quotes.';
 
-create or replace function public.job_is_marked_cots(p_job_id uuid)
+create or replace function private.job_is_marked_cots(p_job_id uuid)
 returns boolean
 language sql
 stable
@@ -39,7 +42,7 @@ as $$
   );
 $$;
 
-revoke all on function public.job_is_marked_cots(uuid)
+revoke all on function private.job_is_marked_cots(uuid)
   from public, anon, authenticated, service_role;
 
 create or replace function public.api_set_custom_or_cots(
@@ -129,7 +132,7 @@ begin
   if not public.user_can_edit_job(p_job_id) then
     raise exception 'You do not have permission to request quotes for job %.', p_job_id;
   end if;
-  if public.job_is_marked_cots(p_job_id) then
+  if private.job_is_marked_cots(p_job_id) then
     raise exception 'cots_parts_are_not_quoted' using errcode = 'P0001';
   end if;
   return pg_catalog.jsonb_build_object(
@@ -167,7 +170,7 @@ begin
   if not public.user_can_edit_job(p_job_id) then
     raise exception 'You do not have permission to request quotes for job %.', p_job_id;
   end if;
-  if public.job_is_marked_cots(p_job_id) then
+  if private.job_is_marked_cots(p_job_id) then
     raise exception 'cots_parts_are_not_quoted' using errcode = 'P0001';
   end if;
   return private.resolve_xometry_beta_dispatch_scope(
@@ -189,7 +192,7 @@ security definer
 set search_path = pg_catalog
 as $$
 begin
-  if public.job_is_marked_cots(new.job_id) then
+  if private.job_is_marked_cots(new.job_id) then
     raise exception 'cots_parts_are_not_quoted' using errcode = 'P0001';
   end if;
   return new;
@@ -208,3 +211,58 @@ drop trigger if exists refuse_cots_fabrication_quote on private.xometry_beta_dis
 create trigger refuse_cots_fabrication_quote
   before insert on private.xometry_beta_dispatch_permits
   for each row execute function private.refuse_cots_fabrication_quote();
+
+create or replace function public.api_request_quotes(
+  p_job_ids uuid[],
+  p_force_retry boolean default false
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $$
+declare
+  v_job_id uuid;
+  v_results jsonb := '[]'::jsonb;
+begin
+  perform public.require_verified_auth();
+  -- Each accepted batch item returns dispatch_confirmation_required through the shared gate.
+  if pg_catalog.cardinality(coalesce(p_job_ids, '{}'::uuid[])) > 100 then
+    raise exception 'At most 100 quote requests may be submitted at once.';
+  end if;
+  foreach v_job_id in array coalesce(p_job_ids, '{}'::uuid[])
+  loop
+    -- A COTS job gets its own not_requested entry so it does not abort the batch.
+    -- A job the caller cannot edit still reaches the gate and raises as before.
+    if public.user_can_edit_job(v_job_id) and private.job_is_marked_cots(v_job_id) then
+      v_results := v_results || pg_catalog.jsonb_build_array(
+        pg_catalog.jsonb_build_object(
+          'jobId', v_job_id,
+          'accepted', false,
+          'created', false,
+          'deduplicated', false,
+          'status', 'not_requested',
+          'quoteRequestId', null,
+          'quoteRunId', null,
+          'serviceRequestLineItemId', null,
+          'reasonCode', 'cots_parts_are_not_quoted',
+          'reason', 'This part is marked COTS and is not sent for fabrication quotes.',
+          'requestedVendors', pg_catalog.jsonb_build_array(),
+          'laneEligibility', pg_catalog.jsonb_build_array(),
+          'quoteMode', 'automatic'
+        )
+      );
+    else
+      v_results := v_results || pg_catalog.jsonb_build_array(
+        private.xometry_beta_confirmation_required(v_job_id)
+      );
+    end if;
+  end loop;
+  return v_results;
+end;
+$$;
+
+revoke all on function public.api_request_quotes(uuid[], boolean)
+  from public, anon, authenticated, service_role;
+grant execute on function public.api_request_quotes(uuid[], boolean)
+  to authenticated;

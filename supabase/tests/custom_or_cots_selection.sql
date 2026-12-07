@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(31);
+select plan(37);
 
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values
@@ -48,8 +48,12 @@ select ok(not has_function_privilege('anon', 'public.api_set_custom_or_cots(text
   'anon cannot call the RPC');
 select ok(not has_function_privilege('service_role', 'public.api_set_custom_or_cots(text,uuid,uuid)', 'execute'),
   'service_role cannot call the RPC');
-select ok(not has_function_privilege('authenticated', 'public.job_is_marked_cots(uuid)', 'execute'),
+select ok(not has_function_privilege('authenticated', 'private.job_is_marked_cots(uuid)', 'execute'),
   'the COTS helper is not callable by authenticated');
+select ok(not has_function_privilege('service_role', 'private.job_is_marked_cots(uuid)', 'execute'),
+  'the COTS helper is not callable by service_role');
+select ok(to_regprocedure('public.job_is_marked_cots(uuid)') is null,
+  'the COTS helper is not exposed in the public schema');
 select ok(not has_function_privilege('authenticated', 'private.refuse_cots_fabrication_quote()', 'execute'),
   'the quote trigger function is not callable by authenticated');
 
@@ -136,6 +140,10 @@ select throws_ok(
   'P0001',
   'cots_parts_are_not_quoted',
   'the Xometry scope RPC refuses a COTS job');
+select is((public.api_request_quotes(array['c0750000-0000-4000-8000-000000000020']::uuid[]) -> 0 ->> 'reasonCode'),
+  'cots_parts_are_not_quoted', 'a batch quote request returns a per-job result for a COTS job instead of aborting');
+select is((public.api_request_quotes(array['c0750000-0000-4000-8000-000000000020']::uuid[]) -> 0 ->> 'status'),
+  'not_requested', 'the COTS batch entry is not_requested');
 reset role;
 
 select is((select custom_or_cots_override from public.jobs where id = 'c0750000-0000-4000-8000-000000000020'),
@@ -168,6 +176,11 @@ select throws_ok(
   'P0001',
   'You do not have permission to request quotes for job c0750000-0000-4000-8000-000000000020.',
   'the quote RPC denies an outsider before revealing the job COTS selection');
+select throws_ok(
+  $$select public.api_request_quotes(array['c0750000-0000-4000-8000-000000000020']::uuid[])$$,
+  'P0001',
+  'You do not have permission to request quotes for job c0750000-0000-4000-8000-000000000020.',
+  'the batch RPC denies an outsider before revealing the job COTS selection');
 reset role;
 
 -- The quote_requests trigger refuses a COTS job even from a direct insert.
@@ -177,6 +190,14 @@ select throws_ok(
   'P0001',
   'cots_parts_are_not_quoted',
   'inserting a quote request for a COTS job is refused');
+
+-- The permit trigger fires before the table constraints, so a bare job id is enough to reach it.
+select throws_ok(
+  $$insert into private.xometry_beta_dispatch_permits (job_id)
+    values ('c0750000-0000-4000-8000-000000000020')$$,
+  'P0001',
+  'cots_parts_are_not_quoted',
+  'inserting a dispatch permit for a COTS job is refused');
 
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"c0750000-0000-4000-8000-000000000001","role":"authenticated"}', true);

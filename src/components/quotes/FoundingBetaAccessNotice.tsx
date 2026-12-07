@@ -1,6 +1,7 @@
 import { ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   FOUNDING_BETA_SUPPORT_EMAIL,
   getFoundingBetaUploadMessage,
@@ -73,7 +74,7 @@ function ConnectedFoundingBetaAccessNotice({
     <section
       aria-live="polite"
       aria-label="New-part access"
-      className={`border-y border-border bg-muted px-4 py-3 text-sm text-foreground md:px-6 ${className}`.trim()}
+      className={cn("border-y border-border bg-muted px-4 py-3 text-sm text-foreground md:px-6", className)}
     >
       <p className="font-medium">New-part access</p>
       <p className="mt-1 text-muted-foreground">{getFoundingBetaUploadMessage(access.status)}</p>

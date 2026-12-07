@@ -10,6 +10,7 @@ type PartSourcingControlProps = {
   target: PartSourcingTarget;
   value: CustomOrCots;
   disabled?: boolean;
+  title?: string;
   className?: string;
 };
 
@@ -18,7 +19,7 @@ const OPTIONS: { value: CustomOrCots; label: string }[] = [
   { value: "cots", label: "COTS" },
 ];
 
-export function PartSourcingControl({ target, value, disabled = false, className }: PartSourcingControlProps) {
+export function PartSourcingControl({ target, value, disabled = false, title, className }: PartSourcingControlProps) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: (selection: CustomOrCots) =>
@@ -44,6 +45,7 @@ export function PartSourcingControl({ target, value, disabled = false, className
     <div
       role="group"
       aria-label="Custom or COTS"
+      title={title}
       className={cn("inline-flex rounded-[2px] border border-border text-[11px] leading-none", className)}
     >
       {OPTIONS.map((option) => {
