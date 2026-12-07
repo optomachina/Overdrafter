@@ -193,7 +193,14 @@ function PanelContent({
 const DETAIL_SETTLE_TIMEOUT_MS = 8_000;
 
 /** One placeholder for the whole workspace while its reads settle, shaped like the page it becomes. */
-function DetailSkeleton({ layoutMode }: { readonly layoutMode: ReturnType<typeof useDetailLayoutMode> }) {
+function DetailSkeleton({
+  layoutMode,
+  stalled = false,
+}: {
+  readonly layoutMode: ReturnType<typeof useDetailLayoutMode>;
+  /** The part read has run past the settle window: say so and offer a reload instead of spinning forever. */
+  readonly stalled?: boolean;
+}) {
   const block = "rounded-[2px] bg-paper-inset motion-safe:animate-pulse";
   return (
     <div
@@ -226,9 +233,17 @@ function DetailSkeleton({ layoutMode }: { readonly layoutMode: ReturnType<typeof
           <div className={cn(block, "h-4 w-1/2")} />
         </div>
       ) : null}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
         <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden="true" />
         <span className="sr-only">Loading part</span>
+        {stalled ? (
+          <div className="pointer-events-auto flex flex-col items-center gap-2 bg-paper px-4 py-3 text-center">
+            <p className="font-mono text-[12px] text-muted-foreground">This is taking longer than usual.</p>
+            <Button type="button" variant="outline" size="sm" className="h-9 rounded-[2px]" onClick={() => window.location.reload()}>
+              Reload
+            </Button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -816,6 +831,14 @@ const ClientPart = () => {
       <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
       <ExportControlStatusNotice jobId={jobId} />
       <CadImportProgressCard jobId={jobId} fileName={importSourceName} />
+      {importPreviewEnabled && importedAssembly.isError ? (
+        <section aria-label="Imported assembly" role="alert" className="space-y-2">
+          <p className="text-xs text-muted-foreground">The imported assembly could not be loaded.</p>
+          <Button type="button" variant="outline" size="sm" className="h-9 rounded-[2px]" onClick={() => void importedAssembly.refetch()}>
+            Try again
+          </Button>
+        </section>
+      ) : null}
       {canRecoverQuoteRequest ? (
         <section aria-label="Previous quote request" className="space-y-2">
           <p className="text-xs text-muted-foreground">
@@ -877,7 +900,7 @@ const ClientPart = () => {
     ...(hasBom ? ["bom"] : []),
     ...(assemblyReferences.show ? ["files"] : []),
     ...(layoutMode === "desktop" ? [] : ["overview"]),
-    ...(layoutMode !== "desktop" && !isAssemblyView ? ["details"] : []),
+    ...(isAssemblyView || layoutMode !== "desktop" ? ["details"] : []),
     ...(layoutMode !== "phone" && hasActivity ? ["activity"] : []),
     ...(layoutMode !== "phone" ? ["comments"] : []),
     ...(layoutMode !== "phone" && showUsedIn ? ["used-in"] : []),
@@ -909,14 +932,14 @@ const ClientPart = () => {
     setPanelTab(tab);
   };
   const openRequestDetails = () => {
-    if (layoutMode !== "desktop") {
+    if (layoutMode !== "desktop" || isAssemblyView) {
       setPanelTab("details");
     }
     window.requestAnimationFrame(() => {
       const details = document.getElementById("part-request-details");
       if (!details) return;
       // Scroll only the pane that holds the details; the page frame itself never scrolls.
-      if (layoutMode === "desktop" && railRef.current) {
+      if (layoutMode === "desktop" && !isAssemblyView && railRef.current) {
         railRef.current.scrollTo?.({ top: Math.max(details.offsetTop - 12, 0), behavior: "smooth" });
       }
       details.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select, [role=combobox]")?.focus({ preventScroll: true });
@@ -1490,7 +1513,7 @@ const ClientPart = () => {
           />
         }
       >
-        {isDetailSettling ? <DetailSkeleton layoutMode={layoutMode} /> : null}
+        {isDetailSettling ? <DetailSkeleton layoutMode={layoutMode} stalled={settleTimedOut && isPartDetailLoading} /> : null}
         {!isDetailSettling && (!partDetail?.job || !presentation) ? (
           <p className="m-6 border border-border px-6 py-12 text-center font-mono text-[12px] text-muted-foreground">
             This part could not be loaded.
@@ -1534,6 +1557,7 @@ const ClientPart = () => {
                   {hasBom ? <PanelTab value="bom">BOM</PanelTab> : null}
                   {assemblyReferences.show ? <PanelTab value="files">Files</PanelTab> : null}
                   {hasQuoteContent ? <PanelTab value="quotes">Quotes</PanelTab> : null}
+                  {isAssemblyView && partInformation ? <PanelTab value="details">Request</PanelTab> : null}
                   {showUsedIn ? <PanelTab value="used-in">Used in</PanelTab> : null}
                   {hasActivity ? <PanelTab value="activity">Activity</PanelTab> : null}
                   <PanelTab value="comments">Comments</PanelTab>
@@ -1541,6 +1565,7 @@ const ClientPart = () => {
                 {hasBom ? <PanelContent value="bom">{bomPane}</PanelContent> : null}
                 {assemblyReferences.show ? <PanelContent value="files">{filesPane}</PanelContent> : null}
                 {hasQuoteContent ? <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent> : null}
+                {isAssemblyView && partInformation ? <PanelContent value="details" className="pb-0">{partInformation}</PanelContent> : null}
                 {showUsedIn ? <PanelContent value="used-in">{usedIn}</PanelContent> : null}
                 {hasActivity ? <PanelContent value="activity">{activityPane}</PanelContent> : null}
                 <PanelContent value="comments">{commentsPane}</PanelContent>
@@ -1558,7 +1583,7 @@ const ClientPart = () => {
               <Tabs value={activePanelTab} onValueChange={setPanelTab} className="flex min-h-0 flex-1 flex-col border-t border-border">
                 <PanelTabList fill>
                   <PanelTab value="overview">Overview</PanelTab>
-                  {isAssemblyView ? null : <PanelTab value="details">Details</PanelTab>}
+                  <PanelTab value="details">{isAssemblyView ? "Request" : "Details"}</PanelTab>
                   {hasBom ? <PanelTab value="bom">BOM</PanelTab> : null}
                   {assemblyReferences.show ? <PanelTab value="files">Files</PanelTab> : null}
                   {hasQuoteContent ? <PanelTab value="quotes">{layoutMode === "phone" ? "Quote" : "Quotes"}</PanelTab> : null}
@@ -1584,7 +1609,7 @@ const ClientPart = () => {
                   </div>
                 </PanelContent>
                 {/* No bottom padding: the request actions pin to the pane's bottom edge. */}
-                {isAssemblyView ? null : <PanelContent value="details" className="pb-0">{partInformation}</PanelContent>}
+                <PanelContent value="details" className="pb-0">{partInformation}</PanelContent>
                 {hasQuoteContent ? <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent> : null}
                 {hasBom ? <PanelContent value="bom">{bomPane}</PanelContent> : null}
                 {assemblyReferences.show ? <PanelContent value="files">{filesPane}</PanelContent> : null}

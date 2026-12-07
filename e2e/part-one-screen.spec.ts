@@ -172,6 +172,11 @@ test.describe("one-screen part and assembly detail", { tag: "@fixture" }, () => 
         await expect(summary).toContainText("12 parts");
       }
 
+      // The request editor stays reachable, one tab away, not as an empty form beside the assembly.
+      await page.getByRole("tab", { name: "Request", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Part information" })).toBeVisible();
+      await page.getByRole("tab", { name: "BOM", exact: true }).click();
+
       const metrics = await documentMetrics(page);
       expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight);
       expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
