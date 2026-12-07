@@ -29,7 +29,9 @@ export type ProjectInviteRecord = Database["public"]["Tables"]["project_invites"
 export type UserPinnedProjectRecord = Database["public"]["Tables"]["user_pinned_projects"]["Row"];
 export type UserPinnedJobRecord = Database["public"]["Tables"]["user_pinned_jobs"]["Row"];
 export type PricingPolicyRecord = Database["public"]["Tables"]["pricing_policies"]["Row"];
-export type JobRecord = Database["public"]["Tables"]["jobs"]["Row"];
+type GeneratedJobRecord = Database["public"]["Tables"]["jobs"]["Row"];
+export type JobRecord = Omit<GeneratedJobRecord, "custom_or_cots_override"> &
+  Partial<Pick<GeneratedJobRecord, "custom_or_cots_override">>;
 type GeneratedJobFileRecord = Database["public"]["Tables"]["job_files"]["Row"];
 export type JobFileRecord = Omit<GeneratedJobFileRecord, "trusted_content_sha256" | "derived_from_job_file_id"> & {
   trusted_content_sha256?: string | null;

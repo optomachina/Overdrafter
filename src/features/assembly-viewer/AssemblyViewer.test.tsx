@@ -1,8 +1,14 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OcctReadResult } from "occt-import-js";
 import AssemblyViewer from "./AssemblyViewer";
+import { ViewInArButton } from "./ViewInArButton";
+vi.mock("./ViewInArButton", () => ({ ViewInArButton: vi.fn(() => null) }));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
 const partialDolly = {
   success: true,
   meshes: [{ index: { array: [0, 1, 2] } }],
@@ -32,6 +38,20 @@ vi.mock("three", async (importOriginal) => ({
   },
 }));
 describe("AssemblyViewer", () => {
+  it("passes the actual browser device hint to the AR button and memoizes it", async () => {
+    const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X) AppleWebKit/605";
+    vi.stubGlobal("navigator", { userAgent, maxTouchPoints: 5 });
+    const matchMedia = vi.fn(() => ({ matches: true }));
+    vi.stubGlobal("matchMedia", matchMedia);
+    render(<AssemblyViewer source={{ cacheKey: "ar", fileName: "sample.step", loadStepBuffer: async () => new Uint8Array() }} />);
+    await screen.findByText("3D needs WebGL");
+    const device = vi.mocked(ViewInArButton).mock.calls.at(-1)?.[0].device;
+    expect(device).toEqual({ userAgent, maxTouchPoints: 5, standalone: true });
+    expect(matchMedia).toHaveBeenCalledWith("(display-mode: standalone)");
+    fireEvent.click(screen.getAllByRole("button", { name: "Hide Bolt" })[0]);
+    expect(vi.mocked(ViewInArButton).mock.calls.at(-1)?.[0].device).toBe(device);
+    expect(matchMedia).toHaveBeenCalledOnce();
+  });
   it("keeps the tree and BOM usable without WebGL", async () => {
     render(<AssemblyViewer source={{ cacheKey: "test", fileName: "test.step", loadStepBuffer: async () => new Uint8Array() }} />);
     expect(await screen.findByText("3D needs WebGL")).toBeInTheDocument();

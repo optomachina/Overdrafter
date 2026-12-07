@@ -131,7 +131,7 @@ Neither runs without a user token; both keep working after the draft.
 
 ## Allowlist after the draft
 
-PUBLIC and anon: no SECURITY DEFINER function in any application schema (every schema except PostgreSQL, Supabase platform and extension schemas). authenticated: exactly these 107, pinned in the suite with the same reasons. Any new SECURITY DEFINER function created with default grants (Supabase grants anon and authenticated EXECUTE by default) fails the suite until it is revoked or added here with a reason.
+PUBLIC and anon: no SECURITY DEFINER function in any application schema (every schema except PostgreSQL, Supabase platform and extension schemas). authenticated: exactly these 108, pinned in the suite with the same reasons. Any new SECURITY DEFINER function created with default grants (Supabase grants anon and authenticated EXECUTE by default) fails the suite until it is revoked or added here with a reason.
 
 | Function | Reason authenticated keeps EXECUTE |
 | --- | --- |
@@ -282,11 +282,11 @@ Round 1:
 - R4 Existing characterization test `supabase/tests/client_rpc_least_privilege.sql` pins anon outcomes from function bodies and calls `load_editable_project_part_context` directly as authenticated. It runs against the real schema, so it is unaffected while this is a draft. The promotion PR must rewrite it, not only flip expectations: its anon sections expect 42501, and its signed in sections must run with the draft applied (today they call `load_editable_project_part_context` as authenticated, which the draft revokes, so those calls move behind a SECURITY DEFINER caller or to service_role).
 - R4b The OVD-510 replay fixture `scripts/ovd510-replay-body.mjs` runs `select public.current_user_has_verified_auth();` as anon (`anon_auth`) and as authenticated (`signed_in_auth`). After the draft both raise 42501, because the draft revokes this internal helper from anon and authenticated. The promotion PR must change those two expected outcomes.
 - R5 Four signed in RPCs keep pre existing authenticated grants with no direct caller in `src`, `worker` or edge functions: `api_admin_get_organization_entitlement_state`, `api_attach_job_file`, `api_confirm_part_deadline`, `api_request_quote`. Out of scope here; listed in the allowlist so any change is deliberate.
-- R6 The allowlist pins 107 functions. Every future migration that adds or regrants a SECURITY DEFINER function to authenticated must add a row here. That is the intended guard, at the cost of one line per new function.
+- R6 The allowlist pins 108 functions. Every future migration that adds or regrants a SECURITY DEFINER function to authenticated must add a row here. That is the intended guard, at the cost of one line per new function.
 
 ## Merge order
 
-The suite pins the authenticated SECURITY DEFINER set at 107 functions. Any migration that adds a definer function granted to authenticated or service_role changes that set:
+The suite pins the authenticated SECURITY DEFINER set at 108 functions. Any migration that adds a definer function granted to authenticated or service_role changes that set:
 
 - Window 1 promotes OVD-723 and OVD-722, which add authenticated or service_role definers.
 - Window 2 (#716) does the same.

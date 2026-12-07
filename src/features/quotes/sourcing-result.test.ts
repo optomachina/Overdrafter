@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { buildClientPartAggregateFromMetadata } from "@/features/quotes/api/shared/normalizers";
 import { createClientQuoteWorkspaceItemFixture } from "@/features/quotes/client-workspace-fixtures";
 import metadataFixture from "@/features/quotes/client-part-metadata-projection.fixture.json";
@@ -6,6 +6,8 @@ import { normalizeClientPartMetadata } from "@/features/quotes/utils";
 import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
 import {
   buildClientQuoteComparisonOptions,
+  SERVER_ACCEPTS_NATIVE_DERIVED_STEP,
+  setNativeDerivedStepOverrideForTest,
   buildClientSourcingResult,
   type NativeConversionStatus,
   resolveWorkspaceStoredQuoteSelection,
@@ -639,12 +641,40 @@ describe("buildClientSourcingResult", () => {
     });
   });
 
-  it("accepts a STEP derived from the native CAD file", () => {
-    const part = makeSupportedPart();
-    part.derivedStepFile = { ...part.cadFile!, original_name: "Plate.step", derived_from_job_file_id: part.cadFile!.id };
-    part.cadFile = { ...part.cadFile!, original_name: "Plate.SLDPRT" };
-    const result = buildClientSourcingResult({ part, profiles: [makeProfile("xometry")], liveOffers: [], automaticCollectionEnabled: false });
-    expect(result).not.toMatchObject({ reason: "step_required" });
+  describe("native part with a derived STEP", () => {
+    afterEach(() => setNativeDerivedStepOverrideForTest(null));
+
+    function makeNativePart() {
+      const part = makeSupportedPart();
+      part.derivedStepFile = { ...part.cadFile!, original_name: "Plate.step", derived_from_job_file_id: part.cadFile!.id };
+      part.cadFile = { ...part.cadFile!, original_name: "Plate.SLDPRT" };
+      return part;
+    }
+
+    it("is not quote-ready while the server does not accept it", () => {
+      setNativeDerivedStepOverrideForTest(false);
+      const result = buildClientSourcingResult({ part: makeNativePart(), profiles: [makeProfile("xometry")], liveOffers: [], automaticCollectionEnabled: false });
+      expect(result).toMatchObject({ outcome: "unsupported_package", reason: "step_required",
+        title: "Converted STEP can't be quoted yet",
+        nextAction: "Upload a STEP file of this part to quote it now.",
+      });
+    });
+
+    it("counts the derived STEP once the server accepts it (the shipped default)", () => {
+      expect(SERVER_ACCEPTS_NATIVE_DERIVED_STEP).toBe(true);
+      const result = buildClientSourcingResult({ part: makeNativePart(), profiles: [makeProfile("xometry")], liveOffers: [], automaticCollectionEnabled: false });
+      expect(result).not.toMatchObject({ reason: "step_required" });
+      expect(result).not.toMatchObject({ reason: "part_not_ready" });
+    });
+
+    it("keeps a part whose own CAD file is STEP ready with the flag off", () => {
+      const part = makeNativePart();
+      part.cadFile = { ...part.cadFile!, original_name: "Plate.STP" };
+      setNativeDerivedStepOverrideForTest(false);
+      const result = buildClientSourcingResult({ part, profiles: [makeProfile("xometry")], liveOffers: [], automaticCollectionEnabled: false });
+      expect(result).not.toMatchObject({ reason: "part_not_ready" });
+      expect(result).not.toMatchObject({ reason: "step_required" });
+    });
   });
 
   it("requires a STEP model before recommending providers", () => {

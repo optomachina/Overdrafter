@@ -155,6 +155,24 @@ function isStepFileName(fileName: string | null | undefined) {
   return normalized.endsWith(".step") || normalized.endsWith(".stp");
 }
 
+/**
+ * Whether the server dispatch resolvers accept a native part (.sldprt/.sldasm) whose STEP is only
+ * derived. They do once the derived-STEP quote migrations are applied (the server resolves and
+ * verifies the derived STEP); while false, the client must not show such a part as quote-ready.
+ */
+export const SERVER_ACCEPTS_NATIVE_DERIVED_STEP = true;
+
+let nativeDerivedStepOverride: boolean | null = null;
+
+/** Test seam: pass a boolean to override the flag, or null to restore it. */
+export function setNativeDerivedStepOverrideForTest(value: boolean | null) {
+  nativeDerivedStepOverride = value;
+}
+
+function acceptsNativeDerivedStep() {
+  return nativeDerivedStepOverride ?? SERVER_ACCEPTS_NATIVE_DERIVED_STEP;
+}
+
 function asRecord(value: Json | undefined): Record<string, Json | undefined> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -516,7 +534,19 @@ function resolveSupportedRequirement(
     };
   }
 
-  if (!isStepFileName(part.cadFile?.original_name) && !isStepFileName(part.derivedStepFile?.original_name)) {
+  const ownCadIsStep = isStepFileName(part.cadFile?.original_name);
+  const hasDerivedStep = isStepFileName(part.derivedStepFile?.original_name);
+  if (!ownCadIsStep && hasDerivedStep && !acceptsNativeDerivedStep()) {
+    return {
+      outcome: "unsupported_package",
+      reason: "step_required",
+      title: "Converted STEP can't be quoted yet",
+      explanation: "The STEP converted from the SolidWorks file can't be quoted yet.",
+      nextAction: "Upload a STEP file of this part to quote it now.",
+    };
+  }
+
+  if (!ownCadIsStep && !hasDerivedStep) {
     const converting = resolveNativeConversionStatus(part, nativeConversionStatus);
     if (converting) {
       return converting;
