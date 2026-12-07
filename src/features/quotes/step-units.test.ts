@@ -32,6 +32,16 @@ describe("STEP length units", () => {
     expect(parseStepUnits(inchContext.join("\n"))).toBeNull();
   });
 
+  it("returns null when the context length unit is neither inch nor millimeter", () => {
+    const foot = [
+      "#1=(CONVERSION_BASED_UNIT('FOOT',#2) LENGTH_UNIT() NAMED_UNIT(#9));",
+      "#2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(304.8),#3);",
+      "#3=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));",
+      "#5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)));",
+    ];
+    expect(parseStepUnits(foot.join("\n"))).toBeNull();
+  });
+
   it("returns null for partial text without a resolvable context", () => {
     expect(parseStepUnits("#3=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));", { partial: true })).toBeNull();
   });

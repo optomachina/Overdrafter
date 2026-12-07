@@ -22,16 +22,20 @@ export function parseStepUnits(text: string, options: { partial?: boolean } = {}
   const entities = new Map<string, string>();
   for (const match of text.matchAll(/#(\d+)\s*=\s*([^;]*);/g)) entities.set(match[1], match[2]);
   const assigned = new Set<CadUnits>();
+  let hasContext = false;
   for (const body of entities.values()) {
     const list = /GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\(\s*\(([^)]*)\)/i.exec(body)?.[1];
     if (!list) continue;
+    hasContext = true;
     for (const ref of list.matchAll(/#(\d+)/g)) {
       const unit = lengthUnitOf(entities.get(ref[1]) ?? "");
       if (unit) assigned.add(unit);
     }
   }
   if (assigned.size === 1) return [...assigned][0];
-  if (assigned.size > 1 || options.partial) return null;
+  // A context that assigns a length unit we do not recognize (e.g. FOOT on an SI millimeter
+  // base) must not fall back to the stray base-unit pattern.
+  if (assigned.size > 1 || options.partial || hasContext) return null;
   const mm = MM_UNIT.test(text);
   const inch = INCH_UNIT.test(text);
   return mm === inch ? null : inch ? "inch" : "millimeter";

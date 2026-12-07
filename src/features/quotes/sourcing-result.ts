@@ -512,10 +512,10 @@ function resolveSupportedRequirement(
   if (!ownCadIsStep && hasDerivedStep && !acceptsNativeDerivedStep()) {
     return {
       outcome: "unsupported_package",
-      reason: "part_not_ready",
-      title: "Checking converted STEP…",
-      explanation: "The converted STEP is being checked before it can be quoted.",
-      nextAction: "Nothing needs to be done; this part will become quotable once the check completes.",
+      reason: "step_required",
+      title: "Converted STEP can't be quoted yet",
+      explanation: "The STEP converted from the SolidWorks file can't be quoted yet.",
+      nextAction: "Upload a STEP file of this part to quote it now.",
     };
   }
 

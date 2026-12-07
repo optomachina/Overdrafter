@@ -653,7 +653,10 @@ describe("buildClientSourcingResult", () => {
     it("is not quote-ready while the server does not accept it", () => {
       expect(SERVER_ACCEPTS_NATIVE_DERIVED_STEP).toBe(false);
       const result = buildClientSourcingResult({ part: makeNativePart(), profiles: [makeProfile("xometry")], liveOffers: [], automaticCollectionEnabled: false });
-      expect(result).toMatchObject({ outcome: "unsupported_package", reason: "part_not_ready", title: "Checking converted STEP…" });
+      expect(result).toMatchObject({ outcome: "unsupported_package", reason: "step_required",
+        title: "Converted STEP can't be quoted yet",
+        nextAction: "Upload a STEP file of this part to quote it now.",
+      });
     });
 
     it("counts the derived STEP when the server accepts it", () => {
