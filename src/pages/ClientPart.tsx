@@ -430,6 +430,7 @@ const ClientPart = () => {
       ? buildQuoteRequestViewModel({
           job: partDetail.job,
           part: partDetail.part,
+          files: partDetail.files,
           latestQuoteRequest: partDetail.latestQuoteRequest,
           latestQuoteRun: partDetail.latestQuoteRun,
         })
@@ -739,6 +740,7 @@ const ClientPart = () => {
         key={quoteConfirmationIdentity}
         open={isQuoteRequestFlowOpen}
         onOpenChange={handleQuoteRequestFlowOpenChange}
+        stepFile={partDetail?.part?.derivedStepFile ?? partDetail?.part?.cadFile ?? null}
         declaredModelUnits={xometryDispatchUnits}
         onDeclaredModelUnitsChange={setXometryDispatchUnits}
         provider={dispatchProvider}

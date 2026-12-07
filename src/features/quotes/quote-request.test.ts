@@ -156,6 +156,12 @@ function expectBlockedNotRequested(
 }
 
 describe("buildQuoteRequestViewModel", () => {
+  it("explains missing uploads and unimported zip sources", () => {
+    const build = (files?: import("./types").JobFileRecord[]) => buildQuoteRequestViewModel({ job: makeJob(), part: null, files, latestQuoteRequest: null, latestQuoteRun: null }).blockerReasons;
+    expect(build([])).toContain("Nothing was uploaded to this part. The upload was interrupted; upload the files again.");
+    expect(build([{ original_name: "package.zip" } as import("./types").JobFileRecord])).toContain("This zip has not been imported as an assembly. Upload it again to import it.");
+    expect(build()).toContain("This part is still being prepared.");
+  });
   it("allows new requests when the part is quote-ready", () => {
     const model = buildQuoteRequestViewModel({
       job: makeJob(),

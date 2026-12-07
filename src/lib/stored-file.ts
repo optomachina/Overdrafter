@@ -109,6 +109,31 @@ function coercePdfBlob(blob: Blob, file: StoredFileLike): Blob {
   return blob;
 }
 
+/** Read a bounded prefix, even when the server ignores the Range header. */
+export async function readStoredFilePrefix(file: StoredFileLike, limit: number): Promise<Uint8Array> {
+  const access = await resolveStoredFileAccess(file);
+  const response = await fetch(access.url, { headers: { Range: `bytes=0-${limit - 1}` } });
+  if (!response.ok || !response.body) throw new Error("Unable to read file prefix.");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (length < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value.subarray(0, limit - length);
+      chunks.push(chunk);
+      length += chunk.length;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
+  return result;
+}
+
 export async function downloadStoredFileBlob(file: StoredFileLike): Promise<Blob> {
   if (isFixtureStoredFile(file)) {
     const response = await fetch(resolveFixtureAssetUrl(file.storage_path));

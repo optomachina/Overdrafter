@@ -632,6 +632,7 @@ export type AppSessionData = {
 
 export type PartAggregate = PartRecord & {
   cadFile: JobFileRecord | null;
+  derivedStepFile?: JobFileRecord | null;
   drawingFile: JobFileRecord | null;
   extraction: DrawingExtractionRecord | null;
   approvedRequirement: ApprovedPartRequirementRecord | null;

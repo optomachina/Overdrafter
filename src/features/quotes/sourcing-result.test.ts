@@ -547,6 +547,18 @@ describe("buildClientSourcingResult", () => {
     })).toMatchObject({ reason });
   });
 
+  it("keeps the native file and attaches only its derived STEP", () => {
+    const row = metadataFixture.expected.liveOvd670[0];
+    const metadata = normalizeClientPartMetadata(row)!;
+    const workspace = createClientQuoteWorkspaceItemFixture();
+    const native = { ...workspace.part!.cadFile!, original_name: "Plate.SLDPRT" };
+    const wrong = { ...native, id: "wrong", original_name: "Other.step", derived_from_job_file_id: "other" };
+    const derived = { ...native, id: "derived", original_name: "Plate.step", derived_from_job_file_id: native.id };
+    const part = buildClientPartAggregateFromMetadata({ job: workspace.job, metadata, files: [native, wrong, derived], vendorQuotes: [] });
+    expect(part.cadFile).toEqual(native);
+    expect(part.derivedStepFile).toEqual(derived);
+  });
+
   describe.each(["liveOvd670", "draft"] as const)("%s metadata sourcing", (projection) => {
     it.each([
       ["complete", "succeeded", "material_unresolved", "Confirm the material"],
@@ -624,6 +636,14 @@ describe("buildClientSourcingResult", () => {
       outcome: "unsupported_package",
       reason: "process_unresolved",
     });
+  });
+
+  it("accepts a STEP derived from the native CAD file", () => {
+    const part = makeSupportedPart();
+    part.derivedStepFile = { ...part.cadFile!, original_name: "Plate.step", derived_from_job_file_id: part.cadFile!.id };
+    part.cadFile = { ...part.cadFile!, original_name: "Plate.SLDPRT" };
+    const result = buildClientSourcingResult({ part, profiles: [makeProfile("xometry")], liveOffers: [], automaticCollectionEnabled: false });
+    expect(result).not.toMatchObject({ reason: "step_required" });
   });
 
   it("requires a STEP model before recommending providers", () => {

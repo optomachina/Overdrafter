@@ -157,6 +157,7 @@ export function buildClientPartAggregateFromMetadata(input: {
     created_at: input.job.created_at,
     updated_at: input.metadata.extraction.updatedAt ?? input.job.updated_at,
     cadFile,
+    derivedStepFile: findDerivedStepFile(input.files, cadFile),
     drawingFile,
     extraction: null,
     approvedRequirement: null,
@@ -164,4 +165,8 @@ export function buildClientPartAggregateFromMetadata(input: {
     clientExtraction: input.metadata.extraction,
     vendorQuotes: input.vendorQuotes.filter((quote) => quote.part_id === input.metadata.partId),
   };
+}
+
+export function findDerivedStepFile(files: JobFileRecord[], cadFile: JobFileRecord | null): JobFileRecord | null {
+  return files.find((file) => file.file_kind === "cad" && !!cadFile && file.derived_from_job_file_id === cadFile.id && /\.st(?:ep|p)$/i.test(file.original_name)) ?? null;
 }

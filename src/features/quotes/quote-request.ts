@@ -1,4 +1,5 @@
 import type {
+  JobFileRecord,
   ClientQuoteRequestStatus,
   PartAggregate,
   QuoteRequestRecord,
@@ -59,6 +60,7 @@ function hasQuoteCompatibleServiceKinds(job: JobRecord) {
 function buildBlockerReasons(input: {
   job: JobRecord;
   part: PartAggregate | null;
+  files?: JobFileRecord[];
 }): string[] {
   const { job, part } = input;
   const reasons: string[] = [];
@@ -74,7 +76,11 @@ function buildBlockerReasons(input: {
   }
 
   if (!part) {
-    reasons.push("This part is still being prepared.");
+    reasons.push(input.files?.length === 0
+      ? "Nothing was uploaded to this part. The upload was interrupted; upload the files again."
+      : input.files?.length === 1 && /\.zip$/i.test(input.files[0].original_name)
+        ? "This zip has not been imported as an assembly. Upload it again to import it."
+        : "This part is still being prepared.");
     return reasons;
   }
 
@@ -177,12 +183,14 @@ function sanitizeClientFailureReason(failureReason: string | null | undefined) {
 export function buildQuoteRequestViewModel(input: {
   job: JobRecord;
   part: PartAggregate | null;
+  files?: JobFileRecord[];
   latestQuoteRequest: QuoteRequestRecord | null;
   latestQuoteRun: QuoteRunRecord | null;
 }): QuoteRequestViewModel {
   const blockerReasons = buildBlockerReasons({
     job: input.job,
     part: input.part,
+    files: input.files,
   });
   const latestRequest = input.latestQuoteRequest;
   const status = latestRequest?.status ?? deriveFallbackStatus(input);

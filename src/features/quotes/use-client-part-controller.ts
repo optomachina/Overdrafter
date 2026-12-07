@@ -1803,6 +1803,10 @@ export function useClientPartController(
    * so the popup keeps the denial; the popup re-runs the check after success.
    */
   const handleApplyQuoteRequestFix = async (fix: QuoteRequestFix): Promise<void> => {
+    if (fix === "save_request_details") {
+      if (!(await saveRequestPatch({}))) throw new Error("The request details were not saved.");
+      return;
+    }
     if (fix === "use_6061_t6") {
       if (!(await saveRequestPatch({ material: BETA_6061_T6_MATERIAL }))) {
         throw new Error("The material change was not saved.");

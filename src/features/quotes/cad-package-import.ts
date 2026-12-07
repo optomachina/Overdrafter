@@ -56,6 +56,32 @@ async function hasZipSignature(file: Blob): Promise<boolean> {
   return ZIP_SIGNATURES.includes(text);
 }
 
+// Read only a bounded central directory; unsupported or malformed archives stay with the worker.
+async function zipHasSolidWorksFiles(file: Blob): Promise<boolean | null> {
+  try {
+    const tailStart = Math.max(0, file.size - 65557);
+    const tail = new DataView(await file.slice(tailStart).arrayBuffer());
+    for (let i = tail.byteLength - 22; i >= 0; i--) {
+      if (tail.getUint32(i, true) !== 0x06054b50 || i + 22 + tail.getUint16(i + 20, true) !== tail.byteLength) continue;
+      const count = tail.getUint16(i + 10, true), size = tail.getUint32(i + 12, true), offset = tail.getUint32(i + 16, true);
+      if (tail.getUint16(i + 4, true) || tail.getUint16(i + 6, true) || count === 0xffff || size > 4 * 1024 * 1024 || offset + size > tailStart + i) return null;
+      const data = new DataView(await file.slice(offset, offset + size).arrayBuffer());
+      let pos = 0, found = false;
+      for (let n = 0; n < count; n++) {
+        if (pos + 46 > data.byteLength || data.getUint32(pos, true) !== 0x02014b50) return null;
+        const len = data.getUint16(pos + 28, true), extra = data.getUint16(pos + 30, true), comment = data.getUint16(pos + 32, true);
+        if (pos + 46 + len + extra + comment > data.byteLength) return null;
+        const name = new TextDecoder().decode(new Uint8Array(data.buffer, data.byteOffset + pos + 46, len));
+        const segments = name.split(/[\\/]/);
+        if (!segments.some((part) => part.toLowerCase() === "__macosx") && !segments.at(-1)?.startsWith("._") && /\.sld(?:prt|asm)$/i.test(name)) found = true;
+        pos += 46 + len + extra + comment;
+      }
+      return pos === size ? found : null;
+    }
+  } catch { /* The worker validates archives we cannot inspect. */ }
+  return null;
+}
+
 const SCAN_CHUNK_BYTES = 1024 * 1024;
 
 /** Longer than any entity type this scan cares about; longer words cannot be one of them. */
@@ -258,6 +284,10 @@ export async function sortCadPackageFiles(files: readonly File[]): Promise<Sorte
       }
       if (file.size <= CAD_PACKAGE_MAX_BYTES && !(await hasZipSignature(file))) {
         sorted.errors.push(`${file.name} is not a valid .zip file.`);
+        continue;
+      }
+      if (await zipHasSolidWorksFiles(file) === false) {
+        sorted.errors.push(`${file.name} has no SOLIDWORKS parts or assemblies (.SLDPRT/.SLDASM), so it can't be imported.`);
         continue;
       }
       kind = "packgo_zip";

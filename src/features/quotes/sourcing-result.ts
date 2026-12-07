@@ -488,7 +488,7 @@ function resolveSupportedRequirement(
     };
   }
 
-  if (!isStepFileName(part.cadFile?.original_name)) {
+  if (!isStepFileName(part.cadFile?.original_name) && !isStepFileName(part.derivedStepFile?.original_name)) {
     return {
       outcome: "unsupported_package",
       reason: "step_required",
