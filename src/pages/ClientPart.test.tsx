@@ -239,15 +239,18 @@ vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
     accountSlot,
     title,
     uploadSlot,
+    headerContent,
   }: {
     children?: ReactNode;
     accountSlot?: ReactNode;
     title?: string;
     uploadSlot?: ReactNode;
+    headerContent?: ReactNode;
   }) => {
     lastShellProps = { title };
     return <div data-testid="client-shell">
-      <h1 data-testid="shell-title">{title}</h1>
+      <p data-testid="shell-title">{title}</p>
+      <div>{headerContent}</div>
       <div>{uploadSlot}</div>
       <div>{accountSlot}</div>
       <div>{children}</div>
@@ -636,9 +639,15 @@ async function renderClientPartOnTab(tab?: "Request" | "Activity") {
   return result;
 }
 
+// OVD-1227: activity and comments are tabs of the panel under the viewer. Radix tabs activate on mouse down.
+async function openPanelTab(name: "Activity" | "Comments" | "BOM" | "Quotes") {
+  const tab = await screen.findByRole("tab", { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"));
+}
+
 async function openActivitySection() {
-  const summary = await screen.findByText("Activity and history");
-  fireEvent.click(summary);
+  await openPanelTab("Comments");
 }
 
 async function findRequestButton(name: string | RegExp) {
@@ -1408,6 +1417,7 @@ describe("ClientPart", () => {
     });
 
     renderWithClient("/parts/job-1");
+    await openPanelTab("Activity");
 
     expect(await screen.findByTestId("version-history")).toHaveAttribute("data-job-file-id", "cad-file-asm");
   });
@@ -1656,7 +1666,8 @@ describe("ClientPart", () => {
 
     await screen.findByText("Automatic quote access");
     expect(screen.getByText("Checking automatic quote access.", { selector: "div" })).toBeInTheDocument();
-    expect(screen.queryByText(/could not be verified/i)).not.toBeInTheDocument();
+    // The new-part access notice (founding beta) shares the rail; only the quote access copy is under test.
+    expect(screen.queryByText(/quote access could not be verified/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/automatic quote collection is not enabled/i)).not.toBeInTheDocument();
     const quoteButton = screen.getByRole("button", { name: "Quote" });
     expect(quoteButton).toBeDisabled();
@@ -2048,10 +2059,10 @@ describe("ClientPart", () => {
       const button = await screen.findByRole("button", { name: "Review order" });
       expect(button).toBeDisabled();
       expect(button).toHaveAccessibleDescription("Choose a package option to continue");
+      // OVD-1227: Review order is the header's primary action; its reason stays visible beside the comparison.
       const reason = screen.getByText("Choose a package option to continue");
       expect(reason).toBeVisible();
-      expect(reason.parentElement).toBe(button.parentElement);
-      expect(button.parentElement).toHaveClass("flex", "flex-col", "lg:items-end");
+      expect(reason).toHaveAttribute("id", button.getAttribute("aria-describedby"));
       expect(lastQuoteDecisionPanelProps?.selectedOption).toBeNull();
       api.persistClientQuoteSelection.mockReturnValue(new Promise(() => {}));
       await act(async () => {

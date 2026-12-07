@@ -1,12 +1,11 @@
 import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useMatch, useSearchParams } from "react-router-dom";
 import {
   Archive,
   Bell,
-  ChevronRight,
   Copy,
   Download,
   FolderInput,
@@ -41,11 +40,11 @@ import { PartInfoPanel } from "@/components/workspace/PartInfoPanel";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { ClientExtractionStatusNotice } from "@/components/quotes/ClientExtractionStatusNotice";
 import { ExportControlStatusNotice } from "@/components/quotes/ExportControlStatusNotice";
+import { FoundingBetaAccessNotice } from "@/components/quotes/FoundingBetaAccessNotice";
 import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ImportedAssemblyPanel } from "@/components/quotes/ImportedAssemblyPanel";
 import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
 import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
-import { ClientPartHeader } from "@/components/quotes/ClientPartHeader";
 import { DrawingPreviewDialog } from "@/components/quotes/DrawingPreviewDialog";
 import { ClientQuoteRequestStatusCard } from "@/components/quotes/ClientWorkspacePanelContent";
 import { ProjectNameDialog } from "@/components/projects/ProjectNameDialog";
@@ -101,6 +100,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { VersionHistoryPanel } from "@/features/pdm-history/VersionHistoryPanel";
 import { isFixtureModeEnabled } from "@/features/quotes/client-workspace-fixtures";
+import { useDetailLayoutMode } from "@/hooks/use-detail-layout-mode";
 
 /** OVD-991: the filter changes the view only, whether or not a Need by date is saved on the request. */
 const NEED_BY_VIEW_ONLY_HELP_TEXT =
@@ -117,15 +117,66 @@ type LocalComment = {
 
 function CommentCard({ comment }: { comment: LocalComment }) {
   return (
-    <article className="rounded-lg border border-border bg-muted p-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-foreground">{comment.authorLabel}</p>
-        <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
+    <article className="py-2.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="truncate text-[13px] font-medium text-foreground">{comment.authorLabel}</p>
+        <p className="shrink-0 font-mono text-[11px] text-muted-foreground">
           {new Date(comment.createdAt).toLocaleString()}
         </p>
       </div>
-      <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-foreground">{comment.body}</p>
+      <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-foreground">{comment.body}</p>
     </article>
+  );
+}
+
+// OVD-1227: header controls are square hairline buttons; the one primary action is red mono text, never filled.
+const HEADER_BUTTON =
+  "h-9 gap-1.5 rounded-[2px] bg-transparent px-3 font-mono text-[11px] font-medium uppercase tracking-[0.08em] hover:bg-paper-inset";
+const PRIMARY_BUTTON = "border-paper-red text-paper-red hover:text-paper-red";
+const ICON_BUTTON =
+  "h-11 w-11 rounded-[2px] text-foreground hover:bg-paper-inset md:h-9 md:w-9";
+
+function PanelTabList({ children, fill = false }: { readonly children: ReactNode; readonly fill?: boolean }) {
+  return (
+    <TabsList
+      className={cn(
+        "h-auto shrink-0 justify-start gap-0 rounded-none border-b border-border bg-transparent p-0",
+        fill ? "grid auto-cols-fr grid-flow-col" : "flex px-2",
+      )}
+    >
+      {children}
+    </TabsList>
+  );
+}
+
+function PanelTab({ value, children }: { readonly value: string; readonly children: ReactNode }) {
+  return (
+    <TabsTrigger
+      value={value}
+      className="relative h-11 rounded-none px-3 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground ring-offset-0 hover:bg-paper-inset hover:text-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none data-[state=active]:after:absolute data-[state=active]:after:inset-x-0 data-[state=active]:after:bottom-0 data-[state=active]:after:h-0.5 data-[state=active]:after:bg-paper-red focus-visible:ring-inset focus-visible:ring-offset-0 md:h-9"
+    >
+      {children}
+    </TabsTrigger>
+  );
+}
+
+function PanelContent({
+  value,
+  children,
+  forceMount,
+}: {
+  readonly value: string;
+  readonly children: ReactNode;
+  readonly forceMount?: true;
+}) {
+  return (
+    <TabsContent
+      value={value}
+      forceMount={forceMount}
+      className="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden sm:px-4"
+    >
+      {children}
+    </TabsContent>
   );
 }
 
@@ -333,6 +384,9 @@ const ClientPart = () => {
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(selectedQuoteOption?.key ?? null);
   // /assemblies/:jobId renders this page under the Assemblies destination.
   const underAssemblies = Boolean(useMatch("/assemblies/:jobId"));
+  const layoutMode = useDetailLayoutMode();
+  // The bottom panel / narrow tab the user picked; null follows the page default (BOM for assemblies).
+  const [requestedPanelTab, setPanelTab] = useState<string | null>(null);
   const importPreviewEnabled = isCadPackageImportEnabled() && Boolean(user) && isVerifiedAuth;
   const importedAssembly = useQuery({
     queryKey: ["job-imported-assembly", jobId],
@@ -359,7 +413,6 @@ const ClientPart = () => {
   const quoteReference = useQuoteReferences(jobId ? [jobId] : []).get(jobId) ?? null;
   const [comments, setComments] = useState<LocalComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
-  const [isActivityOpen, setIsActivityOpen] = useState(false);
   const [showCancelRequestDialog, setShowCancelRequestDialog] = useState(false);
   const [isSubscribed, setIsSubscribed] = useState(true);
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
@@ -386,6 +439,10 @@ const ClientPart = () => {
   useEffect(() => {
     setSelectedOptionKey(selectedQuoteOption?.key ?? null);
   }, [selectedQuoteOption?.key]);
+
+  useEffect(() => {
+    setPanelTab(null);
+  }, [jobId]);
 
   useEffect(() => {
     setComments(readStoredComments(storageScopeKey, jobId));
@@ -598,9 +655,110 @@ const ClientPart = () => {
     ? { ...extractionDefaults, ...dbDefaults }
     : extractionDefaults;
 
+  const quoteActionBlocked =
+    !automaticQuoteCollectionEnabled &&
+    (quoteRequestViewModel?.action.kind === "request" || quoteRequestViewModel?.action.kind === "retry");
+  const quoteStatusCard = quoteRequestViewModel ? (
+    <ClientQuoteRequestStatusCard
+      density="compact"
+      showLabel={layoutMode === "phone"}
+      status={quoteRequestViewModel.status}
+      tone={quoteRequestViewModel.tone}
+      label={quoteRequestViewModel.label}
+      detail={quoteActionBlocked ? quoteAccessMessage : quoteRequestViewModel.detail}
+      actionLabel={quoteActionBlocked ? null : quoteRequestViewModel.action.label}
+      actionDisabled={
+        quoteRequestViewModel.action.disabled
+        || isCancelingQuoteRequest
+        || isQuoteCollectionModeLoading
+      }
+      blockerReasons={quoteRequestViewModel.blockerReasons}
+      isBusy={isRequestingQuote || isCancelingQuoteRequest}
+      onAction={quoteRequestViewModel.action.kind === "none" || quoteActionBlocked ? null : handleQuoteRequestAction}
+      heading={quoteActionBlocked ? "Automatic quote access" : "Quote status"}
+    />
+  ) : null;
+
+  // The quote detail page replaces the removed Quotes list; link it once the part has a quote.
+  const quoteLink = partDetail && (hasPublishedPackage || partDetail.latestQuoteRequest || quoteReference) ? (
+    <p className="flex flex-wrap items-baseline gap-x-3 font-mono text-[12px]">
+      <Link
+        to={buildQuoteDetailHref(createQuoteDisplayCode(jobId), appMode)}
+        className="font-semibold text-paper-red underline-offset-2 hover:underline"
+      >
+        Quote {createQuoteDisplayCode(jobId)}
+      </Link>
+      {quoteReference ? <span className="text-muted-foreground">{quoteReference}</span> : null}
+    </p>
+  ) : null;
+
+  const revisionNavigation = revisionOptions.length > 1 ? (
+    <section aria-label="Revision navigation" className="flex items-center justify-between gap-2">
+      <p className="min-w-0 truncate font-mono text-[12px] text-foreground">
+        <span className="mr-2 text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">Revision</span>
+        {revisionOptions[selectedRevisionIndex]?.title ?? displayPartTitle}
+      </p>
+      <div className="flex shrink-0 gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-11 rounded-[2px] border-border bg-transparent px-2.5 text-xs md:h-8"
+          onClick={() => navigateToAdjacentRevision("previous")}
+        >
+          Previous
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-11 rounded-[2px] border-border bg-transparent px-2.5 text-xs md:h-8"
+          onClick={() => navigateToAdjacentRevision("next")}
+        >
+          Next
+        </Button>
+      </div>
+    </section>
+  ) : null;
+
+  // Notices render as slim hairline rows; each component renders nothing when it has nothing to say.
+  const notices = (
+    <div className="space-y-2 empty:hidden">
+      {resetRefreshRequired && !resetFieldMutation.isPending ? (
+        <p role="alert" className="text-sm">Request details could not be refreshed after reset. Reload this page before saving.</p>
+      ) : null}
+      <FoundingBetaAccessNotice
+        organizationId={partDetail?.job.organization_id}
+        userId={user.id}
+        enabled={isVerifiedAuth}
+        className="rounded-[2px] border bg-transparent px-3 py-2 text-xs md:px-3 [&_p:first-child]:font-mono [&_p:first-child]:text-[10px] [&_p:first-child]:uppercase [&_p:first-child]:tracking-[0.1em]"
+      />
+      <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
+      <ExportControlStatusNotice jobId={jobId} />
+      <CadImportProgressCard jobId={jobId} className="bg-transparent" />
+      {canRecoverQuoteRequest ? (
+        <section aria-label="Previous quote request" className="space-y-2 rounded-[2px] border border-border px-3 py-2">
+          <p className="text-xs text-muted-foreground">
+            Your previous request has an unconfirmed outcome. Reopen its original confirmation to check safely.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 rounded-[2px]"
+            onClick={() => handleQuoteRequestFlowOpenChange(true)}
+          >
+            Check previous quote request
+          </Button>
+        </section>
+      ) : null}
+    </div>
+  );
+
   const partInformation =
     partDetail?.job && presentation ? (
       <PartInfoPanel
+        density="compact"
         effectiveRequestDraft={effectiveRequestDraft}
         quoteQuantityInput={quoteQuantityInput}
         onQuoteQuantityInputChange={setQuoteQuantityInput}
@@ -614,110 +772,427 @@ const ClientPart = () => {
         fieldDefaults={partFieldDefaults}
         singleQuantity={singleQuantity}
         jobTags={partDetail.job.tags}
-        statusContent={
-          <>
-            {resetRefreshRequired && !resetFieldMutation.isPending ? (
-              <p role="alert">Request details could not be refreshed after reset. Reload this page before saving.</p>
-            ) : null}
-            {revisionOptions.length > 1 ? (
-              <section aria-label="Revision navigation" className="border-b border-border pb-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-                      Revision
-                    </p>
-                    <p className="mt-1 truncate text-sm text-foreground">
-                      {revisionOptions[selectedRevisionIndex]?.title ?? displayPartTitle}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="rounded-[4px]"
-                      onClick={() => navigateToAdjacentRevision("previous")}
-                    >
-                      Previous
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="rounded-[4px]"
-                      onClick={() => navigateToAdjacentRevision("next")}
-                    >
-                      Next
-                    </Button>
-                  </div>
-                </div>
-              </section>
-            ) : null}
-            <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
-            <ExportControlStatusNotice jobId={jobId} />
-            <CadImportProgressCard jobId={jobId} />
-            <ImportedAssemblyPanel jobId={jobId} files={partDetail.files} />
-            {quoteRequestViewModel ? (
-              <ClientQuoteRequestStatusCard
-                status={quoteRequestViewModel.status}
-                tone={quoteRequestViewModel.tone}
-                label={quoteRequestViewModel.label}
-                detail={
-                  !automaticQuoteCollectionEnabled &&
-                  (quoteRequestViewModel.action.kind === "request" ||
-                    quoteRequestViewModel.action.kind === "retry")
-                    ? quoteAccessMessage
-                    : quoteRequestViewModel.detail
-                }
-                actionLabel={
-                  !automaticQuoteCollectionEnabled &&
-                  (quoteRequestViewModel.action.kind === "request" ||
-                    quoteRequestViewModel.action.kind === "retry")
-                    ? null
-                    : quoteRequestViewModel.action.label
-                }
-                actionDisabled={
-                  quoteRequestViewModel.action.disabled
-                  || isCancelingQuoteRequest
-                  || isQuoteCollectionModeLoading
-                }
-                blockerReasons={quoteRequestViewModel.blockerReasons}
-                isBusy={isRequestingQuote || isCancelingQuoteRequest}
-                onAction={
-                  quoteRequestViewModel.action.kind === "none" ||
-                  (!automaticQuoteCollectionEnabled &&
-                    (quoteRequestViewModel.action.kind === "request" ||
-                      quoteRequestViewModel.action.kind === "retry"))
-                    ? null
-                    : handleQuoteRequestAction
-                }
-                heading={
-                  !automaticQuoteCollectionEnabled &&
-                  (quoteRequestViewModel.action.kind === "request" || quoteRequestViewModel.action.kind === "retry")
-                    ? "Automatic quote access"
-                    : "Quote status"
-                }
-              />
-            ) : null}
-            {canRecoverQuoteRequest ? (
-              <section aria-label="Previous quote request" className="space-y-3 border-t border-border pt-4">
-                <p className="text-sm text-muted-foreground">
-                  Your previous request has an unconfirmed outcome. Reopen its original confirmation to check safely.
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleQuoteRequestFlowOpenChange(true)}
-                >
-                  Check previous quote request
-                </Button>
-              </section>
-            ) : null}
-          </>
-        }
       />
     ) : null;
+
+  const usedIn = isFixtureModeEnabled() ? null : (
+    // Reads native_cad_conversions directly; fixture parts have no conversion rows.
+    <UsedInPanel jobId={jobId} namesByJobId={accessibleJobNames} enabled={Boolean(user) && isVerifiedAuth} />
+  );
+
+  const isNativeAssembly = Boolean(cadFile && /\.sldasm$/i.test(cadFile.original_name));
+  const hasBom = Boolean(importedAssembly.data) || isNativeAssembly;
+  const focusedImportItem = searchParams.get("item");
+  const defaultPanelTab = hasBom && (underAssemblies || focusedImportItem) ? "bom" : layoutMode === "desktop" ? "quotes" : "overview";
+  const availablePanelTabs = new Set([
+    "quotes",
+    ...(hasBom ? ["bom"] : []),
+    ...(layoutMode === "desktop" ? ["activity", "comments"] : ["overview", "details"]),
+    ...(layoutMode === "tablet" ? ["activity", "comments"] : []),
+  ]);
+  const activePanelTab = requestedPanelTab && availablePanelTabs.has(requestedPanelTab) ? requestedPanelTab : defaultPanelTab;
+
+  const viewer = (
+    <PartViewerRow
+      layout="fill"
+      itemKey={jobId}
+      cadFile={previewCadFile}
+      drawingFile={drawingFile}
+      drawingPreview={drawingPreview}
+      drawingPdfUrl={drawingPdfUrl}
+      drawingPreviewPageUrls={drawingPreviewPageUrls}
+      drawingViewerMode={drawingViewerMode}
+      drawingPreviewState={drawingPreviewState}
+      drawingPreviewStatusMessage={drawingPreviewStatusMessage}
+      isLoading={isDrawingPreviewLoading}
+      onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
+      referenceActions={assemblyReferenceActions}
+      onAssemblyBom={(bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
+    />
+  );
+
+  const specStrip = partDetail ? (
+    <section aria-label="Part summary" className="shrink-0 border-t border-border px-3 py-2 sm:px-4">
+      <PartProductDataBar
+        variant="strip"
+        part={partDetail.part}
+        summary={summary}
+        extraction={extraction}
+        draft={effectiveRequestDraft}
+      />
+    </section>
+  ) : null;
+
+  const quotesPane = partDetail ? (
+    <section id="quote-information" aria-label="Quote information" className="space-y-3">
+      {sourcingResult?.outcome === "unsupported_package" ? (
+        <ClientSourcingResultPanel
+          result={sourcingResult}
+          selectedProcess={effectiveRequestDraft?.process}
+          isProcessSaving={areRequestControlsDisabled}
+          onProcessSelect={(process) => handleSaveRequestPatch({ process })}
+        />
+      ) : null}
+      {asMachinedLabel ? (
+        <p role="note" className="text-sm text-muted-foreground">{asMachinedLabel}</p>
+      ) : null}
+      <ClientQuoteDecisionPanel
+        className="border-0 bg-transparent p-0 sm:p-0"
+        title="Quote comparison"
+        description=""
+        options={rankedQuoteOptions}
+        selectedOption={validSelectedQuoteOption}
+        previousSelectionUnavailable={previousQuoteSelectionUnavailable}
+        onSelect={handleWorkspaceOfferSelect}
+        requestedByDate={quoteViewRequestedByDate}
+        quoteDataStatus={quoteDataStatus}
+        quoteDataMessage={quoteDataMessage}
+        quoteDiagnostics={quoteDiagnostics}
+        activePreset={activePreset}
+        onScopeChange={(scope) => applyPartPreset(partPresetMode, scope)}
+        onToggleVendorExclusion={handleToggleVendorExclusion}
+        deadline={toPanelDeadline(partDeadline)}
+        requestCompletion={{
+          request: partDetail.latestQuoteRequest
+            ? {
+                id: partDetail.latestQuoteRequest.id,
+                status: partDetail.latestQuoteRequest.status,
+                requestedVendors: partDetail.latestQuoteRequest.requested_vendors,
+              }
+            : null,
+          run: partDetail.latestQuoteRun
+            ? { id: partDetail.latestQuoteRun.id, quoteRequestId: partDetail.latestQuoteRun.quote_request_id }
+            : null,
+          vendorResults: (partDetail.part?.vendorQuotes ?? []).map((quote) => ({
+            id: quote.id,
+            vendor: quote.vendor,
+            quoteRunId: quote.quote_run_id,
+            status: quote.status,
+          })),
+        }}
+        headerActions={isOrderReviewEnabled() && reviewOrderDisabledReason ? (
+          // Review order lives in the page header; its reason stays beside the selection it explains.
+          <span id="review-order-disabled-reason" className="text-sm text-muted-foreground">
+            {reviewOrderDisabledReason}
+          </span>
+        ) : !isOrderReviewEnabled() && reviewOrderDisabledForScope ? (
+          // OVD-1011: without the Review order handoff, still say why the saved selection is hidden.
+          <span id="selection-scope-hint" className="text-sm text-muted-foreground">
+            Switch to All sourcing to see your selected quote
+          </span>
+        ) : undefined}
+        controls={(deadlineCounts, viewDeadline) => (
+          <>
+            {needByFilterIsViewOnly && !isQuoteCollectionModeLoading && requestSummaryRequestedByDate ? (
+              <SavedNeedByNotice
+                requestedByDate={requestSummaryRequestedByDate}
+                onRemove={() => {
+                  focusNeedByAfterRemove.current = true;
+                  clearNeedByMutation.mutate();
+                }}
+                disabled={areRequestControlsDisabled}
+              />
+            ) : null}
+            <QuoteSelectionFunctionBar
+              scope={partPresetScope}
+              requestedByDate={quoteViewRequestedByDate}
+              viewDeadline={viewDeadline}
+              deadlineCounts={viewDeadline ? deadlineCounts : null}
+              onScopeChange={(nextScope) => applyPartPreset(partPresetMode, nextScope)}
+              onRequestedByDateChange={handleNeedByFilterChange}
+              disabled={areRequestControlsDisabled}
+              dueDateHelpText={needByFilterIsViewOnly ? NEED_BY_VIEW_ONLY_HELP_TEXT : NEED_BY_SAVED_HELP_TEXT}
+              density="compact"
+            />
+          </>
+        )}
+      />
+      {sourcingResult && sourcingResult.outcome !== "unsupported_package" ? (
+        <ClientSourcingResultPanel
+          result={sourcingResult}
+          selectedProcess={effectiveRequestDraft?.process}
+          isProcessSaving={areRequestControlsDisabled}
+          onProcessSelect={(process) => handleSaveRequestPatch({ process })}
+        />
+      ) : null}
+    </section>
+  ) : null;
+
+  const bomPane = partDetail ? (
+    <div className="space-y-3">
+      <ImportedAssemblyPanel jobId={jobId} files={partDetail.files} className="border-0 bg-transparent p-0" />
+      <AssemblyDetailSection
+        cadFile={cadFile}
+        stepBom={assemblyBom}
+        accessScope={workspaceAccessScope}
+        archivedJobIds={archivedJobIds}
+        enabled={Boolean(user) && isVerifiedAuth}
+      />
+    </div>
+  ) : null;
+
+  const activityPane = (
+    <div className="space-y-3">
+      <ActivityLog entries={activityEntries} className="rounded-[2px] border-0 bg-transparent p-0" />
+      {/* Version history reads Supabase directly; fixture parts have no history rows. */}
+      {isFixtureModeEnabled() ? null : (
+        <VersionHistoryPanel jobFileId={cadFile?.id ?? drawingFile?.id ?? null} className="rounded-[2px]" />
+      )}
+    </div>
+  );
+
+  const commentsPane = (
+    <div className="space-y-3">
+      <div>
+        <label htmlFor="activity-comment" className="font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
+          Leave a comment
+        </label>
+        <Textarea
+          id="activity-comment"
+          value={commentDraft}
+          onChange={(event) => setCommentDraft(event.target.value)}
+          className="mt-1.5 min-h-16 rounded-[2px] border-border bg-paper-surface text-foreground"
+        />
+        <div className="mt-2 flex items-center justify-between gap-3">
+          <p className="font-mono text-[11px] text-muted-foreground">Saved in this browser</p>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 rounded-[2px] border-border bg-transparent md:h-9"
+            onClick={handleAddComment}
+            disabled={commentDraft.trim().length === 0}
+          >
+            <MessageSquare className="mr-2 h-4 w-4" />
+            Comment
+          </Button>
+        </div>
+      </div>
+      {comments.length === 0 ? (
+        <p className="font-mono text-[12px] text-muted-foreground">No comments yet.</p>
+      ) : (
+        <div className="divide-y divide-border border-y border-border">
+          {comments.map((comment) => (
+            <CommentCard key={comment.id} comment={comment} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  const closeMenuThen = (action: () => void) => (event: Event) => {
+    event.preventDefault();
+    setIsPartOptionsOpen(false);
+    action();
+  };
+  const overflowMenu = (
+    <DropdownMenu open={isPartOptionsOpen} onOpenChange={setIsPartOptionsOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" size="icon" aria-label="More part actions" className={ICON_BUTTON}>
+          <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64 rounded-[2px] border-border bg-ws-overlay p-1 text-foreground shadow-none">
+        {layoutMode === "phone" ? (
+          <>
+            <DropdownMenuItem
+              disabled={!cadFile}
+              onSelect={closeMenuThen(() => {
+                if (cadFile) {
+                  void handleDownloadFile(cadFile);
+                }
+              })}
+            >
+              <Download className="mr-2 h-4 w-4" />
+              Download CAD file
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={closeMenuThen(attachFilesPicker.openFilePicker)}>
+              <Upload className="mr-2 h-4 w-4" />
+              Upload part files
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={closeMenuThen(() => void handleSharePart())}>
+              <Share2 className="mr-2 h-4 w-4" />
+              Share part
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="bg-border" />
+          </>
+        ) : null}
+        {projectMemberships.length === 1 ? (
+          <DropdownMenuItem
+            onSelect={closeMenuThen(() => navigate(appAwareHref(`/projects/${projectMemberships[0]!.project.id}`)))}
+          >
+            <FolderInput className="mr-2 h-4 w-4" />
+            Open project
+          </DropdownMenuItem>
+        ) : null}
+        {!projectCollaborationUnavailable ? (
+          <DropdownMenuItem onSelect={closeMenuThen(() => setShowMoveDialog(true))}>
+            <FolderInput className="mr-2 h-4 w-4" />
+            Manage projects
+          </DropdownMenuItem>
+        ) : null}
+        {projectMemberships.length === 1 || !projectCollaborationUnavailable ? (
+          <DropdownMenuSeparator className="bg-border" />
+        ) : null}
+        <DropdownMenuItem
+          onSelect={closeMenuThen(() => toast.message("Make a copy is not wired for part workspaces yet."))}
+        >
+          <Copy className="mr-2 h-4 w-4" />
+          Make a copy
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={closeMenuThen(handleToggleSubscribed)}>
+          <Bell className="mr-2 h-4 w-4" />
+          {isSubscribed ? "Unsubscribe" : "Subscribe"}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={closeMenuThen(() => void handleToggleCurrentPartPin())}>
+          <Star className="mr-2 h-4 w-4" />
+          {isFavorite ? "Unfavorite" : "Favorite"}
+          <DropdownMenuShortcut>F</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={closeMenuThen(() => void handleCopyLink())}>
+          <Copy className="mr-2 h-4 w-4" />
+          Copy link
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={closeMenuThen(() => toast.success("Reminder set for tomorrow morning."))}>
+          <Bell className="mr-2 h-4 w-4" />
+          Remind me
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={closeMenuThen(() => setIsVersionHistoryOpen(true))}>
+          <History className="mr-2 h-4 w-4" />
+          Show version history
+        </DropdownMenuItem>
+        <DropdownMenuSeparator className="bg-border" />
+        <DropdownMenuItem
+          onSelect={closeMenuThen(() => setConfirmTrash(true))}
+          disabled={isPartArchiveBusy}
+          className={STATUS_TONE.action}
+        >
+          <Archive className="mr-2 h-4 w-4" />
+          Delete part
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const quoteUnavailable = isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled;
+  const quoteButton = (primary: boolean) => (
+    <Button
+      type="button"
+      variant="outline"
+      onClick={() => setIsQuoteRequestFlowOpen(true)}
+      disabled={quoteUnavailable}
+      title={quoteUnavailable ? quoteAccessMessage : undefined}
+      aria-describedby={quoteUnavailable ? "quote-disabled-reason" : undefined}
+      className={cn(HEADER_BUTTON, primary ? PRIMARY_BUTTON : "border-border")}
+    >
+      Quote
+    </Button>
+  );
+  const reviewOrderButton = (
+    <Button
+      type="button"
+      variant="outline"
+      className={cn(HEADER_BUTTON, PRIMARY_BUTTON)}
+      onClick={() => navigate(appAwareHref(`/parts/${jobId}/review`))}
+      disabled={scopedOptions.length === 0 || !reviewQuoteOption || reviewOrderDisabledForScope}
+      title={reviewOrderDisabledReason}
+      aria-describedby={reviewOrderDisabledReason ? "review-order-disabled-reason" : undefined}
+    >
+      Review order
+      <MoveRight className="h-4 w-4" />
+    </Button>
+  );
+  // One primary action: Review order once the procurement handoff is on, otherwise Quote.
+  const primaryActions = isOrderReviewEnabled() ? (
+    <>
+      {quoteButton(false)}
+      {reviewOrderButton}
+    </>
+  ) : quoteButton(true);
+
+  const statusWord = quoteRequestViewModel?.label ?? null;
+  const headerContent = (
+    <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
+        {breadcrumbProject ? (
+          <>
+            <Link
+              to={appAwareHref(`/projects/${breadcrumbProject.id}`)}
+              className="hidden min-w-0 max-w-[200px] truncate rounded-[2px] px-1 py-0.5 text-[13px] text-muted-foreground hover:bg-paper-inset hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red md:block"
+            >
+              {breadcrumbProject.name}
+            </Link>
+            <span aria-hidden="true" className="hidden text-muted-foreground md:inline">/</span>
+          </>
+        ) : null}
+        <h1
+          className="min-w-0 truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
+          title={presentation?.description ?? undefined}
+        >
+          {displayPartTitle || "Part"}
+        </h1>
+      </nav>
+      {statusWord ? (
+        <span
+          data-part-status
+          className="hidden shrink-0 rounded-[2px] border border-border px-1.5 py-0.5 font-mono sm:inline text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground"
+        >
+          <span className="sr-only">Quote status: </span>
+          {statusWord}
+        </span>
+      ) : null}
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {partDetail?.job && presentation && layoutMode !== "phone" ? (
+          <>
+            <div className="mr-1 flex items-center gap-1">{primaryActions}</div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Download CAD file"
+              title={cadFile ? `Download ${cadFile.original_name}` : "No CAD file available"}
+              className={ICON_BUTTON}
+              onClick={() => {
+                if (cadFile) {
+                  void handleDownloadFile(cadFile);
+                }
+              }}
+              disabled={!cadFile}
+            >
+              <Download className="h-4 w-4" strokeWidth={1.5} />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Upload part files"
+              title="Upload part files"
+              className={ICON_BUTTON}
+              onClick={attachFilesPicker.openFilePicker}
+            >
+              <Upload className="h-4 w-4" strokeWidth={1.5} />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Share part"
+              title="Share part"
+              className={ICON_BUTTON}
+              onClick={() => void handleSharePart()}
+            >
+              <Share2 className="h-4 w-4" strokeWidth={1.5} />
+            </Button>
+          </>
+        ) : null}
+        {quoteUnavailable ? (
+          <span id="quote-disabled-reason" className="sr-only">
+            {quoteAccessMessage}
+          </span>
+        ) : null}
+        {partDetail?.job && presentation ? overflowMenu : null}
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -778,12 +1253,14 @@ const ClientPart = () => {
         onConfirm={handleConfirmQuoteRequest}
       />
       <QuoteIntelligenceShell
+        layout="fixed"
         title={underAssemblies ? `Assemblies / ${displayPartTitle || "Assembly"}` : displayPartTitle || "Part"}
         foundingBetaAccess={{
           organizationId: partDetail?.job.organization_id,
           userId: user.id,
           enabled: isVerifiedAuth,
         }}
+        headerContent={headerContent}
         accountSlot={
           <WorkspaceAccountMenu
             user={user}
@@ -800,475 +1277,106 @@ const ClientPart = () => {
           />
         }
       >
-        <div className="flex w-full flex-1 flex-col gap-6">
-          {isPartDetailLoading ? (
-            <div className="flex min-h-[320px] items-center justify-center">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        {isPartDetailLoading ? (
+          <div className="flex flex-1 items-center justify-center">
+            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        ) : null}
+        {!isPartDetailLoading && (!partDetail?.job || !presentation) ? (
+          <p className="m-6 border border-border px-6 py-12 text-center font-mono text-[12px] text-muted-foreground">
+            This part could not be loaded.
+          </p>
+        ) : null}
+        {!isPartDetailLoading && partDetail?.job && presentation ? (
+          layoutMode === "desktop" ? (
+            /*
+             * OVD-1227 one-screen detail, desktop (>=1024px). The workspace never scrolls.
+             * Left column: the viewer fills the free height, the spec strip sits under it, and a tabbed
+             * panel (BOM when an assembly exists, Quotes, Activity, Comments) takes the bottom third and
+             * scrolls inside. The right rail (372px) scrolls inside: quote status, notices, revision,
+             * part details; the request actions stay pinned to the rail's bottom edge.
+             * DOM order (viewer, rail, panel) is the reading order; the grid places the panel under the viewer.
+             */
+            <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_360px] grid-rows-[minmax(0,1fr)_minmax(200px,36%)] xl:grid-cols-[minmax(0,1fr)_380px]">
+              <div className="col-start-1 row-start-1 flex min-h-0 flex-col">
+                <div className="min-h-0 flex-1 p-3">{viewer}</div>
+                {specStrip}
+              </div>
+              <aside
+                aria-label="Part details"
+                className="col-start-2 row-span-2 row-start-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain border-l border-border px-4 pt-3"
+              >
+                {quoteStatusCard}
+                {quoteLink}
+                {notices}
+                {revisionNavigation}
+                {usedIn}
+                {partInformation}
+              </aside>
+              <Tabs
+                value={activePanelTab}
+                onValueChange={setPanelTab}
+                className="col-start-1 row-start-2 flex min-h-0 flex-col border-t border-border"
+              >
+                <PanelTabList>
+                  {hasBom ? <PanelTab value="bom">BOM</PanelTab> : null}
+                  <PanelTab value="quotes">Quotes</PanelTab>
+                  <PanelTab value="activity">Activity</PanelTab>
+                  <PanelTab value="comments">Comments</PanelTab>
+                </PanelTabList>
+                {hasBom ? <PanelContent value="bom">{bomPane}</PanelContent> : null}
+                <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent>
+                <PanelContent value="activity">{activityPane}</PanelContent>
+                <PanelContent value="comments">{commentsPane}</PanelContent>
+              </Tabs>
             </div>
-          ) : null}
-          {!isPartDetailLoading && (!partDetail?.job || !presentation) ? (
-            <div className="rounded-[26px] border border-border bg-ws-card px-6 py-12 text-center text-muted-foreground">
-              This part could not be loaded.
-            </div>
-          ) : null}
-          {!isPartDetailLoading && partDetail?.job && presentation ? (
-            <>
-              <ClientPartHeader
-                className="rounded-[12px]"
-                title={null}
-                description={presentation.description}
-                details={
+          ) : (
+            /*
+             * Below 1024px the rail folds into tabs under the viewer; panes scroll inside.
+             * Phone (<640px): Overview | Details | Quote | BOM, with activity and comments in Overview and
+             * the primary action in a bottom bar.
+             */
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className={cn("shrink-0 p-2", layoutMode === "phone" ? "h-[38dvh]" : "h-[42%]")}>{viewer}</div>
+              {specStrip}
+              <Tabs value={activePanelTab} onValueChange={setPanelTab} className="flex min-h-0 flex-1 flex-col border-t border-border">
+                <PanelTabList fill>
+                  <PanelTab value="overview">Overview</PanelTab>
+                  <PanelTab value="details">Details</PanelTab>
+                  <PanelTab value="quotes">{layoutMode === "phone" ? "Quote" : "Quotes"}</PanelTab>
+                  {hasBom ? <PanelTab value="bom">BOM</PanelTab> : null}
+                  {layoutMode === "tablet" ? <PanelTab value="activity">Activity</PanelTab> : null}
+                  {layoutMode === "tablet" ? <PanelTab value="comments">Comments</PanelTab> : null}
+                </PanelTabList>
+                <PanelContent value="overview">
                   <div className="space-y-4">
-                    <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                      {breadcrumbProject ? (
-                        <>
-                          <Link
-                            to={appAwareHref(`/projects/${breadcrumbProject.id}`)}
-                            className="rounded-full border border-border bg-muted px-3 py-1 text-foreground transition hover:bg-accent hover:text-foreground"
-                          >
-                            {breadcrumbProject.name}
-                          </Link>
-                          <span className="text-muted-foreground">/</span>
-                        </>
-                      ) : null}
-                      <span className="rounded-full border border-border bg-accent px-3 py-1 text-foreground">
-                        {displayPartTitle}
-                      </span>
-                    </div>
-                  </div>
-                }
-                actions={
-                  <>
-                    <Button
-                      type="button"
-                      onClick={() => setIsQuoteRequestFlowOpen(true)}
-                      disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled}
-                      title={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
-                      aria-describedby={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
-                    >
-                      Quote
-                    </Button>
-                    {isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
-                      <span id="quote-disabled-reason" className="sr-only">
-                        {quoteAccessMessage}
-                      </span>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      aria-label="Download CAD file"
-                      title={cadFile ? `Download ${cadFile.original_name}` : "No CAD file available"}
-                      className="rounded-[2px] border-border bg-transparent text-foreground hover:bg-accent"
-                      onClick={() => {
-                        if (cadFile) {
-                          void handleDownloadFile(cadFile);
-                        }
-                      }}
-                      disabled={!cadFile}
-                    >
-                      <Download className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      aria-label="Upload part files"
-                      title="Upload part files"
-                      className="rounded-[2px] border-border bg-transparent text-foreground hover:bg-accent"
-                      onClick={attachFilesPicker.openFilePicker}
-                    >
-                      <Upload className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      aria-label="Share part"
-                      title="Share part"
-                      className="rounded-[2px] border-border bg-transparent text-foreground hover:bg-accent"
-                      onClick={() => void handleSharePart()}
-                    >
-                      <Share2 className="h-4 w-4" />
-                    </Button>
-                    <DropdownMenu open={isPartOptionsOpen} onOpenChange={setIsPartOptionsOpen}>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          aria-label="More part actions"
-                          className="rounded-[2px] border-border bg-transparent text-foreground hover:bg-accent"
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="end"
-                        className="w-64 border-border bg-ws-overlay p-2 text-foreground"
-                      >
-                        {projectMemberships.length === 1 ? (
-                          <DropdownMenuItem
-                            onSelect={(event) => {
-                              event.preventDefault();
-                              setIsPartOptionsOpen(false);
-                              navigate(appAwareHref(`/projects/${projectMemberships[0]!.project.id}`));
-                            }}
-                          >
-                            <FolderInput className="mr-2 h-4 w-4" />
-                            Open project
-                          </DropdownMenuItem>
-                        ) : null}
-                        {!projectCollaborationUnavailable ? (
-                          <DropdownMenuItem
-                            onSelect={(event) => {
-                              event.preventDefault();
-                              setIsPartOptionsOpen(false);
-                              setShowMoveDialog(true);
-                            }}
-                          >
-                            <FolderInput className="mr-2 h-4 w-4" />
-                            Manage projects
-                          </DropdownMenuItem>
-                        ) : null}
-                        {projectMemberships.length === 1 || !projectCollaborationUnavailable ? (
-                          <DropdownMenuSeparator className="bg-border" />
-                        ) : null}
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setIsPartOptionsOpen(false);
-                            toast.message("Make a copy is not wired for part workspaces yet.");
-                          }}
-                        >
-                          <Copy className="mr-2 h-4 w-4" />
-                          Make a copy
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setIsPartOptionsOpen(false);
-                            handleToggleSubscribed();
-                          }}
-                        >
-                          <Bell className="mr-2 h-4 w-4" />
-                          {isSubscribed ? "Unsubscribe" : "Subscribe"}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setIsPartOptionsOpen(false);
-                            void handleToggleCurrentPartPin();
-                          }}
-                        >
-                          <Star className="mr-2 h-4 w-4" />
-                          {isFavorite ? "Unfavorite" : "Favorite"}
-                          <DropdownMenuShortcut>F</DropdownMenuShortcut>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setIsPartOptionsOpen(false);
-                            void handleCopyLink();
-                          }}
-                        >
-                          <Copy className="mr-2 h-4 w-4" />
-                          Copy link
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setIsPartOptionsOpen(false);
-                            toast.success("Reminder set for tomorrow morning.");
-                          }}
-                        >
-                          <Bell className="mr-2 h-4 w-4" />
-                          Remind me
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setIsPartOptionsOpen(false);
-                            setIsVersionHistoryOpen(true);
-                          }}
-                        >
-                          <History className="mr-2 h-4 w-4" />
-                          Show version history
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator className="bg-border" />
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setIsPartOptionsOpen(false);
-                            setConfirmTrash(true);
-                          }}
-                          disabled={isPartArchiveBusy}
-                          className={STATUS_TONE.action}
-                        >
-                          <Archive className="mr-2 h-4 w-4" />
-                          Delete part
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </>
-                }
-              >
-                <div className="space-y-5">
-                  <PartViewerRow
-                    itemKey={jobId}
-                    cadFile={previewCadFile}
-                    drawingFile={drawingFile}
-                    drawingPreview={drawingPreview}
-                    drawingPdfUrl={drawingPdfUrl}
-                    drawingPreviewPageUrls={drawingPreviewPageUrls}
-                    drawingViewerMode={drawingViewerMode}
-                    drawingPreviewState={drawingPreviewState}
-                    drawingPreviewStatusMessage={drawingPreviewStatusMessage}
-                    isLoading={isDrawingPreviewLoading}
-                    onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
-                    referenceActions={assemblyReferenceActions}
-                    onAssemblyBom={(bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
-                  />
-                  <AssemblyDetailSection
-                    cadFile={cadFile}
-                    stepBom={assemblyBom}
-                    accessScope={workspaceAccessScope}
-                    archivedJobIds={archivedJobIds}
-                    enabled={Boolean(user) && isVerifiedAuth}
-                  />
-                  {/* Reads native_cad_conversions directly; fixture parts have no conversion rows. */}
-                  {isFixtureModeEnabled() ? null : (
-                    <UsedInPanel
-                      jobId={jobId}
-                      namesByJobId={accessibleJobNames}
-                      enabled={Boolean(user) && isVerifiedAuth}
-                    />
-                  )}
-                  <section aria-labelledby="part-information-heading" className="border-t border-border pt-4">
-                    <h2 id="part-information-heading" className="sr-only">Part summary</h2>
-                    <PartProductDataBar
-                      part={partDetail.part}
-                      summary={summary}
-                      extraction={extraction}
-                      draft={effectiveRequestDraft}
-                    />
-                  </section>
-                </div>
-              </ClientPartHeader>
-
-              {partInformation}
-
-              {/* Version history reads Supabase directly; fixture parts have no history rows. */}
-              {isFixtureModeEnabled() ? null : (
-                <VersionHistoryPanel
-                  jobFileId={cadFile?.id ?? drawingFile?.id ?? null}
-                  className="rounded-lg"
-                />
-              )}
-
-              <section
-                id="quote-information"
-                aria-label="Quote information"
-                className="scroll-mt-6 space-y-4 border-t border-border pt-5"
-              >
-                {/* The quote detail page replaces the removed Quotes list; link it once the part has a quote. */}
-                {hasPublishedPackage || partDetail.latestQuoteRequest || quoteReference ? (
-                  <p className="flex flex-wrap items-baseline gap-x-3 font-mono text-[12px]">
-                    <Link
-                      to={buildQuoteDetailHref(createQuoteDisplayCode(jobId), appMode)}
-                      className="font-semibold text-paper-red underline-offset-2 hover:underline"
-                    >
-                      Quote {createQuoteDisplayCode(jobId)}
-                    </Link>
-                    {quoteReference ? <span className="text-muted-foreground">{quoteReference}</span> : null}
-                  </p>
-                ) : null}
-                {sourcingResult?.outcome === "unsupported_package" ? (
-                  <ClientSourcingResultPanel
-                    result={sourcingResult}
-                    selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={areRequestControlsDisabled}
-                    onProcessSelect={(process) => handleSaveRequestPatch({ process })}
-                  />
-                ) : null}
-                {asMachinedLabel ? (
-                  <p role="note" className="text-sm text-muted-foreground">{asMachinedLabel}</p>
-                ) : null}
-                <ClientQuoteDecisionPanel
-                    className="rounded-[12px]"
-                    title="Quote comparison"
-                    description="Set the sourcing criteria, then compare every quote by delivered date and expected delivered cost."
-                    options={rankedQuoteOptions}
-                    selectedOption={validSelectedQuoteOption}
-                    previousSelectionUnavailable={previousQuoteSelectionUnavailable}
-                    onSelect={handleWorkspaceOfferSelect}
-                    requestedByDate={quoteViewRequestedByDate}
-                    quoteDataStatus={quoteDataStatus}
-                    quoteDataMessage={quoteDataMessage}
-                    quoteDiagnostics={quoteDiagnostics}
-                    activePreset={activePreset}
-                    onScopeChange={(scope) => applyPartPreset(partPresetMode, scope)}
-                    onToggleVendorExclusion={handleToggleVendorExclusion}
-                    deadline={toPanelDeadline(partDeadline)}
-                    requestCompletion={{
-                      request: partDetail.latestQuoteRequest
-                        ? {
-                            id: partDetail.latestQuoteRequest.id,
-                            status: partDetail.latestQuoteRequest.status,
-                            requestedVendors: partDetail.latestQuoteRequest.requested_vendors,
-                          }
-                        : null,
-                      run: partDetail.latestQuoteRun
-                        ? { id: partDetail.latestQuoteRun.id, quoteRequestId: partDetail.latestQuoteRun.quote_request_id }
-                        : null,
-                      vendorResults: (partDetail.part?.vendorQuotes ?? []).map((quote) => ({
-                        id: quote.id,
-                        vendor: quote.vendor,
-                        quoteRunId: quote.quote_run_id,
-                        status: quote.status,
-                      })),
-                    }}
-                    headerActions={isOrderReviewEnabled() ? (
-                      <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
-                        <Button
-                          type="button"
-                          className="rounded-full shadow-sm"
-                          onClick={() => navigate(appAwareHref(`/parts/${jobId}/review`))}
-                          disabled={scopedOptions.length === 0 || !reviewQuoteOption || reviewOrderDisabledForScope}
-                          title={reviewOrderDisabledReason}
-                          aria-describedby={reviewOrderDisabledReason ? "review-order-disabled-reason" : undefined}
-                        >
-                          Review order
-                          <MoveRight className="ml-2 h-4 w-4" />
-                        </Button>
-                        {reviewOrderDisabledReason ? (
-                          <span id="review-order-disabled-reason" className="text-sm text-muted-foreground">
-                            {reviewOrderDisabledReason}
-                          </span>
-                        ) : null}
-                      </div>
-                    ) : reviewOrderDisabledForScope ? (
-                      // OVD-1011: without the Review order handoff, still say why the saved selection is hidden.
-                      <span id="selection-scope-hint" className="text-sm text-muted-foreground">
-                        Switch to All sourcing to see your selected quote
-                      </span>
-                    ) : undefined}
-                    controls={(deadlineCounts, viewDeadline) => (
+                    {quoteStatusCard}
+                    {quoteLink}
+                    {notices}
+                    {revisionNavigation}
+                    {usedIn}
+                    {layoutMode === "phone" ? (
                       <>
-                        {needByFilterIsViewOnly && !isQuoteCollectionModeLoading && requestSummaryRequestedByDate ? (
-                          <SavedNeedByNotice
-                            requestedByDate={requestSummaryRequestedByDate}
-                            onRemove={() => {
-                              focusNeedByAfterRemove.current = true;
-                              clearNeedByMutation.mutate();
-                            }}
-                            disabled={areRequestControlsDisabled}
-                          />
-                        ) : null}
-                        <QuoteSelectionFunctionBar
-                          scope={partPresetScope}
-                          requestedByDate={quoteViewRequestedByDate}
-                          viewDeadline={viewDeadline}
-                          deadlineCounts={viewDeadline ? deadlineCounts : null}
-                          onScopeChange={(nextScope) => applyPartPreset(partPresetMode, nextScope)}
-                          onRequestedByDateChange={handleNeedByFilterChange}
-                          disabled={areRequestControlsDisabled}
-                          dueDateHelpText={
-                            needByFilterIsViewOnly
-                              ? NEED_BY_VIEW_ONLY_HELP_TEXT
-                              : NEED_BY_SAVED_HELP_TEXT
-                          }
-                        />
+                        <section aria-label="Activity" className="border-t border-border pt-3">{activityPane}</section>
+                        <section aria-label="Comments" className="border-t border-border pt-3">{commentsPane}</section>
                       </>
-                    )}
-                />
-                {sourcingResult && sourcingResult.outcome !== "unsupported_package" ? (
-                  <ClientSourcingResultPanel
-                    result={sourcingResult}
-                    selectedProcess={effectiveRequestDraft?.process}
-                    isProcessSaving={areRequestControlsDisabled}
-                    onProcessSelect={(process) => handleSaveRequestPatch({ process })}
-                  />
-                ) : null}
-              </section>
-
-              <section className="border-t border-border pt-4">
-                <button
-                  type="button"
-                  aria-expanded={isActivityOpen}
-                  aria-controls="part-activity"
-                  onClick={() => setIsActivityOpen((isOpen) => !isOpen)}
-                  className="flex w-full items-center justify-between rounded-[4px] px-2 py-3 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span>Activity and history</span>
-                  <ChevronRight
-                    aria-hidden="true"
-                    className={cn("h-4 w-4 text-muted-foreground transition-transform", isActivityOpen && "rotate-90")}
-                  />
-                </button>
-                {isActivityOpen ? (
-                  <div id="part-activity" className="mt-3 border-t border-border pt-5">
-                    <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Activity</p>
-                        <h2 className="mt-2 text-xl font-semibold text-foreground">Comments and history</h2>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          Leave context for collaborators and review the part activity feed.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="mt-5 rounded-surface-lg border border-border bg-muted p-4">
-                      <label htmlFor="activity-comment" className="text-sm font-medium text-foreground">
-                        Leave a comment
-                      </label>
-                      <Textarea
-                        id="activity-comment"
-                        value={commentDraft}
-                        onChange={(event) => setCommentDraft(event.target.value)}
-                        placeholder="Add context, decisions, or a follow-up note."
-                        className="mt-3 min-h-28 border-border bg-ws-shell text-foreground placeholder:text-muted-foreground"
-                      />
-                      <div className="mt-3 flex items-center justify-between gap-3">
-                        <p className="text-xs text-muted-foreground">
-                          Comments stay attached to this part in your current browser.
-                        </p>
-                        <Button type="button" onClick={handleAddComment} disabled={commentDraft.trim().length === 0}>
-                          <MessageSquare className="mr-2 h-4 w-4" />
-                          Comment
-                        </Button>
-                      </div>
-                    </div>
-
-                    <Tabs defaultValue="activity" className="mt-5">
-                      <TabsList className="h-auto flex-wrap justify-start gap-2 rounded-[16px] bg-muted p-1.5">
-                        <TabsTrigger value="activity">Activity</TabsTrigger>
-                        <TabsTrigger value="comments">Comments</TabsTrigger>
-                      </TabsList>
-
-                      <TabsContent value="activity" className="mt-4">
-                        <ActivityLog entries={activityEntries} />
-                      </TabsContent>
-                      <TabsContent value="comments" className="mt-4">
-                        <div className="rounded-surface-lg border border-border bg-ws-card p-5">
-                          {comments.length === 0 ? (
-                            <p className="text-sm text-muted-foreground">No comments yet.</p>
-                          ) : (
-                            <div className="space-y-3">
-                              {comments.map((comment) => (
-                                <CommentCard key={comment.id} comment={comment} />
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </TabsContent>
-                    </Tabs>
+                    ) : null}
                   </div>
-                ) : null}
-              </section>
-            </>
-          ) : null}
-        </div>
+                </PanelContent>
+                <PanelContent value="details">{partInformation}</PanelContent>
+                <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent>
+                {hasBom ? <PanelContent value="bom">{bomPane}</PanelContent> : null}
+                {layoutMode === "tablet" ? <PanelContent value="activity">{activityPane}</PanelContent> : null}
+                {layoutMode === "tablet" ? <PanelContent value="comments">{commentsPane}</PanelContent> : null}
+              </Tabs>
+              {layoutMode === "phone" ? (
+                <div className="flex shrink-0 items-center gap-2 border-t border-border bg-paper px-3 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 [&>button]:h-11 [&>button]:flex-1">
+                  {primaryActions}
+                </div>
+              ) : null}
+            </div>
+          )
+        ) : null}
       </QuoteIntelligenceShell>
 
       <input
