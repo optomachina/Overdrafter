@@ -174,11 +174,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     const versions = await supabase.from("item_versions").select("id, item_id").in("id", ids);
     if (versions.error) throw versions.error;
     const itemIds = [...new Set(versions.data.map((version) => version.item_id))];
-    // The import migration adds is_purchased; generated client types predate that column.
-    const items = await supabase.from("items").select("id, display_name, part_number, is_purchased, custom_or_cots_override").in("id", itemIds) as unknown as {
-      data: { id: string; display_name: string; part_number: string | null; is_purchased?: boolean; custom_or_cots_override?: string | null }[];
-      error: unknown;
-    };
+    const items = await supabase.from("items").select("id, display_name, part_number, is_purchased, custom_or_cots_override").in("id", itemIds);
     if (items.error) throw items.error;
     return versions.data.flatMap((version) => {
       const item = items.data.find((entry) => entry.id === version.item_id);

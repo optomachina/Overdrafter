@@ -43,11 +43,13 @@ export function usePartCollectionBulk({
     const filesByJobId = new Map((workspaceItems ?? []).map((item) => [item.job.id, item.files]));
     return collection
       .filter((item) => item.kind === "part" && item.isAssembly)
-      .map((item) => ({
-        id: item.id,
-        title: item.title,
-        sourceJobFileId: filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null,
-      }));
+      .flatMap((item) => {
+        // An imported root carries its own version's file id; a filename search could pick a child subassembly first.
+        const sourceJobFileId = item.importedRoot
+          ? item.previewJobFileId ?? null
+          : filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null;
+        return item.importedRoot && !sourceJobFileId ? [] : [{ id: item.id, title: item.title, sourceJobFileId }];
+      });
   }, [collection, workspaceItems]);
   const { assemblyUsesByPartId, isLoading: isUsageLoading, isError: isUsageError, isIncomplete: isUsageIncomplete } = usePartUsage(assemblies);
 

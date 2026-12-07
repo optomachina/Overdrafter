@@ -301,7 +301,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
   const rows = useMemo(
     () =>
       filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds)
-        .filter((row) => showPurchased || !row.purchased)
+        .filter((row) => scope !== "parts" || showPurchased || !row.purchased)
         .filter((row) => !showUnusedOnly || bulk.unusedIds.has(row.id))
         .map(bulk.toBulkRow),
     [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly, showPurchased],
@@ -309,7 +309,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
 
   function renderParts() {
     const isLoading =
-      controller.accessibleJobsQuery.isLoading ||
+      controller.accessibleJobsQuery.isLoading || importedCollection.isPending ||
       (jobIds.length > 0 && quoteWorkspace.workspaceQuery.isLoading);
 
     if (isLoading) {
@@ -497,6 +497,15 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         </div>
       ) : null}
 
+      {importedCollection.isError ? (
+        <div className="border-b border-paper-hairline py-12 text-center" role="alert">
+          <p className="text-body-sm">Imported parts and assemblies could not be loaded. Existing jobs are still available.</p>
+          <button type="button" onClick={() => void importedCollection.refetch()}
+            className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold">
+            Try again
+          </button>
+        </div>
+      ) : null}
       {renderParts()}
     </ClientWorkspaceListFrame>
   );

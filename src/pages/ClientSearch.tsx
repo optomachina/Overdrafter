@@ -1,3 +1,4 @@
+import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { useImportedPartCollection } from "@/features/quotes/use-imported-part-collection";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -35,6 +36,8 @@ const RESULT_ICONS = {
 export default function ClientSearch() {
   const controller = useClientHomeController();
   const [searchParams, setSearchParams] = useSearchParams();
+  const showPurchased = searchParams.get("purchased") === "show";
+  const importEnabled = isCadPackageImportEnabled();
   const searchParamsKey = searchParams.toString();
   const [query, setQuery] = useState(() => searchParams.get("q")?.trim() ?? "");
   const lastWrittenSearchParamsRef = useRef<string | null>(null);
@@ -69,8 +72,10 @@ export default function ClientSearch() {
         metadataByJobId: quoteWorkspace.metadataByJobId,
         appMode,
         importedAssemblies: importedCollection.data,
-      }),
+      }).filter((part) => !importEnabled || showPurchased || !part.purchased),
     [
+      importEnabled,
+      showPurchased,
       appMode,
       importedCollection.data,
       controller.accessibleJobs,
@@ -178,7 +183,7 @@ export default function ClientSearch() {
 
   function renderResults() {
     const isLoading =
-      controller.accessibleJobsQuery.isLoading ||
+      controller.accessibleJobsQuery.isLoading || importedCollection.isPending ||
       (jobIds.length > 0 && quoteWorkspace.workspaceQuery.isLoading);
 
     if (isLoading) {
@@ -334,6 +339,29 @@ export default function ClientSearch() {
         </div>
       ) : null}
 
+      {importEnabled ? (
+        <button type="button" aria-pressed={showPurchased}
+          onClick={() => setSearchParams((current) => {
+            const params = new URLSearchParams(current);
+            const normalizedQuery = query.trim();
+            if (normalizedQuery) params.set("q", normalizedQuery); else params.delete("q");
+            if (showPurchased) params.delete("purchased"); else params.set("purchased", "show");
+            lastWrittenSearchParamsRef.current = params.toString();
+            return params;
+          }, { replace: true })}
+          className="my-3 min-h-11 rounded-[2px] border border-paper-hairline px-3 text-xs text-paper-muted aria-pressed:bg-paper-ink aria-pressed:text-paper">
+          Show purchased
+        </button>
+      ) : null}
+      {importedCollection.isError ? (
+        <div className="border-b border-paper-hairline py-12 text-center" role="alert">
+          <p className="text-body-sm">Imported parts and assemblies could not be loaded. Existing jobs are still available.</p>
+          <button type="button" onClick={() => void importedCollection.refetch()}
+            className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold">
+            Try again
+          </button>
+        </div>
+      ) : null}
       {renderResults()}
     </QuoteIntelligenceShell>
   );

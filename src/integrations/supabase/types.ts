@@ -1903,43 +1903,52 @@ export type Database = {
         Row: {
           created_at: string
           created_by: string | null
+          custom_or_cots_override: string | null
           display_name: string
           filename: string | null
           id: string
           identity_key: string
+          is_purchased: boolean
           job_id: string | null
           kind: string
           organization_id: string
           part_number: string | null
           project_id: string | null
+          purchase_source: string | null
           updated_at: string
         }
         Insert: {
           created_at?: string
           created_by?: string | null
+          custom_or_cots_override?: string | null
           display_name: string
           filename?: string | null
           id?: string
           identity_key: string
+          is_purchased?: boolean
           job_id?: string | null
           kind: string
           organization_id: string
           part_number?: string | null
           project_id?: string | null
+          purchase_source?: string | null
           updated_at?: string
         }
         Update: {
           created_at?: string
           created_by?: string | null
+          custom_or_cots_override?: string | null
           display_name?: string
           filename?: string | null
           id?: string
           identity_key?: string
+          is_purchased?: boolean
           job_id?: string | null
           kind?: string
           organization_id?: string
           part_number?: string | null
           project_id?: string | null
+          purchase_source?: string | null
           updated_at?: string
         }
         Relationships: [

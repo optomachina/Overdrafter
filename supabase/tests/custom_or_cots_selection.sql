@@ -85,10 +85,14 @@ select is((select item.custom_or_cots_override from public.items item join publi
 select is((select item.is_purchased from public.items item join public.item_versions v on v.item_id = item.id where v.id = (select id from t where key = 'bracket')),
   true, 'the importer guess is left in place');
 
+-- Resolve the item id as the table owner: an outsider cannot read item_versions, so a
+-- subquery run under their role would pass a null target instead of reaching the permission check.
+insert into t select 'bracket_item', item_id from public.item_versions where id = (select id from t where key = 'bracket');
+
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"c0750000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 select throws_ok(
-  $$select public.api_set_custom_or_cots('cots', (select item_id from public.item_versions where id = (select id from t where key = 'bracket')), null)$$,
+  $$select public.api_set_custom_or_cots('cots', (select id from t where key = 'bracket_item'), null)$$,
   'P0001',
   'You do not have permission to edit this part.',
   'a user outside the organization cannot change the override');
