@@ -2,7 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OcctReadResult } from "occt-import-js";
-import { CAD_AR_SAFARI, CAD_AR_UNAVAILABLE, ViewInArButton, deviceStatus, fileBaseName } from "./ViewInArButton";
+import { ViewInArButton } from "./ViewInArButton";
+import { CAD_AR_SAFARI, CAD_AR_UNAVAILABLE, deviceStatus, fileBaseName } from "./view-in-ar-helpers";
 
 const exportArModel = vi.hoisted(() => vi.fn());
 const loadCadArModelViewer = vi.hoisted(() => vi.fn(async () => ({})));
@@ -104,5 +105,37 @@ describe("ViewInArButton", () => {
     expect(await screen.findByText("AR view could not open.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "View in AR" })).toBeInTheDocument();
+  });
+
+  it("ignores a stale retry after the visible set changes", async () => {
+    let finishRetry: (value: unknown) => void = () => {};
+    exportArModel.mockRejectedValueOnce(new Error("boom"));
+    exportArModel.mockImplementationOnce(() => new Promise((resolve) => {
+      finishRetry = resolve;
+    }));
+    const { rerender } = render(<ViewInArButton result={result} hidden={[]} name="Plate.step" />);
+    expect(await screen.findByText("AR view could not open.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Preparing AR view");
+    rerender(<ViewInArButton result={result} hidden={[0]} name="Plate.step" />);
+    finishRetry({
+      glb: new ArrayBuffer(8),
+      usdz: new Uint8Array([80, 75]),
+      triangleCount: 1,
+      sizeMeters: { x: 0.1, y: 0.1, z: 0.1 },
+    });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "View in AR" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("does not restart AR when the button is clicked again while opening", async () => {
+    mockExport();
+    render(<ViewInArButton result={result} hidden={[]} name="Plate.step" device={{ userAgent: "Mozilla/5.0 (iPhone) AppleWebKit/605" }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "View in AR" }));
+    await waitFor(() => expect(loadCadArModelViewer).toHaveBeenCalledOnce());
+    expect(screen.getByRole("button", { name: "Opening AR…" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Opening AR…" }));
+    expect(document.querySelectorAll("model-viewer")).toHaveLength(1);
+    expect(loadCadArModelViewer).toHaveBeenCalledOnce();
   });
 });
