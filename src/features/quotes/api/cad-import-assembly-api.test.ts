@@ -5,9 +5,21 @@ const tables = vi.hoisted(() => ({ rows: {} as Record<string, Result>, imports: 
 
 function chain(result: () => Result) {
   const builder: Record<string, unknown> = {};
+  let start = 0;
+  let end: number | null = null;
   for (const method of ["select", "eq", "in", "not", "order", "limit"]) builder[method] = () => builder;
-  builder.maybeSingle = () => Promise.resolve(result());
-  builder.then = (resolve: (value: Result) => unknown) => resolve(result());
+  builder.range = (from: number, to: number) => {
+    start = from;
+    end = to;
+    return builder;
+  };
+  const page = (): Result => {
+    const full = result();
+    if (full.error || !Array.isArray(full.data) || end == null) return full;
+    return { data: (full.data as unknown[]).slice(start, end + 1), error: null };
+  };
+  builder.maybeSingle = () => Promise.resolve(page());
+  builder.then = (resolve: (value: Result) => unknown) => resolve(page());
   return builder;
 }
 
@@ -16,7 +28,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 vi.mock("./shared/rpc", () => ({ untypedSupabase: { from: () => chain(() => tables.imports) } }));
 
-import { BOM_LOOKUP_CONCURRENCY, fetchImportedAssembly, mapWithConcurrency, mergeBomLines } from "./cad-import-assembly-api";
+import { BOM_LOOKUP_CONCURRENCY, POSTGREST_PAGE, fetchAllRows, fetchImportedAssembly, mapWithConcurrency, mergeBomLines } from "./cad-import-assembly-api";
 
 beforeEach(() => {
   tables.rows = {};
@@ -75,6 +87,29 @@ describe("fetchImportedAssembly", () => {
     expect(assembly?.lines[0]).toMatchObject({ name: "CHILD", quantity: 3 });
     expect(assembly?.placements).toBe(12);
   });
+
+  it("pages assembly_bom_lines past the PostgREST 1000-row cap", async () => {
+    tables.imports = {
+      data: [{ status: "succeeded", root_item_version_id: "rv", configuration_name: null, report: null }],
+      error: null,
+    };
+    const bom = Array.from({ length: POSTGREST_PAGE + 1 }, (_, index) => ({
+      child_item_version_id: "cv",
+      quantity: 1,
+      is_bought_part: false,
+      configuration_name: null,
+      id: `line-${index}`,
+    }));
+    tables.rows = {
+      item_versions: { data: [{ id: "cv", item_id: "ci" }], error: null },
+      items: { data: [{ id: "ci", display_name: "CHILD", part_number: null }], error: null },
+      assembly_bom_lines: { data: bom, error: null },
+    };
+    const assembly = await fetchImportedAssembly("job-1");
+    expect(assembly?.lines).toHaveLength(1);
+    expect(assembly?.lines[0]?.quantity).toBe(POSTGREST_PAGE + 1);
+    expect(assembly?.placements).toBe(POSTGREST_PAGE + 1);
+  });
 });
 
 describe("mapWithConcurrency", () => {
@@ -104,5 +139,23 @@ describe("mapWithConcurrency", () => {
 
   it("is used by the assembly loader so a 4-way cap is the published bound", () => {
     expect(BOM_LOOKUP_CONCURRENCY).toBe(4);
+  });
+});
+
+describe("fetchAllRows", () => {
+  it("requests another page when the first page is full, including a list longer than 1000", async () => {
+    const rows = Array.from({ length: POSTGREST_PAGE + 1 }, (_, index) => index);
+    const ranges: Array<[number, number]> = [];
+    const loaded = await fetchAllRows<number>(async (from, to) => {
+      ranges.push([from, to]);
+      return { data: rows.slice(from, to + 1), error: null };
+    });
+    expect(loaded).toHaveLength(POSTGREST_PAGE + 1);
+    expect(loaded[0]).toBe(0);
+    expect(loaded[POSTGREST_PAGE]).toBe(POSTGREST_PAGE);
+    expect(ranges).toEqual([
+      [0, POSTGREST_PAGE - 1],
+      [POSTGREST_PAGE, POSTGREST_PAGE * 2 - 1],
+    ]);
   });
 });

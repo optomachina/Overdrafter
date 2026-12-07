@@ -80,6 +80,8 @@ export function mergeBomLines(
 export const BOM_LOOKUP_CHUNK = 100;
 /** At most this many version/item lookups run at once. */
 export const BOM_LOOKUP_CONCURRENCY = 4;
+/** PostgREST's default max rows per request. List reads page until a short page. */
+export const POSTGREST_PAGE = 1000;
 
 /** Run `work` over `items` with at most `concurrency` calls in flight. Results stay in input order. */
 export async function mapWithConcurrency<T, R>(
@@ -102,6 +104,20 @@ export async function mapWithConcurrency<T, R>(
     }),
   );
   return out;
+}
+
+/** Load every row of a PostgREST list, paging past the default 1000-row cap. Pages are stable when the query orders by a unique key. */
+export async function fetchAllRows<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += POSTGREST_PAGE) {
+    const { data, error } = await page(from, from + POSTGREST_PAGE - 1);
+    if (error) throw error;
+    const rows = data ?? [];
+    out.push(...rows);
+    if (rows.length < POSTGREST_PAGE) return out;
+  }
 }
 
 /**
@@ -128,13 +144,21 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
   const rootItem = await supabase.from("items").select("display_name").eq("id", root.data.item_id).maybeSingle();
   if (rootItem.error) throw rootItem.error;
 
-  const bom = await supabase
-    .from("assembly_bom_lines")
-    .select("child_item_version_id, quantity, is_bought_part, configuration_name")
-    .eq("assembly_item_version_id", rootVersionId);
-  if (bom.error) throw bom.error;
+  const bomRows = await fetchAllRows<{
+    child_item_version_id: string;
+    quantity: number;
+    is_bought_part: boolean;
+    configuration_name: string | null;
+  }>((from, to) =>
+    supabase
+      .from("assembly_bom_lines")
+      .select("child_item_version_id, quantity, is_bought_part, configuration_name")
+      .eq("assembly_item_version_id", rootVersionId)
+      .order("id")
+      .range(from, to),
+  );
 
-  const childVersionIds = [...new Set(bom.data.map((line) => line.child_item_version_id))];
+  const childVersionIds = [...new Set(bomRows.map((line) => line.child_item_version_id))];
   const names = new Map<string, { itemId: string; name: string; partNumber: string | null }>();
   // Chunked so a large assembly never builds a request URL a proxy would refuse.
   // Lookups for different chunks run in parallel, capped so a huge BOM cannot open hundreds of requests at once.
@@ -156,7 +180,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
   for (const row of loaded.flat()) names.set(row.versionId, { itemId: row.itemId, name: row.name, partNumber: row.partNumber });
 
   const lines = mergeBomLines(
-    bom.data.flatMap((line) => {
+    bomRows.flatMap((line) => {
       const child = names.get(line.child_item_version_id);
       return child
         ? [{ ...child, configuration: line.configuration_name, quantity: line.quantity, purchased: line.is_bought_part }]
@@ -168,7 +192,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     configurationName: typeof row.configuration_name === "string" ? row.configuration_name : null,
     status: row.status === "partial" ? "partial" : "succeeded",
     lines,
-    placements: bom.data.reduce((sum, line) => sum + line.quantity, 0),
+    placements: bomRows.reduce((sum, line) => sum + line.quantity, 0),
     warnings: readWarnings(row.report),
   };
 }
