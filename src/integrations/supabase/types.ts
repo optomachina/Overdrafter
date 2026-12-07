@@ -4650,6 +4650,10 @@ export type Database = {
         Args: { p_id: string; p_worker: string; p_error: string }
         Returns: string
       }
+      native_conversion_pending_step_scans: {
+        Args: { p_limit?: number; p_settled?: string[] }
+        Returns: { job_file_id: string; job_id: string; part_id: string }[]
+      }
       native_conversion_record_export: {
         Args: { p_id: string; p_worker: string; p_configuration: string | null; p_dropped: Json }
         Returns: number
@@ -5668,6 +5672,10 @@ export type Database = {
       }
       api_update_project: {
         Args: { p_description?: string; p_name: string; p_project_id: string }
+        Returns: string
+      }
+      api_worker_quote_cad_file_id: {
+        Args: { p_part_id: string }
         Returns: string
       }
       api_worker_session_eligibility: {

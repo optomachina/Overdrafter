@@ -22,7 +22,7 @@ declare
   "public.api_prepare_job_file_upload(uuid,text,public.job_file_kind,text,bigint,text)": "686d958f0545bee88af127afa5a88860",
   "public.api_finalize_job_file_upload(uuid,text,text,text,public.job_file_kind,text,bigint,text)": "fcbee1db0a164cf78f2dd356dcb85c55",
   "public.api_authorize_xometry_beta_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)": "5d7e026241a0346a6624063e86a088f7",
-  "public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)": "254e6ce84f67dae43d9664adf4b85673",
+  "public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)": "3ad07612834580a009b8b695f5e57321",
   "public.api_request_manual_quote(uuid,boolean)": "8e5f10dabbf9c8c6420e2c14e9b01e79"
 }'::jsonb;
   v_expected record;
@@ -68,7 +68,7 @@ begin
       ('public.api_authorize_xometry_beta_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)', '571b326dd5ab8a12389d9e8e39265374'),
       ('private.xometry_beta_worker_dispatch_core(uuid,uuid,jsonb,text,timestamptz)', '5d7e026241a0346a6624063e86a088f7'),
       ('public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)', 'bb800ea3d7e9d2e850f30eddad2e8fa3'),
-      ('private.provider_worker_dispatch_core(uuid,uuid,jsonb,text,timestamptz)', '254e6ce84f67dae43d9664adf4b85673'),
+      ('private.provider_worker_dispatch_core(uuid,uuid,jsonb,text,timestamptz)', '3ad07612834580a009b8b695f5e57321'),
       ('public.api_request_manual_quote(uuid,boolean)', 'ae6ef2e4c3cc9170dbcfe21f77aa8b83'),
       ('private.manual_quote_request_core(uuid,boolean)', '8e5f10dabbf9c8c6420e2c14e9b01e79'),
       ('private.export_control_manual_quote_denial(uuid)', '24fc5eb8424a0d090a2383abc9d4eab3')
