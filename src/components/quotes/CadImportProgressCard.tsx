@@ -23,6 +23,9 @@ const SOURCE_LABEL: Record<CadImport["sourceKind"], string> = {
 
 /** The worker's error text is internal; only these codes get their own line. */
 function failureDetail(error: string | null): string {
+  if (error === "no_solidworks_files") {
+    return "The zip has no SOLIDWORKS parts or assemblies. Add .SLDPRT/.SLDASM files and upload it again.";
+  }
   if (error?.startsWith("source_too_large")) {
     return cadPackageTooLargeMessage("The package");
   }

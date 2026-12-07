@@ -25,6 +25,9 @@ function renderCard() {
 }
 
 describe("CAD import progress", () => {
+  it("explains empty SOLIDWORKS archives", () => {
+    expect(getCadImportCopy({ ...base, status: "failed", error: "no_solidworks_files" }).detail).toBe("The zip has no SOLIDWORKS parts or assemblies. Add .SLDPRT/.SLDASM files and upload it again.");
+  });
   it.each([
     ["queued", "QUEUE", "Waiting to start."],
     ["running", "RUN", "1 of 3 parts imported."],

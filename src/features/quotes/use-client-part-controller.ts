@@ -1753,14 +1753,17 @@ export function useClientPartController(
   };
 
   /** Saves a field patch over the server draft; resolves false when nothing was saved. */
-  const saveRequestPatch = async (next: Partial<ClientPartRequestUpdateInput>): Promise<boolean> => {
+  const saveRequestPatch = async (
+    next: Partial<ClientPartRequestUpdateInput>,
+    base: ClientPartRequestUpdateInput | null = fallbackRequestDraft,
+  ): Promise<boolean> => {
     // The server draft still holds the override a pending reset removes (OVD-1155).
-    if (!fallbackRequestDraft || resetFieldMutation.isPending || resetRefreshRequired) {
+    if (!base || resetFieldMutation.isPending || resetRefreshRequired) {
       return false;
     }
 
     const payload = {
-      ...fallbackRequestDraft,
+      ...base,
       ...next,
     } satisfies ClientPartRequestUpdateInput;
     const preservedDraft = requestDraft ? { ...requestDraft, ...next } : payload;
@@ -1803,6 +1806,11 @@ export function useClientPartController(
    * so the popup keeps the denial; the popup re-runs the check after success.
    */
   const handleApplyQuoteRequestFix = async (fix: QuoteRequestFix): Promise<void> => {
+    if (fix === "save_request_details") {
+      // Approve exactly what is on screen, including edits not yet saved.
+      if (!(await saveRequestPatch({}, requestDraft ?? fallbackRequestDraft))) throw new Error("The request details were not saved.");
+      return;
+    }
     if (fix === "use_6061_t6") {
       if (!(await saveRequestPatch({ material: BETA_6061_T6_MATERIAL }))) {
         throw new Error("The material change was not saved.");

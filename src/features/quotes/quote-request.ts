@@ -1,4 +1,5 @@
 import type {
+  JobFileRecord,
   ClientQuoteRequestStatus,
   PartAggregate,
   QuoteRequestRecord,
@@ -60,6 +61,8 @@ function hasQuoteCompatibleServiceKinds(job: JobRecord) {
 function buildBlockerReasons(input: {
   job: JobRecord;
   part: PartAggregate | null;
+  files?: JobFileRecord[];
+  preparing?: boolean;
   isCotsPart?: boolean;
 }): string[] {
   const { job, part } = input;
@@ -80,7 +83,13 @@ function buildBlockerReasons(input: {
   }
 
   if (!part) {
-    reasons.push("This part is still being prepared.");
+    reasons.push(input.preparing
+      ? "Still preparing this part."
+      : input.files?.length === 0
+      ? "Nothing was uploaded to this part. The upload was interrupted; upload the files again."
+      : input.files?.length === 1 && /\.zip$/i.test(input.files[0].original_name)
+        ? "This zip has not been imported as an assembly. Upload it again to import it."
+        : "This part is still being prepared.");
     return reasons;
   }
 
@@ -183,6 +192,9 @@ function sanitizeClientFailureReason(failureReason: string | null | undefined) {
 export function buildQuoteRequestViewModel(input: {
   job: JobRecord;
   part: PartAggregate | null;
+  files?: JobFileRecord[];
+  /** True while the upload or the part detail is still in flight; blocks the "nothing was uploaded" copy. */
+  preparing?: boolean;
   latestQuoteRequest: QuoteRequestRecord | null;
   latestQuoteRun: QuoteRunRecord | null;
   isCotsPart?: boolean;
@@ -190,6 +202,8 @@ export function buildQuoteRequestViewModel(input: {
   const blockerReasons = buildBlockerReasons({
     job: input.job,
     part: input.part,
+    files: input.files,
+    preparing: input.preparing,
     isCotsPart: input.isCotsPart,
   });
   const latestRequest = input.latestQuoteRequest;

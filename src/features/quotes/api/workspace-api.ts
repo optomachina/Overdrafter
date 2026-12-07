@@ -38,7 +38,7 @@ import {
   isJobArchivingSchemaUnavailable,
   markClientActivityFeedAvailability,
 } from "./shared/schema-runtime";
-import { buildClientPartAggregateFromMetadata } from "./shared/normalizers";
+import { buildClientPartAggregateFromMetadata, findDerivedStepFile } from "./shared/normalizers";
 import {
   buildJobPartSummaries,
   buildJobSelectionState,
@@ -508,6 +508,7 @@ export async function fetchClientQuoteWorkspaceByJobIds(
         : {
             ...primaryPart,
             cadFile: primaryPart.cad_file_id ? fileById.get(primaryPart.cad_file_id) ?? null : null,
+            derivedStepFile: findDerivedStepFile(jobFiles, primaryPart.cad_file_id ? fileById.get(primaryPart.cad_file_id) ?? null : null),
             drawingFile: primaryPart.drawing_file_id ? fileById.get(primaryPart.drawing_file_id) ?? null : null,
             extraction: null,
             approvedRequirement: null,

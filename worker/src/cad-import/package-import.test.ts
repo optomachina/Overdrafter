@@ -310,6 +310,37 @@ describe("Pack and Go import with the real SOLIDWORKS fixtures", () => {
 });
 
 describe("Pack and Go planning (approved defaults)", () => {
+  it("finds roots in flat archives and part-only archives", async () => {
+    const top = assemblyInfo([configuration("Default", [component("Sub", "Sub.SLDASM"), component("Plate", "Plate.SLDPRT")], true)]);
+    const sub = assemblyInfo([configuration("Default", [component("Pin", "Pin.SLDPRT")], true)]);
+    const { zip, readFile } = fakeZip({ "../vendor-parts/Top.SLDASM": top, "../vendor-parts/Sub.SLDASM": sub, "../vendor-parts/Plate.SLDPRT": info({}), "../vendor-parts/Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.rootKeys).toHaveLength(1);
+    expect(plan.nodes.find((node) => node.key === plan.rootKeys[0])?.fileName).toBe("Top.SLDASM");
+    const { ports, record } = fakePorts({ source: zip });
+    expect(["succeeded", "partial"]).toContain((await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).status);
+    const parts = fakeZip({ "Plate.SLDPRT": info({}), "Pin.SLDPRT": info({}) });
+    expect(planPackAndGo(parts.zip, { readFile: parts.readFile }).rootKeys).toHaveLength(2);
+  });
+
+  it("closes an archive with no SOLIDWORKS files as failed without writes", async () => {
+    const { zip, readFile } = fakeZip({}, ["readme.txt"]);
+    const { ports, calls, uploads, record } = fakePorts({ source: zip });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "failed", error: "no_solidworks_files" });
+    expect(finishOf(calls)).toMatchObject({ p_status: "failed", p_report: { errors: [expect.objectContaining({ code: "no_solidworks_files" })] } });
+    expect(uploads.size).toBe(0);
+    expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
+  });
+  it("ignores __MACOSX metadata at any depth, like the browser", () => {
+    const { zip, readFile } = fakeZip({ "Plate.SLDPRT": info({}), "pack/__MACOSX/Plate.SLDPRT": info({}), "pack/__macosx/Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.nodes.map((node) => node.fileName)).toEqual(["Plate.SLDPRT"]);
+  });
+  it("ignores __MACOSX metadata under backslash-separated paths", () => {
+    const { zip, readFile } = fakeZip({ "Plate.SLDPRT": info({}), "pack\\__MACOSX\\Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.nodes.map((node) => node.fileName)).toEqual(["Plate.SLDPRT"]);
+  });
   it("builds the BOM from the last-saved configuration and keeps the others", () => {
     const top = assemblyInfo([
       configuration("Long", [component("Plate", "Plate.SLDPRT"), component("Plate", "Plate.SLDPRT", { instanceNumber: 2 })], false),

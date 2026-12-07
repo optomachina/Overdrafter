@@ -1,12 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode, type ComponentProps } from "react";
 import type { ProviderFanoutPlan } from "@/features/quotes/provider-fanout";
 import { describe, expect, it, vi } from "vitest";
 import {
   XometryBetaDispatchConfirmationDialog,
   type XometryBetaDispatchScope,
 } from "./XometryBetaDispatchConfirmationDialog";
+
+const detectUnits = vi.hoisted(() => vi.fn(async (): Promise<"inch" | "millimeter" | null> => null));
+vi.mock("@/features/quotes/step-units", () => ({ detectCadUnits: detectUnits }));
 
 const sourcingApi = vi.hoisted(() => ({
   confirmSourcingDestination: vi.fn(),
@@ -441,6 +444,7 @@ describe("one-click fixes", () => {
   it.each([
     ["xometry_beta_6061_t6_required", "use_6061_t6", "Use 6061-T6 aluminum"],
     ["xometry_beta_as_machined_required", "quote_as_machined", "Quote as machined (price won't include the finish)"],
+    ["xometry_beta_approved_requirements_required", "save_request_details", "Approve request details as shown"],
   ] as const)("%s applies %s and checks again automatically", async (code, fix, label) => {
     const order: string[] = [];
     const onApplyFix = vi.fn(async () => { order.push("fix"); });
@@ -575,5 +579,77 @@ describe("ProviderDispatchConfirmationDialog for Fictiv (OVD-673)", () => {
 
     expect(screen.queryByLabelText(consentLabel)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: submitName })).toBeDisabled();
+  });
+});
+
+
+describe("detected CAD units", () => {
+  it("applies detected units and labels the selection", async () => {
+    detectUnits.mockResolvedValueOnce("millimeter");
+    const { props } = renderDialog();
+    await waitFor(() => expect(props.onDeclaredModelUnitsChange).toHaveBeenCalledWith("millimeter"));
+    expect(screen.getByText(/Detected from the CAD file/)).toBeInTheDocument();
+  });
+
+  it("does not override a choice made while detection is pending", async () => {
+    let resolve!: (value: "millimeter") => void;
+    detectUnits.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const { props } = renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Inches" }));
+    await act(async () => { resolve("millimeter"); });
+    expect(props.onDeclaredModelUnitsChange).toHaveBeenLastCalledWith("inch");
+    expect(props.onDeclaredModelUnitsChange).not.toHaveBeenCalledWith("millimeter");
+  });
+
+  it("still applies detected units when the parent passes a new callback while detection is pending", async () => {
+    let resolve!: (value: "millimeter") => void;
+    detectUnits.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const { props, rerender } = renderDialog();
+    const nextCallback = vi.fn();
+    rerender(<XometryBetaDispatchConfirmationDialog {...props} onDeclaredModelUnitsChange={nextCallback} />);
+    await act(async () => { resolve("millimeter"); });
+    expect(nextCallback).toHaveBeenCalledWith("millimeter");
+    expect(screen.getByText(/Detected from the CAD file/)).toBeInTheDocument();
+  });
+
+  it("re-runs detection when the STEP file arrives after the dialog opens", async () => {
+    detectUnits.mockClear();
+    detectUnits.mockResolvedValueOnce(null).mockResolvedValueOnce("millimeter");
+    const { props, rerender } = renderDialog();
+    await waitFor(() => expect(detectUnits).toHaveBeenCalledTimes(1));
+    const stepFile = { id: "file-1", storage_path: "synthetic/part.step", original_name: "part.step" } as NonNullable<ComponentProps<typeof XometryBetaDispatchConfirmationDialog>["stepFile"]>;
+    rerender(<XometryBetaDispatchConfirmationDialog {...props} stepFile={stepFile} />);
+    await waitFor(() => expect(props.onDeclaredModelUnitsChange).toHaveBeenCalledWith("millimeter"));
+    expect(detectUnits).toHaveBeenLastCalledWith(stepFile);
+  });
+
+  it("does not overwrite a user's choice when the STEP file arrives late", async () => {
+    detectUnits.mockClear();
+    detectUnits.mockResolvedValue("millimeter");
+    const { props, rerender } = renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Inches" }));
+    const stepFile = { id: "file-2", storage_path: "synthetic/other.step", original_name: "other.step" } as NonNullable<ComponentProps<typeof XometryBetaDispatchConfirmationDialog>["stepFile"]>;
+    rerender(<XometryBetaDispatchConfirmationDialog {...props} stepFile={stepFile} />);
+    await waitFor(() => expect(detectUnits).toHaveBeenLastCalledWith(stepFile));
+    await act(async () => {});
+    expect(props.onDeclaredModelUnitsChange).not.toHaveBeenCalledWith("millimeter");
+    detectUnits.mockResolvedValue(null);
+  });
+
+  it("restarts detection after a StrictMode effect replay", async () => {
+    detectUnits.mockClear();
+    detectUnits.mockResolvedValue("inch");
+    const props = {
+      declaredModelUnits: null,
+      onConfirm: vi.fn(),
+      onDeclaredModelUnitsChange: vi.fn(),
+      onOpenChange: vi.fn(),
+      onRetryScope: vi.fn(),
+      open: true,
+      scope: null,
+    } satisfies ComponentProps<typeof XometryBetaDispatchConfirmationDialog>;
+    render(<StrictMode><XometryBetaDispatchConfirmationDialog {...props} /></StrictMode>);
+    await waitFor(() => expect(props.onDeclaredModelUnitsChange).toHaveBeenCalledWith("inch"));
+    detectUnits.mockResolvedValue(null);
   });
 });
