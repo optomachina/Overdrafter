@@ -668,7 +668,7 @@ export type QuoteRequestFix = "use_6061_t6" | "quote_as_machined" | "save_reques
 export const BETA_6061_T6_MATERIAL = "6061-T6 aluminum";
 
 export const QUOTE_REQUEST_FIX_LABELS: Readonly<Record<QuoteRequestFix, string>> = {
-  save_request_details: "Save request details",
+  save_request_details: "Approve request details as shown",
   use_6061_t6: "Use 6061-T6 aluminum",
   quote_as_machined: "Quote as machined (price won't include the finish)",
 };
@@ -703,7 +703,7 @@ export function getXometryBetaScopeFailureMessage(
   switch (getXometryBetaScopeDenialCode(error)) {
     case "xometry_beta_approved_requirements_required":
     case "provider_dispatch_approved_requirements_required":
-      return "Save this part's request details so they can be approved, then check again.";
+      return "This part's request details aren't approved yet. Review the Request fields on this page, then approve them exactly as shown, or save changes there first. Then check again.";
     case "xometry_beta_trusted_step_required":
     case "provider_dispatch_trusted_cad_required":
       return "This part's CAD file isn't a verified STEP yet, so it can't be quoted. Upload a STEP file of this part to quote it now.";

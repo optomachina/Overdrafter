@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ComponentProps } from "react";
+import { StrictMode, type ComponentProps } from "react";
 import type { ProviderFanoutPlan } from "@/features/quotes/provider-fanout";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -444,7 +444,7 @@ describe("one-click fixes", () => {
   it.each([
     ["xometry_beta_6061_t6_required", "use_6061_t6", "Use 6061-T6 aluminum"],
     ["xometry_beta_as_machined_required", "quote_as_machined", "Quote as machined (price won't include the finish)"],
-    ["xometry_beta_approved_requirements_required", "save_request_details", "Save request details"],
+    ["xometry_beta_approved_requirements_required", "save_request_details", "Approve request details as shown"],
   ] as const)("%s applies %s and checks again automatically", async (code, fix, label) => {
     const order: string[] = [];
     const onApplyFix = vi.fn(async () => { order.push("fix"); });
@@ -599,5 +599,33 @@ describe("detected CAD units", () => {
     await act(async () => { resolve("millimeter"); });
     expect(props.onDeclaredModelUnitsChange).toHaveBeenLastCalledWith("inch");
     expect(props.onDeclaredModelUnitsChange).not.toHaveBeenCalledWith("millimeter");
+  });
+
+  it("still applies detected units when the parent passes a new callback while detection is pending", async () => {
+    let resolve!: (value: "millimeter") => void;
+    detectUnits.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const { props, rerender } = renderDialog();
+    const nextCallback = vi.fn();
+    rerender(<XometryBetaDispatchConfirmationDialog {...props} onDeclaredModelUnitsChange={nextCallback} />);
+    await act(async () => { resolve("millimeter"); });
+    expect(nextCallback).toHaveBeenCalledWith("millimeter");
+    expect(screen.getByText(/Detected from the CAD file/)).toBeInTheDocument();
+  });
+
+  it("restarts detection after a StrictMode effect replay", async () => {
+    detectUnits.mockClear();
+    detectUnits.mockResolvedValue("inch");
+    const props = {
+      declaredModelUnits: null,
+      onConfirm: vi.fn(),
+      onDeclaredModelUnitsChange: vi.fn(),
+      onOpenChange: vi.fn(),
+      onRetryScope: vi.fn(),
+      open: true,
+      scope: null,
+    } satisfies ComponentProps<typeof XometryBetaDispatchConfirmationDialog>;
+    render(<StrictMode><XometryBetaDispatchConfirmationDialog {...props} /></StrictMode>);
+    await waitFor(() => expect(props.onDeclaredModelUnitsChange).toHaveBeenCalledWith("inch"));
+    detectUnits.mockResolvedValue(null);
   });
 });
