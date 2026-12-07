@@ -1,3 +1,5 @@
+import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
+import { useImportedPartCollection } from "@/features/quotes/use-imported-part-collection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Box, FolderKanban, Search } from "lucide-react";
@@ -175,6 +177,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
     kind === "part" ? controller.prefetchPart(id) : controller.prefetchProject(id),
   );
   const [searchParams, setSearchParams] = useSearchParams();
+  const showPurchased = searchParams.get("purchased") === "show";
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const requestedQuoteFilter = parsePartQuoteFilter(searchParams.get(PART_QUOTE_FILTER_PARAM));
   const setQuoteFilter = (next: PartQuoteFilter) =>
@@ -226,6 +229,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
 
     return assets;
   }, [quoteWorkspace.workspaceQuery.data]);
+  const importedCollection = useImportedPartCollection(jobIds, Boolean(controller.user), controller.workspaceAccessScope);
   const projects = useMemo(
     () =>
       controller.sidebarProjects.map((project) => ({
@@ -245,9 +249,11 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         projectIdsByJobId: controller.navigationModel.partToProjectIds,
         metadataByJobId: quoteWorkspace.metadataByJobId,
         appMode,
+        importedAssemblies: importedCollection.data,
       }),
     [
       appMode,
+      importedCollection.data,
       controller.accessibleJobs,
       controller.navigationModel.partToProjectIds,
       controller.summariesByJobId,
@@ -279,9 +285,10 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
   const rows = useMemo(
     () =>
       filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds)
+        .filter((row) => showPurchased || !row.purchased)
         .filter((row) => !showUnusedOnly || bulk.unusedIds.has(row.id))
         .map(bulk.toBulkRow),
-    [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly],
+    [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly, showPurchased],
   );
 
   function renderParts() {
@@ -355,14 +362,15 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         onCreateProject={bulk.onCreateProject}
         renderRow={(row) => {
           const previewSource = row.kind === "part" ? cadPreviewSourcesByJobId.get(row.id) : null;
-          const previewAsset = row.kind === "part" ? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
+          const previewAsset = row.kind === "part" ? row.importedPreview ?? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
 
           return (
+            <div>
             <Link
               to={withLocalFixtureContext(row.href)}
-              onMouseEnter={() => rowPrefetch.schedule(row.kind, row.id)}
+              onMouseEnter={() => rowPrefetch.schedule(row.kind, row.sourceJobId ?? row.id)}
               onMouseLeave={rowPrefetch.cancel}
-              onFocus={() => rowPrefetch.schedule(row.kind, row.id)}
+              onFocus={() => rowPrefetch.schedule(row.kind, row.sourceJobId ?? row.id)}
               onBlur={rowPrefetch.cancel}
               className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
             >
@@ -399,6 +407,10 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
                 {formatUpdatedAt(row.updatedAt)}
               </span>
             </Link>
+            {row.assemblyLinks?.length ? <div className="flex flex-wrap gap-3 pb-3 pl-20 text-xs text-paper-muted" aria-label={`Assemblies using ${row.title}`}>
+              {row.assemblyLinks.map((assembly) => <Link key={assembly.href} to={withLocalFixtureContext(assembly.href)} className="underline underline-offset-2">{assembly.title}</Link>)}
+            </div> : null}
+            </div>
           );
         }}
       />
@@ -442,6 +454,17 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
             );
           })}
         </div>
+        {scope === "parts" && isCadPackageImportEnabled() ? (
+          <button type="button" aria-pressed={showPurchased}
+            onClick={() => setSearchParams((current) => {
+              const params = new URLSearchParams(current);
+              if (showPurchased) params.delete("purchased"); else params.set("purchased", "show");
+              return params;
+            }, { replace: true })}
+            className="ml-3 min-h-11 rounded-[2px] border border-paper-hairline px-3 text-xs text-paper-muted aria-pressed:bg-paper-ink aria-pressed:text-paper">
+            Show purchased
+          </button>
+        ) : null}
         {scope === "parts" ? <UnusedFilter checked={showUnusedOnly} onChange={setShowUnusedOnly} /> : null}
       </div>
 

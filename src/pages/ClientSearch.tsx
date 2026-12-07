@@ -1,3 +1,4 @@
+import { useImportedPartCollection } from "@/features/quotes/use-imported-part-collection";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Box, FileText, FolderKanban, PlusSquare, Search } from "lucide-react";
@@ -47,6 +48,7 @@ export default function ClientSearch() {
     Boolean(controller.user),
     controller.workspaceAccessScope,
   );
+  const importedCollection = useImportedPartCollection(jobIds, Boolean(controller.user), controller.workspaceAccessScope);
   const projects = useMemo(
     () =>
       controller.sidebarProjects.map((project) => ({
@@ -66,9 +68,11 @@ export default function ClientSearch() {
         projectIdsByJobId: controller.navigationModel.partToProjectIds,
         metadataByJobId: quoteWorkspace.metadataByJobId,
         appMode,
+        importedAssemblies: importedCollection.data,
       }),
     [
       appMode,
+      importedCollection.data,
       controller.accessibleJobs,
       controller.navigationModel.partToProjectIds,
       controller.summariesByJobId,

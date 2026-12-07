@@ -1,8 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImportedAssemblyPanel } from "./ImportedAssemblyPanel";
 import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
+
+const fetchParts = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: fetchParts }));
+vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({ VersionHistoryPanel: ({ jobFileId }: { jobFileId: string }) => <section aria-label="Version history">{jobFileId}</section> }));
 
 const fetchAssembly = vi.hoisted(() => vi.fn());
 const flag = vi.hoisted(() => ({ enabled: true }));
@@ -27,9 +32,9 @@ const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): Imp
   ...overrides,
 });
 
-function renderPanel() {
+function renderPanel(path = "/assemblies/package") {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-  return render(<QueryClientProvider client={client}><ImportedAssemblyPanel jobId="job-1" /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" /></MemoryRouter></QueryClientProvider>);
 }
 
 describe("ImportedAssemblyPanel", () => {
@@ -84,5 +89,30 @@ describe("ImportedAssemblyPanel", () => {
     const third = renderPanel();
     expect(third.container.textContent).toBe("");
     expect(fetchAssembly).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("focused imported part detail", () => {
+  it("opens a part beyond the initial BOM slice, highlights its line and reuses available version history", async () => {
+    const data = assembly(40);
+    data.lines[30].itemId = "selected-part";
+    fetchAssembly.mockResolvedValue(data);
+    fetchParts.mockResolvedValue([{ jobId: "job-1", name: data.name, parts: [{ itemId: "selected-part", name: "PART 030", partNumber: "BR-30", purchased: false, preview: null, jobFileId: "synthetic-cad-file" }] }]);
+    renderPanel("/assemblies/package?item=selected-part");
+    const detail = await screen.findByRole("region", { name: "Imported part detail" });
+    await vi.waitFor(() => expect(detail.textContent).toContain("BR-30"));
+    expect(screen.getByRole("heading", { name: "PART 030" })).toBeTruthy();
+    expect(screen.getByRole("row", { selected: true }).textContent).toContain("PART 030");
+    expect(screen.getByRole("region", { name: "Version history" }).textContent).toContain("synthetic-cad-file");
+    expect(document.activeElement).toBe(detail);
+  });
+
+  it("keeps the assembly usable if the selected part cannot be read", async () => {
+    fetchAssembly.mockResolvedValue(assembly(1));
+    fetchParts.mockRejectedValue(new Error("Read unavailable"));
+    renderPanel("/assemblies/package?item=missing");
+    expect(await screen.findByText(/This imported part could not be loaded/)).toBeTruthy();
+    expect(screen.getByText("Synthetic Assembly")).toBeTruthy();
   });
 });

@@ -4,6 +4,7 @@ import { untypedSupabase } from "./shared/rpc";
 /** One row of the imported assembly's bill of materials, merged across placements. */
 export type ImportedAssemblyLine = {
   key: string;
+  itemId?: string;
   name: string;
   partNumber: string | null;
   configuration: string | null;
@@ -64,6 +65,7 @@ export function mergeBomLines(
     } else {
       merged.set(key, {
         key,
+        itemId: line.itemId,
         name: line.name,
         partNumber: line.partNumber,
         configuration: line.configuration,
@@ -159,7 +161,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
   );
 
   const childVersionIds = [...new Set(bomRows.map((line) => line.child_item_version_id))];
-  const names = new Map<string, { itemId: string; name: string; partNumber: string | null }>();
+  const names = new Map<string, { itemId: string; name: string; partNumber: string | null; purchased: boolean }>();
   // Chunked so a large assembly never builds a request URL a proxy would refuse.
   // Lookups for different chunks run in parallel, capped so a huge BOM cannot open hundreds of requests at once.
   const chunks: string[][] = [];
@@ -170,20 +172,24 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     const versions = await supabase.from("item_versions").select("id, item_id").in("id", ids);
     if (versions.error) throw versions.error;
     const itemIds = [...new Set(versions.data.map((version) => version.item_id))];
-    const items = await supabase.from("items").select("id, display_name, part_number").in("id", itemIds);
+    // The import migration adds is_purchased; generated client types predate that column.
+    const items = await supabase.from("items").select("id, display_name, part_number, is_purchased").in("id", itemIds) as unknown as {
+      data: { id: string; display_name: string; part_number: string | null; is_purchased?: boolean }[];
+      error: unknown;
+    };
     if (items.error) throw items.error;
     return versions.data.flatMap((version) => {
       const item = items.data.find((entry) => entry.id === version.item_id);
-      return item ? [{ versionId: version.id, itemId: item.id, name: item.display_name, partNumber: item.part_number }] : [];
+      return item ? [{ versionId: version.id, itemId: item.id, name: item.display_name, partNumber: item.part_number, purchased: Boolean(item.is_purchased) }] : [];
     });
   });
-  for (const row of loaded.flat()) names.set(row.versionId, { itemId: row.itemId, name: row.name, partNumber: row.partNumber });
+  for (const row of loaded.flat()) names.set(row.versionId, { itemId: row.itemId, name: row.name, partNumber: row.partNumber, purchased: row.purchased });
 
   const lines = mergeBomLines(
     bomRows.flatMap((line) => {
       const child = names.get(line.child_item_version_id);
       return child
-        ? [{ ...child, configuration: line.configuration_name, quantity: line.quantity, purchased: line.is_bought_part }]
+        ? [{ ...child, configuration: line.configuration_name, quantity: line.quantity, purchased: child.purchased || line.is_bought_part }]
         : [];
     }),
   );

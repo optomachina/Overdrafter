@@ -13,7 +13,7 @@ import { TrashDeleteDialog } from "./TrashDeleteDialog";
 import { BUTTON, DANGER } from "./trash-dialog-styles";
 import { cn } from "@/lib/utils";
 
-export type BulkListItem = { id: string; name: string; meta?: string | null };
+export type BulkListItem = { id: string; name: string; meta?: string | null; selectable?: boolean };
 export type BulkNoun = { one: string; many: string };
 export type BulkDeleteWarning = { title: string; body: string; lines: { name: string; detail: string }[] };
 
@@ -113,7 +113,7 @@ export type BulkSelectListProps<T extends BulkListItem> = Readonly<{
 }>;
 
 /**
- * A list with a checkbox on every row, select-all in the header, a sticky bulk bar and a delete
+ * A list with checkboxes on selectable rows, select-all in the header, a sticky bulk bar and a delete
  * confirmation. Selection rules live in useListSelection; this component only renders them.
  */
 export function BulkSelectList<T extends BulkListItem>({
@@ -128,12 +128,12 @@ export function BulkSelectList<T extends BulkListItem>({
   onCreateProject,
   empty,
 }: BulkSelectListProps<T>) {
-  const ids = items.map((item) => item.id);
+  const ids = items.filter((item) => item.selectable !== false).map((item) => item.id);
   const selection = useListSelection(ids);
   const [pending, setPending] = useState<T[] | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const deleteButtonRef = useRef<HTMLButtonElement>(null);
-  const selectedItems = items.filter((item) => selection.isSelected(item.id));
+  const selectedItems = items.filter((item) => item.selectable !== false && selection.isSelected(item.id));
   const count = selection.selectedCount;
   const scope =
     count === 0
@@ -194,7 +194,7 @@ export function BulkSelectList<T extends BulkListItem>({
           <HeaderCheckbox
             state={selection.headerState}
             label={`Select all visible ${noun.many}`}
-            disabled={items.length === 0}
+            disabled={ids.length === 0}
             onChange={selection.setAllFromHeader}
           />
         </span>
@@ -215,19 +215,19 @@ export function BulkSelectList<T extends BulkListItem>({
               key={item.id}
               role="listitem"
               data-selected={isSelected ? "true" : undefined}
-              onClickCapture={handleRowClickCapture(item.id)}
+              onClickCapture={item.selectable === false ? undefined : handleRowClickCapture(item.id)}
               className={cn(
                 "relative grid select-none grid-cols-[32px_minmax(0,1fr)] border-t border-paper-hairline sm:grid-cols-[36px_minmax(0,1fr)]",
                 isSelected && "bg-paper-surface",
               )}
             >
               {isSelected ? <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] bg-paper-ink" /> : null}
-              <RowCheckbox
+              {item.selectable === false ? <span /> : <RowCheckbox
                 checked={isSelected}
                 label={`Select ${item.name}`}
                 quiet={count === 0}
                 onClick={(event, checked) => selection.onCheckboxClick(item.id, event, checked)}
-              />
+              />}
               <div className="min-w-0">{renderRow(item)}</div>
             </div>
           );
