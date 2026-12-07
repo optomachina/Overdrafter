@@ -336,8 +336,10 @@ export function XometryBetaDispatchConfirmationDialog({
     onDeclaredModelUnitsChange(null);
   }, [onDeclaredModelUnitsChange, open, uncertainAttempt]);
 
-  // Detection is keyed on `open` alone, with callbacks read from refs, so a parent
-  // re-render never cancels a pending run and a StrictMode remount simply restarts it.
+  // Detection is keyed on `open` and the STEP file identity, with callbacks read from refs, so a
+  // parent re-render never cancels a pending run and a StrictMode remount simply restarts it. A
+  // part detail that arrives after the dialog opens re-runs it; a user's choice is never overwritten.
+  const stepFileKey = stepFile ? `${stepFile.id}:${stepFile.storage_path}` : null;
   useEffect(() => {
     if (!open || uncertainAttemptRef.current) return;
     let active = true;
@@ -348,7 +350,7 @@ export function XometryBetaDispatchConfirmationDialog({
       }
     });
     return () => { active = false; };
-  }, [open]);
+  }, [open, stepFileKey]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     onOpenChange(nextOpen);

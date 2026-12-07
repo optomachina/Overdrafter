@@ -134,12 +134,20 @@ export async function readStoredFilePrefix(file: StoredFileLike, limit: number):
   return result;
 }
 
-/** Read the last `limit` bytes, even when the server ignores the Range header. */
-export async function readStoredFileTail(file: StoredFileLike, limit: number): Promise<Uint8Array> {
+/**
+ * Read the last `limit` bytes. If the server ignores the Range header and answers 200 with a
+ * body far larger than the window, abort without reading it and return null.
+ */
+export async function readStoredFileTail(file: StoredFileLike, limit: number): Promise<Uint8Array | null> {
   const access = await resolveStoredFileAccess(file);
   const response = await fetch(access.url, { headers: { Range: `bytes=-${limit}` } });
   if (!response.ok || !response.body) throw new Error("Unable to read file tail.");
   const reader = response.body.getReader();
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (response.status === 200 && Number.isFinite(declaredLength) && declaredLength > limit * 4) {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
   let tail = new Uint8Array(0);
   try {
     for (;;) {

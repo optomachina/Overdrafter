@@ -60,8 +60,27 @@ describe("stored-file", () => {
     createSignedUrl.mockResolvedValue({ data: { signedUrl: "https://example.test/file" }, error: null });
     fetchMock.mockResolvedValue(new Response(new Uint8Array([1, 2, 3, 4, 5])));
     const bytes = await readStoredFileTail({ storage_bucket: "synthetic", storage_path: "part.step" }, 3);
-    expect([...bytes]).toEqual([3, 4, 5]);
+    expect([...bytes!]).toEqual([3, 4, 5]);
     expect(fetchMock).toHaveBeenCalledWith("https://example.test/file", { headers: { Range: "bytes=-3" } });
+  });
+
+  it("aborts a full-body 200 tail response far above the limit and yields null", async () => {
+    createSignedUrl.mockResolvedValue({ data: { signedUrl: "https://example.test/file" }, error: null });
+    const pull = vi.fn();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+    fetchMock.mockResolvedValue(new Response(body, { status: 200, headers: { "content-length": "99999999" } }));
+    const bytes = await readStoredFileTail({ storage_bucket: "synthetic", storage_path: "part.step" }, 3);
+    expect(bytes).toBeNull();
+    expect(cancel).toHaveBeenCalled();
+    expect(pull).not.toHaveBeenCalled();
+  });
+
+  it("reads a 206 tail response", async () => {
+    createSignedUrl.mockResolvedValue({ data: { signedUrl: "https://example.test/file" }, error: null });
+    fetchMock.mockResolvedValue(new Response(new Uint8Array([3, 4, 5]), { status: 206, headers: { "content-length": "3" } }));
+    const bytes = await readStoredFileTail({ storage_bucket: "synthetic", storage_path: "part.step" }, 3);
+    expect([...bytes!]).toEqual([3, 4, 5]);
   });
 
   it("wraps storage errors in a real Error with a readable message", async () => {

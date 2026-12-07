@@ -612,6 +612,30 @@ describe("detected CAD units", () => {
     expect(screen.getByText(/Detected from the CAD file/)).toBeInTheDocument();
   });
 
+  it("re-runs detection when the STEP file arrives after the dialog opens", async () => {
+    detectUnits.mockClear();
+    detectUnits.mockResolvedValueOnce(null).mockResolvedValueOnce("millimeter");
+    const { props, rerender } = renderDialog();
+    await waitFor(() => expect(detectUnits).toHaveBeenCalledTimes(1));
+    const stepFile = { id: "file-1", storage_path: "synthetic/part.step", original_name: "part.step" } as NonNullable<ComponentProps<typeof XometryBetaDispatchConfirmationDialog>["stepFile"]>;
+    rerender(<XometryBetaDispatchConfirmationDialog {...props} stepFile={stepFile} />);
+    await waitFor(() => expect(props.onDeclaredModelUnitsChange).toHaveBeenCalledWith("millimeter"));
+    expect(detectUnits).toHaveBeenLastCalledWith(stepFile);
+  });
+
+  it("does not overwrite a user's choice when the STEP file arrives late", async () => {
+    detectUnits.mockClear();
+    detectUnits.mockResolvedValue("millimeter");
+    const { props, rerender } = renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Inches" }));
+    const stepFile = { id: "file-2", storage_path: "synthetic/other.step", original_name: "other.step" } as NonNullable<ComponentProps<typeof XometryBetaDispatchConfirmationDialog>["stepFile"]>;
+    rerender(<XometryBetaDispatchConfirmationDialog {...props} stepFile={stepFile} />);
+    await waitFor(() => expect(detectUnits).toHaveBeenLastCalledWith(stepFile));
+    await act(async () => {});
+    expect(props.onDeclaredModelUnitsChange).not.toHaveBeenCalledWith("millimeter");
+    detectUnits.mockResolvedValue(null);
+  });
+
   it("restarts detection after a StrictMode effect replay", async () => {
     detectUnits.mockClear();
     detectUnits.mockResolvedValue("inch");

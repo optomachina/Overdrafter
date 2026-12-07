@@ -48,7 +48,7 @@ export async function detectCadUnits(file: JobFileRecord | null, cadUnits?: CadU
     if (head.length < UNIT_WINDOW_BYTES) return parseStepUnits(new TextDecoder().decode(head));
     const tail = await readStoredFileTail(file, UNIT_WINDOW_BYTES);
     const decoder = new TextDecoder();
-    return parseStepUnits(`${decoder.decode(head)}\n${decoder.decode(tail)}`, { partial: true });
+    return parseStepUnits(`${decoder.decode(head)}\n${tail ? decoder.decode(tail) : ""}`, { partial: true });
   } catch {
     return null;
   }
