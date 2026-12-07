@@ -43,7 +43,7 @@ select ok(not has_function_privilege('anon', 'private.patch_function_body(text,t
   and not has_function_privilege('service_role', 'private.patch_function_body(text,text,text,text[])', 'execute'),
   'only the migration owner can run the body patch helper');
 select throws_ok($$select private.patch_function_body('private.quote_cad_file_id(uuid)', repeat('0', 32), repeat('1', 32), array['x', 'y'])$$,
-  '55000', 'the helper refuses a body that does not match its pin');
+  '55000', null, 'the helper refuses a body that does not match its pin');
 select lives_ok(format($$select private.patch_function_body('private.quote_cad_file_id(uuid)', repeat('0', 32), %L, array['x', 'y'])$$,
   (select pg_catalog.md5(prosrc) from pg_catalog.pg_proc where oid = 'private.quote_cad_file_id(uuid)'::regprocedure)),
   'a body that already is the pinned result is left alone');
