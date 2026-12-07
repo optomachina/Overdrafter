@@ -99,7 +99,7 @@ export function PartProductDataBar({ part, summary, extraction, draft, variant =
 
   if (variant === "strip") {
     return (
-      <dl className={cn("flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-0.5 font-mono sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap", className)}>
+      <dl className={cn("flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-0.5 font-mono lg:flex-nowrap lg:overflow-hidden lg:whitespace-nowrap", className)}>
         {fields.map((field) => (
           <div key={field.label} className="flex items-baseline gap-1.5">
             <dt className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">{field.label}</dt>

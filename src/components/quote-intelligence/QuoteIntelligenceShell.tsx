@@ -610,7 +610,7 @@ export function QuoteIntelligenceShell({
               data-workspace-layout={layout}
               className={cn(
                 "min-h-0 min-w-0 flex-1",
-                fixed ? "flex flex-col overflow-hidden" : "overflow-y-auto overscroll-contain",
+                fixed ? "relative flex flex-col overflow-hidden" : "overflow-y-auto overscroll-contain",
               )}
             >
               <div

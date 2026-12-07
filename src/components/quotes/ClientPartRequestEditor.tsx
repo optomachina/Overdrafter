@@ -251,7 +251,7 @@ export function ClientPartRequestEditor({
               placeholder="Optional thread callouts such as 1/4-20 UNC-2B."
             />
             <Button type="button" variant="ghost" size="sm" disabled={isSaving}
-              className={compact ? "h-7 px-1 text-xs text-muted-foreground" : undefined}
+              className={compact ? "h-7 rounded-[2px] px-1 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground" : undefined}
               onClick={() => onChange({ threads: "", clearThreads: true })}>
               Clear threads
             </Button>

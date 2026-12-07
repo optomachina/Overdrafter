@@ -156,6 +156,8 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
     await page.setViewportSize({ width: 1512, height: 751 });
     await openClientRoute(page, "/parts/fx-job-quoted-a?fixture=client-quoted&debug=1");
 
+    // OVD-1227: one-screen detail pages fold the fixture controls behind a header chip.
+    await page.getByRole("button", { name: /^Fixture/ }).click();
     const fixturePanel = page.locator("[data-fixture-panel]");
     await expect(fixturePanel).toBeVisible();
     await expect(fixturePanel).toHaveCSS("position", "static");
@@ -226,12 +228,19 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
     await expect(page.locator("[data-workspace-inspector]")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Open inspector" })).toHaveCount(0);
 
+    // OVD-1227: the part page fits one screen; the workspace is a frame and its rail scrolls inside.
     const workspaceScrollTop = await workspace.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
       return element.scrollTop;
     });
-
-    expect(workspaceScrollTop).toBeGreaterThan(0);
+    expect(workspaceScrollTop).toBe(0);
+    const rail = page.getByRole("complementary", { name: "Part details" });
+    await expect(rail).toBeVisible();
+    const railScrollTop = await rail.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop;
+    });
+    expect(railScrollTop).toBeGreaterThan(0);
     await expect(page.getByRole("banner")).toHaveCSS("height", "56px");
     await expectNoDocumentOverflow(page);
   });
@@ -249,6 +258,10 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
       await page.setViewportSize(viewport);
       await openClientRoute(page, "/parts/fx-job-published?fixture=client-published&debug=1");
 
+      // Below 1024px the comparison lives in a Quotes tab under the viewer (OVD-1227).
+      if (viewportName !== "desktop") {
+        await page.getByRole("tab", { name: /^Quotes?$/ }).click({ timeout: APP_ENTRY_TIMEOUT_MS });
+      }
       // Wait for sourcing controls before reading the current scope so a
       // not-yet-rendered toggle is not skipped.
       await expect(page.getByRole("button", { name: /^(US-only sourcing|All sourcing)$/ })).toBeVisible({
@@ -259,13 +272,18 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
         await domesticScope.click();
       }
 
+      // Below 1024px the part details live in a Details tab under the viewer (OVD-1227).
+      if (viewportName !== "desktop") {
+        await page.getByRole("tab", { name: "Details", exact: true }).click();
+      }
       const preview = page.getByRole("region", { name: "Part preview" });
       const partInformation = page.getByRole("heading", { name: "Part information" });
-      const quoteInformation = page.getByRole("region", { name: "Quote information" });
+      // The comparison stays mounted in a hidden tab panel below 1024px, which role queries skip.
+      const quoteInformation = page.locator('[aria-label="Quote information"]');
       const quoteCriteria = page.getByLabel("Need by date", { exact: true });
-      const scatterChart = page.getByRole("group", {
-        name: "Quote comparison by delivered date and expected delivered cost",
-      });
+      const scatterChart = page.locator(
+        '[aria-label="Quote comparison by delivered date and expected delivered cost"]',
+      );
 
       await expect(preview).toBeVisible();
       await expect(partInformation).toBeVisible();
@@ -274,10 +292,7 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
       await expect(scatterChart).toBeAttached();
       await expect(page.getByRole("tab", { name: "CAD" })).toHaveAttribute("aria-selected", "true");
       await expect(page.getByText("Manufacturing view", { exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Activity and history" })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
+      await expect(page.getByRole("tab", { name: /^Quotes?$/ })).toBeVisible();
 
       const ordered = await page.evaluate(() => {
         const previewElement = document.querySelector('[aria-label="Part preview"]');

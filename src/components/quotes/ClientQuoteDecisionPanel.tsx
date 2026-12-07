@@ -98,6 +98,8 @@ type ClientQuoteDecisionPanelProps = {
   /** Hypothetical order instant and calendar zone for delivered-date projection. */
   now?: Date;
   timeZone?: string;
+  /** Keep the title as the region's name but do not print it, where a tab already labels the panel (OVD-1227). */
+  titleHidden?: boolean;
 };
 
 function formatGeographicOrigin(origin: ClientQuoteSelectionOption["geographicOrigin"]) {
@@ -201,6 +203,7 @@ function PanelHeader({
   controls,
   activePreset,
   onPresetSelect,
+  titleHidden = false,
 }: {
   title: string;
   description: string;
@@ -208,6 +211,7 @@ function PanelHeader({
   controls: ReactNode;
   activePreset: QuotePreset | null;
   onPresetSelect?: (preset: QuotePreset) => void;
+  titleHidden?: boolean;
 }) {
   const showLegacyPresets = !controls && onPresetSelect;
 
@@ -215,7 +219,7 @@ function PanelHeader({
     <div className="flex flex-col gap-3 border-b border-border pb-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">{title}</p>
+          <p className={titleHidden ? "sr-only" : "text-xs uppercase tracking-[0.18em] text-muted-foreground"}>{title}</p>
           {description ? <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">{description}</p> : null}
         </div>
         {headerActions}
@@ -1119,6 +1123,7 @@ export function ClientQuoteDecisionPanel({
   requestCompletion = null,
   now,
   timeZone,
+  titleHidden = false,
 }: Readonly<ClientQuoteDecisionPanelProps>) {
   const comparisonRef = useRef<HTMLElement>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
@@ -1186,6 +1191,7 @@ export function ClientQuoteDecisionPanel({
           : controls}
         activePreset={activePreset ?? null}
         onPresetSelect={onPresetSelect}
+        titleHidden={titleHidden}
       />
       {previousSelectionUnavailable && !selectedOption && quoteDataStatus === "available" && options.length > 0 ? (
         <output

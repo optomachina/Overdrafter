@@ -164,16 +164,21 @@ function PanelContent({
   value,
   children,
   forceMount,
+  className,
 }: {
   readonly value: string;
   readonly children: ReactNode;
   readonly forceMount?: true;
+  readonly className?: string;
 }) {
   return (
     <TabsContent
       value={value}
       forceMount={forceMount}
-      className="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden sm:px-4"
+      className={cn(
+        "relative mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 focus-visible:ring-inset focus-visible:ring-offset-0 data-[state=inactive]:hidden",
+        className,
+      )}
     >
       {children}
     </TabsContent>
@@ -661,7 +666,7 @@ const ClientPart = () => {
   const quoteStatusCard = quoteRequestViewModel ? (
     <ClientQuoteRequestStatusCard
       density="compact"
-      showLabel={layoutMode === "phone"}
+      showLabel={layoutMode !== "desktop"}
       status={quoteRequestViewModel.status}
       tone={quoteRequestViewModel.tone}
       label={quoteRequestViewModel.label}
@@ -723,7 +728,7 @@ const ClientPart = () => {
 
   // Notices render as slim hairline rows; each component renders nothing when it has nothing to say.
   const notices = (
-    <div className="space-y-2 empty:hidden">
+    <div className="divide-y divide-border border-y border-border empty:hidden [&>*]:rounded-none [&>*]:border-x-0 [&>*]:border-y-0 [&>*]:bg-transparent [&>*]:px-0 [&>*]:py-2.5">
       {resetRefreshRequired && !resetFieldMutation.isPending ? (
         <p role="alert" className="text-sm">Request details could not be refreshed after reset. Reload this page before saving.</p>
       ) : null}
@@ -731,13 +736,13 @@ const ClientPart = () => {
         organizationId={partDetail?.job.organization_id}
         userId={user.id}
         enabled={isVerifiedAuth}
-        className="rounded-[2px] border bg-transparent px-3 py-2 text-xs md:px-3 [&_p:first-child]:font-mono [&_p:first-child]:text-[10px] [&_p:first-child]:uppercase [&_p:first-child]:tracking-[0.1em]"
+        className="text-xs md:px-0 [&_p:first-child]:font-mono [&_p:first-child]:text-[10px] [&_p:first-child]:uppercase [&_p:first-child]:tracking-[0.1em]"
       />
       <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
       <ExportControlStatusNotice jobId={jobId} />
-      <CadImportProgressCard jobId={jobId} className="bg-transparent" />
+      <CadImportProgressCard jobId={jobId} />
       {canRecoverQuoteRequest ? (
-        <section aria-label="Previous quote request" className="space-y-2 rounded-[2px] border border-border px-3 py-2">
+        <section aria-label="Previous quote request" className="space-y-2">
           <p className="text-xs text-muted-foreground">
             Your previous request has an unconfirmed outcome. Reopen its original confirmation to check safely.
           </p>
@@ -839,6 +844,7 @@ const ClientPart = () => {
       <ClientQuoteDecisionPanel
         className="border-0 bg-transparent p-0 sm:p-0"
         title="Quote comparison"
+        titleHidden
         description=""
         options={rankedQuoteOptions}
         selectedOption={validSelectedQuoteOption}
@@ -933,7 +939,7 @@ const ClientPart = () => {
 
   const activityPane = (
     <div className="space-y-3">
-      <ActivityLog entries={activityEntries} className="rounded-[2px] border-0 bg-transparent p-0" />
+      <ActivityLog entries={activityEntries} density="compact" />
       {/* Version history reads Supabase directly; fixture parts have no history rows. */}
       {isFixtureModeEnabled() ? null : (
         <VersionHistoryPanel jobFileId={cadFile?.id ?? drawingFile?.id ?? null} className="rounded-[2px]" />
@@ -1117,15 +1123,15 @@ const ClientPart = () => {
           <>
             <Link
               to={appAwareHref(`/projects/${breadcrumbProject.id}`)}
-              className="hidden min-w-0 max-w-[200px] truncate rounded-[2px] px-1 py-0.5 text-[13px] text-muted-foreground hover:bg-paper-inset hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red md:block"
+              className="hidden min-w-0 max-w-[200px] truncate rounded-[2px] px-1 py-0.5 text-[13px] text-muted-foreground hover:bg-paper-inset hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red lg:block"
             >
               {breadcrumbProject.name}
             </Link>
-            <span aria-hidden="true" className="hidden text-muted-foreground md:inline">/</span>
+            <span aria-hidden="true" className="hidden text-muted-foreground lg:inline">/</span>
           </>
         ) : null}
         <h1
-          className="min-w-0 truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
+          className="min-w-[6.5rem] truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
           title={presentation?.description ?? undefined}
         >
           {displayPartTitle || "Part"}
@@ -1134,7 +1140,7 @@ const ClientPart = () => {
       {statusWord ? (
         <span
           data-part-status
-          className="hidden shrink-0 rounded-[2px] border border-border px-1.5 py-0.5 font-mono sm:inline text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground"
+          className="hidden shrink-0 rounded-[2px] border border-border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground lg:inline"
         >
           <span className="sr-only">Quote status: </span>
           {statusWord}
@@ -1304,7 +1310,7 @@ const ClientPart = () => {
               </div>
               <aside
                 aria-label="Part details"
-                className="col-start-2 row-span-2 row-start-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain border-l border-border px-4 pt-3"
+                className="relative col-start-2 row-span-2 row-start-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain border-l border-border px-4 pt-3"
               >
                 {quoteStatusCard}
                 {quoteLink}
@@ -1363,7 +1369,8 @@ const ClientPart = () => {
                     ) : null}
                   </div>
                 </PanelContent>
-                <PanelContent value="details">{partInformation}</PanelContent>
+                {/* No bottom padding: the request actions pin to the pane's bottom edge. */}
+                <PanelContent value="details" className="pb-0">{partInformation}</PanelContent>
                 <PanelContent value="quotes" forceMount>{quotesPane}</PanelContent>
                 {hasBom ? <PanelContent value="bom">{bomPane}</PanelContent> : null}
                 {layoutMode === "tablet" ? <PanelContent value="activity">{activityPane}</PanelContent> : null}

@@ -135,7 +135,7 @@ export function ClientQuoteRequestStatusCard({
             <Button
               type="button"
               variant={compact ? "outline" : "default"}
-              className={compact ? "h-9 rounded-[2px] border-border bg-transparent" : "rounded-full"}
+              className={compact ? "h-11 rounded-[2px] border-border bg-transparent px-3 font-mono text-[11px] uppercase tracking-[0.08em] md:h-8" : "rounded-full"}
               disabled={isActionUnavailable}
               aria-disabled={isActionUnavailable ? "true" : undefined}
               onClick={onAction}
