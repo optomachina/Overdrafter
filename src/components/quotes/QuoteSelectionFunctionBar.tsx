@@ -19,6 +19,8 @@ type QuoteSelectionFunctionBarProps = {
   domesticAriaLabel?: string;
   globalAriaLabel?: string;
   className?: string;
+  /** `compact` (OVD-1227): a hairline row inside the part page's Quotes tab, help moved to the tooltip. */
+  density?: "comfortable" | "compact";
 };
 
 function RoundUsaFlagIcon({ className }: { className?: string }) {
@@ -101,15 +103,22 @@ export function QuoteSelectionFunctionBar({
   domesticAriaLabel = "US-only sourcing",
   globalAriaLabel = "All sourcing",
   className,
+  density = "comfortable",
 }: QuoteSelectionFunctionBarProps) {
+  const compact = density === "compact";
   const helpId = useId();
   const showDeadlineChip =
     Boolean(viewDeadline) &&
     deadlineCounts !== null;
 
   return (
-    <div className={cn("rounded-lg border border-ws-border-subtle bg-ws-card p-3", className)}>
-      <div className="space-y-3">
+    <div
+      className={cn(
+        compact ? "border-b border-border pb-2" : "rounded-lg border border-ws-border-subtle bg-ws-card p-3",
+        className,
+      )}
+    >
+      <div className={compact ? "space-y-2" : "space-y-3"}>
         <div className="flex flex-wrap items-center gap-3">
           <TooltipProvider delayDuration={150}>
             <Tooltip>
@@ -166,7 +175,7 @@ export function QuoteSelectionFunctionBar({
                 onChange={(event) => onRequestedByDateChange(event.target.value || null)}
                 aria-label="Need by date"
                 aria-describedby={helpId}
-                className="h-8 w-[7.6rem] appearance-none rounded-full border-border bg-accent px-2 text-center text-sm text-foreground focus-visible:ring-white/20 [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-date-and-time-value]:text-center [&::-webkit-datetime-edit]:flex [&::-webkit-datetime-edit]:w-full [&::-webkit-datetime-edit]:items-center [&::-webkit-datetime-edit]:justify-center [&::-webkit-datetime-edit]:text-center [&::-webkit-datetime-edit-fields-wrapper]:flex [&::-webkit-datetime-edit-fields-wrapper]:w-full [&::-webkit-datetime-edit-fields-wrapper]:justify-center"
+                className="h-8 w-[7.6rem] appearance-none rounded-[2px] border-border bg-accent px-2 text-center text-sm text-foreground focus-visible:ring-white/20 [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-date-and-time-value]:text-center [&::-webkit-datetime-edit]:flex [&::-webkit-datetime-edit]:w-full [&::-webkit-datetime-edit]:items-center [&::-webkit-datetime-edit]:justify-center [&::-webkit-datetime-edit]:text-center [&::-webkit-datetime-edit-fields-wrapper]:flex [&::-webkit-datetime-edit-fields-wrapper]:w-full [&::-webkit-datetime-edit-fields-wrapper]:justify-center"
               />
               {requestedByDate ? (
                 <Button
@@ -174,7 +183,7 @@ export function QuoteSelectionFunctionBar({
                   variant="ghost"
                   size="sm"
                   disabled={disabled}
-                  className="h-8 rounded-full px-3 text-xs text-foreground/80 hover:bg-accent hover:text-foreground"
+                  className="h-8 rounded-[2px] px-3 text-xs text-foreground/80 hover:bg-accent hover:text-foreground"
                   onClick={() => onRequestedByDateChange(null)}
                 >
                   Clear
@@ -183,7 +192,8 @@ export function QuoteSelectionFunctionBar({
             </div>
           </div>
         </div>
-        <p id={helpId} className="text-sm text-muted-foreground">{dueDateHelpText}</p>
+        {/* Compact keeps the help as the input's description and in the tooltip, not as a visible line. */}
+        <p id={helpId} className={compact ? "sr-only" : "text-sm text-muted-foreground"}>{dueDateHelpText}</p>
         {showDeadlineChip ? (
           <div className="flex justify-end">
             <div className="rounded-surface-sm border border-border bg-muted px-3 py-1 font-mono text-xs text-foreground">

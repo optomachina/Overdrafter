@@ -13,6 +13,7 @@ import type { ClientPartPropertyOverrideField, ClientPartRequestUpdateInput } fr
 import { CLIENT_PART_PROPERTY_OVERRIDE_FIELDS } from "@/features/quotes/types";
 import { countSetRfqOptionalDetails, RFQ_OPTIONAL_DETAIL_FIELD_COUNT } from "@/features/quotes/rfq-metadata";
 import { useSingleQuantityInput } from "@/features/quotes/use-single-quantity-input";
+import { cn } from "@/lib/utils";
 
 type ClientPartRequestEditorProps = {
   draft: ClientPartRequestUpdateInput;
@@ -32,7 +33,19 @@ type ClientPartRequestEditorProps = {
    * the editor shows both fields and validates each before allowing Save.
    */
   singleQuantity?: SingleQuantityState;
+  /**
+   * `compact` (OVD-1227): two-column label/value rows for the part page's right rail, with the
+   * actions pinned to the bottom of the rail's scroller.
+   */
+  density?: "comfortable" | "compact";
 };
+
+// Field wrappers become label/value rows; helper and error text sit under the value.
+const COMPACT_FIELDS =
+  "gap-1.5 [&>div]:grid [&>div]:grid-cols-[112px_minmax(0,1fr)] [&>div]:items-center [&>div]:gap-x-2 [&>div]:space-y-0 " +
+  "[&>div>label]:font-mono [&>div>label]:text-[10px] [&>div>label]:font-medium [&>div>label]:uppercase [&>div>label]:tracking-[0.08em] [&>div>label]:text-muted-foreground " +
+  "[&>div>p]:col-start-2 [&>div>p]:mt-0.5 [&_input]:h-8 [&_input]:rounded-[2px] [&_input]:bg-paper-surface [&_input]:text-[13px] " +
+  "[&_textarea]:min-h-[52px] [&_textarea]:rounded-[2px] [&_textarea]:bg-paper-surface [&_textarea]:text-[13px]";
 
 function numberFieldValue(value: number | null | undefined): string {
   return value === null || value === undefined || Number.isNaN(value) ? "" : String(value);
@@ -126,7 +139,9 @@ export function ClientPartRequestEditor({
   onResetAllFields,
   fieldDefaults,
   singleQuantity,
+  density = "comfortable",
 }: ClientPartRequestEditorProps) {
+  const compact = density === "compact";
   const materialRequired = true;
   // The tolerance field keeps the typed text locally: round-tripping through the numeric draft would
   // rewrite partial input ("0." -> "0", ".005" -> "") on every keystroke.
@@ -159,8 +174,8 @@ export function ClientPartRequestEditor({
   const optionalDetailsSet = countSetRfqOptionalDetails(draft);
 
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="grid min-w-0 grid-cols-1 gap-4">
+    <div className={cn("min-w-0", compact ? "space-y-3" : "space-y-4")}>
+      <div className={cn("grid min-w-0 grid-cols-1", compact ? COMPACT_FIELDS : "gap-4")}>
         <div className="space-y-2">
           <Label htmlFor="client-request-part-number">Part number</Label>
           <div className="relative">
@@ -236,6 +251,7 @@ export function ClientPartRequestEditor({
               placeholder="Optional thread callouts such as 1/4-20 UNC-2B."
             />
             <Button type="button" variant="ghost" size="sm" disabled={isSaving}
+              className={compact ? "h-7 px-1 text-xs text-muted-foreground" : undefined}
               onClick={() => onChange({ threads: "", clearThreads: true })}>
               Clear threads
             </Button>
@@ -359,12 +375,17 @@ export function ClientPartRequestEditor({
       <Collapsible
         open={optionalDetailsOpen}
         onOpenChange={setOptionalDetailsOpen}
-        className="rounded-[1.75rem] border border-border bg-accent"
+        className={compact ? "border-y border-border" : "rounded-[1.75rem] border border-border bg-accent"}
       >
-        <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 rounded-[1.75rem] p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <span className="min-w-0">
-            <span className="block text-sm font-medium text-foreground">Optional RFQ details</span>
-            <span className="mt-1 block text-xs text-muted-foreground">
+        <CollapsibleTrigger
+          className={cn(
+            "flex w-full items-center justify-between gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            compact ? "min-h-11 rounded-[2px] px-1 py-2 hover:bg-paper-inset" : "rounded-[1.75rem] p-4",
+          )}
+        >
+          <span className={cn("min-w-0", compact && "flex items-baseline gap-3")}>
+            <span className={cn("block text-foreground", compact ? "font-mono text-[10px] font-medium uppercase tracking-[0.08em]" : "text-sm font-medium")}>Optional RFQ details</span>
+            <span className={cn("block text-xs text-muted-foreground", compact ? "font-mono text-[11px]" : "mt-1")}>
               {`${optionalDetailsSet} of ${RFQ_OPTIONAL_DETAIL_FIELD_COUNT} set`}
             </span>
           </span>
@@ -373,11 +394,13 @@ export function ClientPartRequestEditor({
             className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${optionalDetailsOpen ? "rotate-180" : ""}`}
           />
         </CollapsibleTrigger>
-        <CollapsibleContent className="space-y-3 px-4 pb-4">
-          <p className="text-xs text-muted-foreground">
-            Shipping, certification, sourcing, and release status details stay client-safe here. Internal
-            review-only controls remain on the estimator side.
-          </p>
+        <CollapsibleContent className={cn("space-y-3", compact ? "px-1 pb-3" : "px-4 pb-4")}>
+          {compact ? null : (
+            <p className="text-xs text-muted-foreground">
+              Shipping, certification, sourcing, and release status details stay client-safe here. Internal
+              review-only controls remain on the estimator side.
+            </p>
+          )}
           <RfqLineItemMetadataFields
             idPrefix="client-request"
             value={{
@@ -394,7 +417,14 @@ export function ClientPartRequestEditor({
 
       {footer}
 
-      <div className="flex flex-wrap gap-2">
+      <div
+        data-request-actions
+        className={cn(
+          "flex flex-wrap gap-2",
+          compact &&
+            "sticky bottom-0 z-10 -mx-4 flex-nowrap border-t border-border bg-paper px-4 py-2 [&>button]:h-11 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:whitespace-normal [&>button]:rounded-[2px] [&>button]:leading-tight [&>button]:px-2 [&>button]:font-mono [&>button]:text-[11px] [&>button]:uppercase [&>button]:tracking-[0.06em] md:[&>button]:h-9 [&_svg]:hidden",
+        )}
+      >
         <Button
           type="button"
           variant="outline"
@@ -417,7 +447,8 @@ export function ClientPartRequestEditor({
         ) : null}
         <Button
           type="button"
-          className="rounded-full"
+          variant={compact ? "outline" : "default"}
+          className={compact ? "border-foreground bg-transparent text-foreground" : "rounded-full"}
           onClick={onSave}
           disabled={isSaving || saveDisabled || toleranceBlocked || quantityInput.blocked || quoteQuantitiesBlocked || (materialRequired && !draft.material.trim())}
         >

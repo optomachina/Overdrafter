@@ -216,7 +216,7 @@ function PanelHeader({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">{title}</p>
-          <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">{description}</p>
+          {description ? <p className="mt-1.5 max-w-3xl text-sm text-muted-foreground">{description}</p> : null}
         </div>
         {headerActions}
       </div>

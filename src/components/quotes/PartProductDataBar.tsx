@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { formatTolerance, formatTextValue } from "@/features/quotes/format-part-fields";
 import { requestedServicesSupportQuoteFields } from "@/features/quotes/service-intent";
 import type { ClientPartRequestUpdateInput, DrawingExtractionData, JobPartSummary, PartAggregate } from "@/features/quotes/types";
@@ -7,6 +8,9 @@ type PartProductDataBarProps = {
   readonly summary: JobPartSummary | null | undefined;
   readonly extraction: DrawingExtractionData | null | undefined;
   readonly draft: ClientPartRequestUpdateInput | null;
+  /** `strip` (OVD-1227): one line of mono key/values under the viewer. */
+  readonly variant?: "stacked" | "strip";
+  readonly className?: string;
 };
 
 type DataField = {
@@ -90,8 +94,21 @@ function buildDataFields(input: PartProductDataBarProps): DataField[] {
   return fields;
 }
 
-export function PartProductDataBar({ part, summary, extraction, draft }: PartProductDataBarProps) {
+export function PartProductDataBar({ part, summary, extraction, draft, variant = "stacked", className }: PartProductDataBarProps) {
   const fields = buildDataFields({ part, summary, extraction, draft });
+
+  if (variant === "strip") {
+    return (
+      <dl className={cn("flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-0.5 font-mono sm:flex-nowrap sm:overflow-hidden sm:whitespace-nowrap", className)}>
+        {fields.map((field) => (
+          <div key={field.label} className="flex items-baseline gap-1.5">
+            <dt className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">{field.label}</dt>
+            <dd className="text-[12px] text-foreground">{field.value}</dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2">

@@ -118,6 +118,7 @@ export function ClientDrawingPreviewPanel({
   isLoading = false,
   onOpenDialog,
   className,
+  layout = "stacked",
 }: {
   drawingFile: JobFileRecord | null;
   drawingPreview: DrawingPreviewData;
@@ -129,7 +130,10 @@ export function ClientDrawingPreviewPanel({
   isLoading?: boolean;
   onOpenDialog?: () => void;
   className?: string;
+  /** `fill` (OVD-1227): the drawing takes its container's height and its actions overlay it. */
+  layout?: "stacked" | "fill";
 }) {
+  const fill = layout === "fill";
   const [activePageNumber, setActivePageNumber] = useState<number | null>(null);
   const [localPages, setLocalPages] = useState<DrawingPreviewPage[]>([]);
   const [isLocalLoading, setIsLocalLoading] = useState(false);
@@ -215,47 +219,72 @@ export function ClientDrawingPreviewPanel({
     }
   }, [resolvedState, resolvedViewerMode, statusMessage]);
 
-  return (
-    <section className={cn("rounded-[26px] border border-border bg-ws-card p-5", className)}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Drawing</p>
-        </div>
-        {drawingFile ? (
-          <div className="flex flex-wrap gap-2 sm:shrink-0 sm:flex-nowrap">
-            {onOpenDialog && resolvedState !== "missing" ? (
-              <Button
-                type="button"
-                variant="outline"
-                className="rounded-full border-border bg-transparent text-foreground hover:bg-accent"
-                onClick={onOpenDialog}
-              >
-                <Expand className="mr-2 h-4 w-4" />
-                Expand
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="icon"
-              variant="outline"
-              aria-label="Download drawing"
-              title={`Download ${drawingFile.original_name}`}
-              className="h-9 w-9 rounded-[2px] border-border bg-transparent text-foreground hover:bg-accent"
-              onClick={() => {
-                void downloadStoredFile(drawingFile).catch((error) => {
-                  console.error("Failed to download drawing file", error);
-                  toast.error("Failed to download drawing file.");
-                });
-              }}
-            >
-              <Download className="h-4 w-4" />
-            </Button>
-          </div>
-        ) : null}
-      </div>
+  const drawingActions = drawingFile ? (
+    <div className={cn("flex flex-wrap gap-2 sm:shrink-0 sm:flex-nowrap", fill && "absolute left-2 top-2 z-10 gap-1")}>
+      {onOpenDialog && resolvedState !== "missing" ? (
+        <Button
+          type="button"
+          variant="outline"
+          className={cn(
+            "border-border text-foreground hover:bg-accent",
+            fill
+              ? "h-11 rounded-[2px] bg-paper-surface px-2.5 font-mono text-[11px] uppercase tracking-[0.08em] md:h-8"
+              : "rounded-full bg-transparent",
+          )}
+          onClick={onOpenDialog}
+        >
+          <Expand className={cn("h-4 w-4", fill ? "mr-1" : "mr-2")} />
+          Expand
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        size="icon"
+        variant="outline"
+        aria-label="Download drawing"
+        title={`Download ${drawingFile.original_name}`}
+        className={cn(
+          "rounded-[2px] border-border text-foreground hover:bg-accent",
+          fill ? "h-11 w-11 bg-paper-surface md:h-8 md:w-8" : "h-9 w-9 bg-transparent",
+        )}
+        onClick={() => {
+          void downloadStoredFile(drawingFile).catch((error) => {
+            console.error("Failed to download drawing file", error);
+            toast.error("Failed to download drawing file.");
+          });
+        }}
+      >
+        <Download className="h-4 w-4" />
+      </Button>
+    </div>
+  ) : null;
 
-      <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
-        <div data-artifact-viewport="drawing" className="h-[clamp(360px,58vh,680px)] bg-background">
+  return (
+    <section
+      className={cn(
+        fill ? "relative flex h-full min-h-0 flex-col" : "rounded-[26px] border border-border bg-ws-card p-5",
+        className,
+      )}
+    >
+      {fill ? drawingActions : (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Drawing</p>
+          </div>
+          {drawingActions}
+        </div>
+      )}
+
+      <div
+        className={cn(
+          "overflow-hidden border border-border bg-muted",
+          fill ? "flex min-h-0 flex-1 flex-col rounded-[2px]" : "mt-4 rounded-[22px]",
+        )}
+      >
+        <div
+          data-artifact-viewport="drawing"
+          className={cn("bg-background", fill ? "min-h-0 flex-1" : "h-[clamp(360px,58vh,680px)]")}
+        >
           <DrawingViewport
             activePage={activePage}
             drawingName={drawingFile?.original_name ?? "Drawing"}
@@ -269,7 +298,7 @@ export function ClientDrawingPreviewPanel({
         </div>
 
         {resolvedPages.length > 1 ? (
-          <div className="flex flex-wrap gap-2 border-t border-border px-4 py-3">
+          <div className={cn("flex flex-wrap gap-2 border-t border-border", fill ? "px-2 py-1.5" : "px-4 py-3")}>
             {resolvedPages.map((page) => (
               <button
                 key={page.pageNumber}
@@ -297,15 +326,20 @@ export function ClientCadPreviewPanel({
   className,
   referenceActions,
   onAssemblyBom,
+  layout = "stacked",
 }: {
   cadFile: JobFileRecord | null;
   className?: string;
+  /** `fill` (OVD-1227): the model takes its container's height and its controls overlay it. */
+  layout?: "stacked" | "fill";
   /** Upload and reconvert controls for a native assembly's referenced files; omitted where the page is read-only. */
   referenceActions?: AssemblyReferenceActions;
   /** Instance counts from the 3D viewer's STEP parse, reported once the viewer has read the file, with that file's id. */
   onAssemblyBom?: (bom: BomLine[], previewJobFileId: string) => void;
 }) {
   const [viewerOpen, setViewerOpen] = useState(false);
+  const fill = layout === "fill";
+  const emptyHeight = fill ? "h-full" : "min-h-[320px]";
   const isNative = Boolean(cadFile && /\.(sldasm|sldprt)$/i.test(cadFile.original_name));
   const isAssembly = Boolean(cadFile && /\.sldasm$/i.test(cadFile.original_name));
   const conversion = useNativeConversion(cadFile?.id ?? null, isNative);
@@ -342,19 +376,31 @@ export function ClientCadPreviewPanel({
     [onAssemblyBom, previewFileId],
   );
 
+  const conversionNote = isNative && previewable && previewSource && !staleAfterFailure
+    ? <p className={cn("text-xs text-muted-foreground", fill ? "absolute bottom-2 left-2 z-10 max-w-[60%] truncate font-mono text-[11px]" : "mt-2")}>{converting ? "Converted by SOLIDWORKS · converting again…" : "Converted by SOLIDWORKS"}{exportedConfiguration && <> · Configuration: {exportedConfiguration}</>}</p>
+    : null;
+  // Advisory, so no alert role: Playwright journeys assert that a page has no alert.
+  const staleNote = staleAfterFailure
+    ? <p className={cn("rounded-[2px] border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-950 dark:text-amber-100", fill ? "absolute left-2 right-36 top-2 z-10" : "mt-2 rounded-[8px]")}>Couldn't convert this file again. Showing the previous conversion, which may be out of date. Upload a STEP export to see the latest version in 3D.</p>
+    : null;
+  const openViewer = previewable && previewSource
+    ? <Button type="button" variant="outline" className={fill ? "absolute bottom-2 right-2 z-10 h-11 rounded-[2px] border-border bg-paper-surface px-3 font-mono text-[11px] uppercase tracking-[0.08em] md:h-8" : "mt-3"} onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>
+    : null;
+
   return (
-    <section className={cn("rounded-[26px] border border-border bg-ws-card p-5", className)}>
-      <div className="flex items-center gap-3">
-        <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
-      </div>
-      {isNative && previewable && previewSource && !staleAfterFailure && <p className="mt-2 text-xs text-muted-foreground">{converting ? "Converted by SOLIDWORKS · converting again…" : "Converted by SOLIDWORKS"}{exportedConfiguration && <> · Configuration: {exportedConfiguration}</>}</p>}
-      {/* Advisory, so no alert role: Playwright journeys assert that a page has no alert. */}
-      {staleAfterFailure && <p className="mt-2 rounded-[8px] border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-950 dark:text-amber-100">Couldn't convert this file again. Showing the previous conversion, which may be out of date. Upload a STEP export to see the latest version in 3D.</p>}
-      {previewable && previewSource && <Button type="button" variant="outline" className="mt-3" onClick={() => setViewerOpen(true)}>Open 3D viewer</Button>}
+    <section className={cn(fill ? "relative flex h-full min-h-0 flex-col" : "rounded-[26px] border border-border bg-ws-card p-5", className)}>
+      {fill ? null : (
+        <div className="flex items-center gap-3">
+          <p className="rounded-full border border-border bg-accent px-3 py-1 text-xs text-foreground">CAD preview</p>
+        </div>
+      )}
+      {conversionNote}
+      {staleNote}
+      {openViewer}
       <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} onBom={handleBom} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
-      <div className="mt-4 overflow-hidden rounded-[22px] border border-border bg-muted">
+      <div className={cn("overflow-hidden border border-border bg-muted", fill ? "min-h-0 flex-1 rounded-[2px]" : "mt-4 rounded-[22px]")}>
         {!cadFile ? (
-          <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
+          <div className={cn("flex flex-col items-center justify-center px-6 text-center", emptyHeight)}>
             <div className="rounded-full border border-border bg-accent p-3 text-foreground/80">
               <Box className="h-6 w-6" />
             </div>
@@ -364,7 +410,7 @@ export function ClientCadPreviewPanel({
             </p>
           </div>
         ) : isNative && !previewable ? (
-          <div className="flex min-h-[320px] items-center justify-center px-6 text-center text-sm text-muted-foreground">
+          <div className={cn("flex items-center justify-center px-6 text-center text-sm text-muted-foreground", emptyHeight)}>
             {converting
               ? "Converting to 3D… (usually under a minute when the converter is online)"
               : "Couldn't convert this file. Upload a STEP export to see it in 3D."}
@@ -372,7 +418,7 @@ export function ClientCadPreviewPanel({
         ) : previewable && previewSource && previewFile ? (
           <CadModelThumbnail
             source={previewSource}
-            className="h-[320px] w-full"
+            className={fill ? "h-full w-full" : "h-[320px] w-full"}
             fallbackActionLabel={`Download ${previewFile.original_name}`}
             onFallbackAction={() => {
               void downloadStoredFile(previewFile).catch((error) => {
@@ -382,7 +428,7 @@ export function ClientCadPreviewPanel({
             }}
           />
         ) : (
-          <div className="flex min-h-[320px] flex-col items-center justify-center px-6 text-center">
+          <div className={cn("flex flex-col items-center justify-center px-6 text-center", emptyHeight)}>
             <div className="rounded-full border border-border bg-accent p-3 text-foreground/80">
               <FileText className="h-6 w-6" />
             </div>
@@ -393,7 +439,7 @@ export function ClientCadPreviewPanel({
           </div>
         )}
       </div>
-      {referencesPanel(referenceActions, "mt-4")}
+      {referencesPanel(referenceActions, fill ? "mt-2 max-h-[40%] shrink-0 overflow-y-auto" : "mt-4")}
     </section>
   );
 }
