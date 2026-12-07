@@ -27,6 +27,37 @@
 -- is deleted. Rollback: supabase/rollbacks/20261207100000_native_derived_step_quote.rollback.sql
 set local lock_timeout = '5s';
 
+-- Each function this migration restates must still hold the body it was written
+-- against (or this migration's own body, so a re-run is harmless).
+do $native_derived_step_guard$
+declare
+  v_expected record;
+  v_md5 text;
+begin
+  for v_expected in
+    select * from (values
+      ('public.native_conversion_complete(uuid,text,text,text,bigint,text,jsonb)', '2172b182892062c0d8f4f0511bcbeb58', '46e56a0922dafd3ab253873ec426bf5c'),
+      ('private.build_quote_lane_scope_snapshot(uuid,public.vendor_name,integer)', '7bba5484b3152a1c76ade8c03fb0e68d', '4da2c9ca6d425dd08c1e7740cbdd6f07'),
+      ('private.resolve_xometry_beta_dispatch_scope_with_access(uuid,text,uuid)', '4fd2484f5bfe9b524f5916b7e99ec88e', '92c9d6ffa705efbb2f703f83267c708f'),
+      ('private.resolve_provider_dispatch_scope(uuid,public.vendor_name,text)', '76d439c044e929c378dda9979ff4a544', '7e767a71ab733a9454f5decb2f4f62ef'),
+      ('public.api_register_quote_request_lane(uuid,jsonb)', 'a6f07215914c1d595d29a295be2303e7', '425ececf67cb4a752ab1a552fdb65844'),
+      ('public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)', '254e6ce84f67dae43d9664adf4b85673', '3ad07612834580a009b8b695f5e57321'),
+      ('private.export_control_scan_denial(uuid,uuid)', '9bbdbbd516d6cf5dd1c662b9e19aae08', '3065290d64a8d24283447bdee87ecb3e'),
+      ('public.api_record_export_control_clean_scan(uuid,uuid,uuid,text,text)', 'cbe98f885fa2851b263b76a2e22c9071', 'a3ae52b3cef0b4d05c257073ee21fbd9')
+    ) as expected(signature, md5_a, md5_b)
+  loop
+    select pg_catalog.md5(p.prosrc) into v_md5
+    from pg_catalog.pg_proc p
+    where p.oid = pg_catalog.to_regprocedure(v_expected.signature);
+    if v_md5 is null or v_md5 not in (v_expected.md5_a, v_expected.md5_b) then
+      raise exception 'native-derived STEP migration refused: % has an unexpected body: rebase this migration onto it (md5 %)',
+        v_expected.signature, coalesce(v_md5, 'missing')
+        using errcode = '55000';
+    end if;
+  end loop;
+end;
+$native_derived_step_guard$;
+
 create or replace function private.quote_cad_file_id(p_part_id uuid)
 returns uuid
 language sql
