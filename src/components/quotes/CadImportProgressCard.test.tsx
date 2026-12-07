@@ -1,7 +1,7 @@
 import { act, render, screen, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CadImportProgressCard, getCadImportCopy } from "./CadImportProgressCard";
+import { CadImportProgressCard, getCadImportCopy, getCadImportStep } from "./CadImportProgressCard";
 import {
   beginUploadBatch,
   completeUploadBatch,
@@ -37,10 +37,27 @@ describe("CAD import progress", () => {
     expect(copy.detail).toContain(detail);
   });
 
-  it("renders a progress bar and the current counts for a running import", async () => {
+  it("renders the stepped progress and the current counts for a running import", async () => {
     fetchImports.mockResolvedValue([{ ...base, status: "running" }]);
     renderCard();
-    expect((await screen.findByRole("progressbar")).getAttribute("value")).toBe("1");
+    // Step 3 of 4 (building the parts list), one of three parts done: (2 + 1/3) / 4.
+    expect((await screen.findByRole("progressbar")).getAttribute("value")).toBe("58");
+    expect(screen.getByText("3/4 · 58%")).toBeTruthy();
+    expect(screen.getByText("Building parts list", { selector: "li" }).getAttribute("aria-current")).toBe("step");
+    expect(screen.getByText("1 of 3 parts imported.")).toBeTruthy();
+  });
+
+  it.each([
+    [{ status: "queued" }, 1, 25],
+    [{ status: "running", partsTotal: 0, partsDone: 0 }, 1, 25],
+    [{ status: "running", partsTotal: 4, partsDone: 2 }, 2, 63],
+    [{ status: "running", partsTotal: 3, partsDone: 3 }, 3, 75],
+  ] as const)("maps %o to step %i at %i%%", (patch, index, percent) => {
+    expect(getCadImportStep({ ...base, ...patch })).toEqual({ index, percent });
+  });
+
+  it.each(["succeeded", "partial", "failed"] as const)("has no step once %s", (status) => {
+    expect(getCadImportStep({ ...base, status })).toBeNull();
   });
 
   it("shows a refresh error and recovers after an initial read fails", async () => {

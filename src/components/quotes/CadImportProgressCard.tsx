@@ -62,6 +62,61 @@ function isOpen(cadImport: CadImport | undefined): boolean {
   return cadImport?.status === "queued" || cadImport?.status === "running";
 }
 
+/** OVD-1227: the four steps an upload goes through, shown as one stepped bar. */
+export const IMPORT_STEPS = ["Uploading", "Reading", "Building parts list", "Making 3D previews"] as const;
+
+export type ImportStep = Readonly<{ index: number; percent: number }>;
+
+/**
+ * The step an open import is on, from the row's status and part counts. Uploading (step 0) is the upload strip's;
+ * a row exists only once the file is stored. Closed imports have no step.
+ */
+export function getCadImportStep(cadImport: CadImport): ImportStep | null {
+  if (cadImport.status === "queued" || (cadImport.status === "running" && cadImport.partsTotal <= 0)) {
+    return { index: 1, percent: 25 };
+  }
+  if (cadImport.status !== "running") return null;
+  if (cadImport.partsDone < cadImport.partsTotal) {
+    return { index: 2, percent: Math.round(((2 + cadImport.partsDone / cadImport.partsTotal) / IMPORT_STEPS.length) * 100) };
+  }
+  return { index: 3, percent: 75 };
+}
+
+/** Four labelled segments, filled through the current step, with the step count and percentage. */
+export function ImportStepper({ step, fileName, label = "Import progress" }: Readonly<{
+  step: ImportStep;
+  fileName?: string | null;
+  label?: string;
+}>) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-3 font-mono text-[11px]">
+        <span className="min-w-0 truncate text-foreground" title={fileName ?? undefined}>{fileName ?? IMPORT_STEPS[step.index]}</span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {step.index + 1}/{IMPORT_STEPS.length} · {step.percent}%
+        </span>
+      </div>
+      <progress className="sr-only" max={100} value={step.percent} aria-label={label} />
+      <ol className="mt-1.5 grid grid-cols-4 gap-1" aria-label="Import steps">
+        {IMPORT_STEPS.map((name, index) => (
+          <li
+            key={name}
+            aria-current={index === step.index ? "step" : undefined}
+            className={cn(
+              "border-t-2 pt-1 font-mono text-[10px] uppercase leading-tight tracking-[0.06em]",
+              index < step.index && "border-foreground text-muted-foreground",
+              index === step.index && "border-paper-red text-foreground",
+              index > step.index && "border-border text-muted-foreground/70",
+            )}
+          >
+            {name}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 /**
  * A job opened while its package is still uploading has no `cad_imports` row until the upload
  * reaches `cad_import_request`. Keep looking only while an upload batch is running, or the
@@ -78,6 +133,8 @@ function emptyPollInterval(reads: number): number | false {
 
 type CadImportProgressCardProps = {
   jobId: string;
+  /** The uploaded package's name, shown on the stepped bar. */
+  fileName?: string | null;
   className?: string;
 };
 
@@ -86,7 +143,7 @@ type CadImportProgressCardProps = {
  * `cad_imports` (readable by anyone who can access the job). Shows nothing when the flag is off,
  * or the part has no import.
  */
-export function CadImportProgressCard({ jobId, className }: CadImportProgressCardProps) {
+export function CadImportProgressCard({ jobId, fileName, className }: CadImportProgressCardProps) {
   const enabled = isCadPackageImportEnabled() && Boolean(jobId);
   const awaitingImport = mayGetImport(useUploadBatchSnapshot(), jobId);
   const importsQuery = useQuery({
@@ -113,7 +170,7 @@ export function CadImportProgressCard({ jobId, className }: CadImportProgressCar
     ) : null;
   }
   const copy = getCadImportCopy(latest);
-  const showBar = latest.status === "running" && latest.partsTotal > 0;
+  const step = getCadImportStep(latest);
 
   return (
     <div
@@ -129,14 +186,7 @@ export function CadImportProgressCard({ jobId, className }: CadImportProgressCar
             {copy.title}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">{importsQuery.isError ? "Unable to refresh assembly import status. Retrying." : copy.detail}</p>
-          {showBar ? (
-            <progress
-              className="mt-2 h-1 w-full"
-              max={latest.partsTotal}
-              value={latest.partsDone}
-              aria-label="Parts imported"
-            />
-          ) : null}
+          {step ? <div className="mt-2"><ImportStepper step={step} fileName={fileName} /></div> : null}
         </div>
       </div>
     </div>
