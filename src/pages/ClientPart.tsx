@@ -971,7 +971,7 @@ const ClientPart = () => {
     }
   };
   const nextActionButton = (className?: string) => nextAction?.actionLabel && !nextActionCarriedByStatusCard ? (
-    <Button type="button" variant="outline" className={cn(HEADER_BUTTON, PRIMARY_BUTTON, "shrink-0", className)} onClick={runNextAction}>
+    <Button type="button" variant="outline" className={cn(HEADER_BUTTON, PRIMARY_BUTTON, "shrink-0", className)} aria-label={nextAction.kind === "request_quote" ? "Quote this part" : undefined} onClick={runNextAction}>
       {nextAction.actionLabel}
     </Button>
   ) : null;

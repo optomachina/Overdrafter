@@ -426,8 +426,8 @@ vi.mock("@/components/quotes/ClientWorkspacePanelContent", () => ({
       {heading ? <div>{heading}</div> : null}
       {detail ? <div>{detail}</div> : null}
       {onAction ? (
-        <button type="button" disabled={Boolean(actionDisabled || isBusy)} onClick={() => onAction()}>
-          {actionLabel ?? "Request Quote"}
+        <button type="button" aria-label={(actionLabel ?? "Quote") === "Quote" ? "Quote this part" : undefined} disabled={Boolean(actionDisabled || isBusy)} onClick={() => onAction()}>
+          {actionLabel ?? "Quote"}
         </button>
       ) : null}
     </div>
@@ -694,7 +694,7 @@ async function findRequestButton(name: string | RegExp) {
 }
 
 async function findRequestQuoteButton() {
-  return findRequestButton(/request (manual )?quote/i);
+  return findRequestButton(/^quote this part$/i);
 }
 
 async function clickRequestQuoteButton() {
@@ -3209,7 +3209,7 @@ describe("ClientPart", () => {
     await screen.findByText(/request was refused/i);
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /request (manual )?quote/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^quote this part$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check previous quote request" })).not.toBeInTheDocument();
     expect(api.requestXometryBetaDispatch).toHaveBeenCalledTimes(1);
     expect(api.requestQuote).not.toHaveBeenCalled();
@@ -3311,7 +3311,7 @@ describe("ClientPart", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     if (!mockQuoteCollectionMode.automaticEnabled) {
-      expect(screen.queryByRole("button", { name: /request (manual )?quote/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^quote this part$/i })).not.toBeInTheDocument();
     }
     fireEvent.click(await screen.findByRole("button", { name: "Check previous quote request" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
@@ -3351,7 +3351,7 @@ describe("ClientPart", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Send quote request" })).toBeDisabled());
     fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
     expect(screen.queryByRole("button", { name: "Check previous quote request" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /request (manual )?quote/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^quote this part$/i })).not.toBeInTheDocument();
     expect(api.requestXometryBetaDispatch).not.toHaveBeenCalled();
     expect(api.requestQuote).not.toHaveBeenCalled();
   });

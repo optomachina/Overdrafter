@@ -89,5 +89,5 @@ export function derivePartNextAction(input: PartNextActionInput): PartNextAction
   if (input.quoteStatus === "failed" || input.quoteStatus === "canceled") {
     return { kind: "retry_quote", line: "The last quote request did not finish.", actionLabel: "Retry quote" };
   }
-  return { kind: "request_quote", line: "Ready to quote.", actionLabel: "Request quotes" };
+  return { kind: "request_quote", line: "Ready to quote.", actionLabel: "Quote" };
 }

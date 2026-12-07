@@ -17,7 +17,7 @@ const base: PartNextActionInput = {
 
 describe("derivePartNextAction (OVD-1227)", () => {
   it.each([
-    ["ready", {}, "request_quote", "Request quotes"],
+    ["ready", {}, "request_quote", "Quote"],
     ["missing assembly files", { missingFiles: 2 }, "upload_missing_files", "Upload missing files"],
     ["quotes in", { hasQuoteOptions: true, quoteStatus: "requesting" }, "compare_quotes", "Compare quotes"],
     ["received", { quoteStatus: "received" }, "compare_quotes", "Compare quotes"],

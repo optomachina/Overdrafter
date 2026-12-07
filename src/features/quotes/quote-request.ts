@@ -265,7 +265,7 @@ export function buildQuoteRequestViewModel(input: {
             : "Request a quote to start vendor quote collection for this part.",
         action: {
           kind: "request",
-          label: "Request quote",
+          label: "Quote",
           disabled: blockerReasons.length > 0,
         },
         blockerReasons,

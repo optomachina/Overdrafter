@@ -138,6 +138,7 @@ export function ClientQuoteRequestStatusCard({
               className={compact ? "h-11 rounded-[2px] border-border bg-transparent px-3 font-mono text-[11px] uppercase tracking-[0.08em] md:h-8" : "rounded-full"}
               disabled={isActionUnavailable}
               aria-disabled={isActionUnavailable ? "true" : undefined}
+              aria-label={actionLabel === "Quote" ? "Quote this part" : undefined}
               onClick={onAction}
             >
               {actionLabel}
