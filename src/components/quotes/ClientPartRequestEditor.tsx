@@ -422,7 +422,7 @@ export function ClientPartRequestEditor({
         className={cn(
           "flex flex-wrap gap-2",
           compact &&
-            "sticky bottom-0 z-10 -mx-4 flex-nowrap border-t border-border bg-paper px-4 py-2 [&>button]:h-11 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:whitespace-normal [&>button]:rounded-[2px] [&>button]:leading-tight [&>button]:px-2 [&>button]:font-mono [&>button]:text-[11px] [&>button]:uppercase [&>button]:tracking-[0.06em] md:[&>button]:h-9 [&_svg]:hidden",
+            "sticky bottom-0 z-10 -mx-4 flex-nowrap border-t border-border bg-paper px-4 py-2 lg:pr-[4.5rem] [&>button]:h-11 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:whitespace-normal [&>button]:rounded-[2px] [&>button]:leading-tight [&>button]:px-2 [&>button]:font-mono [&>button]:text-[11px] [&>button]:uppercase [&>button]:tracking-[0.06em] md:[&>button]:h-9 [&_svg]:hidden",
         )}
       >
         <Button
