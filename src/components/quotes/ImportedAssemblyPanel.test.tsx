@@ -20,6 +20,8 @@ const fetchAssembly = vi.hoisted(() => vi.fn());
 const flag = vi.hoisted(() => ({ enabled: true }));
 vi.mock("@/features/quotes/api/cad-import-assembly-api", () => ({ fetchImportedAssembly: fetchAssembly }));
 vi.mock("@/features/quotes/cad-package-import", () => ({ isCadPackageImportEnabled: () => flag.enabled }));
+vi.mock("@/features/quotes/api/part-sourcing-api", () => ({ setCustomOrCots: vi.fn() }));
+vi.mock("@/features/quotes/use-client-workspace-data", () => ({ invalidateClientWorkspaceQueries: vi.fn(async () => undefined) }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); flag.enabled = true; conversion.mockReturnValue({ data: null, isLoading: false }); });
 
 const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): ImportedAssembly => ({
@@ -35,6 +37,7 @@ const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): Imp
     configuration: null,
     quantity: 2,
     purchased: index % 2 === 1,
+    itemId: `item-${index}`,
   })),
   ...overrides,
 });
@@ -52,8 +55,9 @@ describe("ImportedAssemblyPanel", () => {
     expect(screen.getByText(/Configuration Default · 3 parts · 6 placements/)).toBeTruthy();
     expect(screen.getByText("PART 000")).toBeTruthy();
     expect(screen.getByText("PN-0")).toBeTruthy();
-    expect(screen.getAllByText("Purchased")).toHaveLength(1);
-    expect(screen.getAllByText("Made")).toHaveLength(2);
+    expect(screen.getAllByRole("group", { name: "Custom or COTS" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "COTS" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Custom" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(2);
   });
 
   it("caps a long bill of materials and expands on request", async () => {

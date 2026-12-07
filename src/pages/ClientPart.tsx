@@ -48,6 +48,8 @@ import { ExportControlStatusNotice } from "@/components/quotes/ExportControlStat
 import { FoundingBetaAccessNotice } from "@/components/quotes/FoundingBetaAccessNotice";
 import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ImportedAssemblyPanel } from "@/components/quotes/ImportedAssemblyPanel";
+import { PartSourcingControl } from "@/components/quotes/PartSourcingControl";
+import { COTS_QUOTE_BLOCKER, isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
 import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { DrawingPreviewDialog } from "@/components/quotes/DrawingPreviewDialog";
@@ -133,6 +135,9 @@ function CommentCard({ comment }: { comment: LocalComment }) {
     </article>
   );
 }
+
+const ITEM_COTS_HINT =
+  "Marking an item COTS hides it from the fabrication lists and quote scope counts. Quoting still covers the whole job.";
 
 // OVD-1227: header controls are square hairline buttons; the one primary action is red mono text, never filled.
 const HEADER_BUTTON =
@@ -581,6 +586,9 @@ const ClientPart = () => {
     return null;
   }
 
+  const focusedItemId = searchParams.get("item");
+  const focusedImportedLine = importedAssembly.data?.lines.find((line) => line.itemId === focusedItemId);
+  const jobIsCots = isCots({ override: readCustomOrCotsOverride(partDetail?.job) });
   const quoteRequestViewModel =
     partDetail?.job
       ? buildQuoteRequestViewModel({
@@ -588,6 +596,7 @@ const ClientPart = () => {
           part: partDetail.part,
           latestQuoteRequest: partDetail.latestQuoteRequest,
           latestQuoteRun: partDetail.latestQuoteRun,
+          isCotsPart: jobIsCots,
         })
       : null;
 
@@ -909,7 +918,9 @@ const ClientPart = () => {
   ]);
   const activePanelTab = requestedPanelTab && availablePanelTabs.has(requestedPanelTab) ? requestedPanelTab : defaultPanelTab;
 
-  const quoteUnavailable = isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled;
+  // Quote gating follows the job's own Custom/COTS selection, not the focused ?item= line.
+  const quoteUnavailable = isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled || jobIsCots;
+  const quoteBlockedMessage = jobIsCots ? COTS_QUOTE_BLOCKER : quoteAccessMessage;
   // OVD-1227: one placeholder until the part, its quote access and its imported assembly have settled, so the page
   // never stacks "checking…" states; past the timeout each slow read shows its own normal state in place.
   const isDetailSettling =
@@ -926,7 +937,7 @@ const ClientPart = () => {
         madeParts: madeLines?.length ?? null,
         sourcingIssue: sourcingResult?.outcome === "unsupported_package" ? sourcingResult.title : null,
         quoteAvailable: !quoteUnavailable,
-        quoteUnavailableReason: quoteAccessMessage,
+        quoteUnavailableReason: quoteBlockedMessage,
       })
     : null;
 
@@ -1316,7 +1327,7 @@ const ClientPart = () => {
       variant="outline"
       onClick={() => setIsQuoteRequestFlowOpen(true)}
       disabled={quoteUnavailable}
-      title={quoteUnavailable ? quoteAccessMessage : undefined}
+      title={quoteUnavailable ? quoteBlockedMessage : undefined}
       aria-describedby={quoteUnavailable ? "quote-disabled-reason" : undefined}
       className={cn(HEADER_BUTTON, primary ? PRIMARY_BUTTON : "border-border")}
     >
@@ -1348,6 +1359,12 @@ const ClientPart = () => {
   );
 
   const statusWord = quoteRequestViewModel?.label ?? null;
+  // An item-level mark only hides that line from the fabrication lists; quoting always covers the whole job.
+  const sourcingControl = focusedImportedLine?.itemId ? (
+    <PartSourcingControl target={{ itemId: focusedImportedLine.itemId }} title={ITEM_COTS_HINT} value={focusedImportedLine.purchased ? "cots" : "custom"} />
+  ) : !isAssemblyView && partDetail?.job ? (
+    <PartSourcingControl target={{ jobId: partDetail.job.id }} value={jobIsCots ? "cots" : "custom"} />
+  ) : null;
   const headerContent = (
     <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
       <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
@@ -1368,6 +1385,7 @@ const ClientPart = () => {
         >
           {displayPartTitle || "Part"}
         </h1>
+        {sourcingControl}
       </nav>
       {statusWord ? (
         <span
@@ -1424,7 +1442,7 @@ const ClientPart = () => {
         ) : null}
         {quoteUnavailable ? (
           <span id="quote-disabled-reason" className="sr-only">
-            {quoteAccessMessage}
+            {quoteBlockedMessage}
           </span>
         ) : null}
         {partDetail?.job && presentation ? overflowMenu : null}

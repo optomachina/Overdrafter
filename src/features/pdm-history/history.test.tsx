@@ -13,7 +13,7 @@ function line(item: string, version: number, quantity: number, configuration: st
 function version(n: number): HistoryVersion {
   return { id: `v${n}`, item_id: "item", organization_id: "org", version_number: n, state: n === 2 ? "released" : "work_in_progress", comment: n === 2 ? "Approved" : null, configuration_name: "Default", job_file_id: `file${n}`, drawing_file_id: null, content_sha256: `hash${n}`, source_part_id: null, created_by: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01", revision: n === 2 ? { id: "r", item_id: "item", item_version_id: "v2", organization_id: "org", scheme: "alpha", label: "B", created_at: "2026-01-01", created_by: null } : null, cadName: `cad${n}.step`, drawingName: n === 2 ? "drawing.pdf" : null };
 }
-const history: ItemHistory = { item: { id: "item", organization_id: "org", project_id: null, job_id: "job", kind: "assembly", part_number: null, filename: null, identity_key: "key", is_purchased: false, purchase_source: null, display_name: "Assembly", created_by: null, created_at: "2026-01-01", updated_at: "2026-01-01" }, versions: [version(2), version(1)] };
+const history: ItemHistory = { item: { id: "item", organization_id: "org", project_id: null, job_id: "job", kind: "assembly", part_number: null, filename: null, identity_key: "key", custom_or_cots_override: null, is_purchased: false, purchase_source: null, display_name: "Assembly", created_by: null, created_at: "2026-01-01", updated_at: "2026-01-01" }, versions: [version(2), version(1)] };
 
 describe("diffBom", () => {
   it("detects additions, removals, quantity and version changes, and unchanged lines", () => {
