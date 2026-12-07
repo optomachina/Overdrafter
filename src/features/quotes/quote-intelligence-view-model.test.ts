@@ -348,5 +348,7 @@ describe("imported collection merging", () => {
     expect(parts[0]).toMatchObject({ importedItemId: "shared", purchased: true, href: "/assemblies/package-a?app=ios&item=shared",
       assemblyLinks: [{ title: "Synthetic first assembly", href: "/assemblies/package-a?app=ios" }, { title: "Synthetic second assembly", href: "/assemblies/package-b?app=ios" }] });
     expect(filterPartCollection(collection, "parts", parseEngineeringQuery("second"))).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ updatedAt: null, partCount: null, statusLabel: "Purchased", kind: "part" });
+    expect(assemblies[0].updatedAt).not.toBeNull();
   });
 });

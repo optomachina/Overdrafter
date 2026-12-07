@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ClientAssemblies from "./ClientAssemblies";
 import ClientParts from "./ClientParts";
 
+vi.mock("@/components/CadPreviewThumbnail", () => ({
+  CadPreviewThumbnail: ({ fallbackSource }: { fallbackSource: { fileName: string } | null }) => <span data-testid="cad-thumbnail">{fallbackSource?.fileName}</span>,
+}));
+
 const useClientHomeControllerMock = vi.fn();
 const workspaceMock = vi.fn();
 const refetchJobs = vi.fn();
@@ -328,6 +332,25 @@ describe("Imported parts and assemblies", () => {
     workspaceMock.mockReturnValue({ metadataByJobId: new Map(), workspaceQuery: { data: [], isLoading: false }, factsByJobId: new Map() });
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["parts", "assemblies"])("reuses the matching derived STEP for imported %s row thumbnails", async (scope) => {
+    const native = (id: string, name: string) => ({ id, file_kind: "cad", original_name: name, storage_bucket: "job-files", storage_path: `synthetic/${name}` });
+    const root = native("root-file", "assembly.sldasm");
+    const child = native("child-file", "bracket.sldprt");
+    fetchImports.mockResolvedValue([{ ...importedAssemblies[0], jobFileId: root.id, parts: [{ ...importedBracket, jobFileId: child.id }] }]);
+    workspaceMock.mockReturnValue({ metadataByJobId: new Map(), factsByJobId: new Map(), workspaceQuery: { data: [{
+      job: makeJob("package-a", "fixture-package.zip"), files: [
+        root, child,
+        { ...native("root-step", "assembly-derived.step"), derived_from_job_file_id: root.id },
+        { ...native("child-step", "bracket-derived.step"), derived_from_job_file_id: child.id },
+      ],
+    }] } });
+    renderAt(`/${scope}`, scope === "parts" ? <ClientParts /> : <ClientAssemblies />);
+    expect(await screen.findByText(scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly")).toBeInTheDocument();
+    const title = scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly";
+    const row = screen.getByText(title).closest("[role='listitem']")!;
+    expect(within(row).getByTestId("cad-thumbnail")).toHaveTextContent(scope === "parts" ? "bracket-derived.step" : "assembly-derived.step");
+  });
 
   it("keeps lists unchanged and omits the control and import reads with the flag off", () => {
     vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "0");

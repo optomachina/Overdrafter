@@ -222,7 +222,7 @@ export function BulkSelectList<T extends BulkListItem>({
               )}
             >
               {isSelected ? <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] bg-paper-ink" /> : null}
-              {item.selectable === false ? <span /> : <RowCheckbox
+              {item.selectable === false ? <span aria-hidden="true" /> : <RowCheckbox
                 checked={isSelected}
                 label={`Select ${item.name}`}
                 quiet={count === 0}
