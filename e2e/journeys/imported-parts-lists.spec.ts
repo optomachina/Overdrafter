@@ -71,7 +71,37 @@ test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
     await expect(page).toHaveURL(new RegExp(`/assemblies/${sourceJob}\\?item=synthetic-child&fixture=client-quoted`));
     const detail = page.getByRole("region", { name: "Imported part detail" });
     await expect(detail.getByRole("heading", { name: "Synthetic made bracket" })).toBeVisible();
-    await expect(detail).toContainText("BR-1 · Made · Used in Synthetic fixture assembly");
+    await expect(detail).toContainText("BR-1");
+    await expect(detail).toContainText("Used in Synthetic fixture assembly");
+    await expect(detail.getByRole("group", { name: "Custom or COTS" })).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Custom" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("row", { selected: true })).toContainText("Synthetic made bracket");
+    await expect(page.getByRole("row", { selected: true }).getByRole("button", { name: "Custom" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("a Custom override shows a purchased import in the parts list", async ({ page }) => {
+    test.setTimeout(90_000);
+    const fixture = {
+      ...tables,
+      items: tables.items.map((row) => row.id === "synthetic-bought" ? { ...row, custom_or_cots_override: "custom" } : row),
+    };
+    await page.route("**/rest/v1/**", async (route) => {
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      const url = new URL(route.request().url());
+      const table = url.pathname.split("/").pop()!;
+      let rows = [...(fixture[table] ?? [])];
+      for (const [column, value] of url.searchParams) {
+        if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[column]) === value.slice(3));
+        if (value.startsWith("in.(")) {
+          const ids = value.slice(4, -1).split(",");
+          rows = rows.filter((row) => ids.includes(String(row[column])));
+        }
+      }
+      await route.fulfill({ status: 200, headers, body: JSON.stringify(rows) });
+    });
+    await page.goto(`${server.origin}/parts?fixture=client-quoted`);
+    await expect(page.getByText("Synthetic purchased fastener", { exact: true })).toBeVisible();
+    await expect(page.getByText("Synthetic made bracket", { exact: true })).toBeVisible();
   });
 });

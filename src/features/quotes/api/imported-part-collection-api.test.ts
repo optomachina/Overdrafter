@@ -77,4 +77,15 @@ describe("imported collection session reader", () => {
     db.failure = "cad_imports";
     await expect(fetchImportedPartCollection(["package"])).rejects.toThrow("Read unavailable");
   });
+
+  it("lets a Custom override win over the importer purchased guess", async () => {
+    db.tables = {
+      cad_imports: [imported("package", "root")],
+      item_versions: [version("root", "assembly"), version("catalog", "catalog")],
+      items: [item("assembly", "assembly"), { ...item("catalog", "part", true), custom_or_cots_override: "custom" }],
+      assembly_bom_lines: [edge("root", "catalog")],
+    };
+    const result = await fetchImportedPartCollection(["package"]);
+    expect(result[0].parts.map((part) => [part.itemId, part.purchased])).toEqual([["catalog", false]]);
+  });
 });

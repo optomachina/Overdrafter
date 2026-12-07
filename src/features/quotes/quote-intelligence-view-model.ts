@@ -2,6 +2,7 @@ import type { ImportedCollectionAssembly } from "./api/imported-part-collection-
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
 import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 
 const DISPLAY_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const DISPLAY_CODE_LENGTH = 6;
@@ -17,7 +18,9 @@ export type QuoteIntelligenceJob = Pick<
   | "primary_service_kind"
   | "created_at"
   | "updated_at"
->;
+> & {
+  custom_or_cots_override?: "custom" | "cots" | null;
+};
 
 export type QuoteIntelligenceSummary = Pick<
   JobPartSummary,
@@ -416,7 +419,8 @@ export function buildPartCollection({
       description,
       // The same part page answers both paths; an assembly opens under Assemblies.
       href: buildAppAwareHref(`/${isAssembly ? "assemblies" : "parts"}/${job.id}`, appMode),
-      statusLabel: jobStateLabel(job.status),
+      statusLabel: isCots({ override: readCustomOrCotsOverride(job) }) ? "Purchased" : jobStateLabel(job.status),
+      purchased: isCots({ override: readCustomOrCotsOverride(job) }),
       reference,
       revision: summary?.revision ?? null,
       quantity: summary?.quantity ?? null,

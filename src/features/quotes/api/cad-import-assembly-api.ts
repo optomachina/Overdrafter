@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { untypedSupabase } from "./shared/rpc";
+import { isCots } from "@/features/quotes/part-sourcing";
 
 /** One row of the imported assembly's bill of materials, merged across placements. */
 export type ImportedAssemblyLine = {
@@ -174,14 +175,14 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     if (versions.error) throw versions.error;
     const itemIds = [...new Set(versions.data.map((version) => version.item_id))];
     // The import migration adds is_purchased; generated client types predate that column.
-    const items = await supabase.from("items").select("id, display_name, part_number, is_purchased").in("id", itemIds) as unknown as {
-      data: { id: string; display_name: string; part_number: string | null; is_purchased?: boolean }[];
+    const items = await supabase.from("items").select("id, display_name, part_number, is_purchased, custom_or_cots_override").in("id", itemIds) as unknown as {
+      data: { id: string; display_name: string; part_number: string | null; is_purchased?: boolean; custom_or_cots_override?: string | null }[];
       error: unknown;
     };
     if (items.error) throw items.error;
     return versions.data.flatMap((version) => {
       const item = items.data.find((entry) => entry.id === version.item_id);
-      return item ? [{ versionId: version.id, itemId: item.id, name: item.display_name, partNumber: item.part_number, purchased: Boolean(item.is_purchased) }] : [];
+      return item ? [{ versionId: version.id, itemId: item.id, name: item.display_name, partNumber: item.part_number, purchased: isCots({ override: item.custom_or_cots_override, importedPurchased: item.is_purchased }) }] : [];
     });
   });
   for (const row of loaded.flat()) names.set(row.versionId, { itemId: row.itemId, name: row.name, partNumber: row.partNumber, purchased: row.purchased });
@@ -190,7 +191,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     bomRows.flatMap((line) => {
       const child = names.get(line.child_item_version_id);
       return child
-        ? [{ ...child, configuration: line.configuration_name, quantity: line.quantity, purchased: child.purchased || line.is_bought_part }]
+        ? [{ ...child, configuration: line.configuration_name, quantity: line.quantity, purchased: child.purchased }]
         : [];
     }),
   );

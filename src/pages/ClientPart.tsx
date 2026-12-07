@@ -43,6 +43,8 @@ import { ClientExtractionStatusNotice } from "@/components/quotes/ClientExtracti
 import { ExportControlStatusNotice } from "@/components/quotes/ExportControlStatusNotice";
 import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ImportedAssemblyPanel } from "@/components/quotes/ImportedAssemblyPanel";
+import { PartSourcingControl } from "@/components/quotes/PartSourcingControl";
+import { isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
 import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { ClientPartHeader } from "@/components/quotes/ClientPartHeader";
@@ -439,6 +441,10 @@ const ClientPart = () => {
     return null;
   }
 
+  const focusedItemId = searchParams.get("item");
+  const focusedImportedLine = importedAssembly.data?.lines.find((line) => line.itemId === focusedItemId);
+  const jobIsCots = isCots({ override: readCustomOrCotsOverride(partDetail?.job) });
+  const isCotsPart = focusedItemId ? Boolean(focusedImportedLine?.purchased) : jobIsCots;
   const quoteRequestViewModel =
     partDetail?.job
       ? buildQuoteRequestViewModel({
@@ -446,6 +452,7 @@ const ClientPart = () => {
           part: partDetail.part,
           latestQuoteRequest: partDetail.latestQuoteRequest,
           latestQuoteRun: partDetail.latestQuoteRun,
+          isCotsPart,
         })
       : null;
 
@@ -834,6 +841,11 @@ const ClientPart = () => {
                       <span className="rounded-full border border-border bg-accent px-3 py-1 text-foreground">
                         {displayPartTitle}
                       </span>
+                      {focusedImportedLine?.itemId ? (
+                        <PartSourcingControl target={{ itemId: focusedImportedLine.itemId }} value={focusedImportedLine.purchased ? "cots" : "custom"} />
+                      ) : !underAssemblies && partDetail?.job ? (
+                        <PartSourcingControl target={{ jobId: partDetail.job.id }} value={jobIsCots ? "cots" : "custom"} />
+                      ) : null}
                     </div>
                   </div>
                 }
@@ -842,15 +854,15 @@ const ClientPart = () => {
                     <Button
                       type="button"
                       onClick={() => setIsQuoteRequestFlowOpen(true)}
-                      disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled}
-                      title={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
-                      aria-describedby={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
+                      disabled={isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled || isCotsPart}
+                      title={isCotsPart ? "This part is marked COTS and is not sent for fabrication quotes." : isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? quoteAccessMessage : undefined}
+                      aria-describedby={isCotsPart || isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? "quote-disabled-reason" : undefined}
                     >
                       Quote
                     </Button>
-                    {isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
+                    {isCotsPart || isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled ? (
                       <span id="quote-disabled-reason" className="sr-only">
-                        {quoteAccessMessage}
+                        {isCotsPart ? "This part is marked COTS and is not sent for fabrication quotes." : quoteAccessMessage}
                       </span>
                     ) : null}
                     <Button
