@@ -30,7 +30,7 @@ export function createNativeConversionRuntime(environment: Environment, client?:
         jobIds = [...new Set([source.job_id, ...links.map(link => link.job_id)])];
       }
       const siblings = unwrap(await db.from("job_files").select("id,original_name,storage_bucket,storage_path,job_id")
-        .in("job_id", jobIds).eq("file_kind", "cad").is("derived_from_job_file_id", null)
+        .in("job_id", jobIds).eq("file_kind", "cad")
         .neq("id", source.id).filter("original_name", "imatch", "\\.(sldprt|sldasm)$").limit(500)) as FileRow[];
       const signed = async (file: FileRow) => unwrap(await db.storage.from(file.storage_bucket).createSignedUrl(file.storage_path, 600)).signedUrl;
       const path = `derived/${conversion.id}/${stepFileName(source.original_name, now().toString(36))}`;

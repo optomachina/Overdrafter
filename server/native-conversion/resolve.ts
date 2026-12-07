@@ -96,7 +96,7 @@ export async function resolveReferences(db: SupabaseClient, input: { id: string;
     return unique([...created.map(job => job.id), ...linked]).filter(job => !exclude.has(job));
   }
   const nativeFiles = (jobIds: string[]) => chunked(jobIds, chunk => paged<CadFile>((from, to) => db.from("job_files").select(FILE_COLUMNS)
-    .in("job_id", chunk).eq("organization_id", org).eq("file_kind", "cad").is("derived_from_job_file_id", null).neq("id", source.id)
+    .in("job_id", chunk).eq("organization_id", org).eq("file_kind", "cad").neq("id", source.id)
     .filter("original_name", "imatch", "\\.(sldprt|sldasm)$").order("id").range(from, to)));
 
   const pending = new Map<string, string>();

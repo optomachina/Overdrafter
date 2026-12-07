@@ -94,6 +94,20 @@ describe("native conversion reference resolution", () => {
     expect(body).toEqual({ resolved: [{ name: FRAME, fileName: FRAME, url: "https://download.invalid/job-files/job-dolly-2/frame-project?ttl=600", jobFileId: "frame-project", jobId: "job-dolly-2", tier: "project" }], missing: [], ambiguous: [] });
   });
 
+  it("resolves a native file taken out of a package and still ignores a derived STEP", async () => {
+    const data = tables();
+    data.job_files.push(
+      file("deck-member", "job-dolly", "DECK, UPPER, HDPE.SLDPRT", { derived_from_job_file_id: "source" }),
+    );
+    const f = fixture({ data });
+    const body = await (await f.resolve(resolveBody(["DECK, UPPER, HDPE.SLDPRT", FRAME]))).json();
+    expect(body.resolved).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "DECK, UPPER, HDPE.SLDPRT", jobFileId: "deck-member", jobId: "job-dolly", tier: "project" }),
+      expect.objectContaining({ name: FRAME, jobFileId: "frame-project" }),
+    ]));
+    expect(JSON.stringify(body)).not.toContain("frame-step");
+  });
+
   it("falls back to the owner's other projects in the same organization, case-insensitively", async () => {
     const f = fixture();
     const name = "pad hanger rod 1-4-20 nylon.sldprt";
