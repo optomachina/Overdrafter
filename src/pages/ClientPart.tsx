@@ -1,6 +1,7 @@
 import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useMatch, useSearchParams } from "react-router-dom";
 import {
   Archive,
@@ -42,6 +43,8 @@ import { ClientExtractionStatusNotice } from "@/components/quotes/ClientExtracti
 import { ExportControlStatusNotice } from "@/components/quotes/ExportControlStatusNotice";
 import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ImportedAssemblyPanel } from "@/components/quotes/ImportedAssemblyPanel";
+import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
+import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { ClientPartHeader } from "@/components/quotes/ClientPartHeader";
 import { DrawingPreviewDialog } from "@/components/quotes/DrawingPreviewDialog";
 import { ClientQuoteRequestStatusCard } from "@/components/quotes/ClientWorkspacePanelContent";
@@ -330,6 +333,17 @@ const ClientPart = () => {
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(selectedQuoteOption?.key ?? null);
   // /assemblies/:jobId renders this page under the Assemblies destination.
   const underAssemblies = Boolean(useMatch("/assemblies/:jobId"));
+  const importPreviewEnabled = isCadPackageImportEnabled() && Boolean(user) && isVerifiedAuth;
+  const importedAssembly = useQuery({
+    queryKey: ["job-imported-assembly", jobId],
+    queryFn: () => fetchImportedAssembly(jobId),
+    enabled: importPreviewEnabled && Boolean(jobId),
+    retry: false,
+  });
+  // Preview provenance follows the imported root; quoting and downloads keep the official CAD.
+  const previewCadFile = (importPreviewEnabled && !importedAssembly.isError
+    ? partDetail?.files.find((file) => file.id === importedAssembly.data?.jobFileId)
+    : null) ?? cadFile;
   // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
   // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
   const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);
@@ -642,7 +656,7 @@ const ClientPart = () => {
             <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
             <ExportControlStatusNotice jobId={jobId} />
             <CadImportProgressCard jobId={jobId} />
-            <ImportedAssemblyPanel jobId={jobId} />
+            <ImportedAssemblyPanel jobId={jobId} files={partDetail.files} />
             {quoteRequestViewModel ? (
               <ClientQuoteRequestStatusCard
                 status={quoteRequestViewModel.status}
@@ -1002,7 +1016,7 @@ const ClientPart = () => {
                 <div className="space-y-5">
                   <PartViewerRow
                     itemKey={jobId}
-                    cadFile={cadFile}
+                    cadFile={previewCadFile}
                     drawingFile={drawingFile}
                     drawingPreview={drawingPreview}
                     drawingPdfUrl={drawingPdfUrl}

@@ -2,8 +2,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { JobFileRecord } from "@/features/quotes/types";
 import { ImportedAssemblyPanel } from "./ImportedAssemblyPanel";
 import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
+
+const conversion = vi.hoisted(() => vi.fn(() => ({ data: null, isLoading: false })));
+vi.mock("@/features/native-conversion/use-native-conversion", () => ({ useNativeConversion: conversion }));
+vi.mock("@/components/CadModelThumbnail", () => ({ CadModelThumbnail: ({ source }: { source: { fileName: string } }) => <div data-testid="cad-model">{source.fileName}</div> }));
 
 const fetchParts = vi.hoisted(() => vi.fn());
 vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: fetchParts }));
@@ -13,7 +18,7 @@ const fetchAssembly = vi.hoisted(() => vi.fn());
 const flag = vi.hoisted(() => ({ enabled: true }));
 vi.mock("@/features/quotes/api/cad-import-assembly-api", () => ({ fetchImportedAssembly: fetchAssembly }));
 vi.mock("@/features/quotes/cad-package-import", () => ({ isCadPackageImportEnabled: () => flag.enabled }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); flag.enabled = true; });
+afterEach(() => { cleanup(); vi.clearAllMocks(); flag.enabled = true; conversion.mockReturnValue({ data: null, isLoading: false }); });
 
 const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): ImportedAssembly => ({
   name: "Synthetic Assembly",
@@ -32,9 +37,9 @@ const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): Imp
   ...overrides,
 });
 
-function renderPanel(path = "/assemblies/package") {
+function renderPanel(path = "/assemblies/package", files: JobFileRecord[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" /></MemoryRouter></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} /></MemoryRouter></QueryClientProvider>);
 }
 
 describe("ImportedAssemblyPanel", () => {
@@ -106,6 +111,26 @@ describe("focused imported part detail", () => {
     expect(screen.getByRole("row", { selected: true }).textContent).toContain("PART 030");
     expect(screen.getByRole("region", { name: "Version history" }).textContent).toContain("synthetic-cad-file");
     expect(document.activeElement).toBe(detail);
+  });
+
+  it.each(["succeeded", "queued", "failed", "missing", "failed with prior STEP"])("uses the child's conversion for focused detail: %s", async (status) => {
+    const child = { id: "synthetic-child-file", original_name: "bracket.sldprt", storage_bucket: "job-files", storage_path: "synthetic/bracket.sldprt" } as JobFileRecord;
+    const step = { ...child, id: "synthetic-child-step", original_name: "bracket-derived.step" };
+    fetchAssembly.mockResolvedValue(assembly(1));
+    fetchParts.mockResolvedValue([{ jobId: "job-1", parts: [{ itemId: "child", name: "Synthetic child", jobFileId: child.id, preview: { id: "stored-thumbnail" } }] }]);
+    conversion.mockReturnValue({ data: { conversion: status === "missing" ? null : { status: status.startsWith("failed") ? "failed" : status }, derivedFile: ["succeeded", "failed with prior STEP"].includes(status) ? step : null }, isLoading: false } as never);
+    renderPanel("/assemblies/package?item=child", [child]);
+    const detail = await screen.findByRole("region", { name: "Imported part detail" });
+    await vi.waitFor(() => expect(detail.textContent).toContain("Synthetic child"));
+    expect(conversion).toHaveBeenCalledWith(child.id, true);
+    if (["succeeded", "failed with prior STEP"].includes(status)) {
+      expect(screen.getByTestId("cad-model").textContent).toBe("bracket-derived.step");
+      expect(screen.getByRole("button", { name: "Open 3D viewer" })).toBeTruthy();
+    } else {
+      expect(detail.textContent).toContain(status === "queued" ? "Converting to 3D…" : "Couldn't convert this file.");
+      expect(screen.queryByTestId("cad-model")).toBeNull();
+    }
+    expect(screen.queryByText(/Interactive preview currently supports/)).toBeNull();
   });
 
   it("keeps the assembly usable if the selected part cannot be read", async () => {

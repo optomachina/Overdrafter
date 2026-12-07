@@ -14,6 +14,7 @@ export type ImportedAssemblyLine = {
 
 export type ImportedAssembly = {
   name: string;
+  jobFileId?: string | null;
   configurationName: string | null;
   status: "succeeded" | "partial";
   lines: ImportedAssemblyLine[];
@@ -140,7 +141,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
   if (!row || typeof row.root_item_version_id !== "string") return null;
   const rootVersionId = row.root_item_version_id;
 
-  const root = await supabase.from("item_versions").select("item_id").eq("id", rootVersionId).maybeSingle();
+  const root = await supabase.from("item_versions").select("item_id, job_file_id").eq("id", rootVersionId).maybeSingle();
   if (root.error) throw root.error;
   if (!root.data) return null;
   const rootItem = await supabase.from("items").select("display_name").eq("id", root.data.item_id).maybeSingle();
@@ -195,6 +196,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
   );
   return {
     name: rootItem.data?.display_name ?? "Imported assembly",
+    jobFileId: root.data.job_file_id ?? null,
     configurationName: typeof row.configuration_name === "string" ? row.configuration_name : null,
     status: row.status === "partial" ? "partial" : "succeeded",
     lines,

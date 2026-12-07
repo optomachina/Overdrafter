@@ -12,6 +12,15 @@ import { deriveFanoutApprovalReference } from "@/features/quotes/provider-fanout
 import ClientPart from "./ClientPart";
 import { createQuoteDisplayCode } from "@/features/quotes/quote-intelligence-view-model";
 
+const importedPreview = vi.hoisted(() => ({ realViewer: false, fetchAssembly: vi.fn(), conversion: vi.fn() }));
+vi.mock("@/features/quotes/api/cad-import-assembly-api", () => ({ fetchImportedAssembly: importedPreview.fetchAssembly }));
+vi.mock("@/features/native-conversion/use-native-conversion", () => ({
+  useNativeConversion: (...args: unknown[]) => importedPreview.conversion(...args) ?? { data: null, isLoading: false },
+}));
+vi.mock("@/components/CadModelThumbnail", () => ({
+  CadModelThumbnail: ({ source }: { source: { fileName: string } }) => <div data-testid="cad-model">{source.fileName}</div>,
+}));
+
 const {
   api,
   mockQuoteCollectionMode,
@@ -284,8 +293,8 @@ vi.mock("@/components/chat/PartActionsMenu", () => ({
   PartDropdownMenuActions: () => null,
 }));
 
-vi.mock("@/components/quotes/ClientQuoteAssetPanels", () => ({
-  ClientCadPreviewPanel: () => <div>CAD</div>,
+vi.mock("@/components/quotes/ClientQuoteAssetPanels", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/quotes/ClientQuoteAssetPanels")>()),
   ClientDrawingPreviewPanel: (props: { drawingFile?: { original_name?: string | null } | null; pdfUrl?: string | null }) =>
     props.pdfUrl ? (
       <iframe
@@ -570,15 +579,16 @@ vi.mock("@/components/quotes/PartProductDataBar", () => ({
   PartProductDataBar: () => <div data-testid="part-product-data-bar">Product data</div>,
 }));
 
-vi.mock("@/components/quotes/PartViewerRow", () => ({
-  PartViewerRow: ({
+vi.mock("@/components/quotes/PartViewerRow", async (importOriginal) => {
+  const { PartViewerRow } = await importOriginal<typeof import("@/components/quotes/PartViewerRow")>();
+  return {
+  PartViewerRow: (props: Parameters<typeof PartViewerRow>[0]) => {
+    if (importedPreview.realViewer) return <PartViewerRow {...props} />;
+    const {
     drawingFile,
     drawingPdfUrl,
-  }: {
-    drawingFile?: { original_name?: string | null } | null;
-    drawingPdfUrl?: string | null;
-  }) =>
-    drawingPdfUrl ? (
+    } = props;
+    return drawingPdfUrl ? (
       <iframe
         title={`${drawingFile?.original_name ?? "Drawing"} PDF preview`}
         src={drawingPdfUrl}
@@ -586,8 +596,10 @@ vi.mock("@/components/quotes/PartViewerRow", () => ({
       />
     ) : (
       <div data-testid="part-viewer-row">Viewer row</div>
-    ),
-}));
+    );
+  },
+};
+});
 
 function renderWithClient(initialEntry: string) {
   const queryClient = new QueryClient({
@@ -1064,6 +1076,8 @@ describe("ClientPart", () => {
     lastQuoteDecisionPanelProps = null;
     lastShellProps = null;
     vi.resetAllMocks();
+    importedPreview.realViewer = false;
+    importedPreview.fetchAssembly.mockResolvedValue(null);
     mockQuoteCollectionMode.automaticEnabled = true;
     mockQuoteCollectionMode.state = "eligible";
     mockQuoteCollectionMode.reasonCode = null;
@@ -1212,6 +1226,40 @@ describe("ClientPart", () => {
       reasonCode: "canceled",
       reason: "Quote request canceled.",
     });
+  });
+
+  it("previews the imported root's derived STEP instead of the uploaded ZIP", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    importedPreview.realViewer = true;
+    const zip = mockPartWithCadFile({ original_name: "package.zip" });
+    const root = { ...zip, id: "synthetic-root-file", original_name: "assembly.sldasm" };
+    const step = { ...zip, id: "synthetic-root-step", original_name: "assembly-derived.step" };
+    const detail = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue({ ...detail, files: [zip, root, step] });
+    importedPreview.fetchAssembly.mockResolvedValue({ name: "Synthetic assembly", jobFileId: root.id, lines: [], warnings: [], placements: 0, status: "succeeded" });
+    importedPreview.conversion.mockImplementation((id: string) => ({
+      data: id === root.id ? { conversion: { status: "succeeded" }, derivedFile: step } : null, isLoading: false,
+    }));
+    renderWithClient("/assemblies/job-1");
+    expect(await screen.findByTestId("cad-model")).toHaveTextContent("assembly-derived.step");
+    expect(screen.getByRole("button", { name: "Open 3D viewer" })).toBeVisible();
+    expect(screen.queryByText(/Interactive preview currently supports/)).not.toBeInTheDocument();
+    expect(importedPreview.conversion).toHaveBeenCalledWith(root.id, true);
+    // The download action still uses the job's official CAD.
+    expect(screen.getByTitle("Download package.zip")).toBeInTheDocument();
+  });
+
+  it.each(["flag off", "no import", "unreadable root", "import read failure"])("keeps the uploaded STEP preview with %s", async (scenario) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", scenario === "flag off" ? "0" : "1");
+    importedPreview.realViewer = true;
+    mockPartWithCadFile();
+    if (scenario !== "no import") importedPreview.fetchAssembly.mockResolvedValue({
+      name: "Synthetic assembly", jobFileId: "unreadable-file", lines: [], warnings: [], placements: 0,
+    });
+    if (scenario === "import read failure") importedPreview.fetchAssembly.mockRejectedValue(new Error("Read unavailable"));
+    renderWithClient("/assemblies/job-1");
+    expect(await screen.findByTestId("cad-model")).toHaveTextContent("bracket.step");
+    if (scenario === "flag off") expect(importedPreview.fetchAssembly).not.toHaveBeenCalled();
   });
 
   afterEach(() => {

@@ -3,6 +3,8 @@ import { useLocation } from "react-router-dom";
 import { fetchImportedPartCollection } from "@/features/quotes/api/imported-part-collection-api";
 import { VersionHistoryPanel } from "@/features/pdm-history/VersionHistoryPanel";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
+import { ClientCadPreviewPanel } from "@/components/quotes/ClientQuoteAssetPanels";
+import type { JobFileRecord } from "@/features/quotes/types";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
@@ -14,6 +16,7 @@ const INITIAL_ROWS = 25;
 
 type ImportedAssemblyPanelProps = {
   jobId: string;
+  files?: readonly JobFileRecord[];
   className?: string;
 };
 
@@ -23,7 +26,7 @@ type ImportedAssemblyPanelProps = {
  * nothing else on the part page shows them. Renders nothing when the flag is off, the job has no
  * finished import, or the read fails (the progress card reports status).
  */
-export function ImportedAssemblyPanel({ jobId, className }: ImportedAssemblyPanelProps) {
+export function ImportedAssemblyPanel({ jobId, files = [], className }: ImportedAssemblyPanelProps) {
   const location = useLocation();
   const focusedItemId = new URLSearchParams(location.search).get("item");
   const focusRef = useRef<HTMLElement>(null);
@@ -42,6 +45,7 @@ export function ImportedAssemblyPanel({ jobId, className }: ImportedAssemblyPane
     retry: false,
   });
   const part = focused.data?.[0]?.parts.find((entry) => entry.itemId === focusedItemId);
+  const partFile = files.find((file) => file.id === part?.jobFileId) ?? null;
   useEffect(() => {
     if (part) {
       focusRef.current?.scrollIntoView?.({ block: "start" });
@@ -59,7 +63,8 @@ export function ImportedAssemblyPanel({ jobId, className }: ImportedAssemblyPane
         {part ? <>
           <h2 className="text-base font-semibold">{part.name}</h2>
           <p className="mt-1 text-xs text-muted-foreground">{part.partNumber ? `${part.partNumber} · ` : ""}{part.purchased ? "Purchased" : "Made"} · Used in {data.name}</p>
-          {part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null}
+          {partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
+            : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null}
           {part.jobFileId ? <VersionHistoryPanel jobFileId={part.jobFileId} className="mt-3" /> : null}
         </> : <p className="text-xs text-muted-foreground">{focused.isLoading ? "Loading imported part…" : "This imported part could not be loaded. The assembly bill of materials is below."}</p>}
       </section> : null}
