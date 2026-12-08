@@ -431,7 +431,8 @@ OverDrafter to use their ChatGPT account so the OverDrafter agent can use it.
 
 The repository already has a disabled local prototype of a ChatGPT plugin with
 read-only MCP tools (`server/chatgpt/`, `docs/chatgpt-plugin-foundation.md`).
-That is a different direction: it lets ChatGPT read OverDrafter records. The
+That is a different direction: it is intended to let ChatGPT read authorized
+job and quote summaries once connected. The
 plugin notes say own-site plan-funded inference needs partner approval and a
 registered client, and that identity sign-in alone grants no inference budget.
 

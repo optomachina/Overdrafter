@@ -87,8 +87,9 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
 - **ChatGPT integration (December 7, 2026, 7:19 PM).** Sign in with ChatGPT to
   power the OverDrafter agent. Direction only, not 1.0 scope. The repository has
   a disabled local ChatGPT plugin prototype (`server/chatgpt/`,
-  `docs/chatgpt-plugin-foundation.md`) that lets ChatGPT read OverDrafter
-  records, which is a different direction. Linear: `OVD-1253` (Backlog, CAD &
+  `docs/chatgpt-plugin-foundation.md`) that is intended to let ChatGPT read
+  authorized job and quote summaries once connected, a different direction.
+  Linear: `OVD-1253` (Backlog, CAD &
   Design Lifecycle incubator), linked to `OVD-1235` and `OVD-1237`. Other ideas
   (an OverDrafter app or connector inside ChatGPT, using the user's ChatGPT for
   reviews) are open questions, not commitments.

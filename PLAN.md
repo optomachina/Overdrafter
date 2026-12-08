@@ -505,7 +505,7 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
   `OVD-1253` (Backlog, CAD & Design Lifecycle incubator), linked to `OVD-1235`
   and `OVD-1237`. The existing disabled ChatGPT plugin prototype
   (`docs/chatgpt-plugin-foundation.md`) is a different direction: ChatGPT
-  reading OverDrafter records.
+  reading authorized OverDrafter records once connected.
 - Open questions, not commitments: an OverDrafter app or connector inside
   ChatGPT; using the user's ChatGPT for reviews; which plan and partner terms
   apply to plan-funded inference.
