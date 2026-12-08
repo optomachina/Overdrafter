@@ -123,7 +123,12 @@ Each principle names the place in the repository where it already holds.
    handoff is not built. (`docs/drawing-extraction.md`,
    `docs/cad-package-import.md`.)
 6. **Native CAD stays where geometry is made.** OverDrafter reads and converts
-   SOLIDWORKS and STEP data. It is not a CAD authoring tool.
+   SOLIDWORKS and STEP data. The plan is that it also drives native CAD to
+   create geometry from text, based on the founder's text-to-CAD prototype,
+   which still needs wiring up (see "Text-to-CAD" below). It does not replace
+   the native CAD system.
+   *(Revised December 7, 2026. The December 4 text said "It is not a CAD
+   authoring tool".)*
 7. **Evidence before scope.** New capability enters a release through the
    promotion gate in `ROADMAP.md`: a named customer, a repeated problem, a
    measurable outcome and a bounded first slice.
@@ -300,10 +305,88 @@ user.
 *Exit:* for one named part family, generated candidates are checked against
 stored load cases and cost targets, and a person accepts or rejects each one.
 
+## Direction added December 7, 2026
+
+Two additions from Blaine on December 7, 2026. Both are direction. Neither is in
+1.0 scope, and neither changes a 1.0 gate. The work is tracked in Linear (see
+each section) as Backlog items in incubator projects. Filing them records the
+direction; it does not admit them to a numbered release. The promotion gate in
+`ROADMAP.md` still decides that.
+
+### Shop network: more shops than anybody else, added quickly and safely
+
+Blaine's words: "We're going to add more shops than anybody else, as quickly and
+safely as possible. Adding a shop needs to take minutes and use the full scope
+of AI tools, especially voice agents and text messaging for brick and mortar
+shops. Goal is to have every shop in the world listed and quality tracked, and a
+possible option for someone to get services through. Think global load
+balancing."
+
+What that means for the product:
+
+1. **Onboard a shop in minutes.** Adding a shop should be a short, guided step,
+   not a custom integration. AI tools do the reading and drafting (website,
+   capabilities, contact channels); a person or a policy approves before the shop
+   can receive work. "Safely" means the existing provider rules stay: no dispatch,
+   no credential storage and no vendor contact without explicit authorization.
+   Related existing work: the website vendor intake queue (OVD-965) and providers
+   as data (OVD-707).
+2. **Voice and text-message agents for brick-and-mortar shops.** Many shops have
+   no portal. They answer the phone or a text. Agents reach them on the channel
+   they use, send the request, collect the answer and write it back to the shop
+   record. Consent, disclosure that the caller is an AI, and recording rules
+   apply (OVD-713, OVD-720).
+3. **A global shop directory with quality tracking.** The goal is every shop in
+   the world listed, with its capabilities and a quality record. A listing is
+   also a possible option for someone to get services through. Existing work:
+   supplier discovery (OVD-213), directory seeding (OVD-331) and quality
+   scorecards (OVD-716).
+4. **Route jobs across shops like global load balancing.** A job goes to the
+   shops that fit it, weighing capability, capacity, quality, location, price and
+   lead time, and it moves on when a shop cannot take it. This extends the
+   existing quote fan-out; it is not built for traditional shops.
+
+This does not change the 1.0 provider set (six providers) or the rule that
+OverDrafter places no orders. Linear: epic OVD-1230 in the Supplier Network
+incubator, with children OVD-1231 (onboard a shop in minutes), OVD-1232 (voice
+and text-message agents), OVD-1233 (global directory with quality tracking) and
+OVD-1234 (routing like global load balancing).
+
+### Text-to-CAD (correction, December 7, 2026)
+
+Blaine says text-to-CAD is already prototyped and he uses it daily; it just needs
+wiring up. The repository does not contain that prototype, so this is recorded on
+his statement.
+
+Rollout order:
+
+1. **Founder's own machine.** Planned to run on Blaine's machine for friends
+   and beta users, once it is wired up.
+2. **Bring your own machine.** A Windows installer connects to the user's
+   OverDrafter account. It may use the user's own ChatGPT subscription if that
+   fits the business model; that is an open question, not a decision.
+3. **Hosted machines as a service.** Virtual machines with short-term CAD
+   licenses, offered as a service.
+
+Each stage needs a person to review the result before it is used, and the
+existing export-control and disclosure rules apply to any file it produces.
+Linear: epic OVD-1235 in the CAD & Design Lifecycle incubator, with stages
+OVD-1236, OVD-1237 and OVD-1238.
+
+*What changed:* the December 4 version of this document said OverDrafter "is not
+a CAD authoring tool" (principle 6 and "What we are not doing"). Both lines are
+revised in this document. OverDrafter is planned to drive native CAD from
+text, based on the founder's prototype; it still does not replace the native
+CAD system.
+
 ## What we are not doing
 
-- Not a CAD authoring tool, and not a replacement for SOLIDWORKS or any native
-  CAD.
+- Not a replacement for SOLIDWORKS or any other native CAD system. OverDrafter
+  is planned to drive native CAD from text (see "Text-to-CAD"); the geometry
+  is still made in the native system. *(Revised December 7, 2026. The December 4 text said
+  "Not a CAD authoring tool".)*
+- Not a shop, and not an order taker. The shop-network vision above is about
+  listing, tracking and routing to shops; it places no orders in 1.0.
 - Not placing manufacturing orders, taking payment for parts, or holding
   inventory. Quoting and handoff only. Billing is a separate 1.2 decision.
 - Not claiming the lifecycle is finished. CAD import and PDM are in 1.0 scope
@@ -329,6 +412,8 @@ that is true today and a claim that is a goal. Keep them apart in public text.
 | Hand off without re-typing | The import worker reads SOLIDWORKS and STEP packages (no upload screen yet) | One versioned handoff bundle accepted by a factory system; import from an Onshape export |
 | From prototype to production | Revisions and released states exist | A stage on each version, with defaults, a release gate and a shared services catalog |
 | Engineers keep the decision | A person releases; history of released versions is locked | Generated options that a person accepts or rejects |
+| More shops, added quickly and safely | Six quote providers in the 1.0 launch set, with safety gates | Every shop in the world listed and quality tracked, onboarded in minutes, reached by voice and text, with jobs routed across them |
+| Text to CAD | Prototyped and used daily by the founder (his statement); not wired to OverDrafter | Wired up in three stages: founder's machine, bring your own machine, hosted machines |
 
 ### Claims to avoid until they are true
 
@@ -337,6 +422,10 @@ that is true today and a claim that is a goal. Keep them apart in public text.
 - That OverDrafter works with, is endorsed by, or integrates with Hadrian,
   Opus or any other factory system.
 - That it generates designs, optimizes for load cases, or hands off to factories.
+  (Text-to-CAD is a prototype the founder uses; do not present it as available
+  to customers until it is wired up and offered.)
+- That every shop is listed, that shops are onboarded in minutes, or that
+  voice and text agents talk to shops today. These are goals.
 - Any customer, revenue, funding, speed or accuracy figure.
 
 ## For talent scouting

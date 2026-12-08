@@ -1,6 +1,6 @@
 # OverDrafter Roadmap
 
-Last updated: December 4, 2026
+Last updated: December 7, 2026
 
 ## Purpose
 
@@ -46,6 +46,31 @@ Blaine answered the open questions on December 4, 2026:
   November 13 and 20 dates are retired as targets.
 - The launch set is six providers: SendCutSend and OSH Cut moved from 1.1 into
   1.0. The promotion gate and the portfolio rules below are unchanged.
+
+## Direction added December 7, 2026
+
+Two additions from Blaine. Both are direction, not 1.0 scope, and neither
+changes a 1.0 gate or the 1.0 provider set. Detail is in
+[`docs/MISSION.md`](docs/MISSION.md), section "Direction added December 7, 2026".
+
+- **Shop network.** Add more shops than anybody else, as quickly and safely as
+  possible. Adding a shop should take minutes and use AI tools, especially voice
+  agents and text messaging for brick-and-mortar shops. The goal is every shop
+  in the world listed and quality tracked, as a possible option for someone to
+  get services through, with jobs routed across shops like global load
+  balancing. Linear: epic `OVD-1230` (Supplier Network incubator) with
+  `OVD-1231` (onboard a shop in minutes), `OVD-1232` (voice and text-message
+  agents), `OVD-1233` (global directory with quality tracking) and `OVD-1234`
+  (routing). It extends existing items such as `OVD-708`, `OVD-713`, `OVD-716`
+  and `OVD-965`.
+- **Text-to-CAD.** Blaine says it is already prototyped and he uses it daily; it
+  needs wiring up. Rollout: (1) on his own machine for friends and beta users;
+  (2) bring your own machine, with a Windows installer that connects to the
+  user's OverDrafter account, possibly using the user's ChatGPT subscription if
+  that fits the business model; (3) virtual machines with short-term CAD
+  licenses, offered as a service. This revises the December 4 statement that
+  OverDrafter is not a CAD authoring tool. Linear: epic `OVD-1235` with stages
+  `OVD-1236`, `OVD-1237` and `OVD-1238`.
 
 ## Now, next, later (December 4, 2026)
 

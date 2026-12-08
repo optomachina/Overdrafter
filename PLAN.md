@@ -1,6 +1,6 @@
 # OverDrafter Execution Plan
 
-Last updated: December 4, 2026
+Last updated: December 7, 2026
 
 ## Purpose
 
@@ -175,11 +175,13 @@ requirements, quote, handoff) waits.
 - Weerg and Geomiq as 1.0 automatic quote sources; they are 1.1 (Blaine,
   October 20, 2026), and no owner clearance, merged adapter or local live
   evaluation adds them to the launch set
-- supplier directory and outreach agents
+- supplier directory and outreach agents (the December 7, 2026 shop-network
+  vision below is direction only and stays outside 1.0)
 - geometry/cost intelligence and automated DFM/DFA/FEA execution (the services
   catalog and the stage checklists are captured as requirements, not run)
 - CAD/drawing generation, reconstruction, or editing (PDM and CAD package import
-  moved into 1.0 scope on December 4, 2026)
+  moved into 1.0 scope on December 4, 2026). Text-to-CAD is prototyped per
+  Blaine (December 7, 2026) and needs wiring up; it is not 1.0 scope.
 - inspection, warehousing, shipping, and fulfillment
 - native mobile, desktop, or CAD plug-in release work
 - team procurement workflow
@@ -489,6 +491,25 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 > depends on a released, requirement-carrying part version.**
 
 ## Decision log
+
+### December 7, 2026 — Shop network vision and text-to-CAD correction
+
+- Blaine: "We're going to add more shops than anybody else, as quickly and
+  safely as possible. Adding a shop needs to take minutes and use the full scope
+  of AI tools, especially voice agents and text messaging for brick and mortar
+  shops. Goal is to have every shop in the world listed and quality tracked, and
+  a possible option for someone to get services through. Think global load
+  balancing." Recorded as direction in `docs/MISSION.md` and `ROADMAP.md`. Not
+  1.0 scope. Linear epic `OVD-1230` and children `OVD-1231` to `OVD-1234`, in
+  the Supplier Network incubator, linked to existing items (`OVD-708`,
+  `OVD-713`, `OVD-716`, `OVD-965`).
+- Text-to-CAD is already prototyped and Blaine uses it daily; it needs wiring
+  up. Rollout: founder's own machine for friends and beta users; bring your own
+  machine with a Windows installer connected to the user's OverDrafter account
+  (possibly the user's ChatGPT subscription, open); virtual machines with
+  short-term CAD licenses as a service. Linear epic `OVD-1235`, stages
+  `OVD-1236` to `OVD-1238`. This revises the December 4 statement that
+  OverDrafter is not a CAD authoring tool.
 
 ### December 4, 2026 — Six-provider 1.0 launch set
 
