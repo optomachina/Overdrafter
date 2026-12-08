@@ -204,17 +204,22 @@ class OverdrafterSwConvert
     {
         SldWorks sw = Interlocked.Exchange(ref ownedSw, null);
         Process process = Interlocked.Exchange(ref ownedProcess, null);
-        Console.Error.WriteLine("{0:o} A document the runner did not open appeared in its SOLIDWORKS; handed that instance to the user", DateTime.UtcNow);
+        // Forget the record first, so no later start can mistake the user's session for an orphan; if the file cannot be
+        // removed it is overwritten with something that never matches.
+        try { if (File.Exists(PidFilePath())) File.Delete(PidFilePath()); } catch (Exception) { }
+        try { if (File.Exists(PidFilePath())) File.WriteAllText(PidFilePath(), "handed-over"); } catch (Exception) { }
         if (sw != null) {
             try {
-                sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART);
-                sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocASSEMBLY);
-                sw.Visible = true; sw.UserControl = true;
+                if (process != null) WatchedOn(process, SessionRules.PingSeconds, delegate {
+                    sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART);
+                    sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocASSEMBLY);
+                    sw.Visible = true; sw.UserControl = true;
+                });
             } catch (Exception) { }
             try { Marshal.FinalReleaseComObject(sw); } catch (Exception) { }
         }
         if (process != null) process.Dispose();
-        try { if (File.Exists(PidFilePath())) File.Delete(PidFilePath()); } catch (Exception) { }
+        try { Console.Error.WriteLine("{0:o} A document the runner did not open appeared in its SOLIDWORKS; handed that instance to the user", DateTime.UtcNow); } catch (Exception) { }
     }
     // Quit our SOLIDWORKS cleanly (close our documents, ExitApp), then kill it if it does not exit. An instance holding
     // a document that is not ours is handed over instead of quit.
@@ -298,7 +303,10 @@ class OverdrafterSwConvert
     static List<string> StoredReferences(SldWorks sw, string file)
     {
         List<string> stored = new List<string>();
-        object raw = sw.GetDocumentDependencies2(file, false, false, false);
+        object raw = null;
+        // A hostile or corrupt upload must not be able to hang the runner: watched when this is our own instance.
+        if (sw == ownedSw && ownedProcess != null) WatchedOn(ownedProcess, SessionRules.PingSeconds * 2, delegate { raw = sw.GetDocumentDependencies2(file, false, false, false); });
+        else raw = sw.GetDocumentDependencies2(file, false, false, false);
         object[] deps = raw as object[];
         if (deps == null) { string[] typed = raw as string[]; if (typed != null) deps = typed; }
         if (deps == null) return stored;
@@ -481,8 +489,10 @@ class OverdrafterSwConvert
         int stepAp = 0;
         // Watchdog for the whole job: a hung export kills our own SOLIDWORKS, the blocked call fails and the next job gets a fresh one.
         Process jobProcess = ownedProcess;
-        Timer jobWatchdog = new Timer(delegate { Console.Error.WriteLine("{0:o} {1} job exceeded its time limit; restarting own SOLIDWORKS", DateTime.UtcNow, id); KillProcess(jobProcess); },
-            null, Timeout.Infinite, Timeout.Infinite);
+        object jobGate = new object(); bool jobDone = false;
+        Timer jobWatchdog = new Timer(delegate {
+            lock (jobGate) { if (jobDone) return; Console.Error.WriteLine("{0:o} {1} job exceeded its time limit; restarting own SOLIDWORKS", DateTime.UtcNow, id); KillProcess(jobProcess); }
+        }, null, Timeout.Infinite, Timeout.Infinite);
         int jobSeconds = ConfigSeconds("jobTimeoutSeconds", SessionRules.DefaultJobSeconds, 60, 14400);
         try {
             if (ownedProcess == null || ownedProcess.HasExited || sw != ownedSw || sw.GetProcessID() != ownedProcess.Id) throw new InvalidOperationException("Not the converter's own SOLIDWORKS");
@@ -554,6 +564,7 @@ class OverdrafterSwConvert
             if (!saved || !File.Exists(step) || new FileInfo(step).Length == 0) throw new InvalidOperationException("STEP export failed");
             sw.CloseDoc(doc.GetTitle()); doc = null;
             // The SOLIDWORKS part is done: stop the hang watchdog so a slow upload cannot kill the instance and fail a finished job.
+            lock (jobGate) { jobDone = true; }
             jobWatchdog.Change(Timeout.Infinite, Timeout.Infinite);
             string swVersion = sw.RevisionNumber();
             Dictionary<string, object> upload = Map(job["upload"]);
@@ -572,6 +583,7 @@ class OverdrafterSwConvert
             try { Post("fail", new { id = id, worker = Text(config, "workerId"), error = message }); } catch { result = "failed (report failed)"; }
         } finally {
             if (doc != null) { try { sw.CloseDoc(doc.GetTitle()); } catch { } }
+            lock (jobGate) { jobDone = true; }
             jobWatchdog.Dispose();
             try {
                 WatchedOn(jobProcess, SessionRules.PingSeconds, delegate {
