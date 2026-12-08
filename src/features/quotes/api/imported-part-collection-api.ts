@@ -35,14 +35,20 @@ async function loadChunks<T>(ids: readonly string[], read: (chunk: string[]) => 
   return (await mapWithConcurrency(chunks, BOM_LOOKUP_CONCURRENCY, read)).flat();
 }
 
-/** Batched, paged session/RLS reads restricted to the jobs already visible in this workspace. */
-export async function fetchImportedPartCollection(jobIds: readonly string[]): Promise<ImportedCollectionAssembly[]> {
+/** Each job's latest succeeded or partial import that has a root. */
+async function loadLatestFinishedImports(jobIds: readonly string[]): Promise<Map<string, ImportRow>> {
   const imports = await loadChunks(jobIds, (ids) => fetchAllRows<ImportRow>((from, to) =>
     table<ImportRow>("cad_imports").select("id, job_id, root_item_version_id, created_at")
       .in("job_id", ids).in("status", ["succeeded", "partial"]).not("root_item_version_id", "is", null)
       .order("created_at", { ascending: false }).order("id").range(from, to)));
   const latest = new Map<string, ImportRow>();
   for (const row of imports) if (!latest.has(row.job_id)) latest.set(row.job_id, row);
+  return latest;
+}
+
+/** Batched, paged session/RLS reads restricted to the jobs already visible in this workspace. */
+export async function fetchImportedPartCollection(jobIds: readonly string[]): Promise<ImportedCollectionAssembly[]> {
+  const latest = await loadLatestFinishedImports(jobIds);
   if (!latest.size) return [];
 
   const versions = new Map<string, Version>();
@@ -97,6 +103,27 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
     visit(row.root_item_version_id, false);
     return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: isCots({ override: root.custom_or_cots_override, importedPurchased: root.is_purchased }), jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
   });
+}
+
+/**
+ * Root item kind of each job's latest finished import, without walking the BOM. Jobs with no
+ * finished import are absent. Used where only the Part/Assembly label is needed (Trash).
+ */
+export async function fetchImportedRootKinds(jobIds: readonly string[]): Promise<Map<string, string>> {
+  const latest = await loadLatestFinishedImports(jobIds);
+  if (!latest.size) return new Map();
+  const versions = new Map((await loadChunks([...latest.values()].map((row) => row.root_item_version_id), (ids) => fetchAllRows<Version>((from, to) =>
+    table<Version>("item_versions").select("id, item_id, source_part_id, job_file_id").in("id", ids).order("id").range(from, to))))
+    .map((version) => [version.id, version.item_id]));
+  const kinds = new Map((await loadChunks([...versions.values()], (ids) => fetchAllRows<Pick<Item, "id" | "kind">>((from, to) =>
+    table<Pick<Item, "id" | "kind">>("items").select("id, kind").in("id", ids).order("id").range(from, to))))
+    .map((item) => [item.id, item.kind]));
+  const result = new Map<string, string>();
+  for (const [jobId, row] of latest) {
+    const kind = kinds.get(versions.get(row.root_item_version_id) ?? "");
+    if (kind) result.set(jobId, kind);
+  }
+  return result;
 }
 
 export type VisibleCadImportStatus = { id: string; job_id: string; status: CadImportStatus };
