@@ -39,7 +39,9 @@ A `workflow_run` or dispatch waits up to 10 minutes (20 polls, 30 s apart) for t
 required checks, and stops waiting if the PR head moves. If they are still pending it skips
 with a reason instead of spending Claude turns on a verdict that cannot be posted (a counted
 verdict needs green checks and a `ci-run` evidence URL). The CI run that finishes the checks
-starts its own `workflow_run`.
+starts its own `workflow_run`. If a required check from another workflow (`secret-scan`,
+`provider-go-live`) finishes after the wait, nothing starts a review automatically: run
+`gh workflow run claude-pr-review.yml -f pr=<n>` once the checks are green.
 
 `pull_request_target` runs only if the repository's Actions policy allows that event for
 this workflow; GitHub blocks it in public repositories by default since 2026-12-02 (every

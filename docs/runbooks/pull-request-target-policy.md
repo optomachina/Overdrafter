@@ -29,6 +29,13 @@ The policy allows the event for the two workflows that only read the PR as data 
 check out the default branch, never the PR head, and run no PR code). Every other
 workflow stays under GitHub's default.
 
+`allowed_events` is an allow-list for the matching workflows, not an exception for one
+extra event, so it must name every event those workflows already use, or the policy would
+stop them: `ovd-merge-gate.yml` uses `pull_request_target`, `issue_comment`,
+`workflow_dispatch` and `merge_group`; `jev-pr-screen.yml` uses `pull_request_target` and
+`workflow_dispatch`. One policy with the union is enough, because a workflow cannot be
+started by an event it does not declare.
+
 ```bash
 gh api -X POST repos/optomachina/Overdrafter/actions/policies \
   -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2026-03-10" \
@@ -42,7 +49,7 @@ gh api -X POST repos/optomachina/Overdrafter/actions/policies \
       "exclude": []
     }
   },
-  "rules": [{ "type": "restrict_action_events", "parameters": { "allowed_events": ["pull_request_target"] } }]
+  "rules": [{ "type": "restrict_action_events", "parameters": { "allowed_events": ["pull_request_target", "issue_comment", "workflow_dispatch", "merge_group"] } }]
 }
 JSON
 ```
