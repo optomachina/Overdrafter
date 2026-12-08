@@ -47,6 +47,11 @@ vi.mock("@/components/chat/WorkspaceAccountMenu", () => ({
   WorkspaceAccountMenu: () => null,
 }));
 
+/** Item links only: the Library's Parts | Assemblies switch is navigation, not a row. */
+function itemLinks() {
+  return screen.queryAllByRole("link").filter((link) => !link.closest('nav[aria-label="Item type"]'));
+}
+
 function makeJob(id: string, title: string) {
   return {
     id,
@@ -122,7 +127,7 @@ function mockQuotes(quotedJobIds: string[], query: Record<string, unknown> = { i
 const quoteFilter = (name: string) => within(screen.getByRole("group", { name: "Quote state" })).getByRole("button", { name });
 
 function rowTitles() {
-  return screen.queryAllByRole("link").map((link) => link.querySelector(".font-display")?.textContent);
+  return itemLinks().map((link) => link.querySelector(".font-display")?.textContent);
 }
 
 describe("Assemblies and Parts lists", () => {
@@ -161,7 +166,8 @@ describe("Assemblies and Parts lists", () => {
   it("lists only native SOLIDWORKS assemblies, linking to the assembly detail", () => {
     renderAt("/assemblies", <ClientAssemblies />);
 
-    expect(screen.getByRole("heading", { name: "Assemblies", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Item type" })).getByRole("link", { name: "Assemblies" })).toHaveAttribute("aria-current", "page");
     expect(rowTitles().sort()).toEqual(["Caster Frame", "Dolly Configs r3"]);
     expect(screen.getByText("Dolly Configs r3").closest("a")).toHaveAttribute("href", "/assemblies/job-assembly");
     expect(screen.queryByText("WPT2 Dolly")).not.toBeInTheDocument();
@@ -170,7 +176,8 @@ describe("Assemblies and Parts lists", () => {
   it("keeps native assemblies and project groups off Parts and drops the type filter", () => {
     renderAt("/parts", <ClientParts />);
 
-    expect(screen.getByRole("heading", { name: "Parts", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Item type" })).getByRole("link", { name: "Parts" })).toHaveAttribute("aria-current", "page");
     expect(rowTitles().sort()).toEqual(["Dolly Deck HDPE"]);
     expect(screen.queryByRole("group", { name: "Part type" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assemblies" })).not.toBeInTheDocument();
@@ -201,7 +208,7 @@ describe("Assemblies and Parts lists", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent(message);
     expect(screen.queryByText("No assemblies yet")).not.toBeInTheDocument();
-    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(itemLinks()).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetchWorkspace).toHaveBeenCalledTimes(1);
     expect(refetchJobs).not.toHaveBeenCalled();

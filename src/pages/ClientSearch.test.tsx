@@ -49,6 +49,7 @@ vi.mock("@/components/quote-intelligence/useQuoteReferences", () => ({
 }));
 
 vi.mock("@/features/quotes/quote-intelligence-view-model", () => ({
+  buildAppAwareHref: (href: string) => href,
   buildGlobalSearchResults: vi.fn(() => []),
   buildPartCollection: vi.fn(() => []),
   buildQuoteCollection: () => [],

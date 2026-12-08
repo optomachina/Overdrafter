@@ -12,6 +12,7 @@ import { UnusedBadge, UnusedFilter } from "@/components/bulk/UnusedFilter";
 import { usePartCollectionBulk } from "@/features/trash/use-part-collection-bulk";
 import { ClientWorkspaceListFrame } from "@/components/quote-intelligence/ClientWorkspaceListFrame";
 import {
+  buildAppAwareHref,
   buildPartCollection,
   filterPartCollection,
   parseEngineeringQuery,
@@ -38,7 +39,6 @@ export type PartCollectionScope = "parts" | "assemblies";
 const SCOPE_COPY: Record<
   PartCollectionScope,
   {
-    title: string;
     bootstrapMessage: string;
     searchLabel: string;
     loading: string;
@@ -52,7 +52,6 @@ const SCOPE_COPY: Record<
   }
 > = {
   parts: {
-    title: "Parts",
     bootstrapMessage: "Restoring your parts workspace.",
     searchLabel: "Search parts",
     loading: "Loading accessible parts…",
@@ -65,7 +64,6 @@ const SCOPE_COPY: Record<
     quotedEmpty: "No quoted parts yet.",
   },
   assemblies: {
-    title: "Assemblies",
     bootstrapMessage: "Restoring your assemblies workspace.",
     searchLabel: "Search assemblies",
     loading: "Loading assemblies…",
@@ -78,6 +76,12 @@ const SCOPE_COPY: Record<
     quotedEmpty: "No quoted assemblies yet.",
   },
 };
+
+// The Library is one destination over every item; Parts and Assemblies are its type filters (OVD-1258).
+const LIBRARY_TYPES: ReadonlyArray<{ scope: PartCollectionScope; href: string; label: string }> = [
+  { scope: "parts", href: "/parts", label: "Parts" },
+  { scope: "assemblies", href: "/assemblies", label: "Assemblies" },
+];
 
 const QUOTE_FILTERS: Array<{ value: PartQuoteFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -436,8 +440,22 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
   }
 
   return (
-    <ClientWorkspaceListFrame controller={controller} title={copy.title} bootstrapMessage={copy.bootstrapMessage}>
+    <ClientWorkspaceListFrame controller={controller} title="Library" bootstrapMessage={copy.bootstrapMessage}>
       <div className="border-b border-paper-hairline pb-5">
+        <nav aria-label="Item type" className="mb-4 inline-flex w-fit rounded-[2px] border border-paper-hairline">
+          {LIBRARY_TYPES.map((type) => (
+            <Link
+              key={type.scope}
+              to={withLocalFixtureContext(buildAppAwareHref(type.href, appMode))}
+              aria-current={scope === type.scope ? "page" : undefined}
+              className={`grid min-h-11 place-items-center border-r border-paper-hairline px-4 font-mono text-[11px] font-medium uppercase tracking-[0.08em] last:border-r-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red ${
+                scope === type.scope ? "bg-paper-ink text-paper" : "bg-paper-surface text-paper-muted hover:text-paper-ink"
+              }`}
+            >
+              {type.label}
+            </Link>
+          ))}
+        </nav>
         <label className="block">
           <span className="mb-2 block font-mono text-micro uppercase text-paper-muted">{copy.searchLabel}</span>
           <span className="relative block">

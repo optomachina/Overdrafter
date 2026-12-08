@@ -62,6 +62,7 @@ vi.mock("@/features/quotes/quote-intelligence-view-model", () => ({
     })),
   filterPartCollection: (collection: unknown) => collection,
   parseEngineeringQuery: () => ({ chips: [] }),
+  buildAppAwareHref: (href: string) => href,
 }));
 
 vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
@@ -71,6 +72,11 @@ vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
 vi.mock("@/components/chat/WorkspaceAccountMenu", () => ({
   WorkspaceAccountMenu: () => null,
 }));
+
+/** Item links only: the Library's Parts | Assemblies switch is navigation, not a row. */
+function itemLinks() {
+  return screen.queryAllByRole("link").filter((link) => !link.closest('nav[aria-label="Item type"]'));
+}
 
 function renderParts() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -124,7 +130,7 @@ describe("ClientParts prefetch (OVD-1033 P2-11)", () => {
       vi.advanceTimersByTime(1_000);
     });
 
-    expect(screen.getAllByRole("link")).toHaveLength(13);
+    expect(itemLinks()).toHaveLength(13);
     expect(useClientHomeControllerMock).toHaveBeenCalledWith({ warmWorkspaceNavigation: false });
     expect(prefetchPartMock).not.toHaveBeenCalled();
     expect(prefetchProjectMock).not.toHaveBeenCalled();
@@ -221,7 +227,7 @@ describe("ClientParts bulk select and Unused", () => {
     expect(screen.getAllByTitle("Not used by any assembly or project")).toHaveLength(8);
     fireEvent.click(screen.getByRole("button", { name: "Unused" }));
 
-    expect(screen.getAllByRole("link")).toHaveLength(8);
+    expect(itemLinks()).toHaveLength(8);
     expect(screen.queryByText("Part 1")).not.toBeInTheDocument();
     expect(screen.getByText("Part 3")).toBeInTheDocument();
   });
