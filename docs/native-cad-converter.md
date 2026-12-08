@@ -5,7 +5,7 @@ Blaine (Nov 29, 1:05/1:06 PM): use his licensed SOLIDWORKS on the Windows Workst
 ## Facts on the Workstation (read-only check, Nov 29)
 - SOLIDWORKS 2022 installed at C:\Program Files\SOLIDWORKS 2022\SOLIDWORKS\SLDWORKS.exe (the 2025 folder has no SLDWORKS.exe). Interop DLLs: ...\SOLIDWORKS 2022\SOLIDWORKS\api\redist\SolidWorks.Interop.sldworks.dll and swconst.dll. COM ProgID SldWorks.Application.30.
 - .NET Framework csc at C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe (C# 5: no `out var`, no string interpolation).
-- Jarvis pattern: C:\Users\blain\jarvis-overnight\run.cmd (cd, title, run, log to files). SolidWorks automation must run in the interactive user session; launch SW with `SLDWORKS.exe /r` and attach via Marshal.GetActiveObject. SaveAs with swSaveAsOptions_Silent|Copy to .step (AP214 via swStepAP=214).
+- Jarvis pattern: C:\Users\blain\jarvis-overnight\run.cmd (cd, title, run, log to files). SolidWorks automation must run in the interactive user session; launch SW with `SLDWORKS.exe /r`. Superseded for the runner by its own SOLIDWORKS process (see [Own SOLIDWORKS process](#own-solidworks-process)); it no longer attaches with Marshal.GetActiveObject. SaveAs with swSaveAsOptions_Silent|Copy to .step (AP214 via swStepAP=214).
 
 ## Flow
 1. Upload: a job_files row with original_name ending .sldprt/.sldasm (file_kind 'cad') is inserted → AFTER INSERT trigger inserts a `native_cad_conversions` row (status 'queued', one per source file, idempotent on source_job_file_id). This includes native files taken out of a Pack and Go or assembly package (they have `derived_from_job_file_id` set). A derived `.step` is not queued.
@@ -67,12 +67,23 @@ An assembly opens at `/assemblies/<jobId>`, the same part page under the Assembl
 The runner loads assembly references only from the job's own download folder, never from Blaine's disk:
 - Before opening, every stored reference in the downloaded files (temp copies only) is rewritten with `ReplaceReferencedDocument`. It points to the job-folder copy, or to `<job>\_missing\<name>` when the job has no such file. Missing files are reported in `missing_references`.
 - Folder search rules (`swUseFolderSearchRules`) are off while a job runs and restored afterwards.
-- The job fails if a same-named document is already open in the SOLIDWORKS session, because SOLIDWORKS resolves open documents by name first.
+- SOLIDWORKS resolves open documents by name first, so the runner empties its own SOLIDWORKS before every job and fails the job if a same-named document is somehow still open (an invariant check; see [Own SOLIDWORKS process](#own-solidworks-process)).
 - As a safety net, the job fails if any loaded component's file is outside the job folder.
+
+## Own SOLIDWORKS process
+
+The runner starts and owns a separate SOLIDWORKS process, so conversions never depend on, or touch, the documents the user has open in their own SOLIDWORKS (OVD-1251). Before, it attached to the user's running session, and any job whose file names matched a document open there failed.
+
+- **Start.** The runner launches `SLDWORKS.exe /r` itself and finds that process by its id in the Running Object Table (`SolidWorks_PID_<pid>`). It never calls `GetActiveObject`, so it cannot pick up another session. It then confirms `GetProcessID()` equals the id it launched, hides the window and documents (`Visible = false`, `DocumentVisible(false, ...)`) and turns user control off. The same check runs before every job, so a job can never run against any other process.
+- **Per job.** Own documents are closed (`CloseAllDocuments`) before and after the job. If any document remains after cleanup, the instance is restarted before the next job. The STEP export preference and folder-search-rule toggle are restored after each job, because SOLIDWORKS saves preferences to the user's settings when it exits.
+- **Crash or hang.** Before each claim the runner checks the process is alive and answers a cheap call within 30 s; if not, it quits what is left and starts a fresh instance. A job has a time limit (`jobTimeoutSeconds`, default 900): past it, only the runner's own SOLIDWORKS process is killed, the blocked call fails, the job is reported failed through the normal `fail` action, and the next job gets a fresh instance. The instance is also recycled after `recycleAfterJobs` jobs (default 40) to bound leaks. If a new instance fails to start within `startupTimeoutSeconds` (default 120), nothing is claimed, so no job attempt is used. The error is logged ("a second session may be unavailable under the license") and the runner retries with backoff.
+- **Shutdown.** On exit or Ctrl+C the runner closes its documents, calls `ExitApp` and waits up to 30 s before killing its own process. The started process id and start time are kept in `owned-sw.pid` next to the exe; after a hard stop (task stopped, logoff), the next start kills that exact leftover process (pid, name and start time must all match) and nothing else.
+- **License.** Running two sessions on one machine needs a license that allows it. A standalone seat allowed it on the Workstation; if a second session cannot get a seat, the runner stays idle with the error above rather than falling back to the user's session.
+- **Unchanged.** The API contract (`claim`, `resolve`, `complete`, `fail`) and the STEP output are unchanged. The local `--bom` command still reads the user's running session on purpose, since it exists to read what the user has open; the queue never uses it. `--session-check` starts the own instance, prints its process id, visibility and document count, and quits it.
 
 ## Security
 - The Workstation never holds the Supabase service-role key. It holds only NATIVE_CONVERTER_TOKEN (random 32+ bytes); Vercel compares a SHA-256 of it in constant time. Signed URLs are short-lived (10 min) and scoped to one object.
-- Runner runs as Blaine in his interactive session (SOLIDWORKS requirement); it only opens files it downloaded into its temp folder, opens read-only, deletes the temp folder after each job, and never executes macros from inputs.
+- Runner runs as the Workstation user in the interactive session (SOLIDWORKS requirement) but drives its own hidden SOLIDWORKS process, never the user's; it only opens files it downloaded into its temp folder, opens read-only, deletes the temp folder after each job, and never executes macros from inputs.
 - Licensing caveat: SOLIDWORKS EULAs generally restrict use as a service for third parties. Blaine should confirm his license allows converting customer files.
 
 ## Prereqs
@@ -84,4 +95,4 @@ v1 exports STEP only; completion requires the STEP output.
 
 ## Workstation setup
 
-Prerequisites are the production migration and Vercel `NATIVE_CONVERTER_TOKEN`. After Blaine approves the workstation operation, the bot copies `tools/sw-converter/` to the Workstation and runs `install.ps1 -TokenFile <file> -RemoveTokenFile` through machine access. The installer builds and starts the interactive scheduled task; see [the runner README](../tools/sw-converter/README.md) for verification and removal.
+Prerequisites are the production migration and Vercel `NATIVE_CONVERTER_TOKEN`. After Blaine approves the workstation operation, the bot copies `tools/sw-converter/` to the Workstation and runs `install.ps1 -TokenFile <file> -RemoveTokenFile` through machine access. The installer builds and starts the interactive scheduled task (the runner then starts its own SOLIDWORKS; the user's session is not needed or touched); see [the runner README](../tools/sw-converter/README.md) for verification and removal.

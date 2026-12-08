@@ -3,5 +3,8 @@
   "pollSeconds": 20,
   "swExe": "C:\\Program Files\\SOLIDWORKS 2022\\SOLIDWORKS\\SLDWORKS.exe",
   "tempRoot": "C:\\Temp\\ovd-swconv",
-  "workerId": "WORKSTATION-sw2022"
+  "workerId": "WORKSTATION-sw2022",
+  "startupTimeoutSeconds": 120,
+  "jobTimeoutSeconds": 900,
+  "recycleAfterJobs": 40
 }

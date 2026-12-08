@@ -18,9 +18,9 @@ What `install.ps1` does:
 - Checks that SOLIDWORKS 2022, its interop DLLs and the .NET Framework `csc.exe` exist, and fails with a clear message if one is missing.
 - Copies the sources and interop DLLs to `%USERPROFILE%\overdrafter-swconvert` (override with `-InstallDir`).
 - Builds `OverdrafterSwConvert.exe` with `build.cmd`.
-- Writes `config.json` with `apiBase`, `pollSeconds`, `swExe`, `tempRoot` and `workerId`. The token is never written there.
+- Writes `config.json` with `apiBase`, `pollSeconds`, `swExe`, `tempRoot`, `workerId` and the optional `startupTimeoutSeconds`, `jobTimeoutSeconds` and `recycleAfterJobs`. The token is never written there.
 - Stores the token in the user environment variable `OVERDRAFTER_CONVERTER_TOKEN`.
-- Registers or replaces the scheduled task `OverdrafterSwConvert`. It runs at Blaine's logon, in his interactive session (SOLIDWORKS requires one), at Limited run level, restarts every minute on failure and has no time limit. The task runs `run.cmd` (the same pattern as Jarvis `run.cmd`).
+- Registers or replaces the scheduled task `OverdrafterSwConvert`. It runs at Blaine's logon, in his interactive session (SOLIDWORKS requires one); the runner starts its own hidden SOLIDWORKS process there and never attaches to his, at Limited run level, restarts every minute on failure and has no time limit. The task runs `run.cmd` (the same pattern as Jarvis `run.cmd`).
 - Starts the task unless you pass `-NoStart`.
 - Prints the task state, the exe path and whether the token is set (yes/no).
 
@@ -37,6 +37,10 @@ After opening an assembly, the runner reports the configuration SOLIDWORKS expor
 - `Get-ScheduledTask OverdrafterSwConvert` should show the task as Running.
 - `logs\runner.log` has one line per job (time, conversion id, file, ms, result). `logs\runner.err` has runner errors. Neither file contains tokens or URLs.
 - End to end: upload a `.sldprt` to a test job. Its `native_cad_conversions` row should move from queued to succeeded, and the part's CAD panel should show "Converted by SOLIDWORKS".
+
+## Own SOLIDWORKS process
+
+The runner owns a separate, hidden SOLIDWORKS instance (started with `SLDWORKS.exe /r`, found by process id, never `GetActiveObject`), empties it after every job, restarts it if it crashes, hangs (`jobTimeoutSeconds`) or after `recycleAfterJobs` jobs, and quits it on shutdown. `owned-sw.pid` lets the next start clean up an instance left by a hard stop. `OverdrafterSwConvert.exe --session-check` starts it, prints its process id and document count, and quits it. Design and limits: [docs/native-cad-converter.md](../../docs/native-cad-converter.md#own-solidworks-process).
 
 ## One-off check
 
