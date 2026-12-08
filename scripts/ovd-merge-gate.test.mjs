@@ -2459,7 +2459,7 @@ describe("enforced runtime boundaries", () => {
   });
 
   it("oversized or unreadable held-content scans cannot qualify", async () => {
-    for(const content of ["x".repeat(256*1024+1)]) {
+    for(const content of ["x".repeat(1024*1024+1)]) {
       const api=fakeGithub({comments:passingComments(),content});
       const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
       expect(reasonCodes(JSON.parse(result.out))).toContain("classifier_error");
@@ -2470,7 +2470,7 @@ describe("enforced runtime boundaries", () => {
   });
 
   // OVD-1255: a 380 KB test file (#1131) made the old per-file 256 KiB cap throw "unreadable or oversized".
-  it("scans a multi-line file larger than one window in full instead of refusing it", async () => {
+  it("scans a multi-line file larger than the old 256 KiB cap in full instead of refusing it", async () => {
     const big = "const line = 'plain test content';\n".repeat(12_000);
     expect(big.length).toBeGreaterThan(380_000);
     const api=fakeGithub({comments:passingComments(),content:big});
@@ -2480,43 +2480,40 @@ describe("enforced runtime boundaries", () => {
     expect(codes.some((code) => code.startsWith("held:"))).toBe(false);
   });
 
-  it("still holds an operation indicator that sits past the first window of a large file", async () => {
+  it("still holds an operation indicator that sits past the old cap of a large file", async () => {
     const big = "const line = 'plain test content';\n".repeat(12_000) + "supabase db push\n";
     const api=fakeGithub({comments:passingComments(),files:[{filename:"scripts/example.mjs",status:"added"}],content:big});
     const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
     expect(reasonCodes(JSON.parse(result.out))).toContain("held:prod_db_migration");
   });
 
-  it("splits only at line boundaries, so no window cuts a line and every character is scanned", () => {
-    const text = Array.from({ length: 30_000 }, (_, index) => `line ${index} ${"x".repeat(index % 40)}`).join("\n") + "\n";
-    const windows = [...gate.scanWindows(text, "f")];
-    expect(windows.length).toBeGreaterThan(1);
-    expect(windows.join("")).toBe(text);
-    for (const window of windows) {
-      expect(window.length).toBeLessThanOrEqual(256 * 1024);
-      expect(window.endsWith("\n")).toBe(true);
-    }
-    expect([...gate.scanWindows("")]).toEqual([]);
-    expect([...gate.scanWindows("no newline")]).toEqual(["no newline"]);
+  // The patterns match across newlines (`supabase\s+db\s+push`), so the scan must never cut a file.
+  it("holds an indicator split across lines at any offset, including the old 256 KiB boundary", async () => {
+    const filler = "const line = 'plain test content';\n";
+    const head = filler.repeat(Math.floor((256 * 1024) / filler.length));
+    const content = head + "// supabase\n// db push is not allowed here\n".replace("// db", "\n\n  db") + filler.repeat(500);
+    const api=fakeGithub({comments:passingComments(),files:[{filename:"scripts/example.mjs",status:"added"}],content});
+    const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
+    expect(reasonCodes(JSON.parse(result.out))).toContain("held:prod_db_migration");
   });
 
-  it("fails closed with the file name for a line longer than one window", async () => {
-    expect(() => [...gate.scanWindows("a\n" + "x".repeat(256 * 1024 + 1) + "\nb\n", "docs/huge.json")]).toThrow(/docs\/huge\.json has a line longer than 262144 characters/);
-    const api=fakeGithub({comments:passingComments(),files:[{filename:"docs/huge.json",status:"added"}],content:"x".repeat(256*1024+1)});
+  it("fails closed with the file name and limit for a file over the per-file ceiling", async () => {
+    const api=fakeGithub({comments:passingComments(),files:[{filename:"docs/huge.json",status:"added"}],content:"x\n".repeat(512*1024+1)});
     const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
     const out = JSON.parse(result.out);
     expect(reasonCodes(out)).toContain("classifier_error");
-    expect(JSON.stringify(out)).toContain("docs/huge.json has a line longer than");
+    expect(JSON.stringify(out)).toMatch(/docs\/huge\.json is 1048578 bytes, over the 1048576-byte per-file ceiling/);
   });
 
   it("fails closed with the file name when the total byte ceiling is crossed", async () => {
-    const lines = "y".repeat(99) + "\n";
-    const content = lines.repeat(Math.ceil((4 * 1024 * 1024) / lines.length) + 1);
-    const api=fakeGithub({comments:passingComments(),files:[{filename:"docs/huge.txt",status:"added"}],content});
+    const content = "y".repeat(99) + "\n";
+    const body = content.repeat(Math.floor((900 * 1024) / content.length));
+    const files = ["a", "b", "c", "d", "e"].map((name) => ({ filename: `docs/${name}.txt`, status: "added" }));
+    const api=fakeGithub({comments:passingComments(),files,content:body});
     const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
     const out = JSON.parse(result.out);
     expect(reasonCodes(out)).toContain("classifier_error");
-    expect(JSON.stringify(out)).toMatch(/4 MiB total byte ceiling at docs\/huge\.txt/);
+    expect(JSON.stringify(out)).toMatch(/exceed the 4194304-byte total ceiling at docs\/e\.txt/);
   });
 
   it("names the file whose head text could not be read", async () => {

@@ -1371,37 +1371,18 @@ export function headDiffId({ pr, repo, headSha, baseRef, cwd, token, fetch = tru
 }
 
 const MAX_SCAN_FILES = 200;
-// One scan window (in characters), and the longest single line the scan accepts. heldContent() is
-// run per window, so a large file costs the same per call as a small one.
-const MAX_SCAN_WINDOW_CHARS = 256 * 1024;
+// Per file and in total. A file is scanned whole, never in pieces: the held-content patterns
+// match across newlines (`supabase\s+db\s+push`), so a window cut could hide a match.
+// 1 MiB is safe for the patterns (each scan is linear, about 10 ms at this size) and covers
+// the largest test and fixture files in the repository (OVD-1255: a 380 KB test file was refused
+// at the old 256 KiB cap).
+const MAX_SCAN_FILE_BYTES = 1024 * 1024;
 const MAX_SCAN_TOTAL_BYTES = 4 * 1024 * 1024;
-
-/**
- * Split head text into windows of at most MAX_SCAN_WINDOW_CHARS, always at a
- * line boundary, so every held-content pattern (all of them line-local) sees
- * each of its candidate lines whole and no byte goes unscanned. A single line
- * longer than a window cannot be split safely: it throws (fail closed).
- */
-export function* scanWindows(text, path = "a file") {
-  let start = 0;
-  while (start < text.length) {
-    let end = Math.min(text.length, start + MAX_SCAN_WINDOW_CHARS);
-    if (end < text.length) {
-      const newline = text.lastIndexOf("\n", end - 1);
-      if (newline < start) throw new Error(`held-content scan: ${path} has a line longer than ${MAX_SCAN_WINDOW_CHARS} characters`);
-      end = newline + 1;
-    }
-    yield text.slice(start, end);
-    start = end;
-  }
-}
 
 /**
  * Scan complete head text, not truncated API patches. Unreadable/binary or
  * oversized work cannot quietly bypass a held operation: every failure throws
- * and names its file. Large files are scanned in line-aligned windows, so a
- * file bigger than one window is scanned in full rather than refused; the
- * total-bytes and file-count ceilings are unchanged. No code executes.
+ * and names its file and the limit it crossed. No code executes.
  * Files are read one at a time (inSequence), so a large PR never fans out
  * hundreds of concurrent API reads.
  */
@@ -1412,11 +1393,11 @@ async function scanHeldContent(pull) {
   const heads = pull.files.filter((file) => file.status !== "removed");
   for await (const [file, text] of inSequence(heads, async (file) => [file, await pull.readHeadFile(file.filename)])) {
     if (typeof text !== "string") throw new Error(`held-content scan: ${file.filename} is unreadable (no text returned)`);
-    scannedBytes += Buffer.byteLength(text);
-    if (scannedBytes > MAX_SCAN_TOTAL_BYTES) throw new Error(`held-content scan exceeds the ${MAX_SCAN_TOTAL_BYTES / 1024 / 1024} MiB total byte ceiling at ${file.filename}`);
-    for (const window of scanWindows(text, file.filename)) {
-      for (const hold of heldContent(window)) held.add(hold);
-    }
+    const bytes = Buffer.byteLength(text);
+    if (bytes > MAX_SCAN_FILE_BYTES) throw new Error(`held-content scan: ${file.filename} is ${bytes} bytes, over the ${MAX_SCAN_FILE_BYTES}-byte per-file ceiling`);
+    scannedBytes += bytes;
+    if (scannedBytes > MAX_SCAN_TOTAL_BYTES) throw new Error(`held-content scan: the changed files exceed the ${MAX_SCAN_TOTAL_BYTES}-byte total ceiling at ${file.filename}`);
+    for (const hold of heldContent(text)) held.add(hold);
   }
   return [...held];
 }
