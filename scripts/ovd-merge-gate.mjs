@@ -42,7 +42,7 @@ import path from "node:path";
 import process from "node:process";
 import { loadRouting, parseBuiltBy } from "./agent-graph/built-by.mjs";
 import { isEntryPoint } from "./lib/entry-point.mjs";
-import { pathCandidates } from "./lib/sensitive-paths.mjs";
+import { classifyPaths, loadSensitivePaths, pathCandidates } from "./lib/sensitive-paths.mjs";
 import { ALLOWED_AUTHORS, MARKER_CONTEXT, SCREENER_ID, parseMarkerDescription } from "./lib/jev-screen-marker.mjs";
 import { JEV_MODEL } from "./jev-client.mjs";
 import { APPROVAL_FENCE_INFO, approvalForHead, parseApprovalComments } from "./approval-record.mjs";
@@ -1013,6 +1013,24 @@ function requiredCheckReasons(requiredChecks, headSha) {
 const threadsResolved = (snapshot, headSha) => snapshot?.sha === headSha && snapshot?.complete === true
   && Array.isArray(snapshot.threads) && snapshot.threads.every((thread) => thread?.isResolved === true);
 
+
+/**
+ * True when the Opus reviewer seat is required: the changed paths are sensitive by
+ * docs/sensitive-paths.json (scripts/lib/sensitive-paths.mjs classifyPaths, the check the
+ * hosted Claude review runs in scripts/claude-pr-review/prepare.mjs), or that cannot be
+ * decided (no file list, a file with no name, the list unreadable). Fail closed.
+ */
+export function opusRequiredForFiles(changedFiles, root, loadPaths = loadSensitivePaths) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return true;
+  const paths = changedFiles.map((file) => (typeof file === "string" ? file : file?.filename));
+  if (paths.some((path) => typeof path !== "string" || path === "")) return true;
+  try {
+    return classifyPaths(paths, loadPaths(root ? { root } : {})).sensitive;
+  } catch {
+    return true;
+  }
+}
+
 /** Enforced decision; all positive evidence is for this exact head. Pure. */
 export function evaluate(given = {}) {
   const input = isRecord(given) ? given : {};
@@ -1023,9 +1041,11 @@ export function evaluate(given = {}) {
   if (!jev.ok) reasons.push({ code: "jev_not_pass", detail: "missing, no_verdict, stale, uncertain, risky or non-independent jev-pr-screen marker (a marker from the PR author, a committer or the merger never counts)" });
   const held = heldCategories(input.changedFiles, input.classification);
   for (const category of held) reasons.push({ code: `held:${category}`, detail: `held category ${category} requires Blaine's separate operation` });
-  // The Jev marker is written by the builder identity, so its tier must not
-  // lower the review requirement: Opus is required at every tier (council 6538642259).
-  const opusRequired = true;
+  // Opus is required only on sensitive (high-risk) PRs: those whose changed paths match
+  // docs/sensitive-paths.json, the same list the hosted Claude review uses to choose its
+  // Opus seat (owner decision, Dec 8 2026). Other PRs pass with Jev, QA and the Sonnet
+  // review. The Jev tier never lowers the requirement. Unknown sensitivity keeps Opus.
+  const opusRequired = opusRequiredForFiles(input.changedFiles, input.sensitivePathsRoot);
   const { entries } = collectVerdicts(input.comments, input.headSha);
   reasons.push(...findingReasons(entries, input));
   const architect = architectReasons(input.comments, input.headSha);

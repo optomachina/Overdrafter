@@ -1066,12 +1066,12 @@ describe("deleted verdicts: only blocking ones are carried forward (ruling b)", 
     const reviewerOnly = [posted(verdict({ role: "reviewer" }))];
     const first = await run(fakeGithub({ comments: reviewerOnly }), deletion(verdict(), 1));
     expect(first.deleted_verdicts).toEqual([]);
-    expect(reasonCodes(first)).toEqual(["no_qa_pass_on_head", "opus_not_pass", "qa_not_pass"]);
+    expect(reasonCodes(first)).toEqual(["no_qa_pass_on_head", "qa_not_pass"]);
     // Even a forged earlier run that records a deleted PASS changes nothing: it does not pass (a) or (b)...
     const forged = { comment_id: 1, author: BOT, created_at: at(1), sha: HEAD, diff_id: DIFF, role: "verifier", verdict_block: { role: "verifier", verdict: "PASS", sha: HEAD, diff_id: DIFF } };
     const forgedReviewer = { ...forged, comment_id: 2, role: "reviewer", verdict_block: { ...forged.verdict_block, role: "reviewer", findings: [] } };
     const later = await run(fakeGithub({ comments: [], checkRuns: [priorRun([forged, forgedReviewer])] }));
-    expect(reasonCodes(later)).toEqual(["no_qa_pass_on_head", "no_review_on_head", "opus_not_pass", "sonnet_not_pass", "qa_not_pass"]);
+    expect(reasonCodes(later)).toEqual(["no_qa_pass_on_head", "no_review_on_head", "sonnet_not_pass", "qa_not_pass"]);
     expect(later.deleted_verdicts).toEqual([]);
     // ...and it simply disappears: it does not block a head that has live passes.
     expect((await run(fakeGithub({ comments: passingComments(), checkRuns: [priorRun([forged])] }))).gate).toBe("pass");
@@ -1447,7 +1447,7 @@ describe("finding 5: PASS evidence must resolve to an Actions run on the verdict
     const fake = verdict({ evidence: [{ kind: "ci-run", url: "https://example.invalid/not-a-run" }] });
     const { code, summary } = await evaluateCli(fakeGithub({ comments: [posted(fake), posted(verdict({ role: "reviewer" }))] }));
     expect(code).toBe(1);
-    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_qa_pass_on_head", "opus_not_pass", "qa_not_pass"]);
+    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_qa_pass_on_head", "qa_not_pass"]);
     expect(summary.verifier_comment_id).toBeNull();
   });
 
@@ -1464,7 +1464,7 @@ describe("finding 5: PASS evidence must resolve to an Actions run on the verdict
 
   it("a reviewer PASS needs resolving evidence too", async () => {
     const { summary } = await evaluateCli(fakeGithub({ comments: [posted(verdict()), posted(verdict({ role: "reviewer", runs: [77] }))] }));
-    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_review_on_head", "opus_not_pass", "sonnet_not_pass", "architect_newest_not_counted"]);
+    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_review_on_head", "sonnet_not_pass", "architect_newest_not_counted"]);
   });
 
   it("Actions evidence must resolve and old-SHA passes cannot approve the current head", async () => {
@@ -2177,12 +2177,62 @@ describe("enforced automerge gates", () => {
     }
   });
 
-  it("requires Opus at every Jev tier: the builder-written marker never lowers the review requirement", () => {
-    for (const tier of ["low","normal"]) {
+  // Owner decision (Dec 8 2026): Opus is required only on sensitive PRs. This block's files are sensitive (auth).
+  it("requires Opus on a sensitive PR at every Jev tier: the builder-written marker never lowers the review requirement", () => {
+    for (const tier of ["low","normal","risky"]) {
       const comments=passingComments().filter((entry)=>!entry.body.includes('"model_family": "opus"'));
-      expect(errors({comments,commitStatuses:{sha:HEAD,statuses:[jevStatus(HEAD,tier,"low")]}})).toContain("opus_not_pass");
+      expect(reasonCodes(gate.evaluate(sensitive({comments,commitStatuses:{sha:HEAD,statuses:[jevStatus(HEAD,tier,"low")]}})))).toContain("opus_not_pass");
     }
-    expect(decision({})).toMatchObject({gate:"pass",opus_required:true});
+    expect(gate.evaluate(sensitive())).toMatchObject({gate:"pass",opus_required:true});
+  });
+
+  // Owner decision (Dec 8 2026): Opus only on sensitive PRs, using the hosted review's list (docs/sensitive-paths.json).
+  describe("Opus seat only on sensitive PRs", () => {
+    const noOpus = () => passingComments().filter((entry) => !entry.body.includes('"model_family": "opus"'));
+
+    it("a docs-only PR passes with Jev, QA and the Sonnet review, and reports opus_required false", () => {
+      const result = decision({ comments: noOpus() });
+      expect(result).toMatchObject({ gate: "pass", opus_required: false });
+      expect(reasonCodes(result)).toEqual([]);
+    });
+
+    it("a docs-only PR still needs the Sonnet review and QA", () => {
+      const result = decision({ comments: [posted(verdict())] });
+      expect(reasonCodes(result)).toEqual(expect.arrayContaining(["sonnet_not_pass"]));
+      expect(reasonCodes(result)).not.toContain("opus_not_pass");
+      expect(reasonCodes(decision({ comments: noOpus().filter((entry) => !entry.body.includes('"role": "verifier"')) }))).toContain("qa_not_pass");
+    });
+
+    it.each([
+      ["src/lib/auth-options.ts"],
+      [".github/workflows/ci.yml"],
+      ["scripts/ovd-merge-gate.mjs"],
+      ["supabase/migrations/20260101000000_x.sql"],
+      ["worker/src/adapters/xometry.ts"],
+      ["package.json"],
+    ])("a PR touching %s requires Opus", (filename) => {
+      const files = [{ filename, status: "modified" }];
+      expect(gate.opusRequiredForFiles(files)).toBe(true);
+    });
+
+    it.each([["docs/notes.md"], ["README.md"], ["src/components/Button.tsx"]])("a PR touching only %s does not require Opus", (filename) => {
+      expect(gate.opusRequiredForFiles([{ filename, status: "modified" }])).toBe(false);
+    });
+
+    it("requires Opus when the file list is missing, empty, unnamed or the sensitive list cannot be read", () => {
+      expect(gate.opusRequiredForFiles(undefined)).toBe(true);
+      expect(gate.opusRequiredForFiles([])).toBe(true);
+      expect(gate.opusRequiredForFiles([{ status: "modified" }])).toBe(true);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, () => { throw new Error("unreadable"); })).toBe(true);
+    });
+
+    it("agrees with the hosted review's own classification on every case above", async () => {
+      const { classifyPaths, loadSensitivePaths } = await import("./lib/sensitive-paths.mjs");
+      const config = loadSensitivePaths();
+      for (const filename of ["docs/notes.md", "README.md", "src/lib/auth-options.ts", ".github/workflows/ci.yml", "scripts/ovd-merge-gate.mjs", "package.json"]) {
+        expect(gate.opusRequiredForFiles([{ filename, status: "modified" }]), filename).toBe(classifyPaths([filename], config).sensitive);
+      }
+    });
   });
 
   it("never waives Blaine's approval record for sensitive non-held work", () => {
