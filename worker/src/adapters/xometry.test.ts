@@ -1421,6 +1421,12 @@ describe("Xometry helpers", () => {
         "tighter",
       ),
     ).toBe(true);
+    expect(toleranceSummaryMatches("Precision Tolerance: ±.001″ (±0.025mm)", "standard")).toBe(true);
+    expect(toleranceSummaryMatches("Precision Tolerance: ±.010″ (±0.25mm)", "standard")).toBe(false);
+    expect(toleranceSummaryMatches("Precision Tolerance: ±.010″ (±0.25mm)", "looser")).toBe(true);
+    expect(toleranceSummaryMatches("Precision Tolerance: ±.020″ (±0.5mm)", "looser")).toBe(false);
+    expect(toleranceSummaryMatches("Precision Tolerance: ±.001″ (±0.025mm)", "tighter")).toBe(true);
+    expect(toleranceSummaryMatches("Precision Tolerance: ±.005″ (±0.13mm)", "tighter")).toBe(false);
     expect(isManualReviewText("Manual review required after upload.")).toBe(true);
     expect(
       detectBlockingStateSignal({
@@ -9096,8 +9102,8 @@ describe("XometryAdapter", () => {
       await expect(
         quoteT1(flow, makeT1Input({ material: "6061 aluminum", finish: null }, false)),
       ).rejects.toMatchObject({
-        code: "unexpected_ui_state",
-        payload: { reason: "saved_requirement_mismatch", requirementMismatches: ["process"] },
+        code: "selector_failure",
+        payload: { field: "process", terminalState: "selector_drift" },
       });
       expect(flow.selection.process).toBe("Sheet Cutting");
     });
