@@ -1,10 +1,11 @@
 import { test, expect } from "../test";
+import type { Page } from "@playwright/test";
 import { createFlagOnServer, FLAG_ON_SERVER_START_TIMEOUT_MS } from "./flag-on-dev-server";
 
 const server = createFlagOnServer(4186, { VITE_ENABLE_CAD_PACKAGE_IMPORT: "1" });
 const sourceJob = "fx-job-quoted-a";
 const rootVersion = "synthetic-root-version";
-const tables: Record<string, Record<string, unknown>[]> = {
+const tables: Tables = {
   cad_imports: [{ id: "synthetic-import", job_id: sourceJob, root_item_version_id: rootVersion,
     created_at: "2026-12-01T00:00:00Z", status: "partial", report: {}, configuration_name: null }],
   item_versions: [
@@ -23,6 +24,27 @@ const tables: Record<string, Record<string, unknown>[]> = {
   ],
 };
 
+type Tables = Record<string, Record<string, unknown>[]>;
+
+/** Only the import-table transport is synthetic; routing, queries and list/detail rendering are real. */
+async function serveTables(page: Page, current: () => Tables) {
+  await page.route("**/rest/v1/**", async (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const url = new URL(route.request().url());
+    const table = url.pathname.split("/").pop()!;
+    let rows = [...(current()[table] ?? [])];
+    for (const [column, value] of url.searchParams) {
+      if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[column]) === value.slice(3));
+      if (value.startsWith("in.(")) {
+        const ids = value.slice(4, -1).split(",");
+        rows = rows.filter((row) => ids.includes(String(row[column])));
+      }
+    }
+    await route.fulfill({ status: 200, headers, body: JSON.stringify(rows) });
+  });
+}
+
 test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
   test.beforeAll(async () => {
     test.setTimeout(FLAG_ON_SERVER_START_TIMEOUT_MS + 10_000);
@@ -32,22 +54,7 @@ test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
 
   test("opens an imported assembly and its made/purchased children from the main lists", async ({ page }) => {
     test.setTimeout(90_000);
-    // Only the import-table transport is synthetic; routing, queries and list/detail rendering are real.
-    await page.route("**/rest/v1/**", async (route) => {
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
-      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-      const url = new URL(route.request().url());
-      const table = url.pathname.split("/").pop()!;
-      let rows = [...(tables[table] ?? [])];
-      for (const [column, value] of url.searchParams) {
-        if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[column]) === value.slice(3));
-        if (value.startsWith("in.(")) {
-          const ids = value.slice(4, -1).split(",");
-          rows = rows.filter((row) => ids.includes(String(row[column])));
-        }
-      }
-      await route.fulfill({ status: 200, headers, body: JSON.stringify(rows) });
-    });
+    await serveTables(page, () => tables);
     await page.goto(`${server.origin}/assemblies?fixture=client-quoted`);
     const assembly = page.getByRole("listitem").filter({ hasText: "Synthetic fixture assembly" });
     await expect(assembly).toHaveCount(1);
@@ -85,21 +92,7 @@ test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
       ...tables,
       items: tables.items.map((row) => row.id === "synthetic-bought" ? { ...row, custom_or_cots_override: "custom" } : row),
     };
-    await page.route("**/rest/v1/**", async (route) => {
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
-      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-      const url = new URL(route.request().url());
-      const table = url.pathname.split("/").pop()!;
-      let rows = [...(fixture[table] ?? [])];
-      for (const [column, value] of url.searchParams) {
-        if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[column]) === value.slice(3));
-        if (value.startsWith("in.(")) {
-          const ids = value.slice(4, -1).split(",");
-          rows = rows.filter((row) => ids.includes(String(row[column])));
-        }
-      }
-      await route.fulfill({ status: 200, headers, body: JSON.stringify(rows) });
-    });
+    await serveTables(page, () => fixture);
     await page.goto(`${server.origin}/parts?fixture=client-quoted`);
     await expect(page.getByText("Synthetic purchased fastener", { exact: true })).toBeVisible();
     await expect(page.getByText("Synthetic made bracket", { exact: true })).toBeVisible();
@@ -113,21 +106,7 @@ test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
       assembly_bom_lines: [],
     });
     let fixture = stepImport("assembly", "Synthetic STEP gearbox");
-    await page.route("**/rest/v1/**", async (route) => {
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
-      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-      const url = new URL(route.request().url());
-      const table = url.pathname.split("/").pop()!;
-      let rows = [...(fixture[table] ?? [])];
-      for (const [column, value] of url.searchParams) {
-        if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[column]) === value.slice(3));
-        if (value.startsWith("in.(")) {
-          const ids = value.slice(4, -1).split(",");
-          rows = rows.filter((row) => ids.includes(String(row[column])));
-        }
-      }
-      await route.fulfill({ status: 200, headers, body: JSON.stringify(rows) });
-    });
+    await serveTables(page, () => fixture);
     // The fixture job has no native assembly file, so only the imported root kind can make it an assembly.
     await page.goto(`${server.origin}/assemblies?fixture=client-quoted`);
     const gearbox = page.getByRole("listitem").filter({ hasText: "Synthetic STEP gearbox" });
