@@ -1015,15 +1015,31 @@ const threadsResolved = (snapshot, headSha) => snapshot?.sha === headSha && snap
 
 
 /**
- * True when the Opus reviewer seat is required: the changed paths are sensitive by
- * docs/sensitive-paths.json (scripts/lib/sensitive-paths.mjs classifyPaths, the check the
- * hosted Claude review runs in scripts/claude-pr-review/prepare.mjs), or that cannot be
- * decided (no file list, a file with no name, the list unreadable). Fail closed.
+ * True when the Opus reviewer seat is required: a changed path, or the old path of a rename,
+ * is sensitive by docs/sensitive-paths.json (scripts/lib/sensitive-paths.mjs classifyPaths, the
+ * check the hosted Claude review runs in scripts/claude-pr-review/prepare.mjs), or the gate's own
+ * sensitive-class result reports a class (SQL content, gate machinery) or is not ok, or that cannot
+ * be decided (no file list, a file with no name, the list unreadable). Only ever stricter than the
+ * hosted review's own choice. Fail closed.
  */
-export function opusRequiredForFiles(changedFiles, root, loadPaths = loadSensitivePaths) {
+export function opusRequiredForFiles(changedFiles, root, classification, loadPaths = loadSensitivePaths) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return true;
-  const paths = changedFiles.map((file) => (typeof file === "string" ? file : file?.filename));
-  if (paths.some((path) => typeof path !== "string" || path === "")) return true;
+  const paths = [];
+  for (const file of changedFiles) {
+    if (typeof file === "string") {
+      if (file === "") return true;
+      paths.push(file);
+      continue;
+    }
+    if (typeof file?.filename !== "string" || file.filename === "") return true;
+    paths.push(file.filename);
+    if (typeof file.previous_filename === "string" && file.previous_filename !== "") paths.push(file.previous_filename);
+  }
+  // The detector can find sensitivity that a path list cannot show; an unusable result keeps Opus.
+  if (classification !== undefined) {
+    if (classification === null || typeof classification !== "object" || classification.status !== "ok" || !Array.isArray(classification.classes)) return true;
+    if (classification.classes.length > 0) return true;
+  }
   try {
     return classifyPaths(paths, loadPaths(root ? { root } : {})).sensitive;
   } catch {
@@ -1045,7 +1061,7 @@ export function evaluate(given = {}) {
   // docs/sensitive-paths.json, the same list the hosted Claude review uses to choose its
   // Opus seat (owner decision, Dec 8 2026). Other PRs pass with Jev, QA and the Sonnet
   // review. The Jev tier never lowers the requirement. Unknown sensitivity keeps Opus.
-  const opusRequired = opusRequiredForFiles(input.changedFiles, input.sensitivePathsRoot);
+  const opusRequired = opusRequiredForFiles(input.changedFiles, input.sensitivePathsRoot, input.classification ?? null);
   const { entries } = collectVerdicts(input.comments, input.headSha);
   reasons.push(...findingReasons(entries, input));
   const architect = architectReasons(input.comments, input.headSha);

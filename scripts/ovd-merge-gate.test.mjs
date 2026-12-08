@@ -2226,6 +2226,19 @@ describe("enforced automerge gates", () => {
       expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, () => { throw new Error("unreadable"); })).toBe(true);
     });
 
+    it("requires Opus when a file is renamed out of a sensitive path", () => {
+      expect(gate.opusRequiredForFiles([{ filename: "docs/x.md", previous_filename: "supabase/migrations/20260101000000_x.sql", status: "renamed" }])).toBe(true);
+      expect(gate.opusRequiredForFiles([{ filename: "docs/x.md", previous_filename: ".github/workflows/ci.yml", status: "renamed" }])).toBe(true);
+      expect(gate.opusRequiredForFiles([{ filename: "docs/x.md", previous_filename: "docs/y.md", status: "renamed" }])).toBe(false);
+    });
+
+    it("requires Opus when the gate's own classifier reports a class or is not ok, even if the paths are not sensitive", () => {
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "ok", classes: [] })).toBe(false);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "ok", classes: ["gate_machinery"] })).toBe(true);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "error", classes: [] })).toBe(true);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, null)).toBe(true);
+    });
+
     it("agrees with the hosted review's own classification on every case above", async () => {
       const { classifyPaths, loadSensitivePaths } = await import("./lib/sensitive-paths.mjs");
       const config = loadSensitivePaths();
