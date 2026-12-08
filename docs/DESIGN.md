@@ -175,6 +175,7 @@ Composition-first, not component-first. The application is laid out like an engi
 The July 28, 2026 launch direction supersedes the persistent left ledger as the default client entry shell while preserving it on legacy/internal construction surfaces.
 
 - Responsive web navigation is `PROJECTS | ASSEMBLIES | PARTS`, with a search box at the top of the rail; quotes live on the part, assembly, and project they belong to.
+- Proposed, not adopted: `docs/project-model.md` (OVD-1256) would replace this with `INBOX | PROJECTS | LIBRARY` and revise the quote no-recommendation rule to allow a domestic-first default. The rules here stay binding until that slice's own decision entry lands.
 - Authenticated web uses one stable application frame: a 52px collapsed / 224px expanded left rail at tablet width and above, and a 224px navigation drawer on narrower screens. Collapsing changes rail width and label opacity only; navigation icon nodes remain mounted and position-stable.
 - The launch client routes—Projects, Assemblies, Parts, Search, part detail, and quote detail—use one 56px page header and one primary workspace scroll container. Document-level scrolling and route-specific shell variants are not permitted within those launch surfaces; legacy project and review construction shells remain out of scope.
 - The launch web workspace uses one primary content column. Requirements and contextual controls render inline with the artifact and decision surface; a persistent right inspector is not part of the launch shell.
