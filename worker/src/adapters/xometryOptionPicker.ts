@@ -92,7 +92,7 @@ export async function configureXometryOptionPicker(
     if (selectOption) await selectOption(option, `#${id}`);
     else await option.click({ timeout });
     if (field === "process") {
-      const dialog = page.getByRole("dialog").filter({ hasText: /Change process to CNC\?/i });
+      const dialog = page.getByRole("dialog").filter({ hasText: /Change process/i });
       if (await dialog.waitFor({ state: "visible", timeout }).then(() => true).catch(() => false)) {
         await dialog.getByRole("button", { name: "Change Process", exact: true }).click({ timeout });
         await dialog.waitFor({ state: "hidden", timeout });
