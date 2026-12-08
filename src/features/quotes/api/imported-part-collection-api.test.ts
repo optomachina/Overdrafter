@@ -22,7 +22,7 @@ vi.mock("./shared/rpc", () => ({ untypedSupabase: { from: (table: string) => {
   };
   return query;
 } } }));
-import { fetchImportedPartCollection, fetchVisibleCadImportStatuses } from "./imported-part-collection-api";
+import { fetchImportedPartCollection, fetchImportedRootKinds, fetchVisibleCadImportStatuses } from "./imported-part-collection-api";
 const item = (id: string, kind = "part", purchased = false) => ({ id, display_name: id, kind, part_number: null, is_purchased: purchased });
 const version = (id: string, itemId: string) => ({ id, item_id: itemId, source_part_id: null, job_file_id: null });
 const edge = (parent: string, child: string, bought = false) => ({ id: `${parent}-${child}`, assembly_item_version_id: parent, child_item_version_id: child, is_bought_part: bought });
@@ -62,6 +62,19 @@ describe("imported collection session reader", () => {
     const result = await fetchImportedPartCollection(["part-job", "assembly-job"]);
     expect(result.find((entry) => entry.jobId === "part-job")).toMatchObject({ rootKind: "part", purchased: true, parts: [] });
     expect(result.find((entry) => entry.jobId === "assembly-job")).toMatchObject({ rootKind: "assembly", purchased: false, parts: [{ itemId: "bracket", purchased: true }] });
+  });
+
+  it("reads each job's latest finished root kind without walking the BOM", async () => {
+    expect(await fetchImportedRootKinds([])).toEqual(new Map());
+    expect(db.calls).toEqual([]);
+    db.tables = {
+      cad_imports: [imported("step-assembly", "old-root"), imported("step-assembly", "assembly-root", "2026-02-01", "partial"), imported("step-part", "part-root"), imported("failed", "failed-root", "2026-01-01", "failed")],
+      item_versions: [version("old-root", "old"), version("assembly-root", "gearbox"), version("part-root", "bracket"), version("failed-root", "failed")],
+      items: [item("old", "part"), item("gearbox", "assembly"), item("bracket", "part"), item("failed", "assembly")],
+    };
+    expect(await fetchImportedRootKinds(["step-assembly", "step-part", "failed", "plain"]))
+      .toEqual(new Map([["step-assembly", "assembly"], ["step-part", "part"]]));
+    expect(db.calls).not.toContain("assembly_bom_lines");
   });
 
   it("reads only the latest status per visible job without loading BOM data", async () => {
