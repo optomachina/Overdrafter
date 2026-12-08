@@ -48,7 +48,7 @@ The runner owns a separate, hidden SOLIDWORKS instance (started with `SLDWORKS.e
 
 ## BOM export (local, read-only)
 
-`OverdrafterSwConvert.exe --bom "C:\path\assembly.sldasm" "C:\path\bom.json"` reads an assembly where it is on the Workstation, using the running SOLIDWORKS session and its normal reference resolution for Blaine. It exports component and BOM information for each configuration. It never saves the document or uploads anything, and the JSON contains file names only, not full paths.
+`OverdrafterSwConvert.exe --bom "C:\path\assembly.sldasm" "C:\path\bom.json"` reads an assembly where it is on the Workstation, using the user's running SOLIDWORKS session (never the converter's own hidden instance) and its normal reference resolution for Blaine. It exports component and BOM information for each configuration. It never saves the document or uploads anything, and the JSON contains file names only, not full paths.
 
 ## Stop
 

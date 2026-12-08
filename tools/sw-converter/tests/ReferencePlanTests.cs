@@ -282,14 +282,12 @@ class ReferencePlanTests
     }
     static void SessionRuleChecks()
     {
-        Check(SessionRules.MonikerName(1234) == "SolidWorks_PID_1234", "moniker name");
-        Check(SessionRules.IsMonikerFor("!SolidWorks_PID_1234", 1234) && SessionRules.IsMonikerFor("solidworks_pid_1234", 1234), "moniker matches with or without bang");
-        Check(!SessionRules.IsMonikerFor("!SolidWorks_PID_12345", 1234) && !SessionRules.IsMonikerFor("!SolidWorks_PID_234", 1234) && !SessionRules.IsMonikerFor(null, 1234) && !SessionRules.IsMonikerFor("!SldWorks.Application", 1234), "other processes never match");
-        Check(SessionRules.IsDisconnect(unchecked((int)0x80010108)) && SessionRules.IsDisconnect(unchecked((int)0x800706BA)) && SessionRules.IsDisconnect(unchecked((int)0x800706BE)), "disconnect codes");
-        Check(!SessionRules.IsDisconnect(unchecked((int)0x80004005)) && !SessionRules.IsDisconnect(0), "other errors are not disconnects");
-        Check(!SessionRules.ShouldRecycle(false, true, 3, 40, false), "healthy instance kept");
-        Check(SessionRules.ShouldRecycle(true, true, 3, 40, false) && SessionRules.ShouldRecycle(false, false, 3, 40, false) && SessionRules.ShouldRecycle(false, true, 3, 40, true), "dead, unreachable or dirty instance recycled");
-        Check(SessionRules.ShouldRecycle(false, true, 40, 40, false) && !SessionRules.ShouldRecycle(false, true, 400, 0, false), "recycle after N jobs; 0 disables");
+        int parsed;
+        Check(SessionRules.TryParseMonikerPid("!SolidWorks_PID_1234", out parsed) && parsed == 1234 && SessionRules.TryParseMonikerPid("solidworks_pid_77", out parsed) && parsed == 77, "moniker pid parsed with or without bang");
+        Check(!SessionRules.TryParseMonikerPid("!SldWorks.Application", out parsed) && !SessionRules.TryParseMonikerPid(null, out parsed) && !SessionRules.TryParseMonikerPid("!SolidWorks_PID_", out parsed) && !SessionRules.TryParseMonikerPid("!SolidWorks_PID_x1", out parsed) && !SessionRules.TryParseMonikerPid("!SolidWorks_PID_0", out parsed), "other ROT names never parse");
+        Check(!SessionRules.ShouldRecycle(false, true, 3, 40), "healthy instance kept");
+        Check(SessionRules.ShouldRecycle(true, true, 3, 40) && SessionRules.ShouldRecycle(false, false, 3, 40), "dead or unreachable instance recycled");
+        Check(SessionRules.ShouldRecycle(false, true, 40, 40) && !SessionRules.ShouldRecycle(false, true, 400, 0), "recycle after N jobs; 0 disables");
         int pid; long ticks;
         Check(SessionRules.ParsePidFile(SessionRules.FormatPidFile(4321, 639000000000000000L), out pid, out ticks) && pid == 4321 && ticks == 639000000000000000L, "pid file round trip");
         Check(!SessionRules.ParsePidFile("", out pid, out ticks) && !SessionRules.ParsePidFile("abc;1", out pid, out ticks) && !SessionRules.ParsePidFile("0;5", out pid, out ticks) && !SessionRules.ParsePidFile("12", out pid, out ticks), "bad pid files rejected");

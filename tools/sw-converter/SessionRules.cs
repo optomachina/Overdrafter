@@ -5,25 +5,19 @@ using System.Collections.Generic;
 static class SessionRules
 {
     public const int DefaultStartupSeconds = 120, DefaultJobSeconds = 900, DefaultRecycleJobs = 40, PingSeconds = 30;
-    // The ROT name SOLIDWORKS registers for a process: SolidWorks_PID_<pid>.
-    public static string MonikerName(int pid) { return "SolidWorks_PID_" + pid; }
-    // ROT display names carry a leading "!".
-    public static bool IsMonikerFor(string displayName, int pid)
+    // The process id in a SolidWorks_PID_<pid> ROT display name.
+    public static bool TryParseMonikerPid(string displayName, out int pid)
     {
+        pid = 0;
         if (String.IsNullOrEmpty(displayName)) return false;
-        return String.Equals(displayName.TrimStart('!'), MonikerName(pid), StringComparison.OrdinalIgnoreCase);
+        string name = displayName.TrimStart('!');
+        const string prefix = "SolidWorks_PID_";
+        return name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && Int32.TryParse(name.Substring(prefix.Length), out pid) && pid > 0;
     }
-    // COM errors meaning the SOLIDWORKS process is gone or unreachable (as opposed to a bad input file).
-    public static bool IsDisconnect(int hresult)
+    // Recycle the instance when it is dead, unreachable, or has served enough jobs.
+    public static bool ShouldRecycle(bool processExited, bool reachable, int jobsServed, int recycleAfter)
     {
-        uint code = unchecked((uint)hresult);
-        return code == 0x80010108u || code == 0x80010007u || code == 0x80010012u || code == 0x800706BAu
-            || code == 0x800706BEu || code == 0x800706BFu || code == 0x800401FDu;
-    }
-    // Recycle the instance when it is dead, gone, still holding documents after cleanup, or has served enough jobs.
-    public static bool ShouldRecycle(bool processExited, bool reachable, int jobsServed, int recycleAfter, bool leftoverDocuments)
-    {
-        return processExited || !reachable || leftoverDocuments || (recycleAfter > 0 && jobsServed >= recycleAfter);
+        return processExited || !reachable || (recycleAfter > 0 && jobsServed >= recycleAfter);
     }
     // The pid file records the process this runner started so a later run can clean up an orphan after a hard stop.
     public static string FormatPidFile(int pid, long startUtcTicks) { return pid + ";" + startUtcTicks; }
