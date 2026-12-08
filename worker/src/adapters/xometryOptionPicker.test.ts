@@ -5,7 +5,8 @@ import { sandboxedChromiumLaunchOptions } from "../../test-support/localPortalBr
 import { configureXometryOptionPicker } from "./xometryOptionPicker.js";
 
 let browser: Browser;
-beforeAll(async () => { browser = await chromium.launch({ headless: true, ...sandboxedChromiumLaunchOptions() }); });
+// Chromium start-up can exceed the default 10s hook deadline on a loaded CI shard.
+beforeAll(async () => { browser = await chromium.launch({ headless: true, ...sandboxedChromiumLaunchOptions() }); }, 60_000);
 afterAll(async () => { await browser?.close(); }, 45_000);
 
 function fixture(field: string, id: string, current: string, options: string[], confirm = false, update = true) {
@@ -51,7 +52,7 @@ async function withFixture(html: string, run: (page: Page) => Promise<void>) {
   try { await page.setContent(html); await run(page); } finally { await page.close(); }
 }
 
-describe("Xometry OptionSelectPicker offline fixtures", () => {
+describe("Xometry OptionSelectPicker offline fixtures", { timeout: 30_000 }, () => {
   it("clicks the inner trigger and prefers best-available material over plate/bar options", async () => {
     await withFixture(fixture("Material", "material-select-material-select", "Aluminum 5052", [
       "Aluminum 6061-T651, Plate", "Aluminum 6061-T6/T6511, Bar/Rod", "Aluminum 6061-T6x (Best Available)",

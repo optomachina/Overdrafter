@@ -2159,7 +2159,7 @@ export async function setQuantity(
     poll < XOMETRY_QUANTITY_APPEAR_POLLS && readback.entries.length === 0;
     poll += 1
   ) {
-    await page.waitForTimeout(XOMETRY_QUANTITY_APPEAR_POLL_MS).catch(() => undefined);
+    await Promise.resolve().then(() => page.waitForTimeout(XOMETRY_QUANTITY_APPEAR_POLL_MS)).catch(() => undefined);
     readback = await readVisibleLineItemQuantityInputs(page);
   }
 
