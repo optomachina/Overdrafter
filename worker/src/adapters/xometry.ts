@@ -3750,8 +3750,9 @@ export class XometryAdapter extends VendorAdapter {
         // that Edit Configuration opens exposed no quantity input the adapter
         // could find on 2026-10-24 (production job 8c17931b), so the quantity
         // is set on the row before the view opens.
-        await setQuantity(page, normalizedQuantity(input), this.operationalJev ? { ...this.operationalJev,
-          scope: { ...this.operationalJev.scope, provider: "xometry", organizationId: input.organizationId, quoteRunId: input.quoteRunId } } : undefined,
+        const quantityBinding: OperationalJevBinding | undefined = this.operationalJev ? { ...this.operationalJev,
+          scope: { ...this.operationalJev.scope, provider: "xometry" as const, organizationId: input.organizationId, quoteRunId: input.quoteRunId } } : undefined;
+        await setQuantity(page, normalizedQuantity(input), quantityBinding,
         async () => input.providerKillSwitchCheckpoint?.("before_configure"));
         await openPartConfigurationIfNeeded(
           page,
@@ -3760,8 +3761,9 @@ export class XometryAdapter extends VendorAdapter {
 
         // OVD-777: plate-like geometry can auto-select Sheet Cutting, whose
         // catalog has no CNC material options.
+        // Bounded wait: the configurator can render after the quote URL loads.
         const modernConfigurator = await page.locator('[data-testid="option-select-process"]')
-          .first().isVisible().catch(() => false);
+          .first().waitFor({ state: "visible", timeout: 3_000 }).then(() => true, () => false);
         await overwriteAutoSelectedRequirements(
           page,
           modernConfigurator ? ["process"] : uploadedAutoSelections.filter((field) => field === "process"),
@@ -3808,7 +3810,8 @@ export class XometryAdapter extends VendorAdapter {
         selectedTolerance = toleranceSelection.tier;
         toleranceSelector = toleranceSelection.selector;
         if (modernConfigurator) {
-          await setQuantity(page, normalizedQuantity(input), undefined, configureCheckpoint);
+          // A process change rebuilds the form, so confirm the quantity survived it.
+          await setQuantity(page, normalizedQuantity(input), quantityBinding, configureCheckpoint);
         }
       }
 

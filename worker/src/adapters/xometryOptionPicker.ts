@@ -50,6 +50,8 @@ export async function configureXometryOptionPicker(
       return value !== null && value > 0 && toleranceInch !== null && value <= toleranceInch;
     }
     const value = label.replace(/^[^:]+:\s*/, "");
+    // Finish is a multiselect: extra selected tags must never pass as the request.
+    if (field === "finish" && value.includes(",")) return false;
     return requested.some((term) => field === "process"
       ? value.toLowerCase() === term.toLowerCase() : matchesTerm(value, term));
   };
@@ -86,7 +88,6 @@ export async function configureXometryOptionPicker(
       }
     }
     if (index < 0) throw pickerFailure(field, requested, "option_not_found");
-    const selectedLabel = labels[index];
     const option = options.nth(index);
     if (selectOption) await selectOption(option, `#${id}`);
     else await option.click({ timeout });
@@ -99,7 +100,8 @@ export async function configureXometryOptionPicker(
     }
     const deadline = Date.now() + timeout;
     do {
-      if (satisfies(await trigger.getAttribute("aria-label", { timeout }) ?? "")) return selectedLabel;
+      const observed = await trigger.getAttribute("aria-label", { timeout }) ?? "";
+      if (satisfies(observed)) return observed.replace(/^[^:]+:\s*/, "");
       await page.waitForTimeout(50);
     } while (Date.now() < deadline);
     throw pickerFailure(field, requested, "selection_not_verified");

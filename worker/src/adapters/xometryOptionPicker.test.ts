@@ -93,6 +93,12 @@ describe("Xometry OptionSelectPicker offline fixtures", () => {
       expect(await configureXometryOptionPicker(page, "finish", ["As Machined", "Standard"])).toBe("Standard");
     });
   });
+  it("never accepts a multiselect finish that carries extra selected tags", async () => {
+    await withFixture(fixture("Finish", "finish-select-finish-multiselect", "Standard, Black Anodize", ["Standard"], false, false), async (page) => {
+      await expect(configureXometryOptionPicker(page, "finish", ["Standard"], null, 200))
+        .rejects.toMatchObject({ code: "selector_failure", payload: { reason: "selection_not_verified" } });
+    });
+  });
   it("fails closed when clicking an option does not change the trigger", async () => {
     await withFixture(fixture("Material", "material-select-material-select", "Aluminum 5052", ["Aluminum 6061-T6"], false, false), async (page) => {
       await expect(configureXometryOptionPicker(page, "material", ["6061-T6"], null, 200))
