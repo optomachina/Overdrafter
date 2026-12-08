@@ -2223,7 +2223,7 @@ describe("enforced automerge gates", () => {
       expect(gate.opusRequiredForFiles(undefined)).toBe(true);
       expect(gate.opusRequiredForFiles([])).toBe(true);
       expect(gate.opusRequiredForFiles([{ status: "modified" }])).toBe(true);
-      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, () => { throw new Error("unreadable"); })).toBe(true);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "ok", classes: [] }, () => { throw new Error("unreadable"); })).toBe(true);
     });
 
     it("requires Opus when a file is renamed out of a sensitive path", () => {
