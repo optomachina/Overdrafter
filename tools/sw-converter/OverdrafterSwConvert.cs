@@ -65,12 +65,13 @@ class OverdrafterSwConvert
             rot.EnumRunning(out monikers);
             System.Runtime.InteropServices.ComTypes.IMoniker[] moniker = new System.Runtime.InteropServices.ComTypes.IMoniker[1];
             while (monikers.Next(1, moniker, IntPtr.Zero) == 0) {
-                string display = null; int pid; bool match = false;
-                try { moniker[0].GetDisplayName(context, null, out display); } catch (UnauthorizedAccessException) { }
-                match = SessionRules.TryParseMonikerPid(display, out pid) && accept(pid);
                 object app = null;
-                if (match) rot.GetObject(moniker[0], out app);
-                Marshal.ReleaseComObject(moniker[0]);
+                try {
+                    string display = null; int pid;
+                    // Other programs' entries can fail in any way; one bad entry must not end the scan.
+                    try { moniker[0].GetDisplayName(context, null, out display); } catch (Exception) { continue; }
+                    if (SessionRules.TryParseMonikerPid(display, out pid) && accept(pid)) rot.GetObject(moniker[0], out app);
+                } finally { try { Marshal.ReleaseComObject(moniker[0]); } catch (Exception) { } }
                 if (app != null) return (SldWorks)app;
             }
         } finally {
@@ -84,34 +85,40 @@ class OverdrafterSwConvert
     static int RecordedOwnPid()
     {
         int pid; long ticks;
-        try { return File.Exists(PidFilePath()) && SessionRules.ParsePidFile(File.ReadAllText(PidFilePath()), out pid, out ticks) ? pid : 0; }
-        catch (Exception) { return 0; }
+        try {
+            if (!File.Exists(PidFilePath()) || !SessionRules.ParsePidFile(File.ReadAllText(PidFilePath()), out pid, out ticks)) return 0;
+            // A recycled pid (the same number, a different process) is not ours.
+            using (Process process = Process.GetProcessById(pid)) return SessionRules.SameProcessStart(ticks, process.StartTime.ToUniversalTime().Ticks) ? pid : 0;
+        } catch (Exception) { return 0; }
     }
     // After a hard stop (task stopped, logoff) the previous runner's own SOLIDWORKS can be left behind. Only the
-    // process recorded in the pid file (same pid, name and start time) is ever killed. The record stays unless that
-    // process is gone or was just stopped.
-    static void KillOrphan()
+    // process recorded in the pid file (same pid, name and start time) is ever killed. The record is removed only when
+    // that process is gone; false means one could not be stopped.
+    static bool KillOrphan()
     {
         try {
             int pid; long ticks;
-            if (!File.Exists(PidFilePath()) || !SessionRules.ParsePidFile(File.ReadAllText(PidFilePath()), out pid, out ticks)) { try { File.Delete(PidFilePath()); } catch (Exception) { } return; }
+            if (!File.Exists(PidFilePath())) return true;
+            if (!SessionRules.ParsePidFile(File.ReadAllText(PidFilePath()), out pid, out ticks)) { File.Delete(PidFilePath()); return true; }
             Process orphan = null;
             try { orphan = Process.GetProcessById(pid); } catch (ArgumentException) { }
             if (orphan != null) {
                 using (orphan) {
                     if (String.Equals(orphan.ProcessName, "SLDWORKS", StringComparison.OrdinalIgnoreCase) && SessionRules.SameProcessStart(ticks, orphan.StartTime.ToUniversalTime().Ticks)) {
                         orphan.Kill();
-                        if (!orphan.WaitForExit(15000)) return;
+                        if (!orphan.WaitForExit(15000)) return false;
                         Console.Error.WriteLine("{0:o} Stopped an own SOLIDWORKS left by an earlier run", DateTime.UtcNow);
                     }
                 }
             }
             File.Delete(PidFilePath());
-        } catch (Exception) { }
+            return true;
+        } catch (Exception) { return false; }
     }
     static SldWorks StartOwnSw()
     {
-        KillOrphan();
+        if (!KillOrphan()) throw new InvalidOperationException("An earlier own SOLIDWORKS could not be stopped");
+        Directory.CreateDirectory(Text(config, "tempRoot"));
         ProcessStartInfo info = new ProcessStartInfo(Text(config, "swExe"), "/r");
         info.UseShellExecute = true; info.WindowStyle = ProcessWindowStyle.Hidden;
         Process process = Process.Start(info);
@@ -128,10 +135,16 @@ class OverdrafterSwConvert
                 int own = process.Id;
                 SldWorks sw = FindSw(delegate(int pid) { return pid == own; });
                 if (sw == null) continue;
-                if (sw.GetProcessID() != own) { StopOwnSw(); throw new InvalidOperationException("Own SOLIDWORKS process id mismatch"); }
-                sw.Visible = false; sw.UserControl = false;
-                sw.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
-                sw.DocumentVisible(false, (int)swDocumentTypes_e.swDocASSEMBLY);
+                bool same = false;
+                // A registered but not yet ready SOLIDWORKS can hang a call; the watchdog kills our own process then.
+                WatchedOn(process, SessionRules.PingSeconds * 2, delegate {
+                    same = sw.GetProcessID() == own;
+                    if (!same) return;
+                    sw.Visible = false; sw.UserControl = false;
+                    sw.DocumentVisible(false, (int)swDocumentTypes_e.swDocPART);
+                    sw.DocumentVisible(false, (int)swDocumentTypes_e.swDocASSEMBLY);
+                });
+                if (!same) { StopOwnSw(); throw new InvalidOperationException("Own SOLIDWORKS process id mismatch"); }
                 ownedSw = sw;
                 Console.WriteLine("{0:o} Own SOLIDWORKS started", DateTime.UtcNow);
                 return sw;
@@ -149,8 +162,11 @@ class OverdrafterSwConvert
     // killed so the blocked COM call fails and the instance is restarted.
     static void WatchedOn(Process process, int seconds, Action action)
     {
-        using (Timer watchdog = new Timer(delegate { Console.Error.WriteLine("{0:o} SOLIDWORKS did not respond in {1}s; restarting it", DateTime.UtcNow, seconds); KillProcess(process); }, null, seconds * 1000, Timeout.Infinite))
-            action();
+        object gate = new object(); bool done = false;
+        using (Timer watchdog = new Timer(delegate {
+            lock (gate) { if (done) return; Console.Error.WriteLine("{0:o} SOLIDWORKS did not respond in {1}s; restarting it", DateTime.UtcNow, seconds); KillProcess(process); }
+        }, null, seconds * 1000, Timeout.Infinite))
+            try { action(); } finally { lock (gate) { done = true; } }
     }
     static void Watched(int seconds, Action action) { WatchedOn(ownedProcess, seconds, action); }
     // Close the documents the runner opened (inside its temp folder). Returns false when anything else is open: a
@@ -158,19 +174,29 @@ class OverdrafterSwConvert
     // instance) is never closed.
     static bool CloseOwnDocuments(SldWorks sw, Process process)
     {
-        bool onlyOurs = true;
+        bool onlyOurs = false;
         WatchedOn(process, SessionRules.PingSeconds * 2, delegate {
             object[] open = sw.GetDocuments() as object[];
-            if (open == null) return;
-            string root = Text(config, "tempRoot");
-            foreach (object entry in open) {
+            bool foreign = false;
+            string root = LongPath(Text(config, "tempRoot"));
+            if (open != null) foreach (object entry in open) {
                 ModelDoc2 doc = (ModelDoc2)entry;
                 string path = doc.GetPathName();
-                if (!String.IsNullOrEmpty(path) && Inside(path, root)) sw.CloseDoc(doc.GetTitle());
-                else onlyOurs = false;
+                if (!String.IsNullOrEmpty(path) && Inside(LongPath(path), root)) sw.CloseDoc(doc.GetTitle());
+                else foreign = true;
             }
+            onlyOurs = !foreign;
         });
         return onlyOurs;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetLongPathName(string shortPath, System.Text.StringBuilder longPath, int size);
+    // Long form of an existing path (8.3 short names such as BLAINE~1 expanded), so the two sides of a comparison agree.
+    static string LongPath(string path)
+    {
+        System.Text.StringBuilder buffer = new System.Text.StringBuilder(1024);
+        int length = GetLongPathName(path, buffer, buffer.Capacity);
+        return length > 0 && length < buffer.Capacity ? buffer.ToString() : path;
     }
     // The user took over this instance (a document we did not open is in it): make it a normal visible session, let it
     // go without closing or killing anything, and forget it so the next job gets a fresh one.
@@ -180,8 +206,12 @@ class OverdrafterSwConvert
         Process process = Interlocked.Exchange(ref ownedProcess, null);
         Console.Error.WriteLine("{0:o} A document the runner did not open appeared in its SOLIDWORKS; handed that instance to the user", DateTime.UtcNow);
         if (sw != null) {
-            try { sw.Visible = true; sw.UserControl = true; } catch (Exception) { }
-            try { Marshal.ReleaseComObject(sw); } catch (Exception) { }
+            try {
+                sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocPART);
+                sw.DocumentVisible(true, (int)swDocumentTypes_e.swDocASSEMBLY);
+                sw.Visible = true; sw.UserControl = true;
+            } catch (Exception) { }
+            try { Marshal.FinalReleaseComObject(sw); } catch (Exception) { }
         }
         if (process != null) process.Dispose();
         try { if (File.Exists(PidFilePath())) File.Delete(PidFilePath()); } catch (Exception) { }
@@ -193,23 +223,27 @@ class OverdrafterSwConvert
         Process process = Interlocked.Exchange(ref ownedProcess, null);
         SldWorks sw = Interlocked.Exchange(ref ownedSw, null);
         if (process == null) return;
+        bool gone = false;
         try {
             if (sw == null) KillProcess(process);
             else if (!process.HasExited) {
-                bool ours = true;
+                bool ours = false;
                 try { ours = CloseOwnDocuments(sw, process); } catch (Exception) { }
-                if (!ours) {
+                // Unknown counts as not ours, unless the process is already gone.
+                if (!ours && !process.HasExited) {
                     ownedSw = sw; ownedProcess = process;
                     HandOver();
                     return;
                 }
                 try { WatchedOn(process, SessionRules.PingSeconds, delegate { sw.ExitApp(); }); } catch (Exception) { }
             }
-            if (!process.HasExited && !process.WaitForExit(30000)) process.Kill();
-        } catch (Exception) { KillProcess(process); }
-        if (sw != null) { try { Marshal.ReleaseComObject(sw); } catch (Exception) { } }
+            if (!process.HasExited && !process.WaitForExit(30000)) KillProcess(process);
+            gone = process.HasExited || process.WaitForExit(10000);
+        } catch (Exception) { KillProcess(process); try { gone = process.HasExited; } catch (Exception) { } }
+        if (sw != null) { try { Marshal.FinalReleaseComObject(sw); } catch (Exception) { } }
         process.Dispose();
-        try { if (File.Exists(PidFilePath())) File.Delete(PidFilePath()); } catch (Exception) { }
+        // The record stays while the process might still be alive, so the next start can clean it up.
+        if (gone) { try { if (File.Exists(PidFilePath())) File.Delete(PidFilePath()); } catch (Exception) { } }
     }
     static bool Reachable(SldWorks sw)
     {
@@ -448,7 +482,8 @@ class OverdrafterSwConvert
         // Watchdog for the whole job: a hung export kills our own SOLIDWORKS, the blocked call fails and the next job gets a fresh one.
         Process jobProcess = ownedProcess;
         Timer jobWatchdog = new Timer(delegate { Console.Error.WriteLine("{0:o} {1} job exceeded its time limit; restarting own SOLIDWORKS", DateTime.UtcNow, id); KillProcess(jobProcess); },
-            null, ConfigSeconds("jobTimeoutSeconds", SessionRules.DefaultJobSeconds, 60, 14400) * 1000, Timeout.Infinite);
+            null, Timeout.Infinite, Timeout.Infinite);
+        int jobSeconds = ConfigSeconds("jobTimeoutSeconds", SessionRules.DefaultJobSeconds, 60, 14400);
         try {
             if (ownedProcess == null || ownedProcess.HasExited || sw != ownedSw || sw.GetProcessID() != ownedProcess.Id) throw new InvalidOperationException("Not the converter's own SOLIDWORKS");
             Guid parsed;
@@ -468,6 +503,8 @@ class OverdrafterSwConvert
             int type = ext == ".sldprt" ? (int)swDocumentTypes_e.swDocPART : ext == ".sldasm" ? (int)swDocumentTypes_e.swDocASSEMBLY : 0;
             if (type == 0) throw new InvalidOperationException("Unsupported source type");
             ResolveReferences(sw, id, folder, name, siblings);
+            // Armed once downloads are done, so a slow network never counts against the hang limit.
+            jobWatchdog.Change(jobSeconds * 1000, Timeout.Infinite);
             IsolateReferences(sw, folder);
             EnsureNoConflictingOpenDocuments(sw, folder);
             // Folder search rules would look in the user's Referenced Documents folders first; off for the job, restored after.
@@ -535,9 +572,13 @@ class OverdrafterSwConvert
             try { Post("fail", new { id = id, worker = Text(config, "workerId"), error = message }); } catch { result = "failed (report failed)"; }
         } finally {
             if (doc != null) { try { sw.CloseDoc(doc.GetTitle()); } catch { } }
-            if (restoreSearchRules) { try { sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swUseFolderSearchRules, searchRules); } catch { } }
-            if (restoreStepAp) { try { sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swStepAP, stepAp); } catch { } }
             jobWatchdog.Dispose();
+            try {
+                WatchedOn(jobProcess, SessionRules.PingSeconds, delegate {
+                    if (restoreSearchRules) sw.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swUseFolderSearchRules, searchRules);
+                    if (restoreStepAp) sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swStepAP, stepAp);
+                });
+            } catch { }
             ownedJobs++;
             CleanOwnDocuments(sw, jobProcess);
             if (folder != null) { try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch { } }
@@ -685,7 +726,9 @@ class OverdrafterSwConvert
             if (!acquired) { Console.Error.WriteLine("The runner is already running; stop it before a session check"); return 1; }
             config = Map(Json.DeserializeObject(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json"))));
             SldWorks sw = EnsureSw();
-            Console.WriteLine("own pid {0}; process id from SOLIDWORKS {1}; visible {2}; documents {3}; version {4}", ownedProcess.Id, sw.GetProcessID(), sw.Visible, sw.GetDocumentCount(), sw.RevisionNumber());
+            Watched(SessionRules.PingSeconds, delegate {
+                Console.WriteLine("own pid {0}; process id from SOLIDWORKS {1}; visible {2}; documents {3}; version {4}", ownedProcess.Id, sw.GetProcessID(), sw.Visible, sw.GetDocumentCount(), sw.RevisionNumber());
+            });
             return 0;
         } catch (Exception ex) { Console.Error.WriteLine("Session check failed: " + ex.GetType().Name + " " + Describe(ex)); return 1; }
         finally { if (acquired) { StopOwnSw(); mutex.ReleaseMutex(); } mutex.Dispose(); }
