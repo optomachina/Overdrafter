@@ -101,8 +101,8 @@ export function main(env = process.env) {
   const trustedRoot = env.TRUSTED_ROOT || join(HERE, "..", "..");
   const qaSeat = coerceSeat(readJsonFile(env.QA_JSON) ?? env.QA_JSON ?? null, "verifier");
   const reviewSeat = coerceSeat(readJsonFile(env.REVIEW_JSON) ?? env.REVIEW_JSON ?? null, "reviewer");
-  // Only an Opus (sensitive) run has a second, Sonnet reviewer seat.
-  const secondReviewSeat = model === "opus" && env.REVIEW_SONNET_JSON
+  // Only a sensitive run has a second, Sonnet reviewer seat (SONNET_SEAT from prepare.mjs).
+  const secondReviewSeat = model === "opus" && env.SONNET_SEAT !== "false" && env.REVIEW_SONNET_JSON
     ? coerceSeat(readJsonFile(env.REVIEW_SONNET_JSON) ?? env.REVIEW_SONNET_JSON, "reviewer")
     : null;
   const checks = ["green", "pending", "red"].includes(env.CHECKS) ? env.CHECKS : "pending";

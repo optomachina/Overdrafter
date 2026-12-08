@@ -34,4 +34,6 @@ The machine-readable rows live in the JSON. This page is the map of what each ev
 | `.github/workflows/vendor-pr-serialization.yml` | pull_request, merge_group, push, schedule | report-only | checks_requested | |
 | `.github/workflows/verify.yml` | pull_request, merge_group | | (types omitted) | |
 
+`claude-pr-review.yml` runs Opus plus a Sonnet seat on sensitive PRs and Sonnet alone on other PRs, except that a non-sensitive Claude-built PR gets one fresh-session Opus seat and no Sonnet seat. That fresh Opus is the review `ovd-merge-gate` requires for it (`requiredReviewModels`).
+
 `ovd-merge-gate.yml` writes the queue check as a no-op success on `merge_group` and evaluates the pull request on `pull_request_target`, `issue_comment`, and `workflow_dispatch`. The queue job does not check out the merge group ref.

@@ -2994,3 +2994,41 @@ describe("OVD-1144: one sticky status comment per PR, edited in place", () => {
     expect(gate.formatStatusComment(summary, { checkUrl: "javascript:alert(1)" })).not.toContain("check run:");
   });
 });
+
+describe("Claude-built review seat (non-sensitive PRs)", () => {
+  const CLAUDE_BUILT = "Built-by: bot=architect model=model:claude-opus";
+  const FRESH = ["Context: fresh-session; no-build-context", "Reviewer-Run: review_run_c1a0de"];
+  const opusReview = (extra = FRESH) => {
+    const value = verdict({ role: "reviewer", family: "opus" });
+    return posted(value, { header: architectHeader(value, extra) });
+  };
+  const errors = (overrides) => reasonCodes(gate.evaluate(baseInput(overrides)));
+
+  it("names the seats the gate requires", () => {
+    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: false })).toEqual(["sonnet"]);
+    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: true })).toEqual(["opus"]);
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: false })).toEqual(["opus", "sonnet"]);
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: true })).toEqual(["opus", "sonnet"]);
+  });
+
+  it("accepts QA plus a fresh-session Opus review in place of Sonnet", () => {
+    // The same reasons as a Codex build with QA plus Sonnet: only inputs this fixture omits (Jev, CI, threads).
+    const baseline = errors({});
+    expect(baseline).not.toContain("sonnet_not_pass");
+    expect(errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), opusReview()] })).toEqual(baseline);
+  });
+
+  it("blocks when the Opus review is not fresh-session", () => {
+    expect(errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), opusReview([])] })).toContain("reviewer_same_family");
+  });
+
+  it("still blocks a same-family Sonnet review, and needs the Opus review when Sonnet is all there is", () => {
+    const found = errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), posted(verdict({ role: "reviewer" }))] });
+    expect(found).toContain("opus_not_pass");
+    expect(found).toContain("reviewer_same_family");
+  });
+
+  it("leaves other builders on the Sonnet seat", () => {
+    expect(errors({ comments: [posted(verdict()), opusReview()] })).toContain("sonnet_not_pass");
+  });
+});
