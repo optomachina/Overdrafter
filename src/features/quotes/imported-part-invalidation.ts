@@ -4,8 +4,11 @@ import type { CadImportStatus } from "./api/cad-imports-api";
 
 export type WatchedCadImport = { id: string; status: CadImportStatus };
 
+/** Query key prefix of a part's imported root kind (Part or Assembly label in the delete dialog). */
+export const IMPORTED_ROOT_KIND_QUERY_KEY = "imported-root-kind";
+
 export async function invalidateImportedPartQueries(queryClient: QueryClient) {
-  const keys = ["imported-part-collection", "job-imported-assembly", "imported-part-focus"];
+  const keys = ["imported-part-collection", "job-imported-assembly", "imported-part-focus", IMPORTED_ROOT_KIND_QUERY_KEY];
   await Promise.all(keys.map((key) => queryClient.cancelQueries({ queryKey: [key] })));
   await Promise.all(keys.map((key) =>
     queryClient.invalidateQueries({ queryKey: [key] })));

@@ -5,6 +5,7 @@ import type { JobRecord } from "@/features/quotes/types";
 import { fetchClientQuoteWorkspaceByJobIds } from "@/features/quotes/api/workspace-access";
 import { fetchImportedRootKinds } from "@/features/quotes/api/imported-part-collection-api";
 import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
+import { IMPORTED_ROOT_KIND_QUERY_KEY } from "@/features/quotes/imported-part-invalidation";
 import { findNativeAssemblyFile, isAssemblyPart } from "@/features/quotes/part-structure";
 import { usePartUsage } from "./use-part-usage";
 import { joinNames } from "./part-usage";
@@ -20,7 +21,8 @@ export function SingleTrashDialog({ item, jobs, isBusy, onClose, onConfirm }: {
     enabled: item.kind === "part" && ids.length > 0,
   });
   const importedRootKind = useQuery({
-    queryKey: ["single-trash-imported-root-kind", item.id],
+    // Refreshed with the imported lists when an import finishes, so an open dialog relabels the part.
+    queryKey: [IMPORTED_ROOT_KIND_QUERY_KEY, item.id],
     queryFn: async () => (await fetchImportedRootKinds([item.id])).get(item.id) ?? null,
     enabled: item.kind === "part" && isCadPackageImportEnabled(),
     retry: false,

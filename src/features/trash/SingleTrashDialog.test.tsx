@@ -11,7 +11,7 @@ vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImpo
 
 type QueryOptions = { queryKey: readonly unknown[] };
 const mockQueries = (workspace: unknown[], importedRootKind: string | null) =>
-  useQueryMock.mockImplementation(({ queryKey }: QueryOptions) => queryKey[0] === "single-trash-imported-root-kind"
+  useQueryMock.mockImplementation(({ queryKey }: QueryOptions) => queryKey[0] === "imported-root-kind"
     ? { data: importedRootKind, isLoading: false, isError: false }
     : { data: workspace, isLoading: false, isError: false });
 const workspaceEntry = (id: string, fileName: string) => ({ job: { id, title: id }, files: [{ id: `${id}-file`, original_name: fileName }] });
