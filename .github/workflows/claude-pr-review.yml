@@ -180,9 +180,12 @@ jobs:
           This PR's sensitive classes (from docs/sensitive-paths.json on the default branch): ${CLASSES:-none}.
           Check correctness, security (secrets, permissions, injection, RLS, token scope), workflow safety, tests that prove the behavior, and scope creep. If this is provider_dispatch / vendor code, confirm default-off, no live spend, and no unverified UI actions.
 
-          Return only the structured output. Use verdict PASS, PASS_NOTES, or CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED). List concrete findings with repo-relative file and line when possible.
+          Severity decides the verdict, because the merge gate blocks on any entry in findings, whatever its severity. List in findings only problems that must change before merge (severity high or medium) with repo-relative file and line, and use CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED). Put low and info observations in notes with a low: or info: prefix, leave findings empty, and use PASS_NOTES when that is all you have. Do not list a nit as a finding.
+
+          Return only the structured output. Use verdict PASS, PASS_NOTES, or CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED).
           PROMPT
           claude_args=$(node "$TRUSTED_ROOT/scripts/claude-pr-review/claude-args.mjs")
+          claude_args_sonnet=$(MODEL=sonnet node "$TRUSTED_ROOT/scripts/claude-pr-review/claude-args.mjs")
           {
             printf 'qa<<PROMPT_EOF\n'
             cat "$RUNNER_TEMP/qa-prompt.txt"
@@ -192,6 +195,9 @@ jobs:
             printf '\nPROMPT_EOF\n'
             printf 'claude_args<<ARGS_EOF\n'
             printf '%s\n' "$claude_args"
+            printf 'ARGS_EOF\n'
+            printf 'claude_args_sonnet<<ARGS_EOF\n'
+            printf '%s\n' "$claude_args_sonnet"
             printf 'ARGS_EOF\n'
           } >> "$GITHUB_OUTPUT"
 
@@ -239,17 +245,43 @@ jobs:
           EXEC_FILE: ${{ steps.review.outputs.execution_file }}
         run: node "$TRUSTED_ROOT/scripts/claude-pr-review/report-denials.mjs"
 
+      # OVD-1255: a sensitive PR needs an Opus review (above) and a distinct Sonnet review for the
+      # merge gate (opus_not_pass and sonnet_not_pass). The Sonnet seat reads the same prompt.
+      - name: Claude review (sonnet seat for sensitive PRs)
+        id: review_sonnet
+        if: ${{ steps.prep.outputs.skip != 'true' && steps.prep.outputs.model == 'opus' }}
+        continue-on-error: true
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          track_progress: "false"
+          display_report: "false"
+          show_full_output: "false"
+          allow_fork_prs: "false"
+          settings: ${{ format('{0}/scripts/claude-pr-review/settings.json', env.TRUSTED_ROOT) }}
+          prompt: ${{ steps.prompts.outputs.review }}
+          claude_args: ${{ steps.prompts.outputs.claude_args_sonnet }}
+
+      - name: Report sonnet review permission denials (tool and command only)
+        if: ${{ always() && steps.prep.outputs.skip != 'true' && steps.prep.outputs.model == 'opus' }}
+        env:
+          EXEC_FILE: ${{ steps.review_sonnet.outputs.execution_file }}
+        run: node "$TRUSTED_ROOT/scripts/claude-pr-review/report-denials.mjs"
+
       - name: Save structured outputs
         if: ${{ steps.prep.outputs.skip != 'true' }}
         env:
           QA_JSON: ${{ steps.qa.outputs.structured_output }}
           REVIEW_JSON: ${{ steps.review.outputs.structured_output }}
+          REVIEW_SONNET_JSON: ${{ steps.review_sonnet.outputs.structured_output }}
         run: |
           set -euo pipefail
           umask 077
           # Write structured output only; never print env or secret values.
           if [ -n "${QA_JSON}" ]; then printf '%s\n' "${QA_JSON}" > "$RUNNER_TEMP/qa.json"; else echo '{}' > "$RUNNER_TEMP/qa.json"; fi
           if [ -n "${REVIEW_JSON}" ]; then printf '%s\n' "${REVIEW_JSON}" > "$RUNNER_TEMP/review.json"; else echo '{}' > "$RUNNER_TEMP/review.json"; fi
+          if [ -n "${REVIEW_SONNET_JSON}" ]; then printf '%s\n' "${REVIEW_SONNET_JSON}" > "$RUNNER_TEMP/review-sonnet.json"; else echo '{}' > "$RUNNER_TEMP/review-sonnet.json"; fi
 
       - name: Fetch base and head into a temp repo for emit-verdict
         if: ${{ steps.prep.outputs.skip != 'true' }}
@@ -275,6 +307,7 @@ jobs:
           CI_RUN_URL: ${{ steps.prep.outputs.ci_run_url }}
           QA_JSON: ${{ format('{0}/qa.json', runner.temp) }}
           REVIEW_JSON: ${{ format('{0}/review.json', runner.temp) }}
+          REVIEW_SONNET_JSON: ${{ format('{0}/review-sonnet.json', runner.temp) }}
           GIT_CWD: ${{ format('{0}/emit', runner.temp) }}
           TRUSTED_ROOT: ${{ env.TRUSTED_ROOT }}
           RUNNER_TEMP: ${{ runner.temp }}

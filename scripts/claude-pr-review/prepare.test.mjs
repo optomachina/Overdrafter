@@ -74,6 +74,63 @@ describe("prepare", () => {
     expect(result.classes).toBe("infra_ci");
   });
 
+  describe("pending required checks", () => {
+    const pendingRuns = (done) => [
+      { name: "ci", id: 3, head_sha: SHA, app: { id: 15368 }, status: done ? "completed" : "in_progress", conclusion: done ? "success" : null, html_url: "https://github.com/optomachina/Overdrafter/actions/runs/44/job/1" },
+      { name: "provider-go-live", id: 2, head_sha: SHA, app: { id: 15368 }, status: "completed", conclusion: "success" },
+      { name: "secret-scan", id: 1, head_sha: SHA, app: { id: 15368 }, status: "completed", conclusion: "success" },
+    ];
+
+    it("waits for the checks of a workflow_run and then reviews once they are green", () => {
+      let polls = 0;
+      const sleeps = [];
+      const result = prepare({
+        env, root: process.cwd(), loadPaths: loadSensitivePaths,
+        github: { ...github, checkRuns: () => pendingRuns(++polls >= 3) },
+        sleep: (ms) => sleeps.push(ms), waitAttempts: 5, waitIntervalMs: 7,
+      });
+      expect(sleeps).toEqual([7, 7]);
+      expect(result.checks).toBe("green");
+      expect(result.skip).toBe("false");
+      expect(result.ci_run_url).toBe("https://github.com/optomachina/Overdrafter/actions/runs/44");
+    });
+
+    it("skips with a reason, after a bounded wait, when the checks never finish", () => {
+      const sleeps = [];
+      const result = prepare({
+        env, root: process.cwd(), loadPaths: loadSensitivePaths,
+        github: { ...github, checkRuns: () => pendingRuns(false) },
+        sleep: (ms) => sleeps.push(ms), waitAttempts: 4, waitIntervalMs: 1,
+      });
+      expect(sleeps).toHaveLength(4);
+      expect(result.skip).toBe("true");
+      expect(result.skip_reason).toMatch(/still pending after waiting/);
+    });
+
+    it("stops waiting as soon as the PR head moves", () => {
+      let sleeps = 0;
+      let moved = false;
+      const result = prepare({
+        env, root: process.cwd(), loadPaths: loadSensitivePaths,
+        github: { ...github, pull: () => ({ number: 12, draft: false, head: { sha: moved ? "9".repeat(40) : SHA }, base: { sha: BASE }, labels: [] }), checkRuns: () => pendingRuns(false) },
+        sleep: () => { sleeps += 1; moved = true; }, waitAttempts: 10, waitIntervalMs: 1,
+      });
+      expect(sleeps).toBe(1);
+      expect(result.skip).toBe("true");
+    });
+
+    it("never waits on a PR event: it skips at once and leaves the work to the CI workflow_run", () => {
+      const result = prepare({
+        env: { ...env, EVENT_NAME: "pull_request_target", PR_FROM_PULL_REQUEST: "12", HEAD_FROM_PULL_REQUEST: SHA, BASE_FROM_PULL_REQUEST: BASE, HEAD_REPO: "optomachina/Overdrafter", IS_DRAFT: "false", WR_PR: "", WR_HEAD_SHA: "" },
+        root: process.cwd(), loadPaths: loadSensitivePaths,
+        github: { ...github, checkRuns: () => pendingRuns(false) },
+        sleep: () => { throw new Error("must not wait"); },
+      });
+      expect(result.skip).toBe("true");
+      expect(result.skip_reason).toMatch(/waiting for required CI/);
+    });
+  });
+
   it("skips when the OAuth token is missing, without needing a network call for the reason", () => {
     const result = prepare({
       env: { ...env, HAS_OAUTH: "false", WR_PR: "", WR_HEAD_SHA: "" },

@@ -101,6 +101,10 @@ export function main(env = process.env) {
   const trustedRoot = env.TRUSTED_ROOT || join(HERE, "..", "..");
   const qaSeat = coerceSeat(readJsonFile(env.QA_JSON) ?? env.QA_JSON ?? null, "verifier");
   const reviewSeat = coerceSeat(readJsonFile(env.REVIEW_JSON) ?? env.REVIEW_JSON ?? null, "reviewer");
+  // Only an Opus (sensitive) run has a second, Sonnet reviewer seat.
+  const secondReviewSeat = model === "opus" && env.REVIEW_SONNET_JSON
+    ? coerceSeat(readJsonFile(env.REVIEW_SONNET_JSON) ?? env.REVIEW_SONNET_JSON, "reviewer")
+    : null;
   const checks = ["green", "pending", "red"].includes(env.CHECKS) ? env.CHECKS : "pending";
   const conflicts = Number(env.CONFLICTS ?? 0) || 0;
   const threads = Number(env.THREADS ?? 0) || 0;
@@ -118,11 +122,15 @@ export function main(env = process.env) {
     ciRunUrl: env.CI_RUN_URL,
     qaSeat,
     reviewSeat,
+    secondReviewSeat,
     runId,
     fresh,
   });
   if (payload.payloads.length === 0) {
-    return emptyPayloadsResult(qaSeat, reviewSeat);
+    return emptyPayloadsResult(qaSeat, reviewSeat, secondReviewSeat);
+  }
+  if (secondReviewSeat && !payload.payloads.some((item) => item.id === "sonnet-reviewer")) {
+    process.stderr.write("claude-pr-review/post-verdicts: the Sonnet reviewer seat gave no usable verdict; the gate will report sonnet_not_pass\n");
   }
   const bodies = emitBodies({ trustedRoot, gitCwd, pr, payload });
   const now = ghJson(readToken || token, ghPrViewHeadArgs(pr, repo));

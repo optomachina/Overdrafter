@@ -1349,11 +1349,30 @@ const PROD_APPLY_PATTERNS = Object.freeze([
   /(?:apply|migrat)[-_\s]*(?:to[-_\s]*)?prod/i,
 ]);
 
+/**
+ * True when a whitespace-free token has `head`, at least one character, then `tail`. This is
+ * exactly /head[^\s]+tail/i on that token, in linear time: the regex rescans the rest of the
+ * token for every `head` and is quadratic on a long token ("/repos/" repeated 20k times took
+ * 2 s). The first `head` gives the widest range, so one search from there is enough.
+ */
+function tokenHasSpan(token, head, tail) {
+  const start = token.indexOf(head);
+  return start >= 0 && token.indexOf(tail, start + head.length + 1) >= 0;
+}
+
+/** /\/branches\/[^\s]+\/protection|\/repos\/[^\s]+\/rulesets/i, without the quadratic backtracking. */
+function mentionsBranchProtectionPath(text) {
+  for (const token of text.toLowerCase().split(/\s+/)) {
+    if (tokenHasSpan(token, "/branches/", "/protection") || tokenHasSpan(token, "/repos/", "/rulesets")) return true;
+  }
+  return false;
+}
+
 /** Conservative content holds, including inline marks outside Sonar paths. */
 export function heldContent(text) {
   const held = [];
   if (/NOSONAR|api\/(?:hotspots\/change_status|issues\/(?:do_transition|accept|false_positive))|sonar[^\n]{0,80}\b(?:safe|false.?positive|wontfix)\b/i.test(text)) held.push("sonar_safe_mark");
-  if (/\/branches\/[^\s]+\/protection|updateBranchProtectionRule|deleteBranchProtectionRule|createBranchProtectionRule|\/repos\/[^\s]+\/rulesets/i.test(text)) held.push("branch_protection");
+  if (mentionsBranchProtectionPath(text) || /updateBranchProtectionRule|deleteBranchProtectionRule|createBranchProtectionRule/i.test(text)) held.push("branch_protection");
   if (PROD_APPLY_PATTERNS.some((pattern) => pattern.test(text))) held.push("prod_db_migration");
   return held;
 }
