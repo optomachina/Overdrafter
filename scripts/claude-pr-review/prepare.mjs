@@ -16,6 +16,14 @@ import {
 } from "./parse.mjs";
 
 const PR_NUMBER = /^[1-9]\d{0,6}$/;
+
+// A workflow_run for CI can fire while a required check from another workflow is still
+// running (or for a superseded CI run whose checks never finish at this SHA). Wait a
+// bounded time for the checks instead of spending Claude turns on a verdict that cannot
+// be posted (no green checks, no ci-run evidence).
+export const CHECK_WAIT_ATTEMPTS = 20;
+export const CHECK_WAIT_INTERVAL_MS = 30_000;
+const blockingSleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const HEX40 = /^[0-9a-f]{40}$/;
 
 function ghJson(token, path) {
@@ -66,7 +74,7 @@ export function resolvePrRef(env) {
   return { pr: "", sha: "", baseSha: "", headRepo: "", isDraft: false };
 }
 
-export function prepare({ env, root, loadPaths = loadSensitivePaths, github }) {
+export function prepare({ env, root, loadPaths = loadSensitivePaths, github, sleep = blockingSleep, waitAttempts = CHECK_WAIT_ATTEMPTS, waitIntervalMs = CHECK_WAIT_INTERVAL_MS }) {
   const repo = env.REPOSITORY;
   if (!repo || !repo.includes("/")) throw new Error("REPOSITORY is required");
   const eventName = env.EVENT_NAME ?? "";
@@ -99,8 +107,15 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, github }) {
       classes = classified.classes;
       sensitive = classified.sensitive;
       labels = (pull.labels ?? []).map((label) => label.name);
-      const rollup = github.checkRuns(sha);
-      const summary = summarizeRequiredChecks(rollup, { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
+      const canWait = sameRepo && !isDraft && hasOauth && hasAppKey && (eventName === "workflow_run" || eventName === "workflow_dispatch")
+        && !(eventName === "workflow_run" && env.WR_CONCLUSION === "cancelled");
+      let summary = summarizeRequiredChecks(github.checkRuns(sha), { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
+      for (let attempt = 0; canWait && summary.checks === "pending" && attempt < waitAttempts; attempt += 1) {
+        sleep(waitIntervalMs);
+        // A push during the wait supersedes this SHA's checks; stop waiting for them.
+        if (github.pull(pr)?.head?.sha !== sha) break;
+        summary = summarizeRequiredChecks(github.checkRuns(sha), { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
+      }
       checks = summary.checks;
       ciRunUrl = summary.ciRunUrl ?? "";
     }

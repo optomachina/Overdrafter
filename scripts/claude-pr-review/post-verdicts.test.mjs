@@ -56,6 +56,40 @@ describe("buildPayloads", () => {
     expect(payloads[0].header).toContain("VERDICT: CHANGES_REQUIRED");
   });
 
+  it("posts a distinct Sonnet reviewer for an Opus run, without the fresh-session context line", () => {
+    const { payloads } = buildPayloads({
+      sha: SHA,
+      baseSha: BASE,
+      model: "opus",
+      checks: "green",
+      ciRunUrl: "https://github.com/optomachina/Overdrafter/actions/runs/44",
+      qaSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "verifier"),
+      reviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer"),
+      secondReviewSeat: coerceSeat({ verdict: "PASS_NOTES", notes: ["low: nit"], findings: [] }, "reviewer"),
+      fresh: true,
+      runId: "gha-999888777",
+    });
+    expect(payloads.map((item) => item.id)).toEqual([QA_ID, "opus-reviewer", "sonnet-reviewer"]);
+    expect(payloads[1].header).toContain("Context: fresh-session; no-build-context");
+    expect(payloads[2].header).toBe(`Architect review (sonnet) @ ${SHA}\nVERDICT: PASS_NOTES\nReviewer-Run: gha-999888777\n`);
+    expect(payloads[2]).toMatchObject({ role: "reviewer", verdict: "PASS_NOTES", modelFamily: "claude" });
+  });
+
+  it("a failed Sonnet seat does not block the Opus and QA verdicts", () => {
+    const { payloads } = buildPayloads({
+      sha: SHA,
+      baseSha: BASE,
+      model: "opus",
+      checks: "green",
+      qaSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "verifier"),
+      reviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer"),
+      secondReviewSeat: coerceSeat({}, "reviewer"),
+      fresh: true,
+      runId: "gha-999888777",
+    });
+    expect(payloads.map((item) => item.id)).toEqual([QA_ID, "opus-reviewer"]);
+  });
+
   it("does not post a payload when QA reports INFRA", () => {
     const { payloads } = buildPayloads({
       sha: SHA,

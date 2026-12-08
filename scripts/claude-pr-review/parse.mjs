@@ -167,6 +167,13 @@ export function shouldSkip({
   if (eventName !== "workflow_run" && eventName !== "workflow_dispatch" && checks === "pending") {
     return { skip: true, reason: "waiting for required CI to finish on this SHA" };
   }
+  // A workflow_run or dispatch that still sees pending required checks (after prepare.mjs
+  // waited for them) cannot post a counted verdict: the QA verdict has no green checks and
+  // no ci-run evidence, so the post step would fail after the Claude turns were spent. Skip
+  // with a clear reason; the CI run that finishes the checks starts its own workflow_run.
+  if (checks === "pending") {
+    return { skip: true, reason: "required checks (ci, provider-go-live, secret-scan) were still pending after waiting; re-dispatch once they are green" };
+  }
   return { skip: false, reason: null };
 }
 
@@ -198,6 +205,31 @@ export function coerceSeat(raw, role) {
 
 const PASSING_REVIEW = new Set(["PASS", "PASS_NOTES"]);
 
+/** One reviewer verdict payload for a seat, or null when the seat gave no usable verdict. */
+function reviewerPayload({ reviewSeat, model, sha, fresh, runId }) {
+  if (!reviewSeat || reviewSeat.infra || !reviewSeat.verdict) return null;
+  const notes = [...reviewSeat.notes];
+  // Findings on a PASS block the gate (actionable_findings). Promote to CHANGES_REQUIRED.
+  let headerVerdict = reviewSeat.verdict;
+  if (PASSING_REVIEW.has(headerVerdict) && reviewSeat.findings.length) headerVerdict = "CHANGES_REQUIRED";
+  if (headerVerdict === "PASS_NOTES" && notes.length === 0) notes.push("info: review notes from hosted Claude review");
+  // overdrafter.verdict/v1 only carries PASS | PASS_NOTES | FAIL. The gate reads a
+  // FAIL block under an Architect header as CHANGES_REQUIRED (HEADER_VERDICT), so a
+  // changes-required review posts as a FAIL block instead of crashing emit-verdict.
+  const verdict = headerVerdict === "CHANGES_REQUIRED" ? "FAIL" : headerVerdict;
+  if (verdict === "FAIL" && notes.length === 0) notes.push("high: hosted Claude review requested changes; see findings");
+  return {
+    role: "reviewer",
+    verdict,
+    headerVerdict,
+    id: reviewerIdFor(model),
+    modelFamily: "claude",
+    notes,
+    findings: reviewSeat.findings,
+    header: formatArchitectHeader({ model, sha, verdict: headerVerdict, fresh, runId }),
+  };
+}
+
 export function buildPayloads({
   sha,
   baseSha,
@@ -209,6 +241,7 @@ export function buildPayloads({
   evidenceUrl,
   qaSeat,
   reviewSeat,
+  secondReviewSeat = null,
   runId,
   fresh = false,
 }) {
@@ -231,35 +264,23 @@ export function buildPayloads({
     });
   }
 
-  if (reviewSeat && !reviewSeat.infra && reviewSeat.verdict) {
-    const notes = [...reviewSeat.notes];
-    // Findings on a PASS block the gate (actionable_findings). Promote to CHANGES_REQUIRED.
-    let headerVerdict = reviewSeat.verdict;
-    if (PASSING_REVIEW.has(headerVerdict) && reviewSeat.findings.length) headerVerdict = "CHANGES_REQUIRED";
-    if (headerVerdict === "PASS_NOTES" && notes.length === 0) notes.push("info: review notes from hosted Claude review");
-    // overdrafter.verdict/v1 only carries PASS | PASS_NOTES | FAIL. The gate reads a
-    // FAIL block under an Architect header as CHANGES_REQUIRED (HEADER_VERDICT), so a
-    // changes-required review posts as a FAIL block instead of crashing emit-verdict.
-    const verdict = headerVerdict === "CHANGES_REQUIRED" ? "FAIL" : headerVerdict;
-    if (verdict === "FAIL" && notes.length === 0) notes.push("high: hosted Claude review requested changes; see findings");
-    payloads.push({
-      role: "reviewer",
-      verdict,
-      headerVerdict,
-      id: reviewerIdFor(model),
-      modelFamily: "claude",
-      notes,
-      findings: reviewSeat.findings,
-      header: formatArchitectHeader({ model, sha, verdict: headerVerdict, fresh, runId }),
-    });
+  for (const seat of [
+    { reviewSeat, model, fresh, runId },
+    // OVD-1255: the gate needs an opus AND a sonnet reviewer on a sensitive PR, so the
+    // hosted run posts both. The Sonnet seat is never "fresh" (that context line only
+    // exists for same-family Opus review) and has its own verifier id.
+    { reviewSeat: secondReviewSeat, model: "sonnet", fresh: false, runId },
+  ]) {
+    const payload = reviewerPayload({ ...seat, sha });
+    if (payload) payloads.push(payload);
   }
 
   return { evidence, payloads, sha, baseSha, checks, conflicts, threads };
 }
 
 /** Result when buildPayloads produced nothing. Infra is an intentional skip; an empty seat is an error. */
-export function emptyPayloadsResult(qaSeat, reviewSeat) {
-  if (qaSeat?.infra || reviewSeat?.infra) {
+export function emptyPayloadsResult(qaSeat, reviewSeat, secondReviewSeat = null) {
+  if (qaSeat?.infra || reviewSeat?.infra || secondReviewSeat?.infra) {
     return { posted: [], skipped: "QA reported INFRA; not posting a verdict" };
   }
   throw new Error("no structured output from Claude QA or review; not posting a silent empty result");

@@ -156,8 +156,17 @@ describe("shouldSkip", () => {
 
   it("runs on a finished CI workflow_run or a dispatch even if checks were red", () => {
     expect(shouldSkip({ ...ready, checks: "red" }).skip).toBe(false);
-    expect(shouldSkip({ ...ready, eventName: "workflow_dispatch", checks: "pending" }).skip).toBe(false);
     expect(shouldSkip({ ...ready, eventName: "pull_request_target", checks: "green" }).skip).toBe(false);
+  });
+
+  // OVD-1255: a workflow_run for a superseded CI run saw pending checks, ran both Claude seats, then
+  // failed to post (no ci-run evidence). Pending checks (after prepare.mjs waited) skip with a reason.
+  it("skips a workflow_run or dispatch whose required checks are still pending", () => {
+    for (const eventName of ["workflow_run", "workflow_dispatch"]) {
+      const result = shouldSkip({ ...ready, eventName, checks: "pending" });
+      expect(result.skip).toBe(true);
+      expect(result.reason).toMatch(/still pending after waiting/);
+    }
   });
 });
 
