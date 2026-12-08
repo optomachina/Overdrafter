@@ -99,7 +99,9 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
   open-source cadmpeg first, then one commercial SDK (HOOPS Exchange, with
   Datakit as backup), run as a Docker worker on the existing conversion claim
   API. The Workstation converter stays as a fallback until the STEP output
-  matches. This also removes the desktop-license limit on automated conversion.
+  matches. It is also expected to remove the desktop-license limit on automated
+  conversion, for the formats the replacement supports, subject to evaluation
+  and to the SDK's license terms.
   Linear: `OVD-1254`, a child of `OVD-1242` (any-format CAD in and out).
 
 ## Now, next, later (December 4, 2026)
