@@ -4390,16 +4390,6 @@ describe("XometryAdapter", () => {
       expect(flow.saveConfiguration).toHaveBeenCalledTimes(1);
     });
 
-    it("waits for a stepper that renders after the configurator loads", async () => {
-      const stepper = quantityInputBehavior("1");
-      let reads = 0;
-      stepper.count = () => (++reads > 3 ? 1 : 0);
-      const page = createFakePage({ bodyText: "Quantity", selectorBehaviors: { [partRowStepperSelector]: stepper } });
-
-      await expect(setQuantity(page as never, 1)).resolves.toEqual({ selector: partRowStepperSelector, filled: false });
-      expect(reads).toBeGreaterThan(3);
-    });
-
     it("leaves a stepper that already shows the requested quantity untouched", async () => {
       const stepper = quantityInputBehavior("1");
       const fill = vi.fn();

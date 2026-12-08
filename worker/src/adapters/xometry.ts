@@ -2145,23 +2145,26 @@ async function saveConfiguration(
   );
 }
 
+/**
+ * The configurator can render its pricing panel after the quote URL loads, so
+ * the adapter waits (bounded) for the quantity input before setQuantity runs.
+ * setQuantity itself stays a single read so its missing-control observation
+ * semantics are unchanged.
+ */
+async function waitForLineItemQuantityInput(page: Page) {
+  for (let poll = 0; poll < XOMETRY_QUANTITY_APPEAR_POLLS; poll += 1) {
+    if ((await readVisibleLineItemQuantityInputs(page)).entries.length > 0) return;
+    await page.waitForTimeout(XOMETRY_QUANTITY_APPEAR_POLL_MS).catch(() => undefined);
+  }
+}
+
 export async function setQuantity(
   page: Page,
   quantity: number,
   binding?: OperationalJevBinding,
   beforeSubmit: () => Promise<void> = async () => undefined,
 ) {
-  // The configurator can render its pricing panel after the quote URL loads,
-  // so allow a bounded wait before treating the input as missing.
-  let readback = await readVisibleLineItemQuantityInputs(page);
-  for (
-    let poll = 0;
-    poll < XOMETRY_QUANTITY_APPEAR_POLLS && readback.entries.length === 0;
-    poll += 1
-  ) {
-    await Promise.resolve().then(() => page.waitForTimeout(XOMETRY_QUANTITY_APPEAR_POLL_MS)).catch(() => undefined);
-    readback = await readVisibleLineItemQuantityInputs(page);
-  }
+  const readback = await readVisibleLineItemQuantityInputs(page);
 
   if (readback.entries.length === 0) {
     const failure = new VendorAutomationError(
@@ -3750,6 +3753,7 @@ export class XometryAdapter extends VendorAdapter {
         // that Edit Configuration opens exposed no quantity input the adapter
         // could find on 2026-10-24 (production job 8c17931b), so the quantity
         // is set on the row before the view opens.
+        await waitForLineItemQuantityInput(page);
         const quantityBinding: OperationalJevBinding | undefined = this.operationalJev ? { ...this.operationalJev,
           scope: { ...this.operationalJev.scope, provider: "xometry" as const, organizationId: input.organizationId, quoteRunId: input.quoteRunId } } : undefined;
         await setQuantity(page, normalizedQuantity(input), quantityBinding,
@@ -3811,6 +3815,7 @@ export class XometryAdapter extends VendorAdapter {
         toleranceSelector = toleranceSelection.selector;
         if (modernConfigurator) {
           // A process change rebuilds the form, so confirm the quantity survived it.
+          await waitForLineItemQuantityInput(page);
           await setQuantity(page, normalizedQuantity(input), quantityBinding, configureCheckpoint);
         }
       }
