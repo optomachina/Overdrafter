@@ -93,6 +93,14 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
   Design Lifecycle incubator), linked to `OVD-1235` and `OVD-1237`. Other ideas
   (an OverDrafter app or connector inside ChatGPT, using the user's ChatGPT for
   reviews) are open questions, not commitments.
+- **Native CAD conversion off the Workstation (December 7, 2026, 7:21 PM).**
+  Near term, the converter gets its own SolidWorks process, separate from the
+  user's session (`OVD-1251`). Next, evaluate a Linux CAD conversion SDK:
+  open-source cadmpeg first, then one commercial SDK (HOOPS Exchange, with
+  Datakit as backup), run as a Docker worker on the existing conversion claim
+  API. The Workstation converter stays as a fallback until the STEP output
+  matches. This also removes the desktop-license limit on automated conversion.
+  Linear: `OVD-1254`, a child of `OVD-1242` (any-format CAD in and out).
 
 ## Now, next, later (December 4, 2026)
 
