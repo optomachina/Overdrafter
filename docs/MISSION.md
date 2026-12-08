@@ -307,8 +307,8 @@ stored load cases and cost targets, and a person accepts or rejects each one.
 
 ## Direction added December 7, 2026
 
-Two additions from Blaine on December 7, 2026. Both are direction. Neither is in
-1.0 scope, and neither changes a 1.0 gate. The work is tracked in Linear (see
+Three additions from Blaine on December 7, 2026. All are direction. None is in
+1.0 scope, and none changes a 1.0 gate. The work is tracked in Linear (see
 each section) as Backlog items in incubator projects. Filing them records the
 direction; it does not admit them to a numbered release. The promotion gate in
 `ROADMAP.md` still decides that.
@@ -378,6 +378,47 @@ a CAD authoring tool" (principle 6 and "What we are not doing"). Both lines are
 revised in this document. OverDrafter is planned to drive native CAD from
 text, based on the founder's prototype; it still does not replace the native
 CAD system.
+
+### Full engineering stack, from ideation to user reviews (December 7, 2026)
+
+Blaine's words (6:03 PM; one word removed for this public document): "We also
+want to develop best in class services in the categories of text to cad, image
+to cad, odd format input to cad (example: point clouds), analysis like
+FEA/ansys, reviews like design reviews, dfm, dfa (and others I haven't even
+heard of), be cross platform, so any CAD format in and out (license seats of
+everything, one at a time, until we can develop fully integrated plugins, helper
+apps, and user harnesses), so import nx and get out solidworks if you so wanted,
+and design in any using our cloud fleet or your own license, assembly
+instructions, inspection aid software, CAM, CMM programming. I want the whole [...]
+stack from ideation to user reviews."
+
+This is direction, not 1.0 scope. It does not change a 1.0 gate. None of the new
+pillars (rows 3 to 11 and 13) is built. Row 1, requirements capture, is already
+part of the design lifecycle in 1.0 scope (December 4, 2026). Row 2, text-to-CAD,
+is a prototype that needs wiring up.
+
+| # | Lifecycle step | What it means | Linear |
+|---|---|---|---|
+| 1 | Ideation and requirements | Capture the idea and the requirements on the part version | Requirements capture in the roadmap above |
+| 2 | Text-to-CAD | Create CAD from text. Prototyped and used daily by Blaine; needs wiring up | OVD-1235 (stages OVD-1236 to OVD-1238) |
+| 3 | Image-to-CAD | Turn sketches, photos and screenshots into CAD | OVD-1240 |
+| 4 | Point-cloud and odd-format input to CAD | Turn point clouds, scans and other unusual formats into CAD | OVD-1241 |
+| 5 | Any-format CAD in and out | Cross-platform: import one CAD format and export another, for example NX in and SolidWorks out. License seats of the CAD systems one at a time, until fully integrated plugins, helper apps and user harnesses can be developed. Design in any CAD on our cloud fleet or on the user's own license | OVD-1242 |
+| 6 | Analysis | FEA and other Ansys-class analysis, tied to load cases | OVD-1244 |
+| 7 | Reviews | Design review, DFM, DFA. Suggestions for other DFx, to confirm with Blaine: DFT (test), DFS (serviceability), DFC (cost), DFQ (quality), DFSC (supply chain), and tolerance stack-up analysis | OVD-1243 |
+| 8 | Assembly instructions | Step-by-step instructions generated from an assembly | OVD-1245 |
+| 9 | Inspection aid | Software that helps inspect parts against drawings and requirements | OVD-1246 |
+| 10 | CAM | Toolpaths and machining setup from CAD | OVD-1247 |
+| 11 | CMM programming | Inspection programs for coordinate measuring machines | OVD-1248 |
+| 12 | Manufacturing via the shop network | Get the part made through the shop network above | OVD-1230 |
+| 13 | User reviews | Feedback from end users of the finished product, tied to the version and fed into the next revision (interpretation to confirm with Blaine) | OVD-1249 |
+
+The text-to-CAD epic (OVD-1235) is one pillar of this stack, not a separate
+direction. The umbrella epic is OVD-1239 in the CAD & Design Lifecycle
+incubator. Pillars are recorded as Backlog items in incubator projects, as Blaine asked,
+to capture the direction. The incubator rule against narrative parent issues
+still applies to scheduling: these issues are not scheduled work and are not
+admitted to a numbered release.
 
 ## What we are not doing
 

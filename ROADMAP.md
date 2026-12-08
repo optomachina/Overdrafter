@@ -49,8 +49,8 @@ Blaine answered the open questions on December 4, 2026:
 
 ## Direction added December 7, 2026
 
-Two additions from Blaine. Both are direction, not 1.0 scope, and neither
-changes a 1.0 gate or the 1.0 provider set. Detail is in
+Three additions from Blaine on December 7, 2026. All are direction, not 1.0
+scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
 [`docs/MISSION.md`](docs/MISSION.md), section "Direction added December 7, 2026".
 
 - **Shop network.** Add more shops than anybody else, as quickly and safely as
@@ -71,6 +71,17 @@ changes a 1.0 gate or the 1.0 provider set. Detail is in
   licenses, offered as a service. This revises the December 4 statement that
   OverDrafter is not a CAD authoring tool. Linear: epic `OVD-1235` with stages
   `OVD-1236`, `OVD-1237` and `OVD-1238`.
+- **Full engineering stack (December 7, 2026, 6:03 PM).** Blaine wants the whole
+  stack from ideation to user reviews: text-to-CAD, image-to-CAD, point-cloud and
+  other odd-format input to CAD, any-format CAD in and out (CAD license seats one
+  at a time, until plugins, helper apps and user harnesses can be developed; for
+  example NX in, SolidWorks out; design in any CAD on our cloud fleet or the
+  user's own license), analysis (FEA, Ansys-class), reviews (design review, DFM,
+  DFA and other DFx), assembly instructions, inspection aid, CAM, CMM
+  programming, manufacturing through the shop network, and user reviews. The
+  text-to-CAD epic `OVD-1235` is one pillar. Umbrella: `OVD-1239`, with new
+  pillar issues `OVD-1240` to `OVD-1249`. Direction only, not 1.0 scope. The
+  lifecycle map is in [`docs/MISSION.md`](docs/MISSION.md).
 
 ## Now, next, later (December 4, 2026)
 

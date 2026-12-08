@@ -492,6 +492,17 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ## Decision log
 
+### December 7, 2026 (6:03 PM) — Full engineering stack, from ideation to user reviews
+
+- Blaine wants best-in-class services across the lifecycle: text-to-CAD,
+  image-to-CAD, odd-format input to CAD such as point clouds, analysis like FEA,
+  reviews like design reviews, DFM and DFA, cross-platform CAD (any format in
+  and out, license seats of everything one at a time, until
+  plugins, helper apps and user harnesses can be developed), assembly instructions, inspection aid, CAM and CMM
+  programming. Recorded as direction in `docs/MISSION.md` and `ROADMAP.md`. Not
+  1.0 scope. Linear umbrella `OVD-1239`; the text-to-CAD epic `OVD-1235` and the
+  shop-network epic `OVD-1230` are pillars of it.
+
 ### December 7, 2026 — Shop network vision and text-to-CAD correction
 
 - Blaine: "We're going to add more shops than anybody else, as quickly and
