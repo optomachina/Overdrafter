@@ -2151,7 +2151,17 @@ export async function setQuantity(
   binding?: OperationalJevBinding,
   beforeSubmit: () => Promise<void> = async () => undefined,
 ) {
-  const readback = await readVisibleLineItemQuantityInputs(page);
+  // The configurator can render its pricing panel after the quote URL loads,
+  // so allow a bounded wait before treating the input as missing.
+  let readback = await readVisibleLineItemQuantityInputs(page);
+  for (
+    let poll = 0;
+    poll < XOMETRY_QUANTITY_APPEAR_POLLS && readback.entries.length === 0;
+    poll += 1
+  ) {
+    await page.waitForTimeout(XOMETRY_QUANTITY_APPEAR_POLL_MS).catch(() => undefined);
+    readback = await readVisibleLineItemQuantityInputs(page);
+  }
 
   if (readback.entries.length === 0) {
     const failure = new VendorAutomationError(
@@ -2232,6 +2242,8 @@ export async function setQuantity(
   return { selector: readback.selector, filled: true };
 }
 
+const XOMETRY_QUANTITY_APPEAR_POLLS = 20;
+const XOMETRY_QUANTITY_APPEAR_POLL_MS = 500;
 const XOMETRY_QUANTITY_SETTLE_POLLS = 5;
 const XOMETRY_QUANTITY_SETTLE_POLL_MS = 200;
 
