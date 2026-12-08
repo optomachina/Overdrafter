@@ -3018,6 +3018,12 @@ describe("Claude-built review seat (non-sensitive PRs)", () => {
     expect(errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), opusReview()] })).toEqual(baseline);
   });
 
+  it("treats a mixed Claude and Codex build as Claude-built", () => {
+    const mixed = "Built-by: bot=engineer model=model:codex; bot=architect model=model:claude-opus";
+    expect(errors({ prBody: mixed, comments: [posted(verdict()), opusReview()] })).toEqual(errors({}));
+    expect(errors({ prBody: mixed, comments: [posted(verdict()), posted(verdict({ role: "reviewer" }))] })).toContain("opus_not_pass");
+  });
+
   it("blocks when the Opus review is not fresh-session", () => {
     expect(errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), opusReview([])] })).toContain("reviewer_same_family");
   });
