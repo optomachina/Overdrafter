@@ -86,6 +86,32 @@ export function resolvePrRef(env) {
   return { pr: "", sha: "", baseSha: "", headRepo: "", isDraft: false };
 }
 
+/** The PR's sensitive classes, labels and whether its Built-by line names a Claude builder. */
+function describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }) {
+  const files = github.files(pr).map((file) => file.filename).filter(Boolean);
+  const classified = classifyPaths(files, loadPaths({ root }));
+  return {
+    classes: classified.classes,
+    sensitive: classified.sensitive,
+    labels: (pull.labels ?? []).map((label) => label.name),
+    // The Built-by line is PR-supplied, but it only chooses the seat: the gate rechecks it.
+    claudeBuilt: builderFamiliesFromBody(pull.body, loadRoutingFor(root)).includes("claude"),
+  };
+}
+
+/** Required checks at the SHA, waiting a bounded time while they are pending. */
+function waitForChecks({ github, pr, sha, canWait, sleep, waitAttempts, waitIntervalMs }) {
+  const summarize = () => summarizeRequiredChecks(github.checkRuns(sha), { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
+  let summary = summarize();
+  for (let attempt = 0; canWait && summary.checks === "pending" && attempt < waitAttempts; attempt += 1) {
+    sleep(waitIntervalMs);
+    // A push during the wait supersedes this SHA's checks; stop waiting for them.
+    if (github.pull(pr)?.head?.sha !== sha) break;
+    summary = summarize();
+  }
+  return summary;
+}
+
 export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRoutingFor = loadTrustedRouting, github, sleep = blockingSleep, waitAttempts = CHECK_WAIT_ATTEMPTS, waitIntervalMs = CHECK_WAIT_INTERVAL_MS }) {
   const repo = env.REPOSITORY;
   if (!repo || !repo.includes("/")) throw new Error("REPOSITORY is required");
@@ -107,30 +133,16 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
   let claudeBuilt = false;
 
   if (sameRepo && (PR_NUMBER.test(pr) || HEX40.test(sha))) {
-    const pull = PR_NUMBER.test(pr)
-      ? github.pull(pr)
-      : github.pullByHead(sha);
+    const pull = PR_NUMBER.test(pr) ? github.pull(pr) : github.pullByHead(sha);
     if (pull) {
       pr = String(pull.number);
       sha = pull.head?.sha ?? sha;
       baseSha = pull.base?.sha ?? baseSha;
       isDraft = Boolean(pull.draft);
-      const files = github.files(pr).map((file) => file.filename).filter(Boolean);
-      const classified = classifyPaths(files, loadPaths({ root }));
-      classes = classified.classes;
-      sensitive = classified.sensitive;
-      labels = (pull.labels ?? []).map((label) => label.name);
-      // The Built-by line is PR-supplied, but it only chooses the seat: the gate rechecks it.
-      claudeBuilt = builderFamiliesFromBody(pull.body, loadRoutingFor(root)).includes("claude");
+      ({ classes, sensitive, labels, claudeBuilt } = describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }));
       const canWait = sameRepo && !isDraft && hasOauth && hasAppKey && (eventName === "workflow_run" || eventName === "workflow_dispatch")
         && !(eventName === "workflow_run" && env.WR_CONCLUSION === "cancelled");
-      let summary = summarizeRequiredChecks(github.checkRuns(sha), { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
-      for (let attempt = 0; canWait && summary.checks === "pending" && attempt < waitAttempts; attempt += 1) {
-        sleep(waitIntervalMs);
-        // A push during the wait supersedes this SHA's checks; stop waiting for them.
-        if (github.pull(pr)?.head?.sha !== sha) break;
-        summary = summarizeRequiredChecks(github.checkRuns(sha), { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
-      }
+      const summary = waitForChecks({ github, pr, sha, canWait, sleep, waitAttempts, waitIntervalMs });
       checks = summary.checks;
       ciRunUrl = summary.ciRunUrl ?? "";
     }
