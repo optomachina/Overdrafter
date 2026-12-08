@@ -49,7 +49,7 @@ Blaine answered the open questions on December 4, 2026:
 
 ## Direction added December 7, 2026
 
-Three additions from Blaine on December 7, 2026. All are direction, not 1.0
+Four additions from Blaine on December 7, 2026. All are direction, not 1.0
 scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
 [`docs/MISSION.md`](docs/MISSION.md), section "Direction added December 7, 2026".
 
@@ -66,8 +66,10 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
 - **Text-to-CAD.** Blaine says it is already prototyped and he uses it daily; it
   needs wiring up. Rollout: (1) on his own machine for friends and beta users;
   (2) bring your own machine, with a Windows installer that connects to the
-  user's OverDrafter account, possibly using the user's ChatGPT subscription if
-  that fits the business model; (3) virtual machines with short-term CAD
+  user's OverDrafter account. Decided December 7, 2026: OverDrafter pays for
+  the model calls by default with a usage cap (for example $10 per user), and
+  "Connect your ChatGPT" is an optional path for power users who hit the cap;
+  (3) virtual machines with short-term CAD
   licenses, offered as a service. This revises the December 4 statement that
   OverDrafter is not a CAD authoring tool. Linear: epic `OVD-1235` with stages
   `OVD-1236`, `OVD-1237` and `OVD-1238`.
@@ -82,6 +84,14 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
   text-to-CAD epic `OVD-1235` is one pillar. Umbrella: `OVD-1239`, with new
   pillar issues `OVD-1240` to `OVD-1249`. Direction only, not 1.0 scope. The
   lifecycle map is in [`docs/MISSION.md`](docs/MISSION.md).
+- **ChatGPT integration (December 7, 2026, 7:19 PM).** Sign in with ChatGPT to
+  power the OverDrafter agent. Direction only, not 1.0 scope. The repository has
+  a disabled local ChatGPT plugin prototype (`server/chatgpt/`,
+  `docs/chatgpt-plugin-foundation.md`) that lets ChatGPT read OverDrafter
+  records, which is a different direction. Linear: `OVD-1253` (Backlog, CAD &
+  Design Lifecycle incubator), linked to `OVD-1235` and `OVD-1237`. Other ideas
+  (an OverDrafter app or connector inside ChatGPT, using the user's ChatGPT for
+  reviews) are open questions, not commitments.
 
 ## Now, next, later (December 4, 2026)
 

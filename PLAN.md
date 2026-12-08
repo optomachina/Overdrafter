@@ -492,6 +492,24 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ## Decision log
 
+### December 7, 2026 (7:19 PM) — Text-to-CAD model costs and ChatGPT integration
+
+- Decided by Blaine ("I like it"): for bring-your-own-machine text-to-CAD
+  (`OVD-1237`), OverDrafter pays for model calls by default with a usage cap
+  (for example a $10 cap per user). "Connect your ChatGPT" is an optional path
+  for power users who hit the cap and want to keep going on their own
+  subscription. Still open: the cap amount and period, and what happens when
+  the cap is hit.
+- ChatGPT integration is added to the roadmap as direction, not 1.0 scope.
+  Scope: signing in with ChatGPT to power the OverDrafter agent. Linear
+  `OVD-1253` (Backlog, CAD & Design Lifecycle incubator), linked to `OVD-1235`
+  and `OVD-1237`. The existing disabled ChatGPT plugin prototype
+  (`docs/chatgpt-plugin-foundation.md`) is a different direction: ChatGPT
+  reading OverDrafter records.
+- Open questions, not commitments: an OverDrafter app or connector inside
+  ChatGPT; using the user's ChatGPT for reviews; which plan and partner terms
+  apply to plan-funded inference.
+
 ### December 7, 2026 (6:03 PM) — Full engineering stack, from ideation to user reviews
 
 - Blaine wants best-in-class services across the lifecycle: text-to-CAD,
@@ -517,7 +535,8 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 - Text-to-CAD is already prototyped and Blaine uses it daily; it needs wiring
   up. Rollout: founder's own machine for friends and beta users; bring your own
   machine with a Windows installer connected to the user's OverDrafter account
-  (possibly the user's ChatGPT subscription, open); virtual machines with
+  (model calls paid by OverDrafter by default with a usage cap, with "Connect
+  your ChatGPT" optional, decided December 7, 2026; see above); virtual machines with
   short-term CAD licenses as a service. Linear epic `OVD-1235`, stages
   `OVD-1236` to `OVD-1238`. This revises the December 4 statement that
   OverDrafter is not a CAD authoring tool.

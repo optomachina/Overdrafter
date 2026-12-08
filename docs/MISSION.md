@@ -307,7 +307,7 @@ stored load cases and cost targets, and a person accepts or rejects each one.
 
 ## Direction added December 7, 2026
 
-Three additions from Blaine on December 7, 2026. All are direction. None is in
+Four additions from Blaine on December 7, 2026. All are direction. None is in
 1.0 scope, and none changes a 1.0 gate. The work is tracked in Linear (see
 each section) as Backlog items in incubator projects. Filing them records the
 direction; it does not admit them to a numbered release. The promotion gate in
@@ -363,8 +363,11 @@ Rollout order:
 1. **Founder's own machine.** Planned to run on Blaine's machine for friends
    and beta users, once it is wired up.
 2. **Bring your own machine.** A Windows installer connects to the user's
-   OverDrafter account. It may use the user's own ChatGPT subscription if that
-   fits the business model; that is an open question, not a decision.
+   OverDrafter account. Decided December 7, 2026 (7:19 PM): OverDrafter pays
+   for the model calls by default, with a usage cap (for example a $10 cap per
+   user); "Connect your ChatGPT" is an optional path for power users who hit the
+   cap and want to keep going on their own subscription. The cap amount and
+   period are still to be set (OVD-1237).
 3. **Hosted machines as a service.** Virtual machines with short-term CAD
    licenses, offered as a service.
 
@@ -419,6 +422,27 @@ incubator. Pillars are recorded as Backlog items in incubator projects, as Blain
 to capture the direction. The incubator rule against narrative parent issues
 still applies to scheduling: these issues are not scheduled work and are not
 admitted to a numbered release.
+
+### ChatGPT integration: sign in with ChatGPT to power the OverDrafter agent (December 7, 2026)
+
+Added December 7, 2026 (7:19 PM). Direction only, not 1.0 scope. The scope is
+signing in with ChatGPT to power the OverDrafter agent: a user authorizes
+OverDrafter to use their ChatGPT account so the OverDrafter agent can use it.
+
+The repository already has a disabled local prototype of a ChatGPT plugin with
+read-only MCP tools (`server/chatgpt/`, `docs/chatgpt-plugin-foundation.md`).
+That is a different direction: it lets ChatGPT read OverDrafter records. The
+plugin notes say own-site plan-funded inference needs partner approval and a
+registered client, and that identity sign-in alone grants no inference budget.
+
+It ties to the text-to-CAD rollout above: for bring-your-own-machine
+(OVD-1237), "Connect your ChatGPT" is the optional path for power users who hit
+the usage cap. Linear: OVD-1253 (Backlog, CAD & Design Lifecycle incubator),
+linked to OVD-1235 and OVD-1237.
+
+Open questions, not commitments: an OverDrafter app or connector inside
+ChatGPT; using the user's ChatGPT for reviews (design review, DFM, DFA); which
+plan and partner terms apply to plan-funded inference.
 
 ## What we are not doing
 
