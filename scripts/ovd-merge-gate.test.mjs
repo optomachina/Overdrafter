@@ -3005,10 +3005,10 @@ describe("Claude-built review seat (non-sensitive PRs)", () => {
   const errors = (overrides) => reasonCodes(gate.evaluate(baseInput(overrides)));
 
   it("names the seats the gate requires", () => {
-    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: false })).toEqual(["sonnet"]);
-    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: true })).toEqual(["opus"]);
-    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: false })).toEqual(["opus", "sonnet"]);
-    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: true })).toEqual(["opus", "sonnet"]);
+    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: false })).toEqual([["sonnet", "opus"]]);
+    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: true })).toEqual([["opus"]]);
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: false })).toEqual([["opus"], ["sonnet"]]);
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: true })).toEqual([["opus"], ["sonnet"]]);
   });
 
   it("accepts QA plus a fresh-session Opus review in place of Sonnet", () => {
@@ -3028,7 +3028,10 @@ describe("Claude-built review seat (non-sensitive PRs)", () => {
     expect(found).toContain("reviewer_same_family");
   });
 
-  it("leaves other builders on the Sonnet seat", () => {
-    expect(errors({ comments: [posted(verdict()), opusReview()] })).toContain("sonnet_not_pass");
+  it("lets another builder pass on Sonnet, or on an Opus review run before Built-by was corrected", () => {
+    const baseline = errors({});
+    expect(errors({ comments: [posted(verdict()), opusReview()] })).toEqual(baseline);
+    expect(errors({ comments: [posted(verdict()), opusReview([])] })).toEqual(baseline);
+    expect(errors({ comments: [posted(verdict())] })).toContain("sonnet_not_pass");
   });
 });

@@ -850,22 +850,24 @@ const exactPass = (entry, input) => fromVerifierBot(entry)
 const reviewerId = (entry) => lower(entry.verdict.verifier?.id);
 
 /**
- * The review seats the gate requires. A non-sensitive Claude-built PR (alone or mixed) needs one
- * fresh-session Opus review in place of Sonnet: routing never sends Claude work to a Claude Sonnet
- * reviewer (scripts/fixtures/agent-graph/model-routing.v2.yaml), and sameFamilyReasons blocks one
- * that posts anyway, so asking for Sonnet left every such PR unmergeable. A sensitive PR keeps
- * Opus plus Sonnet whoever built it; fresh Opus is never its only independent review.
+ * The review seats the gate requires: each inner list is one seat, met by a PASS from any model
+ * in it. A sensitive PR needs Opus and a distinct Sonnet, whoever built it; fresh Opus is never its
+ * only independent review. A non-sensitive Claude-built PR (alone or mixed) needs a fresh-session
+ * Opus: routing never sends Claude work to a Claude Sonnet reviewer
+ * (scripts/fixtures/agent-graph/model-routing.v2.yaml), and sameFamilyReasons blocks one that
+ * posts anyway. Any other non-sensitive PR takes Sonnet or Opus, so an Opus review run while the
+ * Built-by line named Claude still counts after that line is corrected on the same head.
  */
 export function requiredReviewModels({ opusRequired, claudeBuilt }) {
-  if (opusRequired) return ["opus", "sonnet"];
-  return claudeBuilt ? ["opus"] : ["sonnet"];
+  if (opusRequired) return [["opus"], ["sonnet"]];
+  return claudeBuilt ? [["opus"]] : [["sonnet", "opus"]];
 }
 
 function reviewGateReasons(exact, opusRequired, claudeBuilt = false) {
   const reasons = [];
   const passes = (model) => exact.filter((entry) => entry.verdict.role === "reviewer" && reviewModel(entry) === model);
-  for (const model of requiredReviewModels({ opusRequired, claudeBuilt })) {
-    if (!passes(model).length) reasons.push({ code: `${model}_not_pass`, detail: `no independent ${model} review PASS at this exact SHA` });
+  for (const seat of requiredReviewModels({ opusRequired, claudeBuilt })) {
+    if (!seat.some((model) => passes(model).length)) reasons.push({ code: `${seat[0]}_not_pass`, detail: `no independent ${seat.join(" or ")} review PASS at this exact SHA` });
   }
   // Opus and Sonnet need distinct identities: one verifier id cannot satisfy both gates.
   const sonnetIds = passes("sonnet").map(reviewerId);
