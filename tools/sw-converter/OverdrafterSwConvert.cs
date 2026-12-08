@@ -603,13 +603,18 @@ class OverdrafterSwConvert
     // --session-check: starts our own SOLIDWORKS, checks it is a separate hidden process, then quits it. Touches no other session.
     static int SessionCheck()
     {
+        // Same mutex as the runner: a check must never run beside it (it would treat the runner's own SOLIDWORKS as an orphan).
+        bool acquired = false;
+        Mutex mutex = new Mutex(false, "Local\\OverdrafterSwConvert");
         try {
+            try { acquired = mutex.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
+            if (!acquired) { Console.Error.WriteLine("The runner is already running; stop it before a session check"); return 1; }
             config = Map(Json.DeserializeObject(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json"))));
             SldWorks sw = EnsureSw();
             Console.WriteLine("own pid {0}; process id from SOLIDWORKS {1}; visible {2}; documents {3}; version {4}", ownedProcess.Id, sw.GetProcessID(), sw.Visible, sw.GetDocumentCount(), sw.RevisionNumber());
             return 0;
         } catch (Exception ex) { Console.Error.WriteLine("Session check failed: " + ex.GetType().Name + " " + Describe(ex)); return 1; }
-        finally { StopOwnSw(); }
+        finally { if (acquired) { StopOwnSw(); mutex.ReleaseMutex(); } mutex.Dispose(); }
     }
     [STAThread]
     static int Main(string[] args)
