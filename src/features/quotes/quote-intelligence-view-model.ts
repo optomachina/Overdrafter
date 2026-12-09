@@ -1,7 +1,7 @@
 import type { ImportedCollectionAssembly } from "./api/imported-part-collection-api";
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
-import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { isAssemblyPart } from "@/features/quotes/part-structure";
 import { isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 
 const DISPLAY_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -410,7 +410,7 @@ export function buildPartCollection({
         : `${metadata.tightestToleranceInch} in tolerance`;
 
     const imported = importedByJobId.get(job.id);
-    const isAssembly = imported ? imported.rootKind === "assembly" : (metadata?.fileNames ?? []).some(isAssemblyUploadFile);
+    const isAssembly = isAssemblyPart({ importedRootKind: imported?.rootKind, fileNames: metadata?.fileNames });
     const title = imported?.name || presentation.title;
 
     return {

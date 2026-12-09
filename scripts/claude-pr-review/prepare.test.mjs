@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadSensitivePaths } from "../lib/sensitive-paths.mjs";
-import { prepare, resolvePrRef } from "./prepare.mjs";
+import { loadTrustedRouting, prepare, resolvePrRef } from "./prepare.mjs";
 
 const SHA = "c".repeat(40);
 const BASE = "d".repeat(40);
@@ -72,6 +72,41 @@ describe("prepare", () => {
     expect(result.model).toBe("opus");
     expect(result.sensitive).toBe("true");
     expect(result.classes).toBe("infra_ci");
+  });
+
+  it("gives a non-sensitive Claude-built PR one fresh Opus seat and no Sonnet seat", () => {
+    const result = prepare({
+      env,
+      root: process.cwd(),
+      loadPaths: loadSensitivePaths,
+      github: { ...github, pull: () => ({ ...github.pull(), body: "Summary\n\nBuilt-by: bot=architect model=model:claude-opus\n" }) },
+    });
+    expect(result).toMatchObject({ model: "opus", sonnet_seat: "false", claude_built: "true", sensitive: "false" });
+  });
+
+  it("keeps both seats on a sensitive Claude-built PR", () => {
+    const result = prepare({
+      env,
+      root: process.cwd(),
+      loadPaths: loadSensitivePaths,
+      github: {
+        ...github,
+        pull: () => ({ ...github.pull(), body: "Built-by: bot=architect model=model:claude-opus" }),
+        files: () => [{ filename: ".github/workflows/claude-pr-review.yml" }],
+      },
+    });
+    expect(result).toMatchObject({ model: "opus", sonnet_seat: "true", claude_built: "true", sensitive: "true" });
+  });
+
+  it("reviews other builders, and an unreadable routing file, as before", () => {
+    const codex = { ...github, pull: () => ({ ...github.pull(), body: "Built-by: bot=engineer model=model:codex" }) };
+    expect(prepare({ env, root: process.cwd(), loadPaths: loadSensitivePaths, github: codex }))
+      .toMatchObject({ model: "sonnet", sonnet_seat: "false", claude_built: "false" });
+    const claude = { ...github, pull: () => ({ ...github.pull(), body: "Built-by: bot=architect model=model:claude-opus" }) };
+    expect(prepare({ env, root: process.cwd(), loadPaths: loadSensitivePaths, loadRoutingFor: () => null, github: claude }))
+      .toMatchObject({ model: "sonnet", claude_built: "false" });
+    expect(loadTrustedRouting("/nonexistent-root")).toBeNull();
+    expect(loadTrustedRouting(process.cwd())).not.toBeNull();
   });
 
   describe("pending required checks", () => {

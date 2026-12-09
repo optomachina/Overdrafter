@@ -190,7 +190,7 @@ describe("Assemblies and Parts lists", () => {
 
     expect(screen.getByText("No assemblies yet")).toBeInTheDocument();
     expect(
-      screen.getByText("Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here."),
+      screen.getByText("Upload an assembly with its parts to see it here."),
     ).toBeInTheDocument();
   });
 
@@ -237,7 +237,7 @@ describe("Assemblies and Parts lists", () => {
 
     expect(screen.getByText("No matching assemblies")).toBeInTheDocument();
     expect(
-      screen.getByText("Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts."),
+      screen.getByText("Change the search or upload an assembly with its parts."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/upload a part package/)).not.toBeInTheDocument();
   });

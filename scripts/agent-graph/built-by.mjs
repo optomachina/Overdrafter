@@ -369,6 +369,24 @@ export function parseBuiltBy(input) {
   }
 }
 
+const BUILDER_PREFIXES = ['built-by:', 'model-builder:'];
+
+/** A PR body's Built-by (or legacy Model-builder) lines, lowercased and normalized to Built-by. */
+export function builderLines(body) {
+  if (typeof body !== 'string') return [];
+  return body.split('\n')
+    .map(line => line.trim().toLowerCase())
+    .filter(line => BUILDER_PREFIXES.some(prefix => line.startsWith(prefix)))
+    .map(line => (line.startsWith('model-builder:') ? 'built-by:' + line.slice('model-builder:'.length) : line));
+}
+
+/** The builder model families named by a PR body's Built-by lines; empty when unparsed. */
+export function builderFamiliesFromBody(body, routing) {
+  if (!routing) return [];
+  const parsed = parseBuiltBy({ body: builderLines(body).join('\n'), routing });
+  return [...new Set(parsed.builders.map(builder => builder.family))];
+}
+
 export function reviewFamilies(parsed, options = {}) {
   let extra = [];
   let available;

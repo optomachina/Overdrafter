@@ -6,7 +6,7 @@ import { Box, FolderKanban, Search } from "lucide-react";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
 import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
 import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
-import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { isAssemblyPart } from "@/features/quotes/part-structure";
 import { BulkSelectList } from "@/components/bulk/BulkSelectList";
 import { UnusedBadge, UnusedFilter } from "@/components/bulk/UnusedFilter";
 import { usePartCollectionBulk } from "@/features/trash/use-part-collection-bulk";
@@ -69,9 +69,9 @@ const SCOPE_COPY: Record<
     loading: "Loading assemblies…",
     loadError: "Assemblies could not be loaded.",
     emptyTitle: "No assemblies yet",
-    emptyDescription: "Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here.",
+    emptyDescription: "Upload an assembly with its parts to see it here.",
     noMatchTitle: "No matching assemblies",
-    noMatchDescription: "Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts.",
+    noMatchDescription: "Change the search or upload an assembly with its parts.",
     needsQuoteEmpty: "No assemblies need a quote.",
     quotedEmpty: "No quoted assemblies yet.",
   },
@@ -173,7 +173,7 @@ function formatUpdatedAt(value: string | null): string {
     : `Updated ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(date)}`;
 }
 
-/** One list over the part collection: native assemblies on /assemblies, everything else on /parts. */
+/** One list over the part collection: assemblies (see `isAssemblyPart`) on /assemblies, everything else on /parts. */
 export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionScope }>) {
   const copy = SCOPE_COPY[scope];
   const controller = useClientHomeController({ warmWorkspaceNavigation: false });
@@ -193,7 +193,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
     }, { replace: true });
   const [query, setQuery] = useState("");
   const archivedJobs = useMemo(() => controller.archivedJobsQuery.data?.filter((entry) =>
-    (entry.fileNames ?? []).some(isAssemblyUploadFile) === (scope === "assemblies"),
+    isAssemblyPart(entry) === (scope === "assemblies"),
   ), [controller.archivedJobsQuery.data, scope]);
   const trashMatchCount = useTrashMatchCount(archivedJobs, undefined, query);
   const parsedQuery = useMemo(() => parseEngineeringQuery(query), [query]);

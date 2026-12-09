@@ -17,6 +17,16 @@ export function modelForSensitive(sensitive) {
   return sensitive ? "opus" : "sonnet";
 }
 
+/**
+ * The review seats for a PR. A sensitive PR gets Opus plus a distinct Sonnet seat. A
+ * non-sensitive Claude-built PR gets only a fresh-session Opus: the merge gate blocks a
+ * same-family Sonnet review (reviewer_same_family) and requires the fresh Opus in its place
+ * (requiredReviewModels in scripts/ovd-merge-gate.mjs). Other PRs get Sonnet.
+ */
+export function reviewSeats({ sensitive, claudeBuilt }) {
+  return { model: sensitive || claudeBuilt ? "opus" : "sonnet", sonnetSeat: Boolean(sensitive) };
+}
+
 export function reviewerIdFor(model) {
   return REVIEWER_IDS[model] ?? null;
 }

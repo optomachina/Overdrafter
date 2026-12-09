@@ -40,7 +40,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { loadRouting, parseBuiltBy } from "./agent-graph/built-by.mjs";
+import { builderLines, loadRouting, parseBuiltBy } from "./agent-graph/built-by.mjs";
 import { isEntryPoint } from "./lib/entry-point.mjs";
 import { classifyPaths, loadSensitivePaths, pathCandidates } from "./lib/sensitive-paths.mjs";
 import { ALLOWED_AUTHORS, MARKER_CONTEXT, SCREENER_ID, parseMarkerDescription } from "./lib/jev-screen-marker.mjs";
@@ -462,16 +462,6 @@ try {
   // Without routing every Built-by line is unattributed (fail closed).
 }
 
-const BUILDER_PREFIXES = ["built-by:", "model-builder:"];
-
-/** The body's Built-by (or legacy Model-builder) lines, lowercased: ids and display names match case-insensitively. */
-function builderLines(body) {
-  return body.split("\n")
-    .map((line) => line.trim().toLowerCase())
-    .filter((line) => BUILDER_PREFIXES.some((prefix) => line.startsWith(prefix)))
-    .map((line) => (line.startsWith("model-builder:") ? "built-by:" + line.slice("model-builder:".length) : line));
-}
-
 /**
  * The builder bot ids in the PR body's Built-by line, parsed by the
  * maintained parser (scripts/agent-graph/built-by.mjs, docs/agent-pr-tags.md),
@@ -859,11 +849,25 @@ const exactPass = (entry, input) => fromVerifierBot(entry)
 /** Separate Opus (when required), Sonnet and QA gates. Retains the all-tier QA floor: no tier waives QA. */
 const reviewerId = (entry) => lower(entry.verdict.verifier?.id);
 
-function reviewGateReasons(exact, opusRequired) {
+/**
+ * The review seats the gate requires: each inner list is one seat, met by a PASS from any model
+ * in it. A sensitive PR needs Opus and a distinct Sonnet, whoever built it; fresh Opus is never its
+ * only independent review. A non-sensitive Claude-built PR (alone or mixed) needs a fresh-session
+ * Opus: routing never sends Claude work to a Claude Sonnet reviewer
+ * (scripts/fixtures/agent-graph/model-routing.v2.yaml), and sameFamilyReasons blocks one that
+ * posts anyway. Any other non-sensitive PR takes Sonnet or Opus, so an Opus review run while the
+ * Built-by line named Claude still counts after that line is corrected on the same head.
+ */
+export function requiredReviewModels({ opusRequired, claudeBuilt }) {
+  if (opusRequired) return [["opus"], ["sonnet"]];
+  return claudeBuilt ? [["opus"]] : [["sonnet", "opus"]];
+}
+
+function reviewGateReasons(exact, opusRequired, claudeBuilt = false) {
   const reasons = [];
   const passes = (model) => exact.filter((entry) => entry.verdict.role === "reviewer" && reviewModel(entry) === model);
-  for (const model of opusRequired ? ["opus", "sonnet"] : ["sonnet"]) {
-    if (!passes(model).length) reasons.push({ code: `${model}_not_pass`, detail: `no independent ${model} review PASS at this exact SHA` });
+  for (const seat of requiredReviewModels({ opusRequired, claudeBuilt })) {
+    if (!seat.some((model) => passes(model).length)) reasons.push({ code: `${seat[0]}_not_pass`, detail: `no independent ${seat.join(" or ")} review PASS at this exact SHA` });
   }
   // Opus and Sonnet need distinct identities: one verifier id cannot satisfy both gates.
   const sonnetIds = passes("sonnet").map(reviewerId);
@@ -1068,7 +1072,7 @@ export function evaluate(given = {}) {
   const exact = entries.filter((entry) => exactPass(entry, input) && isNewest(entry, architect.newest));
   // All counted reviews, including ones beyond the minimum, must be independent.
   reasons.push(
-    ...reviewGateReasons(exact, opusRequired),
+    ...reviewGateReasons(exact, opusRequired, builderFamilies(input.prBody).includes("claude")),
     ...builderReasons(exact, input.prBody),
     ...sameFamilyReasons(exact, input),
     ...architect.reasons,

@@ -914,6 +914,8 @@ export type ClientQuoteWorkspaceItem = {
 
 export type ArchivedJobSummary = {
   fileNames?: string[];
+  /** Root item kind of the latest finished CAD import, when there is one (see `isAssemblyPart`). */
+  importedRootKind?: string | null;
   job: JobRecord;
   summary: JobPartSummary | null;
   projectNames: string[];
