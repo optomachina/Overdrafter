@@ -44,8 +44,10 @@ Library     every item: Parts | Assemblies | Purchased (COTS)
 Account · Settings · Trash
 ```
 
-- Replaces `PROJECTS | ASSEMBLIES | PARTS` (DESIGN.md decision of 2026-12-01).
-  `/parts` and `/assemblies` redirect to Library filters.
+- The Library half is already adopted: the 2026-12-08 DESIGN.md decision made
+  the rail `PROJECTS | LIBRARY`, and `/parts` and `/assemblies` stay unchanged
+  as Library's Parts and Assemblies views. What remains proposed here is the
+  `INBOX` destination.
 - Assembly vs part is decided by structure (an imported root of kind assembly),
   with file extension only as a fallback when no finished import has a root,
   as OVD-1257 already does today.
@@ -265,7 +267,7 @@ Epic OVD-1256. Children:
 | Issue | Slice |
 |---|---|
 | OVD-1257 | Bug: STEP assemblies list under Parts (file-extension classification). Fixed in #1136: the imported root decides, extension is a fallback |
-| OVD-1258 | Rail becomes Inbox · Projects · Library |
+| OVD-1258 | Rail becomes Inbox · Projects · Library (Library adopted 2026-12-08 in #1138; Inbox pending) |
 | OVD-1259 | Item roles in a project |
 | OVD-1260 | Concepts on parts and assemblies |
 | OVD-1261 | Process matrix on the project Overview |
