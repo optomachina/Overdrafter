@@ -7,7 +7,7 @@ import type { BulkDeleteWarning, BulkListItem } from "@/components/bulk/BulkSele
 import { assignJobToProject } from "@/features/quotes/api/projects-api";
 import type { PartCollectionItem } from "@/features/quotes/quote-intelligence-view-model";
 import type { ClientQuoteWorkspaceItem } from "@/features/quotes/types";
-import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { findNativeAssemblyFile } from "@/features/quotes/part-structure";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
 import { isPartUnused, joinNames, type AssemblySource } from "./part-usage";
 import { usePartUsage } from "./use-part-usage";
@@ -47,7 +47,7 @@ export function usePartCollectionBulk({
         // An imported root carries its own version's file id; a filename search could pick a child subassembly first.
         const sourceJobFileId = item.importedRoot
           ? item.previewJobFileId ?? null
-          : filesByJobId.get(item.id)?.find((file) => isAssemblyUploadFile(file.original_name))?.id ?? null;
+          : findNativeAssemblyFile(filesByJobId.get(item.id))?.id ?? null;
         return item.importedRoot && !sourceJobFileId ? [] : [{ id: item.id, title: item.title, sourceJobFileId }];
       });
   }, [collection, workspaceItems]);

@@ -75,14 +75,14 @@ describe("CAD import progress", () => {
     vi.useFakeTimers();
     fetchImports.mockResolvedValueOnce([{ ...base, status: "running" }]).mockResolvedValue([{ ...base, status }]);
     const { client } = renderCard();
-    for (const key of ["imported-part-collection", "job-imported-assembly", "imported-part-focus"]) {
+    for (const key of ["imported-part-collection", "job-imported-assembly", "imported-part-focus", "imported-root-kind"]) {
       client.setQueryDefaults([key], { gcTime: Infinity });
       client.setQueryData([key, "synthetic-scope"], null);
     }
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     expect(client.getQueryState(["job-imported-assembly", "synthetic-scope"])?.isInvalidated).toBe(false);
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    for (const key of ["imported-part-collection", "job-imported-assembly", "imported-part-focus"]) {
+    for (const key of ["imported-part-collection", "job-imported-assembly", "imported-part-focus", "imported-root-kind"]) {
       expect(client.getQueryState([key, "synthetic-scope"])?.isInvalidated).toBe(true);
     }
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });

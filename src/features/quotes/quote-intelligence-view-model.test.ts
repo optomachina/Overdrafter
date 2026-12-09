@@ -259,6 +259,34 @@ describe("quote collection", () => {
     expect(ids("all")).toEqual(["job-assembly", "job-part", "project-1"]);
   });
 
+  it("lists a STEP assembly under Assemblies by its imported structure, a single-body STEP under Parts, and a .SLDASM package under Assemblies", () => {
+    const stepAssembly = makeJob({ id: "job-step-assembly", title: "Synthetic gearbox" });
+    const stepPart = makeJob({ id: "job-step-part", title: "Synthetic bracket" });
+    const stepPartNotImported = makeJob({ id: "job-step-plain", title: "Synthetic spacer" });
+    const nativeAssembly = makeJob({ id: "job-sldasm", title: "Synthetic dolly" });
+    const metadata = (fileNames: string[]) => ({ material: null, finish: null, process: null, threads: null, tightestToleranceInch: null, fileNames });
+    const items = buildPartCollection({
+      jobs: [stepAssembly, stepPart, stepPartNotImported, nativeAssembly],
+      summariesByJobId: new Map(),
+      metadataByJobId: new Map([
+        [stepAssembly.id, metadata(["Synthetic gearbox.step"])],
+        [stepPart.id, metadata(["Synthetic bracket.step"])],
+        [stepPartNotImported.id, metadata(["Synthetic spacer.stp"])],
+        [nativeAssembly.id, metadata(["Synthetic dolly.SLDASM", "Synthetic dolly.step"])],
+      ]),
+      importedAssemblies: [
+        { jobId: stepAssembly.id, name: "Synthetic gearbox", rootKind: "assembly", parts: [] },
+        { jobId: stepPart.id, name: "Synthetic bracket", rootKind: "part", parts: [] },
+      ],
+    });
+    const ids = (filter: "parts" | "assemblies") =>
+      filterPartCollection(items, filter, parseEngineeringQuery("")).map((item) => item.id).sort();
+
+    expect(ids("assemblies")).toEqual(["job-sldasm", "job-step-assembly"]);
+    expect(ids("parts")).toEqual(["job-step-part", "job-step-plain"]);
+    expect(items.find((item) => item.id === "job-step-assembly")?.href).toBe("/assemblies/job-step-assembly");
+  });
+
   it("finds metric and inch parts for a unitless diameter query", () => {
     // No service kinds: names like "cnc_machining" contain "in" and would hide a stray inch token.
     const shaft = makeJob({
