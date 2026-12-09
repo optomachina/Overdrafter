@@ -310,6 +310,37 @@ describe("Pack and Go import with the real SOLIDWORKS fixtures", () => {
 });
 
 describe("Pack and Go planning (approved defaults)", () => {
+  it("finds roots in flat archives and part-only archives", async () => {
+    const top = assemblyInfo([configuration("Default", [component("Sub", "Sub.SLDASM"), component("Plate", "Plate.SLDPRT")], true)]);
+    const sub = assemblyInfo([configuration("Default", [component("Pin", "Pin.SLDPRT")], true)]);
+    const { zip, readFile } = fakeZip({ "../vendor-parts/Top.SLDASM": top, "../vendor-parts/Sub.SLDASM": sub, "../vendor-parts/Plate.SLDPRT": info({}), "../vendor-parts/Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.rootKeys).toHaveLength(1);
+    expect(plan.nodes.find((node) => node.key === plan.rootKeys[0])?.fileName).toBe("Top.SLDASM");
+    const { ports, record } = fakePorts({ source: zip });
+    expect(["succeeded", "partial"]).toContain((await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).status);
+    const parts = fakeZip({ "Plate.SLDPRT": info({}), "Pin.SLDPRT": info({}) });
+    expect(planPackAndGo(parts.zip, { readFile: parts.readFile }).rootKeys).toHaveLength(2);
+  });
+
+  it("closes an archive with no SOLIDWORKS files as failed without writes", async () => {
+    const { zip, readFile } = fakeZip({}, ["readme.txt"]);
+    const { ports, calls, uploads, record } = fakePorts({ source: zip });
+    expect(await runCadPackageImport(ports, { importId: record.id, attempt: 1 }, { readFile })).toMatchObject({ status: "failed", error: "no_solidworks_files" });
+    expect(finishOf(calls)).toMatchObject({ p_status: "failed", p_report: { errors: [expect.objectContaining({ code: "no_solidworks_files" })] } });
+    expect(uploads.size).toBe(0);
+    expect(fns(calls)).toEqual(["cad_import_progress", "cad_import_finish"]);
+  });
+  it("ignores __MACOSX metadata at any depth, like the browser", () => {
+    const { zip, readFile } = fakeZip({ "Plate.SLDPRT": info({}), "pack/__MACOSX/Plate.SLDPRT": info({}), "pack/__macosx/Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.nodes.map((node) => node.fileName)).toEqual(["Plate.SLDPRT"]);
+  });
+  it("ignores __MACOSX metadata under backslash-separated paths", () => {
+    const { zip, readFile } = fakeZip({ "Plate.SLDPRT": info({}), "pack\\__MACOSX\\Pin.SLDPRT": info({}) });
+    const plan = planPackAndGo(zip, { readFile });
+    expect(plan.nodes.map((node) => node.fileName)).toEqual(["Plate.SLDPRT"]);
+  });
   it("builds the BOM from the last-saved configuration and keeps the others", () => {
     const top = assemblyInfo([
       configuration("Long", [component("Plate", "Plate.SLDPRT"), component("Plate", "Plate.SLDPRT", { instanceNumber: 2 })], false),
@@ -1133,7 +1164,7 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     expect(planPackAndGo(zip, { readFile, limits }).memberBytes).toBe(memberTotal);
   });
 
-  it("dedupes uploads by the attempt-scoped path, fences each new path, and the closing sweep keeps them", async () => {
+  it("dedupes uploads by the attempt-scoped path, fences each new path, and the closing sweep deletes an unregistered orphan (OVD-1223)", async () => {
     const top = assemblyInfo([
       configuration(
         "Default",
@@ -1146,10 +1177,23 @@ describe("package size cap and member buffers (OVD-1212)", () => {
       { "Top.SLDASM": top, "Bracket.SLDPRT": info({ configurationNames: ["Default", "Long"] }) },
     );
     const { ports, calls, uploads, registered, record } = fakePorts({ source: zip, record: { attempt: 3 } });
+    const orphan = `${record.jobId}/cad-imports/${record.id}/${"ab".repeat(32)}/a3-orphan.SLDPRT`;
+    uploads.set(orphan, new Uint8Array([1]));
     const upload = ports.upload;
     ports.upload = async (bucket, storagePath, bytes) => {
       calls.push({ fn: "upload", args: { storagePath } });
       await upload(bucket, storagePath, bytes);
+    };
+    const listObjects = ports.listObjects;
+    ports.listObjects = async (bucket, prefix) => {
+      const listed = await listObjects(bucket, prefix);
+      calls.push({ fn: "listObjects", args: { prefix } });
+      return listed;
+    };
+    const discardUploads = ports.discardUploads;
+    ports.discardUploads = async (bucket, paths) => {
+      calls.push({ fn: "discardUploads", args: { paths } });
+      return discardUploads(bucket, paths);
     };
     expect(await runCadPackageImport(ports, { importId: record.id, attempt: 3 }, { readFile, limits })).toMatchObject({ status: "succeeded" });
 
@@ -1166,7 +1210,16 @@ describe("package size cap and member buffers (OVD-1212)", () => {
     const members = calls.filter((call) => call.fn === "cad_import_add_member_file").map((call) => String(call.args.p_storage_path));
     expect(members).toHaveLength(3);
     expect(new Set(members)).toEqual(new Set(paths));
-    // The closing sweep covers this attempt, but registered objects are referenced and stay.
+    // The closing sweep, after finish, is what deletes the unregistered orphan; registered objects stay (OVD-1223).
+    const prefix = `${record.jobId}/cad-imports/${record.id}/`;
+    const finishAt = calls.findIndex((call) => call.fn === "cad_import_finish");
+    expect(finishAt).toBeGreaterThan(-1);
+    const afterFinish = calls.slice(finishAt + 1);
+    expect(afterFinish.some((call) => call.fn === "listObjects" && String(call.args.prefix) === prefix)).toBe(true);
+    expect(calls.slice(0, finishAt).filter((call) => call.fn === "discardUploads").every((call) => !(call.args.paths as string[]).includes(orphan))).toBe(true);
+    const discardsAfterFinish = afterFinish.filter((call) => call.fn === "discardUploads");
+    expect(discardsAfterFinish.some((call) => (call.args.paths as string[]).includes(orphan))).toBe(true);
+    expect(uploads.has(orphan)).toBe(false);
     for (const storagePath of paths) {
       expect(registered.has(storagePath)).toBe(true);
       expect(uploads.has(storagePath)).toBe(true);

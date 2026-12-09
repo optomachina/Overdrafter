@@ -19,7 +19,35 @@ function file(name: string, contents: string, size = contents.length): File {
   } as unknown as File;
 }
 
+function zipFile(names: string[]): File {
+  const encoder = new TextEncoder();
+  const encoded = names.map((name) => encoder.encode(name));
+  const centralSize = encoded.reduce((size, name) => size + 46 + name.length, 0);
+  const bytes = new Uint8Array(4 + centralSize + 22);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x04034b50, true);
+  let pos = 4;
+  for (const name of encoded) {
+    view.setUint32(pos, 0x02014b50, true);
+    view.setUint16(pos + 28, name.length, true);
+    bytes.set(name, pos + 46);
+    pos += 46 + name.length;
+  }
+  view.setUint32(pos, 0x06054b50, true);
+  view.setUint16(pos + 8, names.length, true);
+  view.setUint16(pos + 10, names.length, true);
+  view.setUint32(pos + 12, centralSize, true);
+  view.setUint32(pos + 16, 4, true);
+  return { name: "package.zip", size: bytes.length, slice: (start: number, end?: number) => ({ arrayBuffer: async () => bytes.slice(start, end).buffer }) } as unknown as File;
+}
+
 describe("CAD package selection", () => {
+  it("refuses a zip without SOLIDWORKS members and ignores Mac metadata", async () => {
+    const empty = zipFile(["readme.txt", "__MACOSX/Plate.SLDPRT", "folder/._Top.SLDASM"]);
+    expect((await sortCadPackageFiles([empty])).errors[0]).toContain("has no SOLIDWORKS parts or assemblies");
+    const valid = zipFile(["../folder/Top.SLDASM"]);
+    expect((await sortCadPackageFiles([valid])).packages).toEqual([{ file: valid, kind: "packgo_zip" }]);
+  });
   it("merges definitions referring to the same product, even when references follow definitions", async () => {
     const make = (secondProduct: boolean) => file("part.step", `DATA;
       #3=PRODUCT_DEFINITION('','',#2,#9); #6=PRODUCT_DEFINITION('','',#5,#9);

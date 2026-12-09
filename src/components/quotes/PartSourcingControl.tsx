@@ -1,0 +1,74 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
+import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
+import type { CustomOrCots } from "@/features/quotes/part-sourcing";
+import { cn } from "@/lib/utils";
+
+type PartSourcingTarget = { itemId: string } | { jobId: string };
+
+type PartSourcingControlProps = {
+  target: PartSourcingTarget;
+  value: CustomOrCots;
+  disabled?: boolean;
+  title?: string;
+  className?: string;
+};
+
+const OPTIONS: { value: CustomOrCots; label: string }[] = [
+  { value: "custom", label: "Custom" },
+  { value: "cots", label: "COTS" },
+];
+
+export function PartSourcingControl({ target, value, disabled = false, title, className }: PartSourcingControlProps) {
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: (selection: CustomOrCots) =>
+      setCustomOrCots({
+        selection,
+        itemId: "itemId" in target ? target.itemId : null,
+        jobId: "jobId" in target ? target.jobId : null,
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["job-imported-assembly"] }),
+        queryClient.invalidateQueries({ queryKey: ["imported-part-focus"] }),
+        queryClient.invalidateQueries({ queryKey: ["imported-part-collection"] }),
+        queryClient.invalidateQueries({ queryKey: ["part-detail"] }),
+        invalidateClientWorkspaceQueries(queryClient),
+      ]);
+    },
+  });
+  const pending = mutation.isPending;
+  const active = mutation.variables && pending ? mutation.variables : value;
+
+  return (
+    <div
+      role="group"
+      aria-label="Custom or COTS"
+      title={title}
+      className={cn("inline-flex rounded-[2px] border border-border text-[11px] leading-none", className)}
+    >
+      {OPTIONS.map((option) => {
+        const pressed = active === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={pressed}
+            disabled={disabled || pending}
+            onClick={() => {
+              if (option.value !== value) void mutation.mutateAsync(option.value);
+            }}
+            className={cn(
+              "min-h-7 px-2 py-1 text-muted-foreground",
+              pressed && "bg-foreground text-background",
+              !pressed && "hover:text-foreground",
+            )}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

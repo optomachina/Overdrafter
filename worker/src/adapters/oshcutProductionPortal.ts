@@ -1,5 +1,4 @@
-import { refuseOshcutPortalAutomation } from "./oshcutPortalDisabled.js";
-import { VendorAutomationError } from "../types.js";
+import { VendorAutomationError, type VendorQuoteAdapterInput } from "../types.js";
 import {
   assessOshcutEligibility,
   OSHCUT_ENVELOPE_REVISION,
@@ -19,7 +18,7 @@ import {
   type ProviderPortalSnapshot,
 } from "./providerPortalKernel.js";
 
-export const OSHCUT_PRODUCTION_ADAPTER_REVISION = "oshcut-production-adapter.v2";
+export const OSHCUT_PRODUCTION_ADAPTER_REVISION = "oshcut-production-adapter.v3";
 
 /**
  * The quoting app origin, confirmed by the authenticated capture of
@@ -29,34 +28,33 @@ export const OSHCUT_PRODUCTION_ADAPTER_REVISION = "oshcut-production-adapter.v2"
 export const OSHCUT_ALLOWED_HOSTS = ["app.oshcut.com"] as const;
 
 /**
- * OVD-677 production locator table, revised from the authenticated capture of
- * 2026-10-15 and pinned by the browser fixture in
+ * Price anchors from the OVD-677 capture; v3 adds a required row thickness
+ * anchor and pins row ownership with the sanitized browser fixture in
  * `oshcutProductionPortal.browser.test.ts`. OSH Cut prices one cart row: the
  * single and extended price cells read `-` until material and thickness are
  * set. Any drift ends in `selector_drift` and never in an inferred price. A
  * changed table needs a new revision.
  */
 export const OSHCUT_PRODUCTION_LOCATORS = Object.freeze({
-  revision: "oshcut-production-locators.v2",
+  revision: "oshcut-production-locators.v3",
   singlePrice: ".cartSinglePrice",
   extendedPrice: ".cartExtendedPrice",
+  thickness: ".cartThickness",
 });
 
 /** The only material in the OSH Cut envelope, as the material slideover labels it. */
 export const OSHCUT_PRODUCTION_MATERIAL_LABEL = "6061 T6 Aluminum" as const;
 
-/**
- * Configuration controls from the capture. The kernel refuses configuration
- * selectors that mention the cart, so the "Select material" link
- * (`.cartInformationArea span.error.link`) is anchored on its own text.
- */
+/** Controls resolved only inside the adopted row or its filename-headed slideover. */
 export const OSHCUT_PRODUCTION_SELECTORS = Object.freeze({
   cadUpload: "input[type='file']",
   quantity: ".cartQuantity input.input",
   configuration: Object.freeze({
-    openMaterial: Object.freeze({ selector: "span.error.link:text-is('Select material')", operation: "click" as const }),
-    materialFilter: Object.freeze({ selector: ".Slideover .filterItem", operation: "click" as const }),
-    thicknessFilter: Object.freeze({ selector: ".Slideover .filterItem", operation: "click" as const }),
+    // OshcutRowBinding resolves this only inside the row's unique .cartQuantity.
+    quantity: Object.freeze({ selector: "input.input", operation: "fill" as const }),
+    openMaterial: Object.freeze({ selector: "span.error.link", operation: "click" as const }),
+    materialFilter: Object.freeze({ selector: ".filterItem", operation: "click" as const }),
+    thicknessFilter: Object.freeze({ selector: ".filterItem", operation: "click" as const }),
   }),
 });
 
@@ -120,7 +118,11 @@ export function assessOshcutProductionEligibility(
   input: Parameters<typeof assessOshcutEligibility>[0],
 ): ProviderPortalEligibility {
   const decision = assessOshcutEligibility(input);
-  if (decision.state === "eligible") return { state: "eligible", reason: "oshcut_static_envelope_match" };
+  if (decision.state === "eligible") {
+    return resolveOshcutThicknessLabel(input)
+      ? { state: "eligible", reason: "oshcut_static_envelope_match" }
+      : { state: "unavailable", reason: "oshcut_thickness_unknown" };
+  }
   return {
     state: decision.state === "unsupported" ? "unsupported" : "unavailable",
     reason: decision.reasonCode,
@@ -143,7 +145,9 @@ export async function extractOshcutProductionOffers(
   let texts: { single: string; extended: string } | null = null;
   let pending = false;
   await within(priceWaitMs, async () => {
-    const [singles, extendeds] = [await reader.readTexts(singlePrice), await reader.readTexts(extendedPrice)];
+    const [singles, extendeds] = reader.readTextsTogether
+      ? await reader.readTextsTogether([singlePrice, extendedPrice])
+      : [await reader.readTexts(singlePrice), await reader.readTexts(extendedPrice)];
     if (singles.length !== 1 || extendeds.length !== 1) {
       pending = false;
       return singles.length > 1 || extendeds.length > 1;
@@ -189,17 +193,16 @@ export async function extractOshcutProductionOffers(
 
 /**
  * Opens the material slideover and checks the reviewed material and thickness
- * filters. The kernel has already filled the quantity. A missing control
+ * filters after filling the adopted row quantity. A missing control
  * stops in `selector_drift` rather than quote a portal default; an unknown
  * thickness stops in `configuration_required` (the adapter refuses that case
  * before upload, so this is a second line).
  */
 export async function configureOshcutCart(
   configuration: ProviderPortalConfigurationCapability,
-  input: Parameters<typeof resolveOshcutThicknessLabel>[0],
+  input: VendorQuoteAdapterInput,
   controlWaitMs: number = OSHCUT_CONTROL_WAIT_MS,
 ): Promise<void> {
-  refuseOshcutPortalAutomation();
   const thickness = resolveOshcutThicknessLabel(input);
   if (!thickness) {
     throw new VendorAutomationError("OSH Cut sheet thickness is not recorded.", "unexpected_ui_state", {
@@ -209,7 +212,10 @@ export async function configureOshcutCart(
       providerMutationPossible: true,
     });
   }
-  if (!(await within(controlWaitMs, () => configuration.click("openMaterial")))) {
+  if (!(await within(controlWaitMs, () => configuration.fill("quantity", String(input.requestedQuantity))))) {
+    throw drift("oshcut_quantity_control_missing");
+  }
+  if (!(await within(controlWaitMs, () => configuration.click("openMaterial", "Select material")))) {
     throw drift("oshcut_material_control_missing");
   }
   if (!(await within(controlWaitMs, () => configuration.click("materialFilter", OSHCUT_PRODUCTION_MATERIAL_LABEL)))) {
@@ -238,16 +244,11 @@ export type OshcutProductionPortalOptions = {
 };
 
 /**
- * Dormant OVD-677 production definition: OVD-1022 unconditionally blocks
- * execution in the adapter, kernel, and mutation hooks. The retained design
- * below does not authorize a portal run. It is default-off: the production registry
- * builds it only for a worker listing `oshcut` in WORKER_LIVE_ADAPTERS, and the
- * kernel launches only behind a current generic provider-dispatch
- * authorization for the reviewed `oshcut-quote-envelope.v1`, bound to the
- * staged CAD bytes, which needs an approved admission. The envelope is
- * flat-sheet laser cutting in Aluminum 6061-T6 at a reviewed thickness, one
- * CAD file, no drawing, quantities 1–10,000; anything else, and every
- * non-ready portal state, ends in a finite terminal state. Offers are USD only.
+ * Quote-only OSH Cut definition. Both lanes require live mode and explicit
+ * adapter listing; the kernel additionally checks the exact operator approval
+ * or production dispatch authorization before session access. Registry and
+ * reviewed production envelopes remain default-off. Configuration and pricing
+ * use the uniquely adopted upload row; cleanup cannot remove anything.
  */
 export function buildOshcutProductionPortalDefinition(
   options: OshcutProductionPortalOptions = {},
@@ -280,12 +281,12 @@ export function buildOshcutProductionPortalDefinition(
     supportedFileExtensions: [...OSHCUT_PROVIDER_ENVELOPE.supportedFileExtensions],
     terminalSignals: OSHCUT_TERMINAL_SIGNALS,
     requirements: { quoteOnly: true, orderProhibited: true, isolatedSession: true },
+    configurationBinding: "oshcut_single_upload",
     productionDispatch: { envelope: { ...OSHCUT_DISPATCH_ENVELOPE } },
     hooks: {
       // Never upload into or configure a cart containing someone else's part.
       // Check rows, not prices: unconfigured and unpriced parts count too.
       beforeUpload: async (reader) => {
-        refuseOshcutPortalAutomation();
         if (await reader.count(OSHCUT_CART_ROW) !== 0) {
           throw new VendorAutomationError("OSH Cut cart not empty; manual attention required.", "unexpected_ui_state", {
             vendor: "oshcut",

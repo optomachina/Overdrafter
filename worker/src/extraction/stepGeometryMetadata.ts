@@ -596,6 +596,14 @@ function parseStepEntities(dataSection: string): StepEntity[] {
   return entities.sort((left, right) => left.sourceEntityNumericId - right.sourceEntityNumericId);
 }
 
+/** Read-only analytic parameters for conservative provider-local geometry proofs. */
+export function readStepEntityParameters(stepContent: string) {
+  return new Map(parseStepEntities(extractSection(stepContent, "DATA")).map((entity) => [
+    entity.sourceEntityId,
+    { type: entity.type, args: entity.args === null ? [] : splitTopLevel(entity.args) },
+  ]));
+}
+
 function createParsedTopology(): ParsedTopology {
   return {
     cartesianPoints: new Map<string, Vector3>(),

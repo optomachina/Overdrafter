@@ -122,8 +122,8 @@ describe("SendCutSend sheet lane routing", () => {
     const [definition, , passedInput, dependencies] = runKernel.mock.calls[0];
     expect(definition).toMatchObject({
       provider: "sendcutsend",
-      envelopeRevision: "sendcutsend-sheet-envelope.v1",
-      adapterRevision: "sendcutsend-sheet-portal.v1",
+      envelopeRevision: "sendcutsend-sheet-envelope.v2",
+      adapterRevision: "sendcutsend-sheet-portal.v2",
     });
     expect(definition.productionDispatch).toBeUndefined();
     expect(passedInput).toBe(input);
@@ -233,7 +233,7 @@ describe("SendCutSend sheet lane results", () => {
 });
 
 describe("SendCutSend sheet lane evidence", () => {
-  const definition = { provider: "sendcutsend", displayName: "SendCutSend", adapterRevision: "sendcutsend-sheet-portal.v1" };
+  const definition = { provider: "sendcutsend", displayName: "SendCutSend", adapterRevision: "sendcutsend-sheet-portal.v2" };
   const snapshot = {
     url: "https://app.sendcutsend.com/customer#/quote",
     bodyText: "Signed in as someone@example.com\nSelect production method:",

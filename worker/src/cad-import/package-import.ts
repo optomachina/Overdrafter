@@ -536,7 +536,7 @@ export function planPackAndGo(zip: Uint8Array, options: PackAndGoOptions = {}): 
   const entries = listZipEntries(zip, { maxArchiveBytes: limits.maxSourceBytes });
   const files = entries.filter(
     (entry) =>
-      !entry.isDirectory && !entry.name.startsWith("__MACOSX/") && !entry.baseName.startsWith("._") && entry.baseName !== ".DS_Store",
+      !entry.isDirectory && !entry.name.split(/[\\/]/).some((segment) => segment.toLowerCase() === "__macosx") && !entry.baseName.startsWith("._") && entry.baseName !== ".DS_Store",
   );
   const isCad = (entry: ZipEntry) => ["sldprt", "sldasm"].includes(extOf(entry.baseName));
   // Every member read is kept until it is uploaded, so their declared sizes are checked before any is read.
@@ -1170,6 +1170,11 @@ export async function runCadPackageImport(
     // archive go before the write phase.
     sourceBytes = null;
     const report = plan.report;
+    if (plan.nodes.length === 0) {
+      report.errors.push({ code: "no_solidworks_files", detail: "No SOLIDWORKS parts or assemblies found." });
+      await finish("failed", null, null, report, "no_solidworks_files");
+      return closed({ status: "failed", importId, attempt, error: "no_solidworks_files", counts: {} });
+    }
     if (plan.markings.length > 0) {
       report.export_control = { reason_code: "export_marking", markings: plan.markings.slice(0, 100) };
       await finish("failed", null, null, report, "export_control:export_marking");

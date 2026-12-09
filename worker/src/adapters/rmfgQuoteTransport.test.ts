@@ -277,6 +277,59 @@ function plateFixture(overrides: { design?: unknown; catalog?: unknown; quote?: 
 }
 
 describe("RMFG quote transport with a stated stock (OVD-1057)", () => {
+  it("resolves an explicitly requested analysis thickness through the same stock checks", async () => {
+    const { transport } = plateFixture();
+    expect(await runRmfgQuoteOnly({ ...stockInput, stock: { grade: "6061-T6", thicknessSource: "analyze" } }, transport))
+      .toMatchObject({ state: "ready", stock: { thicknessIn: 0.125 }, offer: { quantity: 1, totalPriceUsd: 43.21 } });
+  });
+
+  it("resolves rounded 3.18 mm analysis to the unique 0.125 inch catalog nominal", async () => {
+    const { requests, transport } = plateFixture({ design: { ...plate,
+      parts: [{ ...plate.parts[0], detected_thickness_mm: 3.18 }] } });
+    expect(await runRmfgQuoteOnly({ ...stockInput, stock: { grade: "6061-T6", thicknessSource: "analyze" } }, transport))
+      .toMatchObject({ state: "ready", stock: { materialId: "stock-6061-125", thicknessIn: 0.125 },
+        offer: { totalPriceUsd: 43.21 } });
+    expect(requests[2]).toMatchObject({ endpoint: "quote", body: { items: [{ configuration: {
+      parts: [{ part_id: "part-plate", material_id: "stock-6061-125" }] } }] } });
+  });
+
+  it.each([
+    ["no nominal within tolerance", [0.09], "stock_not_offered"],
+    ["two neighboring nominals within tolerance", [0.125, 0.1255], "stock_thickness_ambiguous"],
+  ])("refuses analyzed thickness with %s", async (_label, thicknesses, reason) => {
+    const { requests, transport } = plateFixture({ design: { ...plate,
+      parts: [{ ...plate.parts[0], detected_thickness_mm: 3.18 }] },
+    catalog: { has_more: false, data: thicknesses.map((thickness_in) => ({
+      id: `stock-${thickness_in}`, material: "Aluminum", type: "6061 T6", thickness_in })) } });
+    expect(await runRmfgQuoteOnly({ ...stockInput, stock: { grade: "6061-T6", thicknessSource: "analyze" } }, transport))
+      .toMatchObject({ state: "requires_input", reason, offer: null });
+    expect(requests.map((request) => request.endpoint)).toEqual(["analyze", "materials"]);
+  });
+
+  it.each([null, undefined, 0, -1, NaN, Infinity, 25.5, "3.175"])(
+    "refuses unverified analysis thickness %s before reading the catalog", async (thickness) => {
+      const { requests, transport } = plateFixture({ design: { ...plate,
+        parts: [{ ...plate.parts[0], detected_thickness_mm: thickness }] } });
+      expect(await runRmfgQuoteOnly({ ...stockInput, stock: { grade: "6061-T6", thicknessSource: "analyze" } }, transport))
+        .toMatchObject({ state: "requires_input", reason: "stock_scope_thickness_unverified", offer: null });
+      expect(requests.map((request) => request.endpoint)).toEqual(["analyze"]);
+    });
+
+  it("refuses an analysis thickness combined with selections, another grade, or a stated thickness", async () => {
+    const { requests, transport } = plateFixture();
+    const automatic = { ...stockInput, stock: { grade: "6061-T6", thicknessSource: "analyze" } } as const;
+    const invalid = [
+      { ...automatic, selections: { "part-plate": { materialId: "stock-6061-125" } } },
+      { ...automatic, stock: { grade: "5052-H32", thicknessSource: "analyze" } },
+      { ...automatic, stock: { ...automatic.stock, thicknessIn: 0.125 } },
+    ];
+    for (const request of invalid) {
+      expect(await runRmfgQuoteOnly(request as RmfgQuoteInput, transport))
+        .toMatchObject({ state: "error", reason: "invalid_quote_input", offer: null });
+    }
+    expect(requests).toEqual([]);
+  });
+
   it("quotes the one current catalog entry of the stated grade and thickness", async () => {
     const { requests, transport } = plateFixture();
     const outcome = await runRmfgQuoteOnly(stockInput, transport);

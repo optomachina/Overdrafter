@@ -1903,43 +1903,52 @@ export type Database = {
         Row: {
           created_at: string
           created_by: string | null
+          custom_or_cots_override: string | null
           display_name: string
           filename: string | null
           id: string
           identity_key: string
+          is_purchased: boolean
           job_id: string | null
           kind: string
           organization_id: string
           part_number: string | null
           project_id: string | null
+          purchase_source: string | null
           updated_at: string
         }
         Insert: {
           created_at?: string
           created_by?: string | null
+          custom_or_cots_override?: string | null
           display_name: string
           filename?: string | null
           id?: string
           identity_key: string
+          is_purchased?: boolean
           job_id?: string | null
           kind: string
           organization_id: string
           part_number?: string | null
           project_id?: string | null
+          purchase_source?: string | null
           updated_at?: string
         }
         Update: {
           created_at?: string
           created_by?: string | null
+          custom_or_cots_override?: string | null
           display_name?: string
           filename?: string | null
           id?: string
           identity_key?: string
+          is_purchased?: boolean
           job_id?: string | null
           kind?: string
           organization_id?: string
           part_number?: string | null
           project_id?: string | null
+          purchase_source?: string | null
           updated_at?: string
         }
         Relationships: [
@@ -2072,6 +2081,7 @@ export type Database = {
           missing_references: Json
           reference_resolutions: Json
           exported_configuration: string | null
+          queue_priority: number
           created_at: string
           updated_at: string
         }
@@ -2091,6 +2101,7 @@ export type Database = {
           missing_references?: Json
           reference_resolutions?: Json
           exported_configuration?: string | null
+          queue_priority?: number
           created_at?: string
           updated_at?: string
         }
@@ -2110,6 +2121,7 @@ export type Database = {
           missing_references?: Json
           reference_resolutions?: Json
           exported_configuration?: string | null
+          queue_priority?: number
           created_at?: string
           updated_at?: string
         }
@@ -2182,6 +2194,7 @@ export type Database = {
           archived_at: string | null
           created_at: string
           created_by: string
+          custom_or_cots_override: string | null
           description: string | null
           id: string
           organization_id: string
@@ -2203,6 +2216,7 @@ export type Database = {
           archived_at?: string | null
           created_at?: string
           created_by: string
+          custom_or_cots_override?: string | null
           description?: string | null
           id?: string
           organization_id: string
@@ -2224,6 +2238,7 @@ export type Database = {
           archived_at?: string | null
           created_at?: string
           created_by?: string
+          custom_or_cots_override?: string | null
           description?: string | null
           id?: string
           organization_id?: string
@@ -4619,6 +4634,10 @@ export type Database = {
       }
     }
     Functions: {
+      native_conversion_backfill_package_members: {
+        Args: never
+        Returns: number
+      }
       native_conversion_claim: {
         Args: { p_worker: string }
         Returns: Database["public"]["Tables"]["native_cad_conversions"]["Row"][]
@@ -4630,6 +4649,10 @@ export type Database = {
       native_conversion_fail: {
         Args: { p_id: string; p_worker: string; p_error: string }
         Returns: string
+      }
+      native_conversion_pending_step_scans: {
+        Args: { p_limit?: number; p_settled?: string[] }
+        Returns: { job_file_id: string; job_id: string; part_id: string }[]
       }
       native_conversion_record_export: {
         Args: { p_id: string; p_worker: string; p_configuration: string | null; p_dropped: Json }
@@ -5649,6 +5672,10 @@ export type Database = {
       }
       api_update_project: {
         Args: { p_description?: string; p_name: string; p_project_id: string }
+        Returns: string
+      }
+      api_worker_quote_cad_file_id: {
+        Args: { p_part_id: string }
         Returns: string
       }
       api_worker_session_eligibility: {

@@ -34,6 +34,15 @@ describe("Trash items", () => {
     expect(buildTrashItems([assembly])[0]).toMatchObject({ key: "part:job-a", kind: "part", meta: "Assembly" });
   });
 
+  it("labels a STEP by its imported structure and falls back to file names only without an import", () => {
+    const at = "2026-11-20T00:00:00Z";
+    const stepAssembly = { ...job("job-s", "Synthetic gearbox", at), fileNames: ["Synthetic gearbox.step"], importedRootKind: "assembly" };
+    const stepPart = { ...job("job-p", "Synthetic bracket", at), fileNames: ["Synthetic bracket.step"], importedRootKind: "part" };
+    const plainStep = { ...job("job-q", "Synthetic spacer", at), fileNames: ["Synthetic spacer.step"] };
+    const metaById = new Map(buildTrashItems([stepAssembly, stepPart, plainStep]).map((item) => [item.id, item.meta]));
+    expect(metaById).toEqual(new Map([["job-s", "Assembly"], ["job-p", "Part"], ["job-q", "Part"]]));
+  });
+
   it("searches by name, project and tag with every term required", () => {
     expect(filterTrashItems(items, "caster").map((item) => item.id)).toEqual(["job-1"]);
     expect(filterTrashItems(items, "dolly caster").map((item) => item.id)).toEqual(["job-1"]);

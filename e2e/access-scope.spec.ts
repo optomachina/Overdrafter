@@ -275,7 +275,7 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
     try {
       const { page } = actor;
       await expect(page).toHaveURL(/\/parts/);
-      await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
       await expect.poll(() => actor.spy.accessStates()).toContain("eligible");
       await expect(foundingBetaNotice(page)).toHaveCount(0);
 
@@ -385,7 +385,7 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
       await page.getByRole("button", { name: "Sign in" }).first().click();
       await setProbePhase(page, "outsider");
       await submitSignIn(page, OUTSIDER_EMAIL, PASSWORD);
-      await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
       await expect(page.getByText("No parts yet")).toBeVisible();
 
       // The outsider revisits the previous client's routes inside the same document.

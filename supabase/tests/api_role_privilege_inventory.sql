@@ -131,6 +131,7 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   ('public.api_review_export_control_block(uuid,text,text)', 'authenticated', 'admin-aal2', 'OVD-767'),
   ('public.api_select_quote_option(uuid,uuid,text)', 'authenticated', 'verified-auth+membership', 'OVD-770'),
   ('public.api_set_client_part_quote_as_machined(uuid,boolean)', 'authenticated', 'verified-auth+membership', 'OVD-1163'),
+  ('public.api_set_custom_or_cots(text,uuid,uuid)', 'authenticated', 'job-editor', 'OVD-1205'),
   ('public.api_set_global_spend_cap(numeric,numeric,boolean)', 'authenticated', 'admin-aal2', 'OVD-767'),
   ('public.api_set_job_selected_vendor_quote_offer(uuid,uuid)', 'authenticated', 'verified-auth+membership', 'OVD-770'),
   ('public.api_set_job_vendor_preferences(uuid,public.vendor_name[],public.vendor_name[])', 'authenticated', 'verified-auth+membership', 'OVD-602'),

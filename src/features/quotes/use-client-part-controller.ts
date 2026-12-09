@@ -111,6 +111,7 @@ import { logQuoteFetchDiagnostics } from "@/features/quotes/quote-chart-diagnost
 import {
   buildClientQuoteComparisonOptions,
   buildClientSourcingResult,
+  type NativeConversionStatus,
   resolveWorkspaceStoredQuoteSelection,
 } from "@/features/quotes/sourcing-result";
 import type {
@@ -148,6 +149,7 @@ import {
 import type { DrawingPreviewState } from "@/components/quotes/ClientQuoteAssetPanels";
 import type { AssemblyReferenceActions } from "@/features/native-conversion/AssemblyReferencesPanel";
 import { useEditPermissions } from "@/features/native-conversion/edit-permissions";
+import { useNativeConversion } from "@/features/native-conversion/use-native-conversion";
 import type { VendorName } from "@/integrations/supabase/types";
 
 const EMPTY_QUOTE_DIAGNOSTICS: QuoteDiagnostics = {
@@ -1120,6 +1122,15 @@ export function useClientPartController(
     () => sortQuoteOptionsForPreset(quoteOptions, activePreset ?? "cheapest"),
     [activePreset, quoteOptions],
   );
+  const partNeedsConvertedStep =
+    Boolean(partDetail?.part?.cadFile && /\.(sldprt|sldasm)$/i.test(partDetail.part.cadFile.original_name)) &&
+    !partDetail?.part?.derivedStepFile;
+  const nativeConversionQuery = useNativeConversion(partDetail?.part?.cadFile?.id ?? null, partNeedsConvertedStep);
+  const nativeConversionStatus: NativeConversionStatus | null = !partNeedsConvertedStep
+    ? null
+    : nativeConversionQuery.isPending
+      ? "loading"
+      : nativeConversionQuery.data?.conversion?.status ?? null;
   const sourcingResult = useMemo(
     () => {
       const result = buildClientSourcingResult({
@@ -1131,6 +1142,7 @@ export function useClientPartController(
         })),
         automaticCollectionEnabled: quoteCollectionMode.automaticEnabled,
         capabilityDataAvailable: !vendorCapabilityProfilesQuery.isError,
+        nativeConversionStatus,
       });
 
       if (
@@ -1143,6 +1155,7 @@ export function useClientPartController(
       return result;
     },
     [
+      nativeConversionStatus,
       partDetail?.part,
       quoteCollectionMode.automaticEnabled,
       sourcingCandidates,
@@ -1753,14 +1766,17 @@ export function useClientPartController(
   };
 
   /** Saves a field patch over the server draft; resolves false when nothing was saved. */
-  const saveRequestPatch = async (next: Partial<ClientPartRequestUpdateInput>): Promise<boolean> => {
+  const saveRequestPatch = async (
+    next: Partial<ClientPartRequestUpdateInput>,
+    base: ClientPartRequestUpdateInput | null = fallbackRequestDraft,
+  ): Promise<boolean> => {
     // The server draft still holds the override a pending reset removes (OVD-1155).
-    if (!fallbackRequestDraft || resetFieldMutation.isPending || resetRefreshRequired) {
+    if (!base || resetFieldMutation.isPending || resetRefreshRequired) {
       return false;
     }
 
     const payload = {
-      ...fallbackRequestDraft,
+      ...base,
       ...next,
     } satisfies ClientPartRequestUpdateInput;
     const preservedDraft = requestDraft ? { ...requestDraft, ...next } : payload;
@@ -1803,6 +1819,11 @@ export function useClientPartController(
    * so the popup keeps the denial; the popup re-runs the check after success.
    */
   const handleApplyQuoteRequestFix = async (fix: QuoteRequestFix): Promise<void> => {
+    if (fix === "save_request_details") {
+      // Approve exactly what is on screen, including edits not yet saved.
+      if (!(await saveRequestPatch({}, requestDraft ?? fallbackRequestDraft))) throw new Error("The request details were not saved.");
+      return;
+    }
     if (fix === "use_6061_t6") {
       if (!(await saveRequestPatch({ material: BETA_6061_T6_MATERIAL }))) {
         throw new Error("The material change was not saved.");

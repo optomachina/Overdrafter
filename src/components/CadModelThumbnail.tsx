@@ -13,7 +13,17 @@ interface CadModelThumbnailProps {
   readonly onFallbackAction?: () => void;
   /** Disable motion when comparing exact candidates; existing thumbnail behavior defaults to rotation. */
   readonly autoRotate?: boolean;
+  /**
+   * `fit` (OVD-1227): frame the model's bounds to fill the viewport, refitting on resize until the user
+   * orbits. `default` keeps the fixed-distance thumbnail camera.
+   */
+  readonly framing?: "default" | "fit";
 }
+
+/** Headroom around a fitted model, so its silhouette never touches the frame. */
+const FIT_MARGIN = 1.08;
+/** Azimuths sampled while auto-rotating, so no turn clips the model. */
+const FIT_ROTATION_SAMPLES = 16;
 
 /**
  * Renders an interactive CAD thumbnail for previewable STEP files and a fallback
@@ -25,6 +35,7 @@ export function CadModelThumbnail({
   fallbackActionLabel = "Download CAD file",
   onFallbackAction,
   autoRotate = true,
+  framing = "default",
 }: CadModelThumbnailProps) {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const previewable = useMemo(() => isStepPreviewableFile(source.fileName), [source.fileName]);
@@ -126,8 +137,41 @@ export function CadModelThumbnail({
         const size = bounds.getSize(new THREE.Vector3());
         const maxDimension = Math.max(size.x, size.y, size.z, 1);
 
+        const fit = framing === "fit";
         modelGroup.position.sub(center);
-        modelGroup.position.y += maxDimension * 0.06;
+        if (!fit) {
+          modelGroup.position.y += maxDimension * 0.06;
+        }
+
+        const viewDirection = new THREE.Vector3(1, 0.82, 1.15).normalize();
+        const worldUp = new THREE.Vector3(0, 1, 0);
+        const fittedBounds = new THREE.Box3().setFromObject(modelGroup);
+        const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((index) => new THREE.Vector3(
+          index & 1 ? fittedBounds.max.x : fittedBounds.min.x,
+          index & 2 ? fittedBounds.max.y : fittedBounds.min.y,
+          index & 4 ? fittedBounds.max.z : fittedBounds.min.z,
+        ));
+        // The distance at which every bounding-box corner projects inside the frustum, for each sampled azimuth.
+        const fitDistance = (aspect: number) => {
+          const verticalTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+          const horizontalTan = verticalTan * aspect;
+          const samples = autoRotate ? FIT_ROTATION_SAMPLES : 1;
+          let needed = 0;
+          for (let sample = 0; sample < samples; sample += 1) {
+            const direction = viewDirection.clone().applyAxisAngle(worldUp, (2 * Math.PI * sample) / samples);
+            const right = new THREE.Vector3().crossVectors(worldUp, direction).normalize();
+            const up = new THREE.Vector3().crossVectors(direction, right).normalize();
+            for (const corner of corners) {
+              const along = corner.dot(direction);
+              needed = Math.max(
+                needed,
+                along + Math.abs(corner.dot(right)) / horizontalTan,
+                along + Math.abs(corner.dot(up)) / verticalTan,
+              );
+            }
+          }
+          return needed * FIT_MARGIN;
+        };
 
         const distance = maxDimension * 2.3;
         camera.position.set(distance, distance * 0.82, distance * 1.15);
@@ -140,6 +184,11 @@ export function CadModelThumbnail({
         nextControls.enablePan = false;
         nextControls.minDistance = maxDimension * 0.7;
         nextControls.maxDistance = maxDimension * 5;
+        // Refit on resize only until the user takes the camera.
+        let userMovedCamera = false;
+        nextControls.addEventListener("start", () => {
+          userMovedCamera = true;
+        });
         nextControls.autoRotate = autoRotate;
         nextControls.autoRotateSpeed = 2;
         nextControls.target.set(0, 0, 0);
@@ -158,6 +207,12 @@ export function CadModelThumbnail({
           // its container and offset model centering.
           nextRenderer.setSize(width, height, true);
           camera.aspect = width / height;
+          if (fit && !userMovedCamera) {
+            const fitted = fitDistance(camera.aspect);
+            nextControls.maxDistance = Math.max(maxDimension * 5, fitted * 2);
+            camera.far = Math.max(maxDimension * 20, fitted * 4);
+            camera.position.setLength(fitted);
+          }
           camera.updateProjectionMatrix();
         };
 
@@ -211,7 +266,7 @@ export function CadModelThumbnail({
       renderer?.dispose();
       host.replaceChildren();
     };
-  }, [previewable, source, source.cacheKey, source.fileName, autoRotate]);
+  }, [previewable, source, source.cacheKey, source.fileName, autoRotate, framing]);
 
   return (
     <div

@@ -6,12 +6,14 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { authorizeLiveEvaluationInput, sha256File } from "../liveEvaluationFiles";
+import { sendCutSendSyntheticPlate } from "./fixtures/sendcutsendSyntheticPlate";
 import { VendorAutomationError, type VendorQuoteAdapterInput, type WorkerConfig } from "../types";
 import {
   type ProviderPortalConfigurationCapability,
   type ProviderPortalReadCapability,
   type ProviderPortalSessionCapability,
   type ProviderPortalSessionCheckResult,
+  buildExpectedProviderPortalApproval,
   runProviderPortalKernel,
 } from "./providerPortalKernel";
 import {
@@ -26,6 +28,7 @@ import {
   SENDCUTSEND_ALLOWED_HOSTS,
   SENDCUTSEND_OFF_HOST_ALLOWLIST,
   SENDCUTSEND_SHEET_LOCATORS,
+  SENDCUTSEND_SHEET_STOCKS,
   SENDCUTSEND_SHEET_SELECTORS,
   type SendCutSendWizardWalk,
 } from "./sendcutsendPortal";
@@ -161,9 +164,88 @@ describe("SendCutSend sheet portal definition", () => {
     )).rejects.toMatchObject({ payload: { terminalState: "unsupported", reason: "exact_provider_approval_mismatch" } });
     expect(launchBrowser).not.toHaveBeenCalled();
   });
+
+  it.each([1, 10, 100])("stops an eligible 0.250 in plate with round holes before page interaction at quantity %s", async (quantity) => {
+    const cad = sendCutSendSyntheticPlate(0.250);
+    expect(inspectSendCutSendFlatPlate({ fileName: "plate.step", buffer: Buffer.from(cad) })).toBeCloseTo(0.250, 9);
+    const input = await sheetInput({ cad, quantity, spec: {
+      process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.250,
+    } });
+    input.providerPortalExecutionScope = { cadPath: input.stagedCadFile!.localPath, drawingPath: null, requestedQuantities: [quantity] };
+    const definition = buildSendCutSendSheetPortalDefinition();
+    input.providerPortalApproval = buildExpectedProviderPortalApproval(definition, input) ?? undefined;
+    const launch = vi.spyOn(chromium, "launch");
+    const launchBrowser = vi.fn();
+    const result = await runProviderPortalKernel(
+      definition, { workerTempDir: os.tmpdir(), browserTimeoutMs: 1_000 } as WorkerConfig, input, { launchBrowser },
+    );
+    expect(result).toMatchObject({
+      state: "unsupported", reason: "sendcutsend_stock_tile_unverified", providerMutationPossible: false, offers: [], url: null,
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(launchBrowser).not.toHaveBeenCalled();
+  });
 });
 
 describe("SendCutSend sheet envelope", () => {
+  it("freezes the stock table with explicit tile evidence and material proof", () => {
+    expect(Object.isFrozen(SENDCUTSEND_SHEET_STOCKS)).toBe(true);
+    expect(SENDCUTSEND_SHEET_STOCKS).toEqual([
+      expect.objectContaining({ thicknessInch: 0.125, thickness: ".125", type: "6061 T6 Aluminum", tileEvidence: "captured" }),
+      expect.objectContaining({ thicknessInch: 0.250, thickness: ".250", type: "6061 T6 Aluminum", tileEvidence: "pending_live_evaluation" }),
+    ]);
+    expect(SENDCUTSEND_SHEET_STOCKS.every(Object.isFrozen)).toBe(true);
+  });
+
+  it.each([
+    [0.125, "eligible", "sendcutsend_sheet_envelope_match"],
+    [0.250, "unsupported", "sendcutsend_stock_tile_unverified"],
+  ] as const)("proves the 24 x 24 x %s in plate with four round through-holes before checking tile evidence", async (thickness, state, reason) => {
+    const cad = sendCutSendSyntheticPlate(thickness);
+    expect(inspectSendCutSendFlatPlate({ fileName: "plate.step", buffer: Buffer.from(cad) })).toBeCloseTo(thickness, 9);
+    const input = await sheetInput({ cad, spec: {
+      process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: thickness,
+    } });
+    expect(assessSendCutSendSheetEligibility(input)).toEqual({ state, reason });
+  });
+
+  it.each(["countersink", "blind", "counterbore"] as const)("refuses the synthetic %s", async (feature) => {
+    const input = await sheetInput({ cad: sendCutSendSyntheticPlate(0.250, feature), spec: {
+      process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.250,
+    } });
+    expect(assessSendCutSendSheetEligibility(input)).toEqual({ state: "unsupported", reason: "sendcutsend_sheet_geometry_unverified" });
+  });
+
+  it("refuses a 0.200 in plate because it has no reviewed stock", async () => {
+    const input = await sheetInput({ cad: sendCutSendSyntheticPlate(0.200), spec: {
+      process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.200,
+    } });
+    expect(assessSendCutSendSheetEligibility(input)).toEqual({ state: "unsupported", reason: "sendcutsend_thickness_outside_sheet_envelope" });
+  });
+
+  it.each([
+    [0.125, 0.250], [0.250, 0.125], [0.250, 0.200],
+  ])("refuses declared %s with STEP-measured %s", async (declared, measured) => {
+    expect(assessSendCutSendSheetEligibility(await sheetInput({ cad: sendCutSendSyntheticPlate(measured), spec: {
+      process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: declared,
+    } }))).toEqual({ state: "unsupported", reason: "sendcutsend_geometry_thickness_mismatch" });
+  });
+
+  it.each([
+    [0.126, 0.124, "eligible", "sendcutsend_sheet_envelope_match"],
+    [0.249, 0.251, "unsupported", "sendcutsend_stock_tile_unverified"],
+    [0.2509, 0.2491, "unsupported", "sendcutsend_stock_tile_unverified"],
+    [0.2511, 0.2500, "unsupported", "sendcutsend_thickness_outside_sheet_envelope"],
+    [0.2500, 0.2489, "unsupported", "sendcutsend_geometry_thickness_mismatch"],
+    [NaN, 0.250, "unsupported", "sendcutsend_thickness_outside_sheet_envelope"],
+    [Infinity, 0.250, "unsupported", "sendcutsend_thickness_outside_sheet_envelope"],
+    ["0.250", 0.250, "unsupported", "sendcutsend_thickness_outside_sheet_envelope"],
+  ])("matches both declared %s and measured %s against the reviewed stock tolerance", async (declared, measured, state, reason) => {
+    expect(assessSendCutSendSheetEligibility(await sheetInput({ cad: sendCutSendSyntheticPlate(measured), spec: {
+      process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: declared,
+    } }))).toEqual({ state, reason });
+  });
+
   it("admits the synthetic 0.125 in 6061-T6 plate", async () => {
     expect(assessSendCutSendSheetEligibility(await sheetInput())).toEqual({
       state: "eligible",
@@ -175,7 +257,7 @@ describe("SendCutSend sheet envelope", () => {
     ["another material", { material: "5052-H32 aluminum" }, "sendcutsend_material_outside_sheet_envelope"],
     ["a CNC process", { spec: { process: "cnc_machining", geometryFamily: "flat_sheet", sheetThicknessInch: 0.125 } },
       "sendcutsend_process_outside_sheet_envelope"],
-    ["another declared thickness", { spec: { process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.25 } },
+    ["another declared thickness", { spec: { process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.2 } },
       "sendcutsend_thickness_outside_sheet_envelope"],
     ["a quantity above the evaluated range", { quantity: 101 }, "sendcutsend_quantity_outside_sheet_envelope"],
     ["a drawing", { drawing: true }, "sendcutsend_sheet_files_outside_envelope"],
@@ -333,10 +415,50 @@ function fakeWizard(options: {
 }
 
 describe("SendCutSend wizard walk", () => {
+  it.each(SENDCUTSEND_SHEET_STOCKS.flatMap((stock) => [1, 10, 100].map((quantity) => ({ stock, quantity }))))(
+    "gates $stock.thickness stock at quantity $quantity before configuring or pricing", async ({ stock, quantity }) => {
+      const input = await sheetInput({ quantity, cad: sendCutSendSyntheticPlate(stock.thicknessInch), spec: {
+        process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: stock.thicknessInch,
+      } });
+      const wizard = fakeWizard({ thicknesses: [".125", ".250"] });
+      const walk = { ...newSendCutSendWizardWalk(), sessionConfirmed: true };
+      if (stock.tileEvidence !== "captured") {
+        expect(assessSendCutSendSheetEligibility(input)).toEqual({ state: "unsupported", reason: "sendcutsend_stock_tile_unverified" });
+        const configuration = { click: vi.fn(), fill: vi.fn(), select: vi.fn() };
+        await expect(configureSendCutSendSheet(configuration, input, walk, FAST)).rejects.toMatchObject({
+          payload: { terminalState: "unsupported", reason: "sendcutsend_stock_tile_unverified", providerMutationPossible: false },
+        });
+        expect(configuration.click).not.toHaveBeenCalled();
+        expect(configuration.fill).not.toHaveBeenCalled();
+        expect(configuration.select).not.toHaveBeenCalled();
+        expect(walk.thicknessSelected).toBe(false);
+        return;
+      }
+      expect(assessSendCutSendSheetEligibility(input).state).toBe("eligible");
+      await configureSendCutSendSheet(wizard.configuration, input, walk, FAST);
+      expect(wizard.calls.slice(-3)).toEqual(["materialType:6061 T6 Aluminum", `thickness:${stock.thickness}`, `quantity:${quantity}`]);
+      expect(walk.stock).toBe(stock);
+      expect(walk.thicknessSelected).toBe(true);
+      const reader = fakeReader({ ...CRUMBS, [L.selectedSkuTitles]: [stock.thickness], [L.unitPrice]: ["$10.00"], [L.totalPrice]: [`$${quantity * 10}.00`] });
+      const [offer] = await extractSendCutSendSheetOffers(reader, quantity, walk, FAST);
+      expect(offer).toMatchObject({ providerOptionId: stock.sku, providerLabel: `SendCutSend 6061 T6 Aluminum ${stock.thickness} in sheet`, quantity,
+        unitPriceUsd: { value: 10 }, totalPriceUsd: { value: quantity * 10 } });
+    },
+  );
+
+  it("does not reuse proof of a previous stock click when a walk restarts at thickness", async () => {
+    const walk = { typeSelected: true, thicknessSelected: true, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: true };
+    const wizard = fakeWizard({ start: "sku", thicknesses: [".125"] });
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
+    expect(walk.stock).toBe(SENDCUTSEND_SHEET_STOCKS[0]);
+    expect(walk.thicknessSelected).toBe(false);
+    expect(wizard.state.quantity).toBeNull();
+  });
+
   it("walks method, group, category, type and thickness in order, then sets the quantity", async () => {
     const wizard = fakeWizard({ processingPolls: 3 });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, FAST);
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
     expect(wizard.calls).toEqual([
       "productionMethod:Sheet Cutting",
       "materialGroup:Metals",
@@ -345,13 +467,13 @@ describe("SendCutSend wizard walk", () => {
       "thickness:.125",
       "quantity:1",
     ]);
-    expect(walk).toEqual({ typeSelected: true, thicknessSelected: true, sessionConfirmed: false });
+    expect(walk).toEqual({ typeSelected: true, thicknessSelected: true, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: false });
   });
 
   it("starts from whichever step the wizard opens on", async () => {
     const wizard = fakeWizard({ start: "group" });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, FAST);
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
     expect(wizard.calls[0]).toBe("materialGroup:Metals");
     expect(walk.thicknessSelected).toBe(true);
   });
@@ -359,15 +481,15 @@ describe("SendCutSend wizard walk", () => {
   it("does not trust a thickness picked under a type it did not choose", async () => {
     const wizard = fakeWizard({ start: "sku" });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, FAST);
-    expect(walk).toEqual({ typeSelected: false, thicknessSelected: false, sessionConfirmed: false });
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
+    expect(walk).toEqual({ typeSelected: false, thicknessSelected: false, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: false });
     expect(wizard.calls).toEqual(["thickness:.125"]);
   });
 
   it("re-clicks a type tile that ignored the click, then proves the walk", async () => {
     const wizard = fakeWizard({ start: "type", ignoredTypeClicks: 1 });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, FAST);
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
     expect(wizard.calls).toEqual(["materialType:6061 T6 Aluminum", "materialType:6061 T6 Aluminum", "thickness:.125", "quantity:1"]);
     expect(walk.thicknessSelected).toBe(true);
   });
@@ -375,7 +497,7 @@ describe("SendCutSend wizard walk", () => {
   it("spaces re-clicks so a still-processing tile is not exhausted at once", async () => {
     const wizard = fakeWizard({ start: "type", ignoredTypeClicks: 5 });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, { ...FAST, reclickAfterMs: 1_000 });
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, { ...FAST, reclickAfterMs: 1_000 });
     expect(wizard.calls).toEqual(["materialType:6061 T6 Aluminum"]);
     expect(walk.thicknessSelected).toBe(false);
   });
@@ -383,7 +505,7 @@ describe("SendCutSend wizard walk", () => {
   it("clears the type when the wizard falls back to an earlier step", async () => {
     const wizard = fakeWizard({ start: "type", bounceAfterType: true });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, FAST);
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
     expect(wizard.calls).toEqual([
       "materialType:6061 T6 Aluminum",
       "materialGroup:Metals",
@@ -392,14 +514,14 @@ describe("SendCutSend wizard walk", () => {
       "thickness:.125",
       "quantity:1",
     ]);
-    expect(walk).toEqual({ typeSelected: true, thicknessSelected: true, sessionConfirmed: false });
+    expect(walk).toEqual({ typeSelected: true, thicknessSelected: true, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: false });
   });
 
   it("never substitutes a neighbouring thickness", async () => {
     const wizard = fakeWizard({ start: "format", thicknesses: [".100", ".187"] });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, FAST);
-    expect(walk).toEqual({ typeSelected: true, thicknessSelected: false, sessionConfirmed: false });
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
+    expect(walk).toEqual({ typeSelected: true, thicknessSelected: false, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: false });
     expect(wizard.calls.some((call) => call.startsWith("thickness"))).toBe(false);
     expect(wizard.state.quantity).toBeNull();
   });
@@ -407,14 +529,14 @@ describe("SendCutSend wizard walk", () => {
   it("ends the walk without a guess when no wizard step appears", async () => {
     const wizard = fakeWizard({ processingPolls: 10_000 });
     const walk = newSendCutSendWizardWalk();
-    await configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, walk, FAST);
+    await configureSendCutSendSheet(wizard.configuration, await sheetInput(), walk, FAST);
     expect(wizard.calls).toEqual([]);
     expect(walk.thicknessSelected).toBe(false);
   });
 
   it("stops in selector drift when the quantity control never appears", async () => {
     const wizard = fakeWizard({ start: "format", quantityControl: false });
-    await expect(configureSendCutSendSheet(wizard.configuration, { requestedQuantity: 1 }, newSendCutSendWizardWalk(), FAST))
+    await expect(configureSendCutSendSheet(wizard.configuration, await sheetInput(), newSendCutSendWizardWalk(), FAST))
       .rejects.toMatchObject({ payload: { terminalState: "selector_drift", reason: "sendcutsend_quantity_control_missing" } });
   });
 });
@@ -444,12 +566,30 @@ function fakeReader(texts: Record<string, string[] | string[][]>): ProviderPorta
   };
 }
 
-const walked: SendCutSendWizardWalk = { typeSelected: true, thicknessSelected: true, sessionConfirmed: true };
+const walked: SendCutSendWizardWalk = { typeSelected: true, thicknessSelected: true, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: true };
 const CRUMBS = { [L.materialCrumbs]: ["Categories", "Metals", "Aluminum", "6061 T6 Aluminum"] };
 /** A repricing summary that changes on every read. */
 const ALTERNATING = Array.from({ length: 10_000 }, (_value, index) => [index % 2 === 0 ? "$31.40" : "$31.50"]);
 
 describe("SendCutSend summary price", () => {
+  it.each([
+    ["another selected thickness", true, { [L.selectedSkuTitles]: [".125"], [L.skuTitles]: [".125", ".250"] }, "sendcutsend_material_path_incomplete"],
+    ["a disabled .250", false, { [L.disabledSkuTitles]: [".250"], [L.skuTitles]: [".125", ".250"] }, "sendcutsend_thickness_unavailable"],
+    ["no .250 tile", false, { [L.skuTitles]: [".125"] }, "sendcutsend_thickness_not_offered"],
+    ["an alloy mismatch", true, { [L.selectedSkuTitles]: [".250"], [L.materialCrumbs]: ["Categories", "Metals", "Aluminum", "5052 H32 Aluminum"] }, "sendcutsend_material_unverified"],
+  ])("withholds the 0.250 offer for %s", async (_label, thicknessSelected, texts, reason) => {
+    const walk = { ...walked, stock: SENDCUTSEND_SHEET_STOCKS[1], thicknessSelected };
+    const reader = fakeReader({ ...CRUMBS, ...texts, [L.unitPrice]: ["$10.00"], [L.totalPrice]: ["$10.00"] });
+    await expect(extractSendCutSendSheetOffers(reader, 1, walk, FAST)).rejects.toMatchObject({ payload: { reason } });
+    expect(reader.reads).not.toContain(L.unitPrice);
+  });
+
+  it("rechecks the configured .250 selection after the price settles", async () => {
+    const reader = fakeReader({ ...CRUMBS, [L.selectedSkuTitles]: [[".250"], [".125"]], [L.unitPrice]: ["$10.00"], [L.totalPrice]: ["$10.00"] });
+    await expect(extractSendCutSendSheetOffers(reader, 1, { ...walked, stock: SENDCUTSEND_SHEET_STOCKS[1] }, FAST))
+      .rejects.toMatchObject({ payload: { reason: "sendcutsend_material_path_incomplete" } });
+  });
+
   it("returns one anchored USD offer once the price settles", async () => {
     const reader = fakeReader({
       ...CRUMBS,
@@ -501,7 +641,7 @@ describe("SendCutSend summary price", () => {
       .rejects.toMatchObject({ payload: { terminalState, reason, vendor: "sendcutsend" } });
   });
 
-  const typed: SendCutSendWizardWalk = { typeSelected: true, thicknessSelected: false, sessionConfirmed: true };
+  const typed: SendCutSendWizardWalk = { typeSelected: true, thicknessSelected: false, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: true };
   it.each([
     ["the thickness is disabled", typed, { ...CRUMBS, [L.disabledSkuTitles]: [".125"], [L.skuTitles]: [".100", ".125"] },
       "configuration_required", "sendcutsend_thickness_unavailable"],
@@ -513,7 +653,7 @@ describe("SendCutSend summary price", () => {
     ["the walk never reached the stock", { ...newSendCutSendWizardWalk(), sessionConfirmed: true }, {}, "selector_drift", "sendcutsend_material_path_incomplete"],
     ["another thickness is selected", walked, { ...CRUMBS, [L.selectedSkuTitles]: [".100"], [L.skuTitles]: [".100", ".125"] },
       "selector_drift", "sendcutsend_material_path_incomplete"],
-    ["the type was not chosen this run", { typeSelected: false, thicknessSelected: false, sessionConfirmed: true }, { ...CRUMBS, [L.selectedSkuTitles]: [".125"] },
+    ["the type was not chosen this run", { typeSelected: false, thicknessSelected: false, stock: SENDCUTSEND_SHEET_STOCKS[0], sessionConfirmed: true }, { ...CRUMBS, [L.selectedSkuTitles]: [".125"] },
       "selector_drift", "sendcutsend_material_path_incomplete"],
     ["the page shows another alloy", walked,
       { [L.materialCrumbs]: ["Categories", "Metals", "Aluminum", "5052 H32 Aluminum"], [L.selectedSkuTitles]: [".125"] },

@@ -109,6 +109,66 @@ function coercePdfBlob(blob: Blob, file: StoredFileLike): Blob {
   return blob;
 }
 
+/** Read a bounded prefix, even when the server ignores the Range header. */
+export async function readStoredFilePrefix(file: StoredFileLike, limit: number): Promise<Uint8Array> {
+  const access = await resolveStoredFileAccess(file);
+  const response = await fetch(access.url, { headers: { Range: `bytes=0-${limit - 1}` } });
+  if (!response.ok || !response.body) throw new Error("Unable to read file prefix.");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (length < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value.subarray(0, limit - length);
+      chunks.push(chunk);
+      length += chunk.length;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const result = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
+  return result;
+}
+
+/**
+ * Read the last `limit` bytes. If the server ignores the Range header and answers 200 with a
+ * body far larger than the window, abort without reading it and return null.
+ */
+export async function readStoredFileTail(file: StoredFileLike, limit: number): Promise<Uint8Array | null> {
+  const access = await resolveStoredFileAccess(file);
+  const response = await fetch(access.url, { headers: { Range: `bytes=-${limit}` } });
+  if (!response.ok || !response.body) throw new Error("Unable to read file tail.");
+  const reader = response.body.getReader();
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (response.status === 200 && Number.isFinite(declaredLength) && declaredLength > limit * 4) {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
+  let tail = new Uint8Array(0);
+  let received = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      // A chunked 200 has no content-length; cap the streamed total the same way.
+      if (response.status === 200 && received > limit * 4) return null;
+      const merged = new Uint8Array(Math.min(limit, tail.length + value.length));
+      const keepTail = merged.length - Math.min(value.length, merged.length);
+      merged.set(tail.subarray(tail.length - keepTail), 0);
+      merged.set(value.subarray(value.length - (merged.length - keepTail)), keepTail);
+      tail = merged;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return tail;
+}
+
 export async function downloadStoredFileBlob(file: StoredFileLike): Promise<Blob> {
   if (isFixtureStoredFile(file)) {
     const response = await fetch(resolveFixtureAssetUrl(file.storage_path));

@@ -67,6 +67,7 @@ export type ProviderRecommendation = {
 export type UnsupportedPackageReason =
   | "part_not_ready"
   | "step_required"
+  | "step_converting"
   | "material_unresolved"
   | "unsupported_material"
   | "process_unresolved"
@@ -93,6 +94,9 @@ export type ClientSourcingResult =
       explanation: string;
       nextAction: string;
     };
+
+/** Client-read native_cad_conversions state for a native upload; "loading" while that read is in flight. */
+export type NativeConversionStatus = "queued" | "claimed" | "succeeded" | "failed" | "loading";
 
 type SupportedRequirement = {
   processType: "cnc_milling" | "cnc_turning";
@@ -149,6 +153,24 @@ function normalizeMaterial(value: string | null | undefined) {
 function isStepFileName(fileName: string | null | undefined) {
   const normalized = fileName?.trim().toLowerCase() ?? "";
   return normalized.endsWith(".step") || normalized.endsWith(".stp");
+}
+
+/**
+ * Whether the server dispatch resolvers accept a native part (.sldprt/.sldasm) whose STEP is only
+ * derived. They do once the derived-STEP quote migrations are applied (the server resolves and
+ * verifies the derived STEP); while false, the client must not show such a part as quote-ready.
+ */
+export const SERVER_ACCEPTS_NATIVE_DERIVED_STEP = true;
+
+let nativeDerivedStepOverride: boolean | null = null;
+
+/** Test seam: pass a boolean to override the flag, or null to restore it. */
+export function setNativeDerivedStepOverrideForTest(value: boolean | null) {
+  nativeDerivedStepOverride = value;
+}
+
+function acceptsNativeDerivedStep() {
+  return nativeDerivedStepOverride ?? SERVER_ACCEPTS_NATIVE_DERIVED_STEP;
 }
 
 function asRecord(value: Json | undefined): Record<string, Json | undefined> | null {
@@ -475,8 +497,32 @@ function isPlaceholderMaterial(material: string | null): boolean {
   return material?.trim().toLowerCase() === "unknown material";
 }
 
+const NATIVE_CAD_FILE_PATTERN = /\.(sldprt|sldasm)$/i;
+
+/** Presentation only: a native part whose STEP is still on its way is not asked for a STEP. */
+function resolveNativeConversionStatus(
+  part: PartAggregate,
+  status: NativeConversionStatus | null | undefined,
+): Extract<ClientSourcingResult, { outcome: "unsupported_package" }> | null {
+  if (!part.cadFile || !NATIVE_CAD_FILE_PATTERN.test(part.cadFile.original_name) || !status || status === "failed") {
+    return null;
+  }
+
+  const generating = status === "queued" || status === "claimed" || status === "loading";
+  return {
+    outcome: "unsupported_package",
+    reason: "step_converting",
+    title: generating ? "Generating STEP from SolidWorks\u2026" : "Checking converted STEP\u2026",
+    explanation: generating
+      ? "The converted STEP model is being generated from the SolidWorks file."
+      : "The converted STEP model is being checked before provider guidance is shown.",
+    nextAction: "No action needed; this updates when conversion finishes.",
+  };
+}
+
 function resolveSupportedRequirement(
   part: PartAggregate | null,
+  nativeConversionStatus?: NativeConversionStatus | null,
 ): SupportedRequirement | Exclude<ClientSourcingResult, { outcome: "live_offers_available" | "provider_recommendations_available" }> {
   if (!part) {
     return {
@@ -488,7 +534,24 @@ function resolveSupportedRequirement(
     };
   }
 
-  if (!isStepFileName(part.cadFile?.original_name)) {
+  const ownCadIsStep = isStepFileName(part.cadFile?.original_name);
+  const hasDerivedStep = isStepFileName(part.derivedStepFile?.original_name);
+  if (!ownCadIsStep && hasDerivedStep && !acceptsNativeDerivedStep()) {
+    return {
+      outcome: "unsupported_package",
+      reason: "step_required",
+      title: "Converted STEP can't be quoted yet",
+      explanation: "The STEP converted from the SolidWorks file can't be quoted yet.",
+      nextAction: "Upload a STEP file of this part to quote it now.",
+    };
+  }
+
+  if (!ownCadIsStep && !hasDerivedStep) {
+    const converting = resolveNativeConversionStatus(part, nativeConversionStatus);
+    if (converting) {
+      return converting;
+    }
+
     return {
       outcome: "unsupported_package",
       reason: "step_required",
@@ -734,9 +797,10 @@ export function buildClientSourcingResult(input: {
   liveOffers: readonly SourcingLiveOfferCandidate[];
   automaticCollectionEnabled: boolean;
   capabilityDataAvailable?: boolean;
+  nativeConversionStatus?: NativeConversionStatus | null;
   now?: Date;
 }): ClientSourcingResult {
-  const requirement = resolveSupportedRequirement(input.part);
+  const requirement = resolveSupportedRequirement(input.part, input.nativeConversionStatus);
 
   if ("outcome" in requirement) {
     return requirement;

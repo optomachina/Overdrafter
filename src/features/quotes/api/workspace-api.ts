@@ -38,7 +38,7 @@ import {
   isJobArchivingSchemaUnavailable,
   markClientActivityFeedAvailability,
 } from "./shared/schema-runtime";
-import { buildClientPartAggregateFromMetadata } from "./shared/normalizers";
+import { buildClientPartAggregateFromMetadata, findDerivedStepFile } from "./shared/normalizers";
 import {
   buildJobPartSummaries,
   buildJobSelectionState,
@@ -54,6 +54,8 @@ import {
 } from "./jobs-api";
 import { fetchProjectJobMembershipsByJobIds } from "./projects-api";
 import { fetchPublishedPackagesByJobIds } from "./packages-api";
+import { fetchImportedRootKinds } from "./imported-part-collection-api";
+import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 
 const EMPTY_QUOTE_DIAGNOSTICS: QuoteDiagnostics = {
   rawQuoteRowCount: 0,
@@ -508,6 +510,7 @@ export async function fetchClientQuoteWorkspaceByJobIds(
         : {
             ...primaryPart,
             cadFile: primaryPart.cad_file_id ? fileById.get(primaryPart.cad_file_id) ?? null : null,
+            derivedStepFile: findDerivedStepFile(jobFiles, primaryPart.cad_file_id ? fileById.get(primaryPart.cad_file_id) ?? null : null),
             drawingFile: primaryPart.drawing_file_id ? fileById.get(primaryPart.drawing_file_id) ?? null : null,
             extraction: null,
             approvedRequirement: null,
@@ -579,13 +582,16 @@ export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
   }
 
   const jobIds = jobs.map((job) => job.id);
-  const [summaries, projectMemberships, filesResult] = await Promise.all([
+  const [summaries, projectMemberships, filesResult, importedRootKinds] = await Promise.all([
     fetchJobPartSummariesByJobIds(jobIds),
     fetchProjectJobMembershipsByJobIds(jobIds),
-    // Only used to label assemblies in Trash; never block the list on it.
+    // File names and import root kinds only label assemblies in Trash; never block the list on them.
     Promise.resolve()
       .then(() => supabase.from("job_files").select("job_id, original_name").in("job_id", jobIds))
       .catch(() => null),
+    isCadPackageImportEnabled()
+      ? fetchImportedRootKinds(jobIds).catch(() => new Map<string, string>())
+      : Promise.resolve(new Map<string, string>()),
   ]);
   const files: { job_id: string; original_name: string }[] =
     filesResult && !filesResult.error && Array.isArray(filesResult.data) ? filesResult.data : [];
@@ -609,6 +615,7 @@ export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
     job,
     summary: summariesByJobId.get(job.id) ?? null,
     fileNames: files.filter((file) => file.job_id === job.id).map((file) => file.original_name),
+    importedRootKind: importedRootKinds.get(job.id) ?? null,
     projectNames: [
       ...new Set(
         projectMemberships

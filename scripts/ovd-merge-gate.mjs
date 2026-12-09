@@ -40,9 +40,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { loadRouting, parseBuiltBy } from "./agent-graph/built-by.mjs";
+import { builderLines, loadRouting, parseBuiltBy } from "./agent-graph/built-by.mjs";
 import { isEntryPoint } from "./lib/entry-point.mjs";
-import { pathCandidates } from "./lib/sensitive-paths.mjs";
+import { classifyPaths, loadSensitivePaths, pathCandidates } from "./lib/sensitive-paths.mjs";
 import { ALLOWED_AUTHORS, MARKER_CONTEXT, SCREENER_ID, parseMarkerDescription } from "./lib/jev-screen-marker.mjs";
 import { JEV_MODEL } from "./jev-client.mjs";
 import { APPROVAL_FENCE_INFO, approvalForHead, parseApprovalComments } from "./approval-record.mjs";
@@ -462,16 +462,6 @@ try {
   // Without routing every Built-by line is unattributed (fail closed).
 }
 
-const BUILDER_PREFIXES = ["built-by:", "model-builder:"];
-
-/** The body's Built-by (or legacy Model-builder) lines, lowercased: ids and display names match case-insensitively. */
-function builderLines(body) {
-  return body.split("\n")
-    .map((line) => line.trim().toLowerCase())
-    .filter((line) => BUILDER_PREFIXES.some((prefix) => line.startsWith(prefix)))
-    .map((line) => (line.startsWith("model-builder:") ? "built-by:" + line.slice("model-builder:".length) : line));
-}
-
 /**
  * The builder bot ids in the PR body's Built-by line, parsed by the
  * maintained parser (scripts/agent-graph/built-by.mjs, docs/agent-pr-tags.md),
@@ -859,11 +849,25 @@ const exactPass = (entry, input) => fromVerifierBot(entry)
 /** Separate Opus (when required), Sonnet and QA gates. Retains the all-tier QA floor: no tier waives QA. */
 const reviewerId = (entry) => lower(entry.verdict.verifier?.id);
 
-function reviewGateReasons(exact, opusRequired) {
+/**
+ * The review seats the gate requires: each inner list is one seat, met by a PASS from any model
+ * in it. A sensitive PR needs Opus and a distinct Sonnet, whoever built it; fresh Opus is never its
+ * only independent review. A non-sensitive Claude-built PR (alone or mixed) needs a fresh-session
+ * Opus: routing never sends Claude work to a Claude Sonnet reviewer
+ * (scripts/fixtures/agent-graph/model-routing.v2.yaml), and sameFamilyReasons blocks one that
+ * posts anyway. Any other non-sensitive PR takes Sonnet or Opus, so an Opus review run while the
+ * Built-by line named Claude still counts after that line is corrected on the same head.
+ */
+export function requiredReviewModels({ opusRequired, claudeBuilt }) {
+  if (opusRequired) return [["opus"], ["sonnet"]];
+  return claudeBuilt ? [["opus"]] : [["sonnet", "opus"]];
+}
+
+function reviewGateReasons(exact, opusRequired, claudeBuilt = false) {
   const reasons = [];
   const passes = (model) => exact.filter((entry) => entry.verdict.role === "reviewer" && reviewModel(entry) === model);
-  for (const model of opusRequired ? ["opus", "sonnet"] : ["sonnet"]) {
-    if (!passes(model).length) reasons.push({ code: `${model}_not_pass`, detail: `no independent ${model} review PASS at this exact SHA` });
+  for (const seat of requiredReviewModels({ opusRequired, claudeBuilt })) {
+    if (!seat.some((model) => passes(model).length)) reasons.push({ code: `${seat[0]}_not_pass`, detail: `no independent ${seat.join(" or ")} review PASS at this exact SHA` });
   }
   // Opus and Sonnet need distinct identities: one verifier id cannot satisfy both gates.
   const sonnetIds = passes("sonnet").map(reviewerId);
@@ -1013,6 +1017,40 @@ function requiredCheckReasons(requiredChecks, headSha) {
 const threadsResolved = (snapshot, headSha) => snapshot?.sha === headSha && snapshot?.complete === true
   && Array.isArray(snapshot.threads) && snapshot.threads.every((thread) => thread?.isResolved === true);
 
+
+/**
+ * True when the Opus reviewer seat is required: a changed path, or the old path of a rename,
+ * is sensitive by docs/sensitive-paths.json (scripts/lib/sensitive-paths.mjs classifyPaths, the
+ * check the hosted Claude review runs in scripts/claude-pr-review/prepare.mjs), or the gate's own
+ * sensitive-class result reports a class (SQL content, gate machinery) or is not ok, or that cannot
+ * be decided (no file list, a file with no name, the list unreadable). Only ever stricter than the
+ * hosted review's own choice. Fail closed.
+ */
+export function opusRequiredForFiles(changedFiles, root, classification, loadPaths = loadSensitivePaths) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return true;
+  const paths = [];
+  for (const file of changedFiles) {
+    if (typeof file === "string") {
+      if (file === "") return true;
+      paths.push(file);
+      continue;
+    }
+    if (typeof file?.filename !== "string" || file.filename === "") return true;
+    paths.push(file.filename);
+    if (typeof file.previous_filename === "string" && file.previous_filename !== "") paths.push(file.previous_filename);
+  }
+  // The detector can find sensitivity that a path list cannot show; an unusable result keeps Opus.
+  if (classification !== undefined) {
+    if (classification === null || typeof classification !== "object" || classification.status !== "ok" || !Array.isArray(classification.classes)) return true;
+    if (classification.classes.length > 0) return true;
+  }
+  try {
+    return classifyPaths(paths, loadPaths(root ? { root } : {})).sensitive;
+  } catch {
+    return true;
+  }
+}
+
 /** Enforced decision; all positive evidence is for this exact head. Pure. */
 export function evaluate(given = {}) {
   const input = isRecord(given) ? given : {};
@@ -1023,16 +1061,18 @@ export function evaluate(given = {}) {
   if (!jev.ok) reasons.push({ code: "jev_not_pass", detail: "missing, no_verdict, stale, uncertain, risky or non-independent jev-pr-screen marker (a marker from the PR author, a committer or the merger never counts)" });
   const held = heldCategories(input.changedFiles, input.classification);
   for (const category of held) reasons.push({ code: `held:${category}`, detail: `held category ${category} requires Blaine's separate operation` });
-  // The Jev marker is written by the builder identity, so its tier must not
-  // lower the review requirement: Opus is required at every tier (council 6538642259).
-  const opusRequired = true;
+  // Opus is required only on sensitive (high-risk) PRs: those whose changed paths match
+  // docs/sensitive-paths.json, the same list the hosted Claude review uses to choose its
+  // Opus seat (owner decision, Dec 8 2026). Other PRs pass with Jev, QA and the Sonnet
+  // review. The Jev tier never lowers the requirement. Unknown sensitivity keeps Opus.
+  const opusRequired = opusRequiredForFiles(input.changedFiles, input.sensitivePathsRoot, input.classification ?? null);
   const { entries } = collectVerdicts(input.comments, input.headSha);
   reasons.push(...findingReasons(entries, input));
   const architect = architectReasons(input.comments, input.headSha);
   const exact = entries.filter((entry) => exactPass(entry, input) && isNewest(entry, architect.newest));
   // All counted reviews, including ones beyond the minimum, must be independent.
   reasons.push(
-    ...reviewGateReasons(exact, opusRequired),
+    ...reviewGateReasons(exact, opusRequired, builderFamilies(input.prBody).includes("claude")),
     ...builderReasons(exact, input.prBody),
     ...sameFamilyReasons(exact, input),
     ...architect.reasons,
@@ -1371,12 +1411,18 @@ export function headDiffId({ pr, repo, headSha, baseRef, cwd, token, fetch = tru
 }
 
 const MAX_SCAN_FILES = 200;
-const MAX_SCAN_FILE_BYTES = 256 * 1024;
+// Per file and in total. A file is scanned whole, never in pieces: the held-content patterns
+// match across newlines (`supabase\s+db\s+push`), so a window cut could hide a match.
+// 1 MiB is safe for the patterns (each scan is linear, about 10 ms at this size) and covers
+// the largest test and fixture files in the repository (OVD-1255: a 380 KB test file was refused
+// at the old 256 KiB cap).
+const MAX_SCAN_FILE_BYTES = 1024 * 1024;
 const MAX_SCAN_TOTAL_BYTES = 4 * 1024 * 1024;
 
 /**
  * Scan complete head text, not truncated API patches. Unreadable/binary or
- * oversized work cannot quietly bypass a held operation. No code executes.
+ * oversized work cannot quietly bypass a held operation: every failure throws
+ * and names its file and the limit it crossed. No code executes.
  * Files are read one at a time (inSequence), so a large PR never fans out
  * hundreds of concurrent API reads.
  */
@@ -1385,10 +1431,12 @@ async function scanHeldContent(pull) {
   const held = new Set();
   let scannedBytes = 0;
   const heads = pull.files.filter((file) => file.status !== "removed");
-  for await (const text of inSequence(heads, (file) => pull.readHeadFile(file.filename))) {
-    if (typeof text !== "string" || text.length > MAX_SCAN_FILE_BYTES) throw new Error("held-content scan unreadable or oversized");
-    scannedBytes += Buffer.byteLength(text);
-    if (Buffer.byteLength(text) > MAX_SCAN_FILE_BYTES || scannedBytes > MAX_SCAN_TOTAL_BYTES) throw new Error("held-content scan exceeds byte ceiling");
+  for await (const [file, text] of inSequence(heads, async (file) => [file, await pull.readHeadFile(file.filename)])) {
+    if (typeof text !== "string") throw new Error(`held-content scan: ${file.filename} is unreadable (no text returned)`);
+    const bytes = Buffer.byteLength(text);
+    if (bytes > MAX_SCAN_FILE_BYTES) throw new Error(`held-content scan: ${file.filename} is ${bytes} bytes, over the ${MAX_SCAN_FILE_BYTES}-byte per-file ceiling`);
+    scannedBytes += bytes;
+    if (scannedBytes > MAX_SCAN_TOTAL_BYTES) throw new Error(`held-content scan: the changed files exceed the ${MAX_SCAN_TOTAL_BYTES}-byte total ceiling at ${file.filename}`);
     for (const hold of heldContent(text)) held.add(hold);
   }
   return [...held];

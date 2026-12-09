@@ -24,6 +24,7 @@ import {
   renderPdfFirstPagePreview,
   renderPdfPreviewAssets,
 } from "./extraction/pdfDrawing.js";
+import { sweepDerivedStepScans } from "./derivedStepScan.js";
 import {
   cleanupPaths,
   createRunDir,
@@ -1436,7 +1437,9 @@ export async function handleVendorQuoteTask(
     return;
   }
 
-  const context = await fetchPartContext(supabase, task.part_id);
+  // The quote is made from the derived STEP of a native part (the file lane
+  // registration and dispatch authorization check), never the native file.
+  const context = await fetchPartContext(supabase, task.part_id, { quoteCad: true });
   if (!context.requirement) {
     throw new Error(`No approved requirement found for part ${task.part_id}.`);
   }
@@ -3135,6 +3138,37 @@ export async function main(operationalHost?: OperationalJevHost) {
           source: "worker.reaper",
           message: `Dead-task reaper failed: ${summarizeWorkerError(reaperError)}`,
           error: reaperError,
+        });
+      }
+      // A converted part quotes through its derived STEP, which needs its own
+      // STEP header scan of record. Extraction does not run again after
+      // conversion, so scan any derived STEP that has none (fails closed:
+      // nothing clean is recorded on an error and the next sweep retries).
+      try {
+        const scans = await sweepDerivedStepScans(supabase, config, {
+          onError: (scanError, context) =>
+            logWorkerEvent(runtimeState, {
+              level: "warn",
+              source: "worker.derived_step_scan",
+              message: `Derived STEP scan failed: ${summarizeWorkerError(scanError)}`,
+              error: scanError,
+              context,
+            }),
+        });
+        if (scans.clean + scans.blocked + scans.incomplete > 0) {
+          logWorkerEvent(runtimeState, {
+            level: "info",
+            source: "worker.derived_step_scan",
+            message: "Scanned derived STEP headers.",
+            context: { ...scans },
+          });
+        }
+      } catch (scanSweepError) {
+        logWorkerEvent(runtimeState, {
+          level: "error",
+          source: "worker.derived_step_scan",
+          message: `Derived STEP scan sweep failed: ${summarizeWorkerError(scanSweepError)}`,
+          error: scanSweepError,
         });
       }
       // OVD-722: cancel queued lanes for switched-off providers so none stay

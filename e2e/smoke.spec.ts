@@ -20,7 +20,7 @@ test.describe("client session", () => {
     await page.goto("/?debug=1");
 
     await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
   });
 
   test("keeps the client session after a home page reload", async ({ page }) => {
@@ -29,7 +29,7 @@ test.describe("client session", () => {
     await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible();
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Parts" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
     await expect(page.locator("#auth-email")).toHaveCount(0);
   });
 
@@ -48,7 +48,7 @@ test.describe("client session", () => {
     await page.goto("/?debug=1");
 
     await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Parts" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
 
     await page.getByRole("button", { name: /open account menu/i }).click();
     await page.getByRole("menuitem", { name: "Log out" }).click();
@@ -63,13 +63,13 @@ test.describe("client session", () => {
     await page.locator("form").getByRole("button", { name: /^Log in$/ }).click();
 
     await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
     await expect(page.locator("#auth-email")).toHaveCount(0);
 
     await page.reload({ waitUntil: "domcontentloaded" });
 
     await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
     await expect(page.locator("#auth-email")).toHaveCount(0);
   });
 });

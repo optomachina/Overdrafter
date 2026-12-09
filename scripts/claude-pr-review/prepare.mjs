@@ -4,18 +4,38 @@
  * matcher, and write GitHub Actions outputs. Never prints secret values.
  */
 import { appendFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { builderFamiliesFromBody, loadRouting } from "../agent-graph/built-by.mjs";
 import { isEntryPoint } from "../lib/entry-point.mjs";
 import { classifyPaths, loadSensitivePaths } from "../lib/sensitive-paths.mjs";
 import { ghApiArgs, runGhJson } from "./gh.mjs";
 import {
   GITHUB_ACTIONS_APP_ID,
-  modelForSensitive,
+  reviewSeats,
   shouldRunQa,
   shouldSkip,
   summarizeRequiredChecks,
 } from "./parse.mjs";
 
 const PR_NUMBER = /^[1-9]\d{0,6}$/;
+const ROUTING_FIXTURE = "scripts/fixtures/agent-graph/model-routing.v2.yaml";
+
+/** Routing from the trusted tree; null when it cannot be read (the PR then reviews as unattributed). */
+export function loadTrustedRouting(root) {
+  try {
+    return loadRouting(path.join(root, ROUTING_FIXTURE));
+  } catch {
+    return null;
+  }
+}
+
+// A workflow_run for CI can fire while a required check from another workflow is still
+// running (or for a superseded CI run whose checks never finish at this SHA). Wait a
+// bounded time for the checks instead of spending Claude turns on a verdict that cannot
+// be posted (no green checks, no ci-run evidence).
+export const CHECK_WAIT_ATTEMPTS = 20;
+export const CHECK_WAIT_INTERVAL_MS = 30_000;
+const blockingSleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const HEX40 = /^[0-9a-f]{40}$/;
 
 function ghJson(token, path) {
@@ -66,7 +86,33 @@ export function resolvePrRef(env) {
   return { pr: "", sha: "", baseSha: "", headRepo: "", isDraft: false };
 }
 
-export function prepare({ env, root, loadPaths = loadSensitivePaths, github }) {
+/** The PR's sensitive classes, labels and whether its Built-by line names a Claude builder. */
+function describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }) {
+  const files = github.files(pr).map((file) => file.filename).filter(Boolean);
+  const classified = classifyPaths(files, loadPaths({ root }));
+  return {
+    classes: classified.classes,
+    sensitive: classified.sensitive,
+    labels: (pull.labels ?? []).map((label) => label.name),
+    // The Built-by line is PR-supplied, but it only chooses the seat: the gate rechecks it.
+    claudeBuilt: builderFamiliesFromBody(pull.body, loadRoutingFor(root)).includes("claude"),
+  };
+}
+
+/** Required checks at the SHA, waiting a bounded time while they are pending. */
+function waitForChecks({ github, pr, sha, canWait, sleep, waitAttempts, waitIntervalMs }) {
+  const summarize = () => summarizeRequiredChecks(github.checkRuns(sha), { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
+  let summary = summarize();
+  for (let attempt = 0; canWait && summary.checks === "pending" && attempt < waitAttempts; attempt += 1) {
+    sleep(waitIntervalMs);
+    // A push during the wait supersedes this SHA's checks; stop waiting for them.
+    if (github.pull(pr)?.head?.sha !== sha) break;
+    summary = summarize();
+  }
+  return summary;
+}
+
+export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRoutingFor = loadTrustedRouting, github, sleep = blockingSleep, waitAttempts = CHECK_WAIT_ATTEMPTS, waitIntervalMs = CHECK_WAIT_INTERVAL_MS }) {
   const repo = env.REPOSITORY;
   if (!repo || !repo.includes("/")) throw new Error("REPOSITORY is required");
   const eventName = env.EVENT_NAME ?? "";
@@ -84,29 +130,25 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, github }) {
   let checks = "pending";
   let ciRunUrl = "";
   let labels = [];
+  let claudeBuilt = false;
 
   if (sameRepo && (PR_NUMBER.test(pr) || HEX40.test(sha))) {
-    const pull = PR_NUMBER.test(pr)
-      ? github.pull(pr)
-      : github.pullByHead(sha);
+    const pull = PR_NUMBER.test(pr) ? github.pull(pr) : github.pullByHead(sha);
     if (pull) {
       pr = String(pull.number);
       sha = pull.head?.sha ?? sha;
       baseSha = pull.base?.sha ?? baseSha;
       isDraft = Boolean(pull.draft);
-      const files = github.files(pr).map((file) => file.filename).filter(Boolean);
-      const classified = classifyPaths(files, loadPaths({ root }));
-      classes = classified.classes;
-      sensitive = classified.sensitive;
-      labels = (pull.labels ?? []).map((label) => label.name);
-      const rollup = github.checkRuns(sha);
-      const summary = summarizeRequiredChecks(rollup, { headSha: sha, actionsAppId: GITHUB_ACTIONS_APP_ID });
+      ({ classes, sensitive, labels, claudeBuilt } = describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }));
+      const canWait = sameRepo && !isDraft && hasOauth && hasAppKey && (eventName === "workflow_run" || eventName === "workflow_dispatch")
+        && !(eventName === "workflow_run" && env.WR_CONCLUSION === "cancelled");
+      const summary = waitForChecks({ github, pr, sha, canWait, sleep, waitAttempts, waitIntervalMs });
       checks = summary.checks;
       ciRunUrl = summary.ciRunUrl ?? "";
     }
   }
 
-  const model = modelForSensitive(sensitive);
+  const { model, sonnetSeat } = reviewSeats({ sensitive, claudeBuilt });
   const decision = shouldSkip({
     sameRepo,
     isDraft,
@@ -124,6 +166,8 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, github }) {
     sha,
     base_sha: baseSha,
     model,
+    sonnet_seat: sonnetSeat ? "true" : "false",
+    claude_built: claudeBuilt ? "true" : "false",
     sensitive: sensitive ? "true" : "false",
     classes: classes.join(","),
     checks,
@@ -178,7 +222,7 @@ export function main(env = process.env) {
       `- skip: ${values.skip}${values.skip_reason ? ` (${values.skip_reason})` : ""}`,
       `- pr: ${values.pr || "(none)"}`,
       `- sha: ${values.sha || "(none)"}`,
-      `- model: ${values.model}`,
+      `- model: ${values.model} (sonnet seat: ${values.sonnet_seat}; claude-built: ${values.claude_built})`,
       `- sensitive: ${values.sensitive} (${values.classes || "none"})`,
       `- checks: ${values.checks}`,
       "",

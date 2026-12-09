@@ -32,7 +32,7 @@ if ([string]::IsNullOrWhiteSpace($Token)) {
 }
 if ([string]::IsNullOrWhiteSpace($Token)) { throw 'A converter token is required via -Token or the existing user environment variable.' }
 New-Item -ItemType Directory -Force -Path $InstallDir, (Join-Path $InstallDir 'logs') | Out-Null
-foreach ($file in @('OverdrafterSwConvert.cs', 'ReferencePlan.cs', 'build.cmd', 'run.cmd')) {
+foreach ($file in @('OverdrafterSwConvert.cs', 'ReferencePlan.cs', 'SessionRules.cs', 'build.cmd', 'run.cmd')) {
     $source = Join-Path $PSScriptRoot $file
     $destination = Join-Path $InstallDir $file
     if ([IO.Path]::GetFullPath($source) -ne [IO.Path]::GetFullPath($destination)) { Copy-Item -LiteralPath $source -Destination $destination -Force }
@@ -43,7 +43,7 @@ foreach ($dll in @('SolidWorks.Interop.sldworks.dll', 'SolidWorks.Interop.swcons
 }
 & (Join-Path $InstallDir 'build.cmd')
 if ($LASTEXITCODE -ne 0) { throw "Converter build failed with exit code $LASTEXITCODE" }
-@{ apiBase = $ApiBase; pollSeconds = 20; swExe = $SwExe; tempRoot = (Join-Path $env:TEMP 'ovd-swconv'); workerId = "$env:COMPUTERNAME-sw2022" } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InstallDir 'config.json') -Encoding UTF8
+@{ apiBase = $ApiBase; pollSeconds = 20; swExe = $SwExe; tempRoot = (Join-Path $env:TEMP 'ovd-swconv'); workerId = "$env:COMPUTERNAME-sw2022"; startupTimeoutSeconds = 120; jobTimeoutSeconds = 900; recycleAfterJobs = 40 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InstallDir 'config.json') -Encoding UTF8
 [Environment]::SetEnvironmentVariable('OVERDRAFTER_CONVERTER_TOKEN', $Token, 'User')
 if ($TokenFile -and $RemoveTokenFile) { Remove-Item -LiteralPath $TokenFile -Force }
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name

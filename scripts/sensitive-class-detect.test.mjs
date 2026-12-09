@@ -2838,4 +2838,34 @@ describe("enforced gate machinery overlay", () => {
   it.each(["createBranchProtectionRule","deleteBranchProtectionRule","/branches/main/protection","/repos/o/r/rulesets"])("holds branch protection operations: %s", (text) => {
     expect(heldContent(text)).toContain("branch_protection");
   });
+
+  // OVD-1255: the two path patterns were /\/branches\/[^\s]+\/protection|\/repos\/[^\s]+\/rulesets/i, which is quadratic on
+  // a long whitespace-free token. The linear matcher must hold exactly the same texts.
+  it("holds exactly what the original branch-protection path regex held (differential, seeded)", () => {
+    const original = /\/branches\/[^\s]+\/protection|updateBranchProtectionRule|deleteBranchProtectionRule|createBranchProtectionRule|\/repos\/[^\s]+\/rulesets/i;
+    const parts = ["/repos/", "/branches/", "/rulesets", "/protection", "/Repos/", "/RULESETS", "/", "//", "a", "x/y", " ", "\n", "\t", "updateBranchProtectionRule", "ruleset", "protect"];
+    let seed = 20261207;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    let held = 0;
+    for (let run = 0; run < 4000; run += 1) {
+      const text = Array.from({ length: 1 + Math.floor(next() * 12) }, () => parts[Math.floor(next() * parts.length)]).join("");
+      const expected = original.test(text);
+      held += expected ? 1 : 0;
+      expect(heldContent(text).includes("branch_protection"), JSON.stringify(text)).toBe(expected);
+    }
+    expect(held).toBeGreaterThan(100);
+  });
+
+  it.each([["/repos///rulesets", true], ["/repos//rulesets", false], ["/REPOS/o/RuleSets", true], ["/branches/main/protection/x", true], ["/repos/o/r /rulesets", false], ["/repos/o/r\n/rulesets", false], ["/branches/ x/protection", false]])("branch-protection path edge %j holds=%s", (text, expected) => {
+    expect(heldContent(text).includes("branch_protection")).toBe(expected);
+  });
+
+  it("scans a 1 MiB token of repeated path heads in linear time", () => {
+    for (const head of ["/repos/", "/branches/"]) {
+      const text = head.repeat(Math.floor((1024 * 1024) / head.length));
+      const started = performance.now();
+      expect(heldContent(text)).not.toContain("branch_protection");
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
 });
