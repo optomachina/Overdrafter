@@ -123,17 +123,16 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
     const cases = [
       ["/projects/fx-project-quoted?fixture=client-quoted&debug=1", "Projects"],
       ["/projects/fx-project-published/review?fixture=client-published&debug=1", "Projects"],
-      ["/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1", "Assemblies"],
-      ["/parts/fx-job-quoted-a?fixture=client-quoted&debug=1", "Parts"],
-      ["/parts/fx-job-published/review?fixture=client-published&debug=1", "Parts"],
+      ["/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1", "Library"],
+      ["/parts/fx-job-quoted-a?fixture=client-quoted&debug=1", "Library"],
+      ["/parts/fx-job-published/review?fixture=client-published&debug=1", "Library"],
     ] as const;
 
     for (const [route, active] of cases) {
       await openClientRoute(page, route);
       const navigation = page.getByRole("navigation", { name: "Primary" });
       await expect(navigation.getByRole("link", { name: "Projects", exact: true })).toBeVisible();
-      await expect(navigation.getByRole("link", { name: "Assemblies", exact: true })).toBeVisible();
-      await expect(navigation.getByRole("link", { name: "Parts", exact: true })).toBeVisible();
+      await expect(navigation.getByRole("link", { name: "Library", exact: true })).toBeVisible();
       await expect(navigation.getByRole("link", { name: active, exact: true })).toHaveAttribute("aria-current", "page");
     }
   });
@@ -149,7 +148,7 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
       })
       .toBe("/parts?fixture=client-quoted&debug=1");
     const navigation = page.getByRole("navigation", { name: "Primary" });
-    await expect(navigation.getByRole("link", { name: "Parts", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(navigation.getByRole("link", { name: "Library", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(navigation.getByRole("link", { name: "Quotes", exact: true })).toHaveCount(0);
     await expect(page.getByRole("search")).toBeVisible();
   });
@@ -179,7 +178,7 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
     await page.setViewportSize({ width: 1512, height: 751 });
     await openClientRoute(page, "/parts?fixture=client-quoted&debug=1");
 
-    const iconSelectors = ["Projects", "Assemblies", "Parts"].map(
+    const iconSelectors = ["Projects", "Library"].map(
       (label) => `svg[data-navigation-icon="${label}"]`,
     );
     const iconHandles = await Promise.all(
@@ -210,8 +209,8 @@ test.describe("authenticated client shell contract", { tag: "@fixture" }, () => 
     }
 
     // Row links on /parts can also contain "parts", so hover the exact rail destination.
-    await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Assemblies", exact: true }).hover();
-    const tooltip = page.getByRole("tooltip", { name: "Assemblies", exact: true });
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Library", exact: true }).hover();
+    const tooltip = page.getByRole("tooltip", { name: "Library", exact: true });
     await expect(tooltip).toBeVisible();
     await expectTooltipAboveWorkspace(page, tooltip);
 

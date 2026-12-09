@@ -9,7 +9,7 @@ test.describe("shipping address validation", () => {
   test("saves an incomplete address without offering confirmation and guides the member to repair it", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 900 });
     await page.goto("/parts?debug=1");
-    await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
     await page.getByRole("button", { name: /open account menu/i }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });

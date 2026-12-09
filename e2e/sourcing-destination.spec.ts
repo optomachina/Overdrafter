@@ -9,7 +9,7 @@ async function openSettings(page: Page): Promise<Locator> {
   // has settled so a redirect cannot remount the menu and drop the panel.
   await page.goto("/parts?debug=1");
   await expect(page).toHaveURL(/\/parts/);
-  await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
   await page.getByRole("button", { name: /open account menu/i }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });

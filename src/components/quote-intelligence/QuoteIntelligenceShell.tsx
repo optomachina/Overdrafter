@@ -8,11 +8,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  Box,
   FolderOpen,
-  Layers,
+  Library,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -66,10 +65,10 @@ type QuoteIntelligenceShellProps = {
 };
 
 // Quotes live on the part, assembly and project they belong to; search is the box above these.
+// Library holds every item; Parts and Assemblies are its filters (docs/project-model.md, OVD-1258).
 const DESTINATIONS = [
-  { href: "/projects", label: "Projects", icon: FolderOpen },
-  { href: "/assemblies", label: "Assemblies", icon: Layers },
-  { href: "/parts", label: "Parts", icon: Box },
+  { href: "/projects", label: "Projects", icon: FolderOpen, matches: ["/projects"] },
+  { href: "/parts", label: "Library", icon: Library, matches: ["/parts", "/assemblies"] },
 ] as const;
 
 const DESKTOP_SIDEBAR_COLLAPSED_STORAGE_KEY = "workspace-shell.desktop-collapsed-v1";
@@ -154,8 +153,8 @@ function searchHref(text: string, appMode: AppMode, search: string) {
   return workspaceHref(query ? `/search?q=${encodeURIComponent(query)}` : "/search", appMode, search);
 }
 
-function isDestinationActive(pathname: string, href: string) {
-  return pathname === href || pathname.startsWith(`${href}/`);
+function isDestinationActive(pathname: string, matches: readonly string[]) {
+  return matches.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 type SidebarSearchProps = Readonly<{
@@ -232,10 +231,10 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
 
   return (
     <nav aria-label="Primary" className="flex flex-col gap-1 px-2 pb-2 pt-0">
-      {DESTINATIONS.map(({ href, label, icon: Icon }) => {
-        const active = isDestinationActive(location.pathname, href);
+      {DESTINATIONS.map(({ href, label, icon: Icon, matches }) => {
+        const active = isDestinationActive(location.pathname, matches);
         const link = (
-          <NavLink
+          <Link
             to={workspaceHref(href, null, location.search)}
             aria-current={active ? "page" : undefined}
             onClick={onNavigate}
@@ -256,7 +255,7 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
             >
               {label}
             </span>
-          </NavLink>
+          </Link>
         );
 
         return (
@@ -274,19 +273,19 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
   );
 }
 
-// The native iOS tabs predate Projects and Assemblies, so the web shell carries the collections.
+// The native iOS tabs predate Projects and the Library, so the web shell carries the collections.
 function IosCollectionNavigation() {
   const location = useLocation();
 
   return (
     <nav
       aria-label="Collections"
-      className="grid shrink-0 grid-cols-3 gap-1 border-b border-paper-hairline bg-paper px-3 py-1 sm:px-4"
+      className="grid shrink-0 grid-cols-2 gap-1 border-b border-paper-hairline bg-paper px-3 py-1 sm:px-4"
     >
-      {DESTINATIONS.map(({ href, label }) => {
-        const active = isDestinationActive(location.pathname, href);
+      {DESTINATIONS.map(({ href, label, matches }) => {
+        const active = isDestinationActive(location.pathname, matches);
         return (
-          <NavLink
+          <Link
             key={href}
             to={workspaceHref(href, "ios", location.search)}
             aria-current={active ? "page" : undefined}
@@ -296,7 +295,7 @@ function IosCollectionNavigation() {
             )}
           >
             {label}
-          </NavLink>
+          </Link>
         );
       })}
     </nav>
