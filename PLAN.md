@@ -61,8 +61,8 @@ beta is free. The measurable 1.0 gates are in `ACCEPTANCE_CRITERIA.md`.
 ## Status and direction update — December 4, 2026
 
 This section is newer than the numbered queue below and wins where they differ.
-The sequencing is proposed and awaits Blaine's confirmation; the direction
-itself is recorded in the decision log.
+Blaine confirmed the sequencing the same day (see the December 4 sentence
+below); the direction itself is recorded in the decision log.
 
 ### Where the old queue is out of date
 

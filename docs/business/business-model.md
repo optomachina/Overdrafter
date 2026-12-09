@@ -10,12 +10,14 @@ overrides applied. Prices below are **locked** for Alpha and the scoped Beta.
 > and then produce a product). Its name is withheld from this public repository
 > on purpose. The November 13 paid-beta framing below is retired: there is no
 > calendar target, and 1.0 ships as soon as it is certified because a live
-> customer is waiting. The tiers below stay as the locked later model; charging
-> starts only after the beta evidence and the pre charge conditions (1.2).
+> customer is waiting. The tier structure below is locked for later; final
+> prices are TBD pending a council rerun (see `docs/founding-beta-program.md`).
+> Charging starts only after the beta evidence and the pre-charge conditions
+> (1.2).
 
 Stripe catalog work on OVD-725 / [PR #671](https://github.com/optomachina/Overdrafter/pull/671)
 must match this document (including Jarvis free with a $10 per seat model
-usage cap). Billing stays disabled until pre charge conditions are met and
+usage cap). Billing stays disabled until pre-charge conditions are met and
 1.0 is certified (OVD-199, OVD-319). A live charge still needs separate
 explicit approval (OVD-228).
 
@@ -24,8 +26,8 @@ explicit approval (OVD-228).
 * **Alpha:** free for Blaine's invited friends. No charge. Invited friends get
   any tier's features at $0.
 * **Beta (scoped beta):** free (Blaine, December 4, 2026). It was planned as
-  paid from November 13, 2026; that plan and date are retired. The locked tiers
-  below apply to the first paid pilot (1.2), monthly billing only at launch, no
+  paid from November 13, 2026; that plan and date are retired. The locked tier
+  structure below applies to the first paid pilot (1.2), final prices TBD, monthly billing only at launch, no
   annual plan at launch.
 * **Jarvis:** free (not $49). Separate Stripe product. $10 per seat model
   usage cap. A sourcing cutoff never refunds Jarvis, and a Jarvis failure

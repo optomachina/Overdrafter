@@ -1,14 +1,14 @@
 # OverDrafter Mission
 
-Last updated: December 4, 2026
+Last updated: December 7, 2026
 
 Status: direction document, proposed by Blaine's December 4, 2026 request and
 awaiting his review. It states where the product is going and why. It does not
 change the 1.0 release contract. `PRD.md`, `PLAN.md`, `ROADMAP.md` and
 `ACCEPTANCE_CRITERIA.md` keep their precedence (see the order in `README.md`).
 Where this document describes the current product, it is checked against the
-repository and Linear as of the date above. Where it describes the future, it
-says so.
+repository and Linear as of December 4, 2026; the December 7 additions are
+checked as of that day. Where it describes the future, it says so.
 
 ## Mission, in one line
 

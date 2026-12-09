@@ -184,8 +184,19 @@ human decision.
       requests blocked, replacement revision named) and becomes Superseded when
       a newer revision releases; every transition is logged with actor and
       reason (`OVD-1214`). Free-form tags never gate ordering.
-- [ ] Any signed-in user may approve and release for now. This is a recorded
-      deferral, not an oversight; `OVD-1216` tracks permissioning.
+- [ ] Approve and release require the existing item write check
+      (`pdm_version_writable`): only a signed-in user who can edit the item may
+      approve or release a version. A separate approver role is deferred, not
+      overlooked; `OVD-1216` tracks it.
+- [ ] Each part version carries structured requirements with load-case and
+      cost-target fields. No issue exists yet; the first artifact is a schema
+      proposal.
+- [ ] Each part version carries a stage, prototype or production
+      (`OVD-1218`), and its revision scheme follows the stage (`OVD-1219`).
+- [ ] A version cannot release to Production until the release-to-Production
+      gate checklist passes (`OVD-1220`).
+- [ ] One engineering services catalog lists the services a customer can
+      request against a part version (`OVD-1221`).
 
 ## Production certification
 
@@ -359,7 +370,8 @@ The following are not required for 1.0 and must not be used to hold the release:
 - native apps or CAD plug-ins
 - supplier discovery or supplier-communication agents
 - geometry characterization, estimates, or heatmaps; DFM/DFA services beyond
-  the stage checklist in the design lifecycle gates above
+  the release-to-Production gate checklist (`OVD-1220`) in the design
+  lifecycle gates above
 - CAD authoring, drawing generation, or design-file automation
 - manufacturing payment, ordering, inspection, warehousing, or fulfillment
 
