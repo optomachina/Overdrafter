@@ -5,10 +5,13 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { QA_ID, buildPayloads, coerceSeat } from "./parse.mjs";
-import { emitBodies } from "./post-verdicts.mjs";
+import { describe, expect, it, vi } from "vitest";
+import { runGh } from "./gh.mjs";
+import { QA_ID, VERIFIER_LOGIN, buildPayloads, coerceSeat } from "./parse.mjs";
+import { emitBodies, postBodies, readComments } from "./post-verdicts.mjs";
 import { extractVerdictBlocks, validateVerdict } from "../verdict-schema.mjs";
+
+vi.mock("./gh.mjs", async (importOriginal) => ({ ...(await importOriginal()), runGh: vi.fn(() => "https://github.com/o/r/pull/7#issuecomment-1\n") }));
 
 const TRUSTED_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -163,5 +166,46 @@ describe("emitBodies", () => {
     expect(validateVerdict(parsed).ok).toBe(true);
     expect(parsed.verdict).toBe("FAIL");
     expect(parsed.findings).toHaveLength(2);
+  });
+});
+
+describe("postBodies", () => {
+  const prior = (checks) => ({
+    user: { login: VERIFIER_LOGIN },
+    body: `QA\n\`\`\`overdrafter-verdict\n${JSON.stringify({ role: "verifier", sha: SHA, verifier: { id: QA_ID }, readiness: { checks } }, null, 2)}\n\`\`\``,
+  });
+  const bodies = [{ role: "verifier", id: QA_ID, verdict: "PASS", body: "QA PASS" }];
+  const post = (comments, checks) => {
+    vi.mocked(runGh).mockClear();
+    const result = postBodies({ token: "t", repo: "o/r", pr: "7", sha: SHA, comments, bodies, nowSha: SHA, checks });
+    return { result, calls: vi.mocked(runGh).mock.calls.length };
+  };
+
+  it("re-posts QA at the same SHA when the earlier verdict had red checks and checks are now green (PR #1137)", () => {
+    const { result, calls } = post([prior("red")], "green");
+    expect(calls).toBe(1);
+    expect(result.posted).toEqual([{ role: "verifier", url: "https://github.com/o/r/pull/7#issuecomment-1", verdict: "PASS" }]);
+  });
+
+  it("reads every comment page, so a green re-post on page two still dedupes", () => {
+    const calls = [];
+    const run = (token, args) => {
+      calls.push(args);
+      return `${JSON.stringify([prior("red")])}\n${JSON.stringify([prior("green")])}`;
+    };
+    const comments = readComments("t", "o/r", "7", run);
+    expect(calls).toEqual([["api", "--paginate", "repos/o/r/issues/7/comments?per_page=100"]]);
+    expect(comments).toHaveLength(2);
+    const { result, calls: posts } = post(comments, "green");
+    expect(posts).toBe(0);
+    expect(result.posted).toEqual([{ role: "verifier", skipped: "already posted for this SHA" }]);
+  });
+
+  it("still skips a green QA after an earlier green one, and a red QA after an earlier red one", () => {
+    for (const [earlier, now] of [["green", "green"], ["red", "red"], ["red", "pending"]]) {
+      const { result, calls } = post([prior(earlier)], now);
+      expect(calls).toBe(0);
+      expect(result.posted).toEqual([{ role: "verifier", skipped: "already posted for this SHA" }]);
+    }
   });
 });

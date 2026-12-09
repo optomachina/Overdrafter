@@ -111,7 +111,7 @@ async function openClientSession(
   await page.locator("form").getByRole("button", { name: /^Log in$/ }).click();
   await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible({ timeout: 15_000 });
   await expect(page).toHaveURL(/\/parts/);
-  await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
 
   const restGet = async (pathAndQuery: string): Promise<unknown> => {
     const accessToken = await page.evaluate(() => {

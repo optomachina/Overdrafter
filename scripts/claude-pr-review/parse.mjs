@@ -2,6 +2,8 @@
  * Pure helpers for the hosted Claude PR QA / review workflow.
  * No I/O, no tokens, no env dumps.
  */
+import { extractVerdictBlocks } from "../verdict-schema.mjs";
+
 export const VERIFIER_LOGIN = "overdrafter-verifier[bot]";
 export const QA_ID = "cloud-qa";
 export const REVIEWER_IDS = Object.freeze({ opus: "opus-reviewer", sonnet: "sonnet-reviewer" });
@@ -107,15 +109,37 @@ export function composeComment(header, body) {
   return `${head}\n\n${rest}`;
 }
 
-/** A comment already posted by the verifier bot for this head, role and id. */
-export function alreadyPosted(comments, { login = VERIFIER_LOGIN, sha, role, verifierId }) {
+/** readiness.checks of the first verdict block in a comment body, or null when unreadable. */
+function postedChecks(body) {
+  const [text] = extractVerdictBlocks(body);
+  if (text === undefined) return null;
+  try {
+    const checks = JSON.parse(text)?.readiness?.checks;
+    return typeof checks === "string" ? checks : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A comment already posted by the verifier bot for this head, role and id.
+ * One exception: a QA (verifier) verdict whose earlier posts at this head all
+ * recorded readiness.checks pending or red may post again once `checks` is
+ * green, because the merge gate counts only a QA verdict with green checks.
+ * An earlier green or unreadable post still dedupes, so a SHA gets at most one
+ * green QA verdict and never a second non-green one.
+ */
+export function alreadyPosted(comments, { login = VERIFIER_LOGIN, sha, role, verifierId, checks = null }) {
   const want = login.toLowerCase();
-  return (Array.isArray(comments) ? comments : []).some((comment) => {
+  const prior = (Array.isArray(comments) ? comments : []).filter((comment) => {
     if (String(comment?.user?.login ?? "").toLowerCase() !== want) return false;
     const body = String(comment?.body ?? "");
     if (!body.includes("```overdrafter-verdict")) return false;
     return body.includes(`"sha": "${sha}"`) && body.includes(`"role": "${role}"`) && body.includes(`"id": "${verifierId}"`);
   });
+  if (!prior.length) return false;
+  if (role !== "verifier" || checks !== "green") return true;
+  return !prior.every((comment) => ["pending", "red"].includes(postedChecks(String(comment.body))));
 }
 
 /**
