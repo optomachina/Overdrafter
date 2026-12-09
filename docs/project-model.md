@@ -16,11 +16,13 @@ requirement to factory-ready part, and the Prototype/Production stage model.
 
 Today a project is a quoting basket created as a side effect of an upload
 ("Upload a group of parts to start a project automatically",
-`src/pages/ClientProjects.tsx`). The rail splits Assemblies from Parts by file
-extension: a part lists under Assemblies only when it has a `.SLDASM` or
-`.ASM` file (`src/pages/ClientParts.tsx`, `isAssemblyUploadFile` in
-`src/features/quotes/upload-groups.ts`). A STEP assembly therefore lists under
-Parts. Both reflect how files arrived, not how engineering work is organized.
+`src/pages/ClientProjects.tsx`). Parts and Assemblies are separate rail
+destinations. A part lists under Assemblies when its latest finished CAD import
+has an assembly root (`isAssemblyPart` in
+`src/features/quotes/part-structure.ts`, fixed by OVD-1257). Only a part with no
+finished import falls back to its file names, where a `.SLDASM` or `.ASM` file
+makes it an assembly. The project still reflects how files arrived, not how
+engineering work is organized.
 
 The target customer runs a product from idea to prototype to production. The
 product should organize the work that way and, over time, teach good
@@ -41,9 +43,9 @@ Account · Settings · Trash
 
 - Replaces `PROJECTS | ASSEMBLIES | PARTS` (DESIGN.md decision of 2026-12-01).
   `/parts` and `/assemblies` redirect to Library filters.
-- Assembly vs part is decided by structure (an imported root of kind assembly,
-  or a STEP product structure with more than one component), not by file
-  extension.
+- Assembly vs part is decided by structure (an imported root of kind assembly),
+  with file extension only as a fallback before an import finishes, as OVD-1257
+  already does today.
 - Lifecycle pillars (text-to-CAD, DFM, FEA, CAM and so on) are actions on an
   item version, never rail entries.
 - Inbox matches the iOS `INBOX` tab, so web and iOS share one model.
@@ -259,7 +261,7 @@ Epic OVD-1256. Children:
 
 | Issue | Slice |
 |---|---|
-| OVD-1257 | Bug: STEP assemblies list under Parts (file-extension classification) |
+| OVD-1257 | Bug: STEP assemblies list under Parts (file-extension classification). Fixed in #1136: the imported root decides, extension is a fallback |
 | OVD-1258 | Rail becomes Inbox · Projects · Library |
 | OVD-1259 | Item roles in a project |
 | OVD-1260 | Concepts on parts and assemblies |
