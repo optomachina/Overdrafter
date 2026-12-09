@@ -17,10 +17,10 @@ import {
 export function UploadResumeBanner({
   projectId,
   appMode = null,
-}: {
+}: Readonly<{
   projectId: string;
   appMode?: "ios" | null;
-}) {
+}>) {
   const record = useUploadResumeRecord();
   const batch = useUploadBatchSnapshot();
   const navigate = useNavigate();
