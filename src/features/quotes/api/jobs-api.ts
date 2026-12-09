@@ -60,6 +60,8 @@ import {
 } from "./shared/schema-runtime";
 import {
   type ClientQuoteWorkspaceProjection,
+  findDerivedStepFile,
+  indexDerivedStepFiles,
   normalizeClientQuoteWorkspaceProjection,
 } from "./shared/normalizers";
 import { fetchPublishedPackagesByJobIds } from "./packages-api";
@@ -917,9 +919,11 @@ export async function fetchJobAggregate(jobId: string): Promise<JobAggregate> {
     return left.created_at.localeCompare(right.created_at);
   });
 
+  const derivedStepFiles = indexDerivedStepFiles(files);
   const partsWithRelations = parts.map((part) => ({
     ...part,
     cadFile: part.cad_file_id ? fileMap.get(part.cad_file_id) ?? null : null,
+    derivedStepFile: findDerivedStepFile(derivedStepFiles, part.cad_file_id ? fileMap.get(part.cad_file_id) ?? null : null),
     drawingFile: part.drawing_file_id ? fileMap.get(part.drawing_file_id) ?? null : null,
     extraction: extractionMap.get(part.id) ?? null,
     approvedRequirement: approvedMap.get(part.id) ?? null,

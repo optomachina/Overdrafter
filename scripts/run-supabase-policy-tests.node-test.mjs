@@ -104,6 +104,14 @@ test('OVD-762 pgTAP fixtures are byte copies of the Xometry fan out draft and it
   assert.match(suite, /\\ir fixtures\/ovd762_xometry_fanout_scope_rollback\.inc\n/);
 });
 
+test('native derived STEP pgTAP fixtures are byte copies of their rollbacks', () => {
+  for (const name of ['20261207100000_native_derived_step_quote', '20261207110000_native_derived_step_scan_queue']) {
+    const rollback = readFileSync(fileURLToPath(new URL(`../supabase/rollbacks/${name}.rollback.sql`, import.meta.url)));
+    const fixture = name.replace(/^\d+_/, '') + '_rollback.inc';
+    assert.deepEqual(readFileSync(join(source, 'fixtures', fixture)), rollback);
+  }
+});
+
 test('OVD-684 pgTAP fixture is a byte copy of the migration it exercises', () => {
   const name = '20261011130000_ovd684_backfill_object_finish.sql';
   assert.deepEqual(readFileSync(join(source, 'fixtures/ovd684_backfill_object_finish.inc')),

@@ -132,7 +132,7 @@ function makeRun(overrides: Partial<QuoteRunRecord> = {}): QuoteRunRecord {
 function expectRequestAction(model: QuoteRequestViewModel, disabled: boolean) {
   expect(model.action).toEqual({
     kind: "request",
-    label: "Request quote",
+    label: "Quote",
     disabled,
   });
 }
@@ -156,6 +156,17 @@ function expectBlockedNotRequested(
 }
 
 describe("buildQuoteRequestViewModel", () => {
+  it("explains missing uploads and unimported zip sources", () => {
+    const build = (files?: import("./types").JobFileRecord[]) => buildQuoteRequestViewModel({ job: makeJob(), part: null, files, latestQuoteRequest: null, latestQuoteRun: null }).blockerReasons;
+    expect(build([])).toContain("Nothing was uploaded to this part. The upload was interrupted; upload the files again.");
+    expect(build([{ original_name: "package.zip" } as import("./types").JobFileRecord])).toContain("This zip has not been imported as an assembly. Upload it again to import it.");
+    expect(build()).toContain("This part is still being prepared.");
+  });
+  it("does not claim nothing was uploaded while the part is still being prepared", () => {
+    const reasons = buildQuoteRequestViewModel({ job: makeJob(), part: null, files: [], preparing: true, latestQuoteRequest: null, latestQuoteRun: null }).blockerReasons;
+    expect(reasons).toContain("Still preparing this part.");
+    expect(reasons.join(" ")).not.toContain("Nothing was uploaded");
+  });
   it("allows new requests when the part is quote-ready", () => {
     const model = buildQuoteRequestViewModel({
       job: makeJob(),
@@ -167,7 +178,7 @@ describe("buildQuoteRequestViewModel", () => {
     expect(model.status).toBe("not_requested");
     expect(model.action).toEqual({
       kind: "request",
-      label: "Request quote",
+      label: "Quote",
       disabled: false,
     });
   });
@@ -423,6 +434,12 @@ describe("buildQuoteRequestViewModel", () => {
   });
 
   it.each([
+    {
+      name: "blocks requests when the job is marked COTS",
+      job: makeJob({ custom_or_cots_override: "cots" }),
+      part: makePart(),
+      blockerReason: "This part is marked COTS and is not sent for fabrication quotes.",
+    },
     {
       name: "blocks requests when the job is archived",
       job: makeJob({ archived_at: "2026-03-20T00:00:00.000Z" }),

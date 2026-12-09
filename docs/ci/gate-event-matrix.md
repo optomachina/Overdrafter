@@ -34,4 +34,8 @@ The machine-readable rows live in the JSON. This page is the map of what each ev
 | `.github/workflows/vendor-pr-serialization.yml` | pull_request, merge_group, push, schedule | report-only | checks_requested | |
 | `.github/workflows/verify.yml` | pull_request, merge_group | | (types omitted) | |
 
+`claude-pr-review.yml` runs Opus plus a Sonnet seat on sensitive PRs and Sonnet alone on other PRs, except that a non-sensitive Claude-built PR gets one fresh-session Opus seat and no Sonnet seat. That fresh Opus is the review `ovd-merge-gate` requires for it (`requiredReviewModels`); any other non-sensitive PR passes on Sonnet or Opus. The workflow does not run on body edits, so after a Built-by change from another builder to Claude, re-run it with `workflow_dispatch`.
+
+A `workflow_run` or `workflow_dispatch` run of `claude-pr-review.yml` posts nothing for a seat that already has a verdict at the head, except that QA posts again when every earlier QA verdict at that head recorded `readiness.checks` `pending` or `red` and the current CHECKS snapshot is green. `ovd-merge-gate` already takes the newest QA PASS for `checks_not_green` and any green QA for `qa_not_pass`, so that newer green verdict clears both without a new commit.
+
 `ovd-merge-gate.yml` writes the queue check as a no-op success on `merge_group` and evaluates the pull request on `pull_request_target`, `issue_comment`, and `workflow_dispatch`. The queue job does not check out the merge group ref.

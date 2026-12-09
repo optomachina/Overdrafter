@@ -1,11 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ClientAssemblies from "./ClientAssemblies";
 import ClientParts from "./ClientParts";
+
+vi.mock("@/components/CadPreviewThumbnail", () => ({
+  CadPreviewThumbnail: ({ fallbackSource }: { fallbackSource: { fileName: string } | null }) => <span data-testid="cad-thumbnail">{fallbackSource?.fileName}</span>,
+}));
 
 const useClientHomeControllerMock = vi.fn();
 const workspaceMock = vi.fn();
@@ -42,6 +46,11 @@ vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
 vi.mock("@/components/chat/WorkspaceAccountMenu", () => ({
   WorkspaceAccountMenu: () => null,
 }));
+
+/** Item links only: the Library's Parts | Assemblies switch is navigation, not a row. */
+function itemLinks() {
+  return screen.queryAllByRole("link").filter((link) => !link.closest('nav[aria-label="Item type"]'));
+}
 
 function makeJob(id: string, title: string) {
   return {
@@ -94,11 +103,12 @@ function LocationEcho() {
 
 function renderAt(path: string, page: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const rendered = render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}><LocationEcho />{page}</MemoryRouter>
     </QueryClientProvider>,
   );
+  return { ...rendered, queryClient };
 }
 
 const METADATA = new Map([
@@ -117,7 +127,7 @@ function mockQuotes(quotedJobIds: string[], query: Record<string, unknown> = { i
 const quoteFilter = (name: string) => within(screen.getByRole("group", { name: "Quote state" })).getByRole("button", { name });
 
 function rowTitles() {
-  return screen.queryAllByRole("link").map((link) => link.querySelector(".font-display")?.textContent);
+  return itemLinks().map((link) => link.querySelector(".font-display")?.textContent);
 }
 
 describe("Assemblies and Parts lists", () => {
@@ -156,7 +166,8 @@ describe("Assemblies and Parts lists", () => {
   it("lists only native SOLIDWORKS assemblies, linking to the assembly detail", () => {
     renderAt("/assemblies", <ClientAssemblies />);
 
-    expect(screen.getByRole("heading", { name: "Assemblies", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Item type" })).getByRole("link", { name: "Assemblies" })).toHaveAttribute("aria-current", "page");
     expect(rowTitles().sort()).toEqual(["Caster Frame", "Dolly Configs r3"]);
     expect(screen.getByText("Dolly Configs r3").closest("a")).toHaveAttribute("href", "/assemblies/job-assembly");
     expect(screen.queryByText("WPT2 Dolly")).not.toBeInTheDocument();
@@ -165,7 +176,8 @@ describe("Assemblies and Parts lists", () => {
   it("keeps native assemblies and project groups off Parts and drops the type filter", () => {
     renderAt("/parts", <ClientParts />);
 
-    expect(screen.getByRole("heading", { name: "Parts", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Item type" })).getByRole("link", { name: "Parts" })).toHaveAttribute("aria-current", "page");
     expect(rowTitles().sort()).toEqual(["Dolly Deck HDPE"]);
     expect(screen.queryByRole("group", { name: "Part type" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assemblies" })).not.toBeInTheDocument();
@@ -178,7 +190,7 @@ describe("Assemblies and Parts lists", () => {
 
     expect(screen.getByText("No assemblies yet")).toBeInTheDocument();
     expect(
-      screen.getByText("Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here."),
+      screen.getByText("Upload an assembly with its parts to see it here."),
     ).toBeInTheDocument();
   });
 
@@ -196,7 +208,7 @@ describe("Assemblies and Parts lists", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent(message);
     expect(screen.queryByText("No assemblies yet")).not.toBeInTheDocument();
-    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(itemLinks()).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetchWorkspace).toHaveBeenCalledTimes(1);
     expect(refetchJobs).not.toHaveBeenCalled();
@@ -225,7 +237,7 @@ describe("Assemblies and Parts lists", () => {
 
     expect(screen.getByText("No matching assemblies")).toBeInTheDocument();
     expect(
-      screen.getByText("Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts."),
+      screen.getByText("Change the search or upload an assembly with its parts."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/upload a part package/)).not.toBeInTheDocument();
   });
@@ -307,5 +319,172 @@ describe("Needs quote / Quoted filter", () => {
     expect(quoteFilter("Needs quote")).toBeDisabled();
     expect(quoteFilter("Quoted")).toHaveAttribute("title", "Checking quotes…");
     expect(quoteFilter("All")).toBeEnabled();
+  });
+});
+
+const fetchImports = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: fetchImports, fetchVisibleCadImportStatuses: vi.fn(async () => []) }));
+
+const importedBracket = { itemId: "bracket", name: "Synthetic bracket", partNumber: "BR-1", purchased: false, preview: null };
+const importedAssemblies = [
+  { jobId: "package-a", rootKind: "assembly", name: "Synthetic fixture assembly", parts: [importedBracket, { ...importedBracket, itemId: "catalog", name: "Synthetic catalog fastener", purchased: true }] },
+  { jobId: "package-b", rootKind: "assembly", name: "Synthetic second assembly", parts: [importedBracket] },
+];
+
+describe("Imported parts and assemblies", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    fetchImports.mockResolvedValue(importedAssemblies);
+    mockController([makeJob("package-a", "fixture-package.zip"), makeJob("package-b", "fixture-assembly.step"), makeJob("ordinary", "Ordinary part")], []);
+    workspaceMock.mockReturnValue({ metadataByJobId: new Map(), workspaceQuery: { data: [], isLoading: false }, factsByJobId: new Map() });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["parts", "assemblies"])("reuses the matching derived STEP for imported %s row thumbnails", async (scope) => {
+    const native = (id: string, name: string) => ({ id, file_kind: "cad", original_name: name, storage_bucket: "job-files", storage_path: `synthetic/${name}` });
+    const root = native("root-file", "assembly.sldasm");
+    const child = native("child-file", "bracket.sldprt");
+    fetchImports.mockResolvedValue([{ ...importedAssemblies[0], jobFileId: root.id, parts: [{ ...importedBracket, jobFileId: child.id }] }]);
+    workspaceMock.mockReturnValue({ metadataByJobId: new Map(), factsByJobId: new Map(), workspaceQuery: { data: [{
+      job: makeJob("package-a", "fixture-package.zip"), files: [
+        root, child,
+        { ...native("root-step", "assembly-derived.step"), derived_from_job_file_id: root.id },
+        { ...native("child-step", "bracket-derived.step"), derived_from_job_file_id: child.id },
+      ],
+    }] } });
+    renderAt(`/${scope}`, scope === "parts" ? <ClientParts /> : <ClientAssemblies />);
+    expect(await screen.findByText(scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly")).toBeInTheDocument();
+    const title = scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly";
+    const row = screen.getByText(title).closest<HTMLElement>("[role='listitem']");
+    expect(row).not.toBeNull();
+    expect(within(row!).getByTestId("cad-thumbnail")).toHaveTextContent(scope === "parts" ? "bracket-derived.step" : "assembly-derived.step");
+  });
+
+  it("keeps lists unchanged and omits the control and import reads with the flag off", () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "0");
+    fetchImports.mockClear();
+    renderAt("/parts", <ClientParts />);
+    expect(rowTitles().sort()).toEqual(["Ordinary part", "fixture-assembly.step", "fixture-package.zip"]);
+    expect(screen.queryByRole("button", { name: "Show purchased" })).not.toBeInTheDocument();
+    expect(fetchImports).not.toHaveBeenCalled();
+  });
+
+  it.each(["parts", "assemblies"])("waits for enabled import data on /%s before showing rows or empty state", async (scope) => {
+    fetchImports.mockReturnValue(new Promise(() => {}));
+    renderAt(`/${scope}`, scope === "parts" ? <ClientParts /> : <ClientAssemblies />);
+    expect(screen.getByText(scope === "parts" ? "Loading accessible parts…" : "Loading assemblies…")).toHaveAttribute("role", "status");
+    expect(screen.queryByText("fixture-package.zip")).not.toBeInTheDocument();
+    expect(screen.queryByText("No assemblies yet")).not.toBeInTheDocument();
+  });
+
+  it("keeps a finished standalone part import on Parts even with assembly filename metadata", async () => {
+    fetchImports.mockResolvedValue([{ jobId: "package-a", rootKind: "part", name: "Synthetic standalone part", parts: [] }]);
+    workspaceMock.mockReturnValue({ metadataByJobId: new Map([["package-a", metadata(["package.sldasm"])]]),
+      workspaceQuery: { data: [], isLoading: false }, factsByJobId: new Map() });
+    const view = renderAt("/parts", <ClientParts />);
+    expect(await screen.findByText("Synthetic standalone part")).toBeInTheDocument();
+    expect(screen.getByText("Synthetic standalone part").closest("a")).toHaveAttribute("href", "/parts/package-a");
+    view.unmount();
+    const assemblies = renderAt("/assemblies", <ClientAssemblies />);
+    await waitFor(() => expect(assemblies.queryClient.getQueryCache().find({ queryKey: ["imported-part-collection"], exact: false })?.state.status).toBe("success"));
+    expect(screen.queryByText("Synthetic standalone part")).not.toBeInTheDocument();
+  });
+
+  it("hides a purchased standalone imported part until Show purchased is enabled", async () => {
+    fetchImports.mockResolvedValue([{ jobId: "package-a", rootKind: "part", purchased: true, name: "Synthetic purchased standalone part", parts: [] }]);
+    const view = renderAt("/parts", <ClientParts />);
+    await waitFor(() => expect(view.queryClient.getQueryCache().find({ queryKey: ["imported-part-collection"], exact: false })?.state.status).toBe("success"));
+    expect(screen.queryByText("Synthetic purchased standalone part")).not.toBeInTheDocument();
+    expect(screen.getByText("Ordinary part")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(screen.getByText("Synthetic purchased standalone part").closest("a")).toHaveAttribute("href", "/parts/package-a");
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(screen.queryByText("Synthetic purchased standalone part")).not.toBeInTheDocument();
+  });
+
+  it.each(["parts", "assemblies"])("warns on import read failure on /%s, retains job rows and retries", async (scope) => {
+    fetchImports.mockRejectedValueOnce(new Error("Read unavailable")).mockResolvedValue(importedAssemblies);
+    workspaceMock.mockReturnValue({ metadataByJobId: new Map([["package-a", metadata(["synthetic.sldasm"])]]),
+      workspaceQuery: { data: [], isLoading: false }, factsByJobId: new Map() });
+    renderAt(`/${scope}`, scope === "parts" ? <ClientParts /> : <ClientAssemblies />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Imported parts and assemblies could not be loaded.");
+    expect(screen.queryByText(scope === "parts" ? "Loading accessible parts…" : "Loading assemblies…")).not.toBeInTheDocument();
+    expect(screen.getByText(scope === "parts" ? "Ordinary part" : "fixture-package.zip")).toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(scope === "parts" ? "Synthetic bracket" : "Synthetic fixture assembly")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("recategorizes the source job as the assembly without a duplicate package or root part", async () => {
+    const view = renderAt("/assemblies", <ClientAssemblies />);
+    expect(await screen.findByText("Synthetic fixture assembly")).toBeInTheDocument();
+    expect(rowTitles().sort()).toEqual(["Synthetic fixture assembly", "Synthetic second assembly"]);
+    expect(screen.getByText("Synthetic fixture assembly").closest("a")).toHaveAttribute("href", "/assemblies/package-a");
+    view.unmount();
+    renderAt("/parts", <ClientParts />);
+    await screen.findByText("Synthetic bracket");
+    expect(screen.queryByText("fixture-package.zip")).not.toBeInTheDocument();
+    expect(rowTitles().filter(Boolean).sort()).toEqual(["Ordinary part", "Synthetic bracket"]);
+  });
+
+  it("lists a shared part once with both assembly links and opens focused detail without job selection or Unused", async () => {
+    renderAt("/parts", <ClientParts />);
+    const bracket = await screen.findByText("Synthetic bracket");
+    expect(screen.getAllByText("Synthetic bracket")).toHaveLength(1);
+    const row = bracket.closest('[role="listitem"]')!;
+    expect(within(row as HTMLElement).getByRole("link", { name: "Synthetic fixture assembly" })).toHaveAttribute("href", "/assemblies/package-a");
+    expect(within(row as HTMLElement).getByRole("link", { name: "Synthetic second assembly" })).toHaveAttribute("href", "/assemblies/package-b");
+    expect(within(row as HTMLElement).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(row as HTMLElement).queryByTitle("Not used by any assembly or project")).not.toBeInTheDocument();
+    // Select all still selects only actual jobs, and does not intercept imported part navigation.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all visible parts" }));
+    expect(screen.getByRole("region", { name: "Bulk actions" })).toHaveTextContent("1 part selected");
+    fireEvent.click(bracket.closest("a")!);
+    expect(screen.getByTestId("location")).toHaveTextContent("/assemblies/package-a?item=bracket");
+  });
+
+  it("hides purchased by default and preserves URL parameters across toggle and reload", async () => {
+    const view = renderAt("/parts?app=ios", <ClientParts />);
+    await screen.findByText("Synthetic bracket");
+    expect(screen.queryByText("Synthetic catalog fastener")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(screen.getByText("Synthetic catalog fastener")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("/parts?app=ios&purchased=show");
+    view.unmount();
+    renderAt("/parts?app=ios&purchased=show", <ClientParts />);
+    await screen.findByText("Synthetic catalog fastener");
+    expect(screen.getByRole("button", { name: "Show purchased" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Show purchased" }));
+    expect(screen.queryByText("Synthetic catalog fastener")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/parts\?app=ios$/);
+  });
+
+  it("leaves the Assemblies list unfiltered and omits the purchased toggle", async () => {
+    renderAt("/assemblies?purchased=show", <ClientAssemblies />);
+    expect(await screen.findByText("Synthetic fixture assembly")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show purchased" })).not.toBeInTheDocument();
+  });
+
+  it("keeps imported children under All only and excludes them from Unused", async () => {
+    renderAt("/parts", <ClientParts />);
+    await screen.findByText("Synthetic bracket");
+    fireEvent.click(quoteFilter("Needs quote"));
+    expect(screen.queryByText("Synthetic bracket")).not.toBeInTheDocument();
+    expect(screen.getByText("Ordinary part")).toBeInTheDocument();
+    fireEvent.click(quoteFilter("Quoted"));
+    expect(screen.queryByText("Synthetic bracket")).not.toBeInTheDocument();
+    fireEvent.click(quoteFilter("All"));
+    fireEvent.click(screen.getByRole("button", { name: "Unused" }));
+    expect(screen.queryByText("Synthetic bracket")).not.toBeInTheDocument();
+  });
+
+  it.each(["empty", "error"])("preserves existing jobs when import reads are %s", async (result) => {
+    if (result === "empty") fetchImports.mockResolvedValue([]);
+    else fetchImports.mockRejectedValue(new Error("Read unavailable"));
+    const view = renderAt("/parts", <ClientParts />);
+    await waitFor(() => expect(view.queryClient.getQueryCache().find({ queryKey: ["imported-part-collection"], exact: false })?.state.status).toBe(result === "empty" ? "success" : "error"));
+    expect(screen.getByText("fixture-package.zip")).toBeInTheDocument();
+    expect(screen.getByText("Ordinary part")).toBeInTheDocument();
   });
 });

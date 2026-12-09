@@ -229,6 +229,17 @@ function emitSignedInAuthEvent() {
   });
 }
 
+
+function syntheticCadFile(name: string, contents: string): File {
+  const file = new File([contents], name);
+  const bytes = new TextEncoder().encode(contents);
+  Object.defineProperty(file, "slice", { value: (start: number, end: number) => ({
+    text: async () => contents.slice(start, end),
+    arrayBuffer: async () => bytes.slice(start, end).buffer,
+  }) });
+  return file;
+}
+
 describe("useClientHomeController membership recovery", () => {
   beforeEach(() => {
     authStateChangeCallbacks = [];
@@ -287,6 +298,27 @@ describe("useClientHomeController membership recovery", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it.each([
+    ["1", "assembly.zip", "PK\u0003\u0004zip", "packgo_zip"],
+    ["1", "assembly.step", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;", "step_assembly"],
+    ["1", "part.step", "DATA;#1=PRODUCT();ENDSEC;", null],
+    ["0", "assembly.zip", "PK\u0003\u0004zip", null],
+  ] as const)("classifies home composer raw file with flag %s: %s", async (flag, name, content, kind) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", flag);
+    const membership = { id: "membership-1", role: "client" as const, organizationId: "org-1", organizationName: "Client Org", organizationSlug: "client-org" };
+    fetchAppSessionDataMock.mockResolvedValue(createSessionData({ memberships: [membership] }));
+    const { result, unmount } = renderHook(() => useClientHomeController(), { wrapper: createWrapper() });
+    emitSignedInAuthEvent();
+    await waitFor(() => expect(result.current.workspaceReadiness.status).toBe("ready"));
+    const file = syntheticCadFile(name, content);
+    await act(async () => result.current.handleComposerSubmit({ prompt: "", files: [file], clear: vi.fn() }));
+    expect(createJobsFromUploadFilesMock).toHaveBeenCalledWith(expect.objectContaining({
+      files: kind ? [] : [file], cadPackages: kind ? [{ file, kind }] : [],
+    }));
+    unmount();
+    vi.unstubAllEnvs();
   });
 
   it("loads package selection data for published jobs", async () => {

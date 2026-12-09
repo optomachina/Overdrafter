@@ -1,4 +1,4 @@
-import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { isAssemblyPart } from "@/features/quotes/part-structure";
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { ArchivedJobSummary, ArchivedProjectSummary } from "@/features/quotes/types";
 
@@ -37,7 +37,7 @@ export function buildTrashItems(
       id: entry.job.id,
       kind: "part",
       name: presentation.title,
-      meta: [(entry.fileNames ?? []).some(isAssemblyUploadFile) ? "Assembly" : "Part", ...entry.projectNames].join(" · "),
+      meta: [isAssemblyPart(entry) ? "Assembly" : "Part", ...entry.projectNames].join(" · "),
       trashedAt: entry.job.archived_at,
       searchText: [presentation.title, presentation.partNumber ?? "", entry.job.title, ...entry.projectNames, ...entry.job.tags].join(" "),
     };

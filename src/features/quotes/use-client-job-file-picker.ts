@@ -12,6 +12,12 @@ import {
   isFoundingBetaEnforcementError,
 } from "@/features/quotes/founding-beta-access";
 import { useFoundingBetaAccess } from "@/features/quotes/use-founding-beta-access";
+import {
+  CAD_PACKAGE_ACCEPT,
+  assertNoCadPackages,
+  sortCadPackageFiles,
+  type CadPackageUpload,
+} from "@/features/quotes/cad-package-import";
 
 type UseClientJobFilePickerOptions = {
   isSignedIn: boolean;
@@ -19,7 +25,12 @@ type UseClientJobFilePickerOptions = {
   organizationId?: string;
   userId?: string;
   onRequireAuth?: () => void;
-  onFilesSelected: (files: File[]) => Promise<void>;
+  /** Accept Pack and Go zips and assembly STEPs as package imports (OVD-1205 S5). */
+  acceptCadPackages?: boolean;
+  /** Refuse package imports on existing-part attachment paths. */
+  rejectCadPackages?: boolean;
+  /** `cadPackages` is always empty unless `acceptCadPackages` is set. */
+  onFilesSelected: (files: File[], cadPackages: CadPackageUpload[]) => Promise<void>;
 };
 
 const UPLOAD_ERROR_FALLBACK = "Unable to create a new job right now.";
@@ -52,6 +63,8 @@ export function useClientJobFilePicker({
   organizationId,
   userId,
   onRequireAuth,
+  acceptCadPackages = false,
+  rejectCadPackages = false,
   onFilesSelected,
 }: UseClientJobFilePickerOptions) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -118,14 +131,18 @@ export function useClientJobFilePicker({
         return;
       }
 
-      const { accepted, errors } = validateQuoteFiles(incomingFiles);
-      errors.forEach((error) => toast.error(error));
+      if (rejectCadPackages) await assertNoCadPackages(incomingFiles);
+      const { packages, others, errors: packageErrors } = acceptCadPackages
+        ? await sortCadPackageFiles(incomingFiles)
+        : { packages: [], others: incomingFiles, errors: [] };
+      const { accepted, errors } = validateQuoteFiles(others);
+      [...packageErrors, ...errors].forEach((error) => toast.error(error));
 
-      if (accepted.length === 0) {
+      if (accepted.length === 0 && packages.length === 0) {
         return;
       }
 
-      await onFilesSelected(accepted);
+      await onFilesSelected(accepted, packages);
     } catch (error) {
       if (isFoundingBetaEnforcementError(error)) {
         const refreshed = await betaAccess.refetch();
@@ -142,7 +159,7 @@ export function useClientJobFilePicker({
   };
 
   return {
-    accept: ALLOWED_QUOTE_UPLOAD_EXTENSIONS.join(","),
+    accept: [...ALLOWED_QUOTE_UPLOAD_EXTENSIONS, ...(acceptCadPackages ? [CAD_PACKAGE_ACCEPT] : [])].join(","),
     inputRef,
     openFilePicker,
     handleFileInputChange,

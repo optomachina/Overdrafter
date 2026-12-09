@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcTimeoutError } from "./shared/rpc";
-import { createJobsFromUploadFiles } from "./uploads-api";
+import { CadPackageNotStoredError, createJobsFromUploadFiles, retryCadPackageImport } from "./uploads-api";
+import { requestCadPackageImport } from "./cad-imports-api";
+import { registerExportControlDeclarationPrompter } from "../export-control";
+import { classifyComposerFiles } from "../cad-package-import";
 import {
   getUploadBatchSnapshot,
   resetUploadBatchStoreForTests,
@@ -11,14 +14,15 @@ import {
   unfinishedUploadNames,
 } from "@/features/quotes/upload-resume-store";
 
-const { rpcMock, storageUpload, tableRows, fromMock } = vi.hoisted(() => {
+const { rpcMock, storageUpload, tableRows, fromMock, filters } = vi.hoisted(() => {
   const tableRows: Record<string, unknown[]> = {};
+  const filters: Array<[string, string, unknown]> = [];
   // A chainable read that resolves to the rows staged for the table.
   const fromMock = (table: string) => {
     const rows = () => tableRows[table] ?? [];
     const query = {
       select: () => query,
-      eq: () => query,
+      eq: (column: string, value: unknown) => { filters.push([table, column, value]); return query; },
       in: () => query,
       is: () => query,
       order: () => query,
@@ -28,7 +32,7 @@ const { rpcMock, storageUpload, tableRows, fromMock } = vi.hoisted(() => {
     };
     return query;
   };
-  return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, fromMock };
+  return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, fromMock, filters };
 });
 
 const authMock = vi.hoisted(() => ({
@@ -87,6 +91,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
+    filters.length = 0;
     for (const table of Object.keys(tableRows)) {
       delete tableRows[table];
     }
@@ -135,6 +140,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
         }
         return { data: "file-1", error: null };
       }
+      if (name === "cad_import_request") return { data: "import-1", error: null };
       if (name === "api_reconcile_job_parts") {
         if (args?.p_job_id === failReconcileForJobId) {
           return { data: null, error: { message: "reconcile_unavailable", code: "P0001" } };
@@ -151,6 +157,230 @@ describe("createJobsFromUploadFiles batch isolation", () => {
   afterEach(() => {
     resetUploadBatchStoreForTests();
     resetUploadResumeStoreForTests();
+  });
+
+  it("keeps the stored job and retries the import without uploading again", async () => {
+    const base = rpcMock.getMockImplementation()!;
+    let calls = 0;
+    rpcMock.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+      if (name === "cad_import_request" && calls++ === 0) throw new RpcTimeoutError("cad_import_request", 30000);
+      return base(name, args);
+    });
+    const result = await createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+    expect(result.jobIds).toEqual(["job-1"]);
+    expect(result.failed[0].retryImport).toEqual({ jobFileId: "file-1", kind: "packgo_zip" });
+    await requestCadPackageImport(result.failed[0].retryImport!.jobFileId, result.failed[0].retryImport!.kind);
+    expect(rpcCalls("cad_import_request")).toEqual([
+      { p_job_file_id: "file-1", p_source_kind: "packgo_zip" },
+      { p_job_file_id: "file-1", p_source_kind: "packgo_zip" },
+    ]);
+    expect(storageUpload).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers a committed finalize with a lost response without re-uploading", async () => {
+    timeoutFinalizeForJobId = "job-1";
+    const result = await createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+    const retry = result.failed[0].retryImport;
+    expect(retry).toMatchObject({ jobFileId: null, jobId: "job-1", fileName: "assembly.zip", kind: "packgo_zip" });
+    if (!retry || !("jobId" in retry)) throw new Error("expected unresolved retry");
+    expect(retry.contentSha256).toEqual(rpcCalls("api_finalize_job_file_upload")[0].p_content_sha256);
+    // The finalize committed on the server; only its response was lost.
+    tableRows.job_files = [{ id: "stored-file" }];
+    await retryCadPackageImport(retry);
+    expect(filters).toEqual(expect.arrayContaining([
+      ["job_files", "job_id", "job-1"], ["job_files", "content_sha256", retry.contentSha256],
+      ["job_files", "original_name", "assembly.zip"],
+    ]));
+    expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "stored-file", p_source_kind: "packgo_zip" }]);
+    expect(storageUpload).toHaveBeenCalledTimes(1);
+    expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
+    expect(rpcCalls("api_archive_job")).toHaveLength(0);
+  });
+
+  describe("a timed-out finalize that never stored the package", () => {
+    let unregister: (() => void) | null = null;
+    afterEach(() => {
+      unregister?.();
+      unregister = null;
+    });
+
+    async function uncommittedRetry() {
+      timeoutFinalizeForJobId = "job-1";
+      const result = await createJobsFromUploadFiles({
+        files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+      });
+      timeoutFinalizeForJobId = null;
+      const retry = result.failed[0].retryImport;
+      if (!retry || !("jobId" in retry)) throw new Error("expected unresolved retry");
+      return retry;
+    }
+
+    it("says the file was not stored instead of failing the lookup forever", async () => {
+      const retry = await uncommittedRetry();
+      await expect(retryCadPackageImport(retry)).rejects.toBeInstanceOf(CadPackageNotStoredError);
+      await expect(retryCadPackageImport(retry)).rejects.toThrow(
+        "assembly.zip was not stored, so it could not be imported. Upload it again to finish the import.",
+      );
+      expect(storageUpload).toHaveBeenCalledTimes(1);
+      expect(rpcCalls("cad_import_request")).toHaveLength(0);
+    });
+
+    it("uploads the retained file into the same draft and queues one import", async () => {
+      unregister = registerExportControlDeclarationPrompter(async () => "not_controlled");
+      const retry = await uncommittedRetry();
+      await retryCadPackageImport(retry, { reupload: true });
+      expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
+      expect(rpcCalls("api_declare_job_export_status").map((call) => call.p_job_id)).toEqual(["job-1", "job-1"]);
+      expect(rpcCalls("api_finalize_job_file_upload").map((call) => [call.p_job_id, call.p_content_sha256]))
+        .toEqual([["job-1", retry.contentSha256], ["job-1", retry.contentSha256]]);
+      expect(storageUpload).toHaveBeenCalledTimes(2);
+      expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "file-1", p_source_kind: "packgo_zip" }]);
+    });
+
+    it("imports the late-committed row when prepare reports the file already attached", async () => {
+      unregister = registerExportControlDeclarationPrompter(async () => "not_controlled");
+      const retry = await uncommittedRetry();
+      const base = rpcMock.getMockImplementation()!;
+      rpcMock.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+        if (name === "api_prepare_job_file_upload") {
+          // The first finalize committed between the lookup and the re-upload.
+          tableRows.job_files = [{ id: "late-file" }];
+          return { data: { status: "duplicate_in_job" }, error: null };
+        }
+        return base(name, args);
+      });
+      await retryCadPackageImport(retry, { reupload: true });
+      expect(storageUpload).toHaveBeenCalledTimes(1);
+      expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
+      expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "late-file", p_source_kind: "packgo_zip" }]);
+    });
+
+    it("keeps the export-control stop on the re-upload: a controlled answer stores and imports nothing", async () => {
+      unregister = registerExportControlDeclarationPrompter(async () => "controlled");
+      const retry = await uncommittedRetry();
+      await expect(retryCadPackageImport(retry, { reupload: true })).rejects.toMatchObject({
+        name: "ExportControlUploadBlockedError",
+      });
+      expect(rpcCalls("api_declare_job_export_status")).toHaveLength(1);
+      expect(storageUpload).toHaveBeenCalledTimes(1);
+      expect(rpcCalls("cad_import_request")).toHaveLength(0);
+    });
+  });
+
+  it.each([
+    ["packgo_zip", "assembly.zip"],
+    ["step_assembly", "assembly.step"],
+  ] as const)("uploads and queues one %s with the existing export declaration", async (kind, name) => {
+    const result = await createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile(name), kind }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+    expect(result).toMatchObject({ jobIds: ["job-1"], failed: [] });
+    expect(rpcCalls("api_declare_job_export_status")).toHaveLength(1);
+    expect(rpcCalls("api_prepare_job_file_upload")).toMatchObject([{ p_original_name: name, p_file_kind: "cad", p_export_declaration_id: "declaration-1" }]);
+    expect(rpcCalls("api_finalize_job_file_upload")).toMatchObject([{ p_export_declaration_id: "declaration-1" }]);
+    expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "file-1", p_source_kind: kind }]);
+    expect(rpcCalls("api_request_extraction")).toHaveLength(0);
+  });
+
+  it.each(["home composer", "project composer"]) ("routes raw %s files through import and ordinary upload", async (entry) => {
+    const raw = (name: string, content: string) => {
+      const bytes = new TextEncoder().encode(content);
+      return { ...stepFile(name), size: bytes.length, slice: (start: number, end: number) => ({
+        text: async () => content.slice(start, end),
+        arrayBuffer: async () => bytes.slice(start, end).buffer,
+      }) } as unknown as File;
+    };
+    for (const [name, content, kind] of [
+      ["assembly.zip", "PK\u0003\u0004zip", "packgo_zip"],
+      ["assembly.step", "DATA;#1=PRODUCT();#2=PRODUCT();#3=NEXT_ASSEMBLY_USAGE_OCCURRENCE();ENDSEC;", "step_assembly"],
+      ["part.step", "DATA;#1=PRODUCT();ENDSEC;", null],
+    ] as const) {
+      rpcMock.mockClear();
+      const input = await classifyComposerFiles([raw(name, content)], true);
+      await createJobsFromUploadFiles({ ...input, projectId: entry === "project composer" ? "project-1" : null,
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" });
+      expect(rpcCalls("cad_import_request")).toHaveLength(kind ? 1 : 0);
+      if (kind) expect(rpcCalls("cad_import_request")[0]).toMatchObject({ p_source_kind: kind });
+      expect(rpcCalls("api_declare_job_export_status")).toHaveLength(1);
+    }
+  });
+
+  it("imports two identical package selections once, as when the composer submits before its digest finishes", async () => {
+    // Distinct File objects with the same bytes: the composer stages both while its duplicate digest is pending.
+    const raw = (name: string, content: string) => {
+      const bytes = new TextEncoder().encode(content);
+      return { ...stepFile(name), size: bytes.length, slice: (start: number, end: number) => ({
+        text: async () => content.slice(start, end),
+        arrayBuffer: async () => bytes.slice(start, end).buffer,
+      }), arrayBuffer: async () => bytes.slice().buffer } as unknown as File;
+    };
+    const input = await classifyComposerFiles([raw("assembly.zip", "PK\u0003\u0004same"), raw("assembly.zip", "PK\u0003\u0004same")], true);
+    expect(input.cadPackages).toHaveLength(2);
+    const result = await createJobsFromUploadFiles({ ...input,
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" });
+    expect(result.jobIds).toEqual(["job-1"]);
+    expect(rpcCalls("api_create_client_draft")).toHaveLength(1);
+    expect(storageUpload).toHaveBeenCalledTimes(1);
+    expect(rpcCalls("cad_import_request")).toEqual([{ p_job_file_id: "file-1", p_source_kind: "packgo_zip" }]);
+    expect(result.warnings).toEqual(["assembly.zip has the same contents as assembly.zip and was imported once."]);
+  });
+
+  it("keeps two packages with the same name but different bytes", async () => {
+    const zip = (content: string) => {
+      const bytes = new TextEncoder().encode(content);
+      return { ...stepFile("assembly.zip"), size: bytes.length, arrayBuffer: async () => bytes.slice().buffer } as unknown as File;
+    };
+    const result = await createJobsFromUploadFiles({ files: [],
+      cadPackages: [{ file: zip("PK\u0003\u0004a"), kind: "packgo_zip" }, { file: zip("PK\u0003\u0004b"), kind: "packgo_zip" }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1" });
+    expect(result.jobIds).toEqual(["job-1", "job-2"]);
+    expect(rpcCalls("cad_import_request")).toHaveLength(2);
+  });
+
+  it("refuses an oversized raw composer package before any upload", async () => {
+    const file = { ...stepFile("large.zip"), size: 250 * 1024 * 1024 + 1 };
+    await expect(classifyComposerFiles([file], true)).rejects.toThrow("250 MiB");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
+  it("refuses an oversized multi-product STEP before any upload", async () => {
+    const content = "DATA;#1=PRODUCT();#2=PRODUCT();ENDSEC;";
+    const file = { ...stepFile("large.step"), size: 250 * 1024 * 1024 + 1,
+      slice: (start: number, end: number) => ({ text: async () => content.slice(start, end) }) } as unknown as File;
+    await expect(classifyComposerFiles([file], true)).rejects.toThrow("250 MiB");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
+  it("leaves raw files on the ordinary path when the flag is off", async () => {
+    const file = stepFile("part.step");
+    expect(await classifyComposerFiles([file], false)).toEqual({ files: [file], cadPackages: [] });
+  });
+
+  it("refuses an oversized package before any upload or queue", async () => {
+    const file = { ...stepFile("large.zip"), size: 250 * 1024 * 1024 + 1 };
+    await expect(createJobsFromUploadFiles({ files: [], cadPackages: [{ file, kind: "packgo_zip" }] })).rejects.toThrow("250 MiB");
+    expect(rpcMock).not.toHaveBeenCalled();
+    expect(storageUpload).not.toHaveBeenCalled();
+  });
+
+  it("blocks a controlled answer before creating or uploading a package", async () => {
+    await expect(createJobsFromUploadFiles({
+      files: [], cadPackages: [{ file: stepFile("assembly.zip"), kind: "packgo_zip" }],
+      exportControlAnswer: "controlled", exportControlAnsweredAs: "user-1",
+    })).rejects.toMatchObject({ reasonCode: "export_declaration_not_clean" });
+    expect(rpcCalls("api_create_client_draft")).toHaveLength(0);
+    expect(rpcCalls("cad_import_request")).toHaveLength(0);
+    expect(storageUpload).not.toHaveBeenCalled();
   });
 
   it("continues after a mid-batch upload failure, archives the empty draft, and renames from the groups that finished", async () => {

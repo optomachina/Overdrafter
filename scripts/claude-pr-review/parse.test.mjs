@@ -9,6 +9,7 @@ import {
   findingsFromSeat,
   formatArchitectHeader,
   modelForSensitive,
+  reviewSeats,
   normalizeSeatVerdict,
   reviewerIdFor,
   shouldRunQa,
@@ -23,6 +24,10 @@ describe("model and QA policy", () => {
   it("uses Opus when any sensitive path matches, Sonnet otherwise", () => {
     expect(modelForSensitive(true)).toBe("opus");
     expect(modelForSensitive(false)).toBe("sonnet");
+    expect(reviewSeats({ sensitive: false, claudeBuilt: false })).toEqual({ model: "sonnet", sonnetSeat: false });
+    expect(reviewSeats({ sensitive: true, claudeBuilt: false })).toEqual({ model: "opus", sonnetSeat: true });
+    expect(reviewSeats({ sensitive: false, claudeBuilt: true })).toEqual({ model: "opus", sonnetSeat: false });
+    expect(reviewSeats({ sensitive: true, claudeBuilt: true })).toEqual({ model: "opus", sonnetSeat: true });
     expect(reviewerIdFor("opus")).toBe("opus-reviewer");
     expect(reviewerIdFor("sonnet")).toBe("sonnet-reviewer");
   });
@@ -107,6 +112,31 @@ describe("composeComment and alreadyPosted", () => {
     expect(alreadyPosted(comments, { sha: BASE, role: "verifier", verifierId: QA_ID })).toBe(false);
     expect(alreadyPosted([{ user: { login: "github-actions[bot]" }, body: comments[0].body }], { sha: SHA, role: "verifier", verifierId: QA_ID })).toBe(false);
   });
+
+  // PR #1137 (head ec6cdfc): QA posted with checks red while a CI job re-ran, then every re-run was deduped.
+  const qaComment = (checks, role = "verifier", id = QA_ID) => ({
+    user: { login: VERIFIER_LOGIN },
+    body: `x\n\`\`\`overdrafter-verdict\n${JSON.stringify({ sha: SHA, role, verifier: { id }, readiness: { checks } }, null, 2)}\n\`\`\``,
+  });
+
+  it.each(["red", "pending"])("lets QA post again once checks are green after an earlier %s post", (earlier) => {
+    expect(alreadyPosted([qaComment(earlier)], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(false);
+    expect(alreadyPosted([qaComment("red"), qaComment(earlier)], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(false);
+  });
+
+  it("still dedupes a green QA after an earlier green post", () => {
+    expect(alreadyPosted([qaComment("green")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(true);
+    expect(alreadyPosted([qaComment("red"), qaComment("green")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(true);
+  });
+
+  it("still dedupes a non-green QA, a reviewer seat, and an unreadable earlier post", () => {
+    expect(alreadyPosted([qaComment("red")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "red" })).toBe(true);
+    expect(alreadyPosted([qaComment("red")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "pending" })).toBe(true);
+    expect(alreadyPosted([qaComment("red")], { sha: SHA, role: "verifier", verifierId: QA_ID })).toBe(true);
+    expect(alreadyPosted([qaComment("red", "reviewer", "opus-reviewer")], { sha: SHA, role: "reviewer", verifierId: "opus-reviewer", checks: "green" })).toBe(true);
+    const unreadable = { user: { login: VERIFIER_LOGIN }, body: `x\n\`\`\`overdrafter-verdict\n{"sha": "${SHA}", "role": "verifier", "id": "${QA_ID}", oops\n\`\`\`` };
+    expect(alreadyPosted([unreadable], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(true);
+  });
 });
 
 describe("summarizeRequiredChecks", () => {
@@ -156,8 +186,17 @@ describe("shouldSkip", () => {
 
   it("runs on a finished CI workflow_run or a dispatch even if checks were red", () => {
     expect(shouldSkip({ ...ready, checks: "red" }).skip).toBe(false);
-    expect(shouldSkip({ ...ready, eventName: "workflow_dispatch", checks: "pending" }).skip).toBe(false);
     expect(shouldSkip({ ...ready, eventName: "pull_request_target", checks: "green" }).skip).toBe(false);
+  });
+
+  // OVD-1255: a workflow_run for a superseded CI run saw pending checks, ran both Claude seats, then
+  // failed to post (no ci-run evidence). Pending checks (after prepare.mjs waited) skip with a reason.
+  it("skips a workflow_run or dispatch whose required checks are still pending", () => {
+    for (const eventName of ["workflow_run", "workflow_dispatch"]) {
+      const result = shouldSkip({ ...ready, eventName, checks: "pending" });
+      expect(result.skip).toBe(true);
+      expect(result.reason).toMatch(/still pending after waiting/);
+    }
   });
 });
 

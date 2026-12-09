@@ -1,6 +1,8 @@
+import type { ImportedCollectionAssembly } from "./api/imported-part-collection-api";
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
-import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { isAssemblyPart } from "@/features/quotes/part-structure";
+import { isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 
 const DISPLAY_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const DISPLAY_CODE_LENGTH = 6;
@@ -16,6 +18,7 @@ export type QuoteIntelligenceJob = Pick<
   | "primary_service_kind"
   | "created_at"
   | "updated_at"
+  | "custom_or_cots_override"
 >;
 
 export type QuoteIntelligenceSummary = Pick<
@@ -90,8 +93,15 @@ type SearchableItem = {
 export type PartCollectionItem = SearchableItem & {
   id: string;
   kind: "part" | "project_group";
-  /** True when the part has a native assembly CAD file (same rule as the PDM backfill: .sldasm/.asm). */
+  /** True for imported assembly roots or native assembly CAD files (.sldasm/.asm). */
   isAssembly: boolean;
+  importedItemId?: string;
+  importedRoot?: boolean;
+  sourceJobId?: string;
+  purchased?: boolean;
+  assemblyLinks?: { title: string; href: string }[];
+  importedPreview?: import("./types").CadPreviewAssetRecord | null;
+  previewJobFileId?: string | null;
   title: string;
   description: string;
   href: string;
@@ -342,7 +352,9 @@ export function buildPartCollection({
   projectIdsByJobId = new Map(),
   metadataByJobId = new Map(),
   appMode = null,
+  importedAssemblies = [],
 }: {
+  importedAssemblies?: readonly ImportedCollectionAssembly[];
   jobs: readonly QuoteIntelligenceJob[];
   summariesByJobId: ReadonlyMap<string, QuoteIntelligenceSummary>;
   projects?: readonly QuoteIntelligenceProject[];
@@ -376,6 +388,7 @@ export function buildPartCollection({
     matchScore: 0,
     matchExplanations: [],
   }));
+  const importedByJobId = new Map(importedAssemblies.map((assembly) => [assembly.jobId, assembly]));
   const partRows = jobs.map((job): PartCollectionItem => {
     const summary = summariesByJobId.get(job.id);
     const presentation = getClientItemPresentation(job, summary);
@@ -396,17 +409,22 @@ export function buildPartCollection({
         ? ""
         : `${metadata.tightestToleranceInch} in tolerance`;
 
-    const isAssembly = (metadata?.fileNames ?? []).some(isAssemblyUploadFile);
+    const imported = importedByJobId.get(job.id);
+    const isAssembly = isAssemblyPart({ importedRootKind: imported?.rootKind, fileNames: metadata?.fileNames });
+    const title = imported?.name || presentation.title;
 
     return {
       id: job.id,
       kind: "part",
       isAssembly,
-      title: presentation.title,
+      importedRoot: imported?.rootKind === "assembly",
+      purchased: isAssembly ? undefined : imported ? imported.purchased : isCots({ override: readCustomOrCotsOverride(job) }),
+      previewJobFileId: imported?.jobFileId,
+      title,
       description,
       // The same part page answers both paths; an assembly opens under Assemblies.
       href: buildAppAwareHref(`/${isAssembly ? "assemblies" : "parts"}/${job.id}`, appMode),
-      statusLabel: jobStateLabel(job.status),
+      statusLabel: isCots({ override: readCustomOrCotsOverride(job) }) ? "Purchased" : jobStateLabel(job.status),
       reference,
       revision: summary?.revision ?? null,
       quantity: summary?.quantity ?? null,
@@ -419,7 +437,7 @@ export function buildPartCollection({
       finish: metadata?.finish ?? null,
       process: metadata?.process ?? null,
       searchFields: [
-        { label: "Title", value: presentation.title, weight: 10, revealValue: true },
+        { label: "Title", value: title, weight: 10, revealValue: true },
         { label: "Part reference", value: [reference, summary?.revision].filter(Boolean).join(" "), weight: 10, revealValue: true },
         { label: "Description", value: description, weight: 6 },
         { label: "Tag", value: job.tags.join(" "), weight: 8, revealValue: true },
@@ -438,7 +456,63 @@ export function buildPartCollection({
     };
   });
 
-  return [...projectRows, ...partRows];
+  const partRowById = new Map(partRows.map((row) => [row.id, row]));
+  const importedRows = new Map<string, PartCollectionItem>();
+  for (const assembly of importedAssemblies) {
+    const source = partRowById.get(assembly.jobId);
+    if (!source) continue;
+    for (const part of assembly.parts) {
+      const link = { title: source.title, href: source.href };
+      const existing = importedRows.get(part.itemId);
+      if (existing) {
+        // Any purchased instance hides the shared item from the default Parts list.
+        existing.purchased ||= part.purchased;
+        if (existing.purchased) existing.statusLabel = "Purchased";
+        if (!existing.assemblyLinks?.some((entry) => entry.href === link.href)) {
+          existing.assemblyLinks?.push(link);
+          existing.searchFields.push({ label: "Assembly", value: source.title, weight: 5 });
+        }
+        existing.importedPreview ??= part.preview;
+        existing.previewJobFileId ??= part.jobFileId;
+        continue;
+      }
+      const separator = source.href.includes("?") ? "&" : "?";
+      importedRows.set(part.itemId, {
+        id: `imported:${part.itemId}`,
+        kind: "part",
+        isAssembly: false,
+        importedItemId: part.itemId,
+        sourceJobId: source.id,
+        purchased: part.purchased,
+        assemblyLinks: [link],
+        importedPreview: part.preview,
+        previewJobFileId: part.jobFileId,
+        title: part.name,
+        description: "Imported assembly part",
+        reference: part.partNumber,
+        href: `${source.href}${separator}item=${encodeURIComponent(part.itemId)}`,
+        statusLabel: part.purchased ? "Purchased" : "Imported",
+        revision: null,
+        quantity: null,
+        tags: [],
+        services: [],
+        projectNames: [],
+        partCount: null,
+        updatedAt: null,
+        material: null,
+        finish: null,
+        process: null,
+        searchFields: [
+          { label: "Title", value: part.name, weight: 10, revealValue: true },
+          { label: "Part reference", value: part.partNumber ?? "", weight: 10, revealValue: true },
+          { label: "Assembly", value: source.title, weight: 5 },
+        ],
+        matchScore: 0,
+        matchExplanations: [],
+      });
+    }
+  }
+  return [...projectRows, ...partRows, ...importedRows.values()];
 }
 
 export function filterPartCollection(

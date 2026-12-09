@@ -142,7 +142,8 @@ describe("handleVendorQuoteTask with the provider kill switch (OVD-722)", () => 
     db.switches.xometry = true;
     await handleVendorQuoteTask(db.client, task, live);
     expect(quote).not.toHaveBeenCalled();
-    expect(db.rpcNames()).toEqual(["api_worker_provider_kill_switch_state"]);
+    // The read-only quote CAD file lookup precedes the claim check; nothing is staged or marked running.
+    expect(db.rpcNames()).toEqual(["api_worker_quote_cad_file_id", "api_worker_provider_kill_switch_state"]);
     expect(db.writes).toEqual(expect.arrayContaining([unavailableResultWrite, cancelledTaskWrite]));
     expect(db.writes).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ table: "vendor_quote_results", update: expect.objectContaining({ status: "running" }) }),

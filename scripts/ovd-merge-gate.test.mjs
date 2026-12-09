@@ -1066,12 +1066,12 @@ describe("deleted verdicts: only blocking ones are carried forward (ruling b)", 
     const reviewerOnly = [posted(verdict({ role: "reviewer" }))];
     const first = await run(fakeGithub({ comments: reviewerOnly }), deletion(verdict(), 1));
     expect(first.deleted_verdicts).toEqual([]);
-    expect(reasonCodes(first)).toEqual(["no_qa_pass_on_head", "opus_not_pass", "qa_not_pass"]);
+    expect(reasonCodes(first)).toEqual(["no_qa_pass_on_head", "qa_not_pass"]);
     // Even a forged earlier run that records a deleted PASS changes nothing: it does not pass (a) or (b)...
     const forged = { comment_id: 1, author: BOT, created_at: at(1), sha: HEAD, diff_id: DIFF, role: "verifier", verdict_block: { role: "verifier", verdict: "PASS", sha: HEAD, diff_id: DIFF } };
     const forgedReviewer = { ...forged, comment_id: 2, role: "reviewer", verdict_block: { ...forged.verdict_block, role: "reviewer", findings: [] } };
     const later = await run(fakeGithub({ comments: [], checkRuns: [priorRun([forged, forgedReviewer])] }));
-    expect(reasonCodes(later)).toEqual(["no_qa_pass_on_head", "no_review_on_head", "opus_not_pass", "sonnet_not_pass", "qa_not_pass"]);
+    expect(reasonCodes(later)).toEqual(["no_qa_pass_on_head", "no_review_on_head", "sonnet_not_pass", "qa_not_pass"]);
     expect(later.deleted_verdicts).toEqual([]);
     // ...and it simply disappears: it does not block a head that has live passes.
     expect((await run(fakeGithub({ comments: passingComments(), checkRuns: [priorRun([forged])] }))).gate).toBe("pass");
@@ -1447,7 +1447,7 @@ describe("finding 5: PASS evidence must resolve to an Actions run on the verdict
     const fake = verdict({ evidence: [{ kind: "ci-run", url: "https://example.invalid/not-a-run" }] });
     const { code, summary } = await evaluateCli(fakeGithub({ comments: [posted(fake), posted(verdict({ role: "reviewer" }))] }));
     expect(code).toBe(1);
-    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_qa_pass_on_head", "opus_not_pass", "qa_not_pass"]);
+    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_qa_pass_on_head", "qa_not_pass"]);
     expect(summary.verifier_comment_id).toBeNull();
   });
 
@@ -1464,7 +1464,7 @@ describe("finding 5: PASS evidence must resolve to an Actions run on the verdict
 
   it("a reviewer PASS needs resolving evidence too", async () => {
     const { summary } = await evaluateCli(fakeGithub({ comments: [posted(verdict()), posted(verdict({ role: "reviewer", runs: [77] }))] }));
-    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_review_on_head", "opus_not_pass", "sonnet_not_pass", "architect_newest_not_counted"]);
+    expect(reasonCodes(summary)).toEqual(["evidence_unverified", "no_review_on_head", "sonnet_not_pass", "architect_newest_not_counted"]);
   });
 
   it("Actions evidence must resolve and old-SHA passes cannot approve the current head", async () => {
@@ -2177,12 +2177,84 @@ describe("enforced automerge gates", () => {
     }
   });
 
-  it("requires Opus at every Jev tier: the builder-written marker never lowers the review requirement", () => {
-    for (const tier of ["low","normal"]) {
+  // Owner decision (Dec 8 2026): Opus is required only on sensitive PRs. This block's files are sensitive (auth).
+  it("requires Opus on a sensitive PR at every Jev tier: the builder-written marker never lowers the review requirement", () => {
+    for (const tier of ["low","normal","risky"]) {
       const comments=passingComments().filter((entry)=>!entry.body.includes('"model_family": "opus"'));
-      expect(errors({comments,commitStatuses:{sha:HEAD,statuses:[jevStatus(HEAD,tier,"low")]}})).toContain("opus_not_pass");
+      expect(reasonCodes(gate.evaluate(sensitive({comments,commitStatuses:{sha:HEAD,statuses:[jevStatus(HEAD,tier,"low")]}})))).toContain("opus_not_pass");
     }
-    expect(decision({})).toMatchObject({gate:"pass",opus_required:true});
+    expect(gate.evaluate(sensitive())).toMatchObject({gate:"pass",opus_required:true});
+  });
+
+  // Owner decision (Dec 8 2026): Opus only on sensitive PRs, using the hosted review's list (docs/sensitive-paths.json).
+  describe("Opus seat only on sensitive PRs", () => {
+    const noOpus = () => passingComments().filter((entry) => !entry.body.includes('"model_family": "opus"'));
+
+    it("a docs-only PR passes with Jev, QA and the Sonnet review, and reports opus_required false", () => {
+      const result = decision({ comments: noOpus() });
+      expect(result).toMatchObject({ gate: "pass", opus_required: false });
+      expect(reasonCodes(result)).toEqual([]);
+    });
+
+    // PR #1137 (head ec6cdfc): QA first posted with checks red while CI re-ran a job, then re-posted green at the same SHA.
+    it("counts a newer green QA at the same SHA over an earlier red one", () => {
+      const comments = [posted(verdict({ checks: "red" })), ...noOpus()];
+      const result = decision({ comments });
+      expect(reasonCodes(result)).toEqual([]);
+      expect(result).toMatchObject({ gate: "pass", verifier_comment_id: comments[1].id });
+      expect(reasonCodes(decision({ comments: comments.filter((_, index) => index !== 1) }))).toEqual(expect.arrayContaining(["checks_not_green", "qa_not_pass"]));
+    });
+
+    it("a docs-only PR still needs the Sonnet review and QA", () => {
+      const result = decision({ comments: [posted(verdict())] });
+      expect(reasonCodes(result)).toEqual(expect.arrayContaining(["sonnet_not_pass"]));
+      expect(reasonCodes(result)).not.toContain("opus_not_pass");
+      expect(reasonCodes(decision({ comments: noOpus().filter((entry) => !entry.body.includes('"role": "verifier"')) }))).toContain("qa_not_pass");
+    });
+
+    it.each([
+      ["src/lib/auth-options.ts"],
+      [".github/workflows/ci.yml"],
+      ["scripts/ovd-merge-gate.mjs"],
+      ["supabase/migrations/20260101000000_x.sql"],
+      ["worker/src/adapters/xometry.ts"],
+      ["package.json"],
+    ])("a PR touching %s requires Opus", (filename) => {
+      const files = [{ filename, status: "modified" }];
+      expect(gate.opusRequiredForFiles(files)).toBe(true);
+    });
+
+    it.each([["docs/notes.md"], ["README.md"], ["src/components/Button.tsx"]])("a PR touching only %s does not require Opus", (filename) => {
+      expect(gate.opusRequiredForFiles([{ filename, status: "modified" }])).toBe(false);
+    });
+
+    it("requires Opus when the file list is missing, empty, unnamed or the sensitive list cannot be read", () => {
+      expect(gate.opusRequiredForFiles(undefined)).toBe(true);
+      expect(gate.opusRequiredForFiles([])).toBe(true);
+      expect(gate.opusRequiredForFiles([{ status: "modified" }])).toBe(true);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "ok", classes: [] }, () => { throw new Error("unreadable"); })).toBe(true);
+    });
+
+    it("requires Opus when a file is renamed out of a sensitive path", () => {
+      expect(gate.opusRequiredForFiles([{ filename: "docs/x.md", previous_filename: "supabase/migrations/20260101000000_x.sql", status: "renamed" }])).toBe(true);
+      expect(gate.opusRequiredForFiles([{ filename: "docs/x.md", previous_filename: ".github/workflows/ci.yml", status: "renamed" }])).toBe(true);
+      expect(gate.opusRequiredForFiles([{ filename: "docs/x.md", previous_filename: "docs/y.md", status: "renamed" }])).toBe(false);
+    });
+
+    it("requires Opus when the gate's own classifier reports a class or is not ok, even if the paths are not sensitive", () => {
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "ok", classes: [] })).toBe(false);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "ok", classes: ["gate_machinery"] })).toBe(true);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, { status: "error", classes: [] })).toBe(true);
+      expect(gate.opusRequiredForFiles(DOCS_FILES, undefined, null)).toBe(true);
+    });
+
+    it("agrees with the hosted review's own classification on every case above", async () => {
+      const { classifyPaths, loadSensitivePaths } = await import("./lib/sensitive-paths.mjs");
+      const config = loadSensitivePaths();
+      for (const filename of ["docs/notes.md", "README.md", "src/lib/auth-options.ts", ".github/workflows/ci.yml", "scripts/ovd-merge-gate.mjs", "package.json"]) {
+        expect(gate.opusRequiredForFiles([{ filename, status: "modified" }]), filename).toBe(classifyPaths([filename], config).sensitive);
+      }
+    });
   });
 
   it("never waives Blaine's approval record for sensitive non-held work", () => {
@@ -2459,12 +2531,65 @@ describe("enforced runtime boundaries", () => {
   });
 
   it("oversized or unreadable held-content scans cannot qualify", async () => {
-    for(const content of ["x".repeat(256*1024+1)]) {
+    for(const content of ["x".repeat(1024*1024+1)]) {
       const api=fakeGithub({comments:passingComments(),content});
       const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
       expect(reasonCodes(JSON.parse(result.out))).toContain("classifier_error");
     }
     const api=fakeGithub({comments:passingComments(),fail:["/contents/"]});
+    const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
+    expect(reasonCodes(JSON.parse(result.out))).toContain("classifier_error");
+  });
+
+  // OVD-1255: a 380 KB test file (#1131) made the old per-file 256 KiB cap throw "unreadable or oversized".
+  it("scans a multi-line file larger than the old 256 KiB cap in full instead of refusing it", async () => {
+    const big = "const line = 'plain test content';\n".repeat(12_000);
+    expect(big.length).toBeGreaterThan(380_000);
+    const api=fakeGithub({comments:passingComments(),content:big});
+    const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
+    const codes = reasonCodes(JSON.parse(result.out));
+    expect(codes).not.toContain("classifier_error");
+    expect(codes.some((code) => code.startsWith("held:"))).toBe(false);
+  });
+
+  it("still holds an operation indicator that sits past the old cap of a large file", async () => {
+    const big = "const line = 'plain test content';\n".repeat(12_000) + "supabase db push\n";
+    const api=fakeGithub({comments:passingComments(),files:[{filename:"scripts/example.mjs",status:"added"}],content:big});
+    const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
+    expect(reasonCodes(JSON.parse(result.out))).toContain("held:prod_db_migration");
+  });
+
+  // The patterns match across newlines (`supabase\s+db\s+push`), so the scan must never cut a file.
+  it("holds an indicator split across lines at any offset, including the old 256 KiB boundary", async () => {
+    const filler = "const line = 'plain test content';\n";
+    const head = filler.repeat(Math.floor((256 * 1024) / filler.length));
+    const content = head + "// supabase\n// db push is not allowed here\n".replace("// db", "\n\n  db") + filler.repeat(500);
+    const api=fakeGithub({comments:passingComments(),files:[{filename:"scripts/example.mjs",status:"added"}],content});
+    const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
+    expect(reasonCodes(JSON.parse(result.out))).toContain("held:prod_db_migration");
+  });
+
+  it("fails closed with the file name and limit for a file over the per-file ceiling", async () => {
+    const api=fakeGithub({comments:passingComments(),files:[{filename:"docs/huge.json",status:"added"}],content:"x\n".repeat(512*1024+1)});
+    const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
+    const out = JSON.parse(result.out);
+    expect(reasonCodes(out)).toContain("classifier_error");
+    expect(JSON.stringify(out)).toMatch(/docs\/huge\.json is 1048578 bytes, over the 1048576-byte per-file ceiling/);
+  });
+
+  it("fails closed with the file name when the total byte ceiling is crossed", async () => {
+    const content = "y".repeat(99) + "\n";
+    const body = content.repeat(Math.floor((900 * 1024) / content.length));
+    const files = ["a", "b", "c", "d", "e"].map((name) => ({ filename: `docs/${name}.txt`, status: "added" }));
+    const api=fakeGithub({comments:passingComments(),files,content:body});
+    const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
+    const out = JSON.parse(result.out);
+    expect(reasonCodes(out)).toContain("classifier_error");
+    expect(JSON.stringify(out)).toMatch(/exceed the 4194304-byte total ceiling at docs\/e\.txt/);
+  });
+
+  it("names the file whose head text could not be read", async () => {
+    const api=fakeGithub({comments:passingComments(),files:[{filename:"docs/gone.md",status:"added"}],fail:["/contents/"]});
     const result=await runCli(["evaluate","--pr","7","--sha",HEAD,"--json"],api,{classify:classifyPull});
     expect(reasonCodes(JSON.parse(result.out))).toContain("classifier_error");
   });
@@ -2876,5 +3001,52 @@ describe("OVD-1144: one sticky status comment per PR, edited in place", () => {
     const summary = { gate: "pass", sha: HEAD, mode: "report", reasons: [] };
     expect(gate.formatStatusComment(summary, { checkUrl: "https://github.com/o/r/runs/9" })).toContain("- check run: https://github.com/o/r/runs/9");
     expect(gate.formatStatusComment(summary, { checkUrl: "javascript:alert(1)" })).not.toContain("check run:");
+  });
+});
+
+describe("Claude-built review seat (non-sensitive PRs)", () => {
+  const CLAUDE_BUILT = "Built-by: bot=architect model=model:claude-opus";
+  const FRESH = ["Context: fresh-session; no-build-context", "Reviewer-Run: review_run_c1a0de"];
+  const opusReview = (extra = FRESH) => {
+    const value = verdict({ role: "reviewer", family: "opus" });
+    return posted(value, { header: architectHeader(value, extra) });
+  };
+  const errors = (overrides) => reasonCodes(gate.evaluate(baseInput(overrides)));
+
+  it("names the seats the gate requires", () => {
+    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: false })).toEqual([["sonnet", "opus"]]);
+    expect(gate.requiredReviewModels({ opusRequired: false, claudeBuilt: true })).toEqual([["opus"]]);
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: false })).toEqual([["opus"], ["sonnet"]]);
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: true })).toEqual([["opus"], ["sonnet"]]);
+  });
+
+  it("accepts QA plus a fresh-session Opus review in place of Sonnet", () => {
+    // The same reasons as a Codex build with QA plus Sonnet: only inputs this fixture omits (Jev, CI, threads).
+    const baseline = errors({});
+    expect(baseline).not.toContain("sonnet_not_pass");
+    expect(errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), opusReview()] })).toEqual(baseline);
+  });
+
+  it("treats a mixed Claude and Codex build as Claude-built", () => {
+    const mixed = "Built-by: bot=engineer model=model:codex; bot=architect model=model:claude-opus";
+    expect(errors({ prBody: mixed, comments: [posted(verdict()), opusReview()] })).toEqual(errors({}));
+    expect(errors({ prBody: mixed, comments: [posted(verdict()), posted(verdict({ role: "reviewer" }))] })).toContain("opus_not_pass");
+  });
+
+  it("blocks when the Opus review is not fresh-session", () => {
+    expect(errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), opusReview([])] })).toContain("reviewer_same_family");
+  });
+
+  it("still blocks a same-family Sonnet review, and needs the Opus review when Sonnet is all there is", () => {
+    const found = errors({ prBody: CLAUDE_BUILT, comments: [posted(verdict()), posted(verdict({ role: "reviewer" }))] });
+    expect(found).toContain("opus_not_pass");
+    expect(found).toContain("reviewer_same_family");
+  });
+
+  it("lets another builder pass on Sonnet, or on an Opus review run before Built-by was corrected", () => {
+    const baseline = errors({});
+    expect(errors({ comments: [posted(verdict()), opusReview()] })).toEqual(baseline);
+    expect(errors({ comments: [posted(verdict()), opusReview([])] })).toEqual(baseline);
+    expect(errors({ comments: [posted(verdict())] })).toContain("sonnet_not_pass");
   });
 });

@@ -35,6 +35,18 @@ The verifier App token is minted only in this job and is never passed to
   Claude is not spent twice.
 - `workflow_dispatch` with `pr`.
 
+A `workflow_run` or dispatch waits up to 10 minutes (20 polls, 30 s apart) for the three
+required checks, and stops waiting if the PR head moves. If they are still pending it skips
+with a reason instead of spending Claude turns on a verdict that cannot be posted (a counted
+verdict needs green checks and a `ci-run` evidence URL). The CI run that finishes the checks
+starts its own `workflow_run`. If a required check from another workflow (`secret-scan`,
+`provider-go-live`) finishes after the wait, nothing starts a review automatically: run
+`gh workflow run claude-pr-review.yml -f pr=<n>` once the checks are green.
+
+`pull_request_target` runs only if the repository's Actions policy allows that event for
+this workflow; GitHub blocks it in public repositories by default since 2026-12-02 (every
+run ends in `startup_failure` with no jobs). The `workflow_run` path does not depend on it.
+
 Fork PRs and drafts are skipped. Concurrency cancels a superseded run for the
 same PR. The workflow is not a required check: a missing secret skips with
 exit 0.
@@ -45,6 +57,26 @@ it is merged. `workflow_dispatch` loads the workflow file from the dispatched
 `--ref` and checks out that same commit for scripts, so a fix can be verified
 with `gh workflow run claude-pr-review.yml --ref <branch> -f pr=<n>` before
 merge.
+
+## Reviewers
+
+A PR that matches a sensitive path gets an Opus review, and `ovd-merge-gate` also needs a
+distinct Sonnet review (`opus_not_pass`, `sonnet_not_pass`), so the job runs both seats on
+the same prompt and posts `opus-reviewer` and `sonnet-reviewer` verdicts. Other PRs get
+Sonnet only. The gate blocks on any entry in `findings` whatever its severity, so the
+reviewer prompt asks for high and medium problems as findings and for low and info
+observations as notes. A seat that returns nothing is logged; the other verdicts still post.
+
+## One verdict per seat and head
+
+`post-verdicts.mjs` posts at most one verdict per head SHA, role and verifier id
+(`alreadyPosted`). One exception: if every earlier QA (`cloud-qa`) verdict at the head
+recorded `readiness.checks` `pending` or `red`, and this run's CHECKS snapshot is green, QA
+posts again. `ovd-merge-gate` counts only a QA verdict with green checks (`qa_not_pass`), so
+without this a QA run that raced a CI re-run would need a new commit (PR #1137). A green or
+unreadable earlier QA verdict still dedupes, so a head gets at most one green QA verdict.
+The poster reads every page of PR comments, so a re-post past the first 100 still counts.
+Reviewer seats always dedupe.
 
 ## Secrets and setup
 

@@ -24,6 +24,7 @@ import {
   renderPdfFirstPagePreview,
   renderPdfPreviewAssets,
 } from "./extraction/pdfDrawing.js";
+import { sweepDerivedStepScans } from "./derivedStepScan.js";
 import {
   cleanupPaths,
   createRunDir,
@@ -81,7 +82,12 @@ import {
   retryCountForAttempts,
 } from "./vendorTaskRetry.js";
 import {
+  CadImportCleanupError,
+  type CadImportPayload,
+  type CadImportPorts,
   CadImportSettleError,
+  cleanupCadImportUploads,
+  closeCadImportAsFailed,
   failCadImport,
   isTransientRpcError,
   parseCadImportPayload,
@@ -103,6 +109,7 @@ import {
   enforceAndRecordStepHeaderScan,
   ExportControlDrawingUnreadError,
   ExportControlLookupError,
+  ExportControlMarkingRecordError,
   exportControlModelAttemptGuard,
   exportScanOutcomesPayload,
   type ExportScanOutcomes,
@@ -1430,7 +1437,9 @@ export async function handleVendorQuoteTask(
     return;
   }
 
-  const context = await fetchPartContext(supabase, task.part_id);
+  // The quote is made from the derived STEP of a native part (the file lane
+  // registration and dispatch authorization check), never the native file.
+  const context = await fetchPartContext(supabase, task.part_id, { quoteCad: true });
   if (!context.requirement) {
     throw new Error(`No approved requirement found for part ${task.part_id}.`);
   }
@@ -2686,22 +2695,63 @@ async function handleRepairTask(supabase: SupabaseClient, task: QueueTaskRecord)
   });
 }
 
+type TaskEventLog = (event: Parameters<typeof logWorkerEvent>[1]) => void;
+
+/**
+ * Closes an import whose task ran out of retries on a cleanup or marking-record failure, through the
+ * attempt-fenced cad_import_finish. A fence rejection means a newer attempt (or an earlier close)
+ * owns the row, which is fine; any other failure is only logged, so the caller's original error
+ * stays the task's error. Only fixed codes are written: no paths, URLs or storage messages.
+ */
+async function closeExhaustedCadImport(
+  ports: CadImportPorts,
+  payload: CadImportPayload,
+  error: CadImportCleanupError | ExportControlMarkingRecordError,
+  log: TaskEventLog,
+) {
+  const code = error instanceof CadImportCleanupError ? "cleanup_failed" : "marking_record_failed";
+  const result = await closeCadImportAsFailed(ports, payload, code, `${code}: retries exhausted`);
+  if (result === "closed") return;
+  log({
+    level: "warn",
+    source: "worker.cad_import.exhausted_close",
+    message: result === "fenced"
+      ? `CAD import ${payload.importId} attempt ${payload.attempt} was not closed as ${code}: the attempt is superseded or the import is already closed.`
+      : `CAD import ${payload.importId} attempt ${payload.attempt} could not be closed as ${code}; it stays open until the stale window.`,
+    context: { cadImportId: payload.importId, attempt: payload.attempt, code, closeResult: result },
+  });
+}
+
 /**
  * OVD-1205 S4: import a Pack and Go zip or an assembly STEP into items, versions and BOM lines.
- * A stale or closed attempt completes the task without writing. A failed export-control lookup
+ * A stale or closed attempt completes the task without writing. Whenever an attempt is dead or the
+ * import closes, unregistered uploads of dead attempts are found by listing storage and deleted
+ * (OVD-1209); when that cleanup fails the task retries (CadImportCleanupError), and once retries
+ * are spent it fails with the candidate count (or an unknown count if listing failed), and a failed
+ * marking record does the same; on that last failure the import is closed as failed as well
+ * (closeExhaustedCadImport). A failed export-control lookup
  * retries while retries remain (the import stays queued) and then closes the import as failed,
  * and so does a transient database error (the same attempt picks the import up again);
  * any other error closes the import as failed. When closing it fails too, the task retries while
  * retries remain (CadImportSettleError), and after that the database lets a new request take over
  * an import left open for an hour, so it never stays stuck.
  */
-async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueTaskRecord) {
+async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueTaskRecord, log: TaskEventLog) {
   const payload = parseCadImportPayload(task.payload);
   const ports = createSupabaseCadImportPorts(supabase);
   let outcome: Record<string, unknown>;
   try {
     outcome = { ...(await runCadPackageImport(ports, payload)) };
   } catch (error) {
+    // Cleanup or marking recording failed: the task retries without settling the import. Once the
+    // retries are spent the import is closed as failed too, so the user is not left waiting for the
+    // stale window; the task still fails with the original error. ExportControlMarkingRecordError
+    // comes from ports.recordStepMarkings in runCadPackageImport (package-import.ts), which records a
+    // positive STEP header marking and fails closed when that record cannot be written.
+    if (error instanceof CadImportCleanupError || error instanceof ExportControlMarkingRecordError) {
+      if (nextRetryAt(task.attempts) === null) await closeExhaustedCadImport(ports, payload, error, log);
+      throw error;
+    }
     // A failed export-control lookup or a transient database error (connection, timeout, lock or
     // serialization conflict) retries the same attempt while retries remain: every write is idempotent.
     if ((error instanceof ExportControlLookupError || isTransientRpcError(error)) && nextRetryAt(task.attempts) !== null) throw error;
@@ -2712,6 +2762,11 @@ async function handleCadPackageImportTask(supabase: SupabaseClient, task: QueueT
       throw new CadImportSettleError(`The import could not be closed after: ${message}`.slice(0, 2000));
     }
     outcome = { status: "failed", importId: payload.importId, attempt: payload.attempt, error: message.slice(0, 500) };
+    // The import is closed now, so this attempt's unregistered uploads (a lost upload response, say) can go.
+    // A CadImportCleanupError here skips markTaskCompleted and retries the task; the retry finds the
+    // import closed, so runCadPackageImport only sweeps again (no second close, no re-run).
+    const discarded = await cleanupCadImportUploads(ports, payload);
+    if (discarded.length > 0) outcome.discarded = discarded;
   }
   await markTaskCompleted(supabase, task, { cadImport: outcome });
 }
@@ -2720,7 +2775,8 @@ async function processTask(
   supabase: SupabaseClient,
   task: QueueTaskRecord,
   config: WorkerConfig,
-  operationalJev?: OperationalJevTaskCapability,
+  operationalJev: OperationalJevTaskCapability | undefined,
+  log: TaskEventLog,
 ) {
   switch (task.task_type) {
     case "extract_part":
@@ -2750,7 +2806,7 @@ async function processTask(
       await handleExportMarkingRescanTask(supabase, task, config);
       return;
     case "cad_package_import":
-      await handleCadPackageImportTask(supabase, task);
+      await handleCadPackageImportTask(supabase, task, log);
       return;
     default:
       throw new Error(`Unhandled task type: ${task.task_type}`);
@@ -2799,7 +2855,7 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
 
     try {
       await runInProviderMutationPhase(providerMutationPhase, () =>
-        processTask(supabase, task, config, advisory),
+        processTask(supabase, task, config, advisory, (event) => logWorkerEvent(runtimeState, event)),
       );
       acknowledged = true;
       runtimeState.lastTaskCompletedAt = new Date().toISOString();
@@ -2823,7 +2879,9 @@ export async function processClaimedTask(supabase: SupabaseClient, task: QueueTa
         (task.task_type === "extract_part" && error instanceof ExportControlStepScanRetryableError) ||
         (task.task_type === "export_marking_rescan" && isRetryableExportRescanError(error)) ||
         (task.task_type === "cad_package_import" &&
-          (error instanceof ExportControlLookupError || error instanceof CadImportSettleError || isTransientRpcError(error))) ||
+          // ExportControlMarkingRecordError: thrown by recordStepMarkings (package-import.ts) on a positive STEP marking.
+          (error instanceof ExportControlLookupError || error instanceof ExportControlMarkingRecordError || error instanceof CadImportSettleError ||
+            error instanceof CadImportCleanupError || isTransientRpcError(error))) ||
         (task.task_type === "run_vendor_quote" &&
           isRetryableVendorTaskError(error, providerMutationPhase));
       if (shouldRetry) {
@@ -3080,6 +3138,37 @@ export async function main(operationalHost?: OperationalJevHost) {
           source: "worker.reaper",
           message: `Dead-task reaper failed: ${summarizeWorkerError(reaperError)}`,
           error: reaperError,
+        });
+      }
+      // A converted part quotes through its derived STEP, which needs its own
+      // STEP header scan of record. Extraction does not run again after
+      // conversion, so scan any derived STEP that has none (fails closed:
+      // nothing clean is recorded on an error and the next sweep retries).
+      try {
+        const scans = await sweepDerivedStepScans(supabase, config, {
+          onError: (scanError, context) =>
+            logWorkerEvent(runtimeState, {
+              level: "warn",
+              source: "worker.derived_step_scan",
+              message: `Derived STEP scan failed: ${summarizeWorkerError(scanError)}`,
+              error: scanError,
+              context,
+            }),
+        });
+        if (scans.clean + scans.blocked + scans.incomplete > 0) {
+          logWorkerEvent(runtimeState, {
+            level: "info",
+            source: "worker.derived_step_scan",
+            message: "Scanned derived STEP headers.",
+            context: { ...scans },
+          });
+        }
+      } catch (scanSweepError) {
+        logWorkerEvent(runtimeState, {
+          level: "error",
+          source: "worker.derived_step_scan",
+          message: `Derived STEP scan sweep failed: ${summarizeWorkerError(scanSweepError)}`,
+          error: scanSweepError,
         });
       }
       // OVD-722: cancel queued lanes for switched-off providers so none stay

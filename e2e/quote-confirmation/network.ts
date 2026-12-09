@@ -67,6 +67,11 @@ export class QuoteBrowserBackend {
       if (request.method() === "GET" && url.pathname === "/rest/v1/native_cad_conversions") {
         return this.json(route, []);
       }
+      // The dialog tries to read the STEP header for a default unit. The fixture has no file, so the
+      // one synthetic path answers not found and the prompt stays unanswered.
+      if (request.method() === "POST" && url.pathname === "/storage/v1/object/sign/synthetic-unused/no-file-exists") {
+        return this.json(route, { statusCode: "404", error: "not_found", message: "Object not found" }, 404);
+      }
       // Every app API, object read, upload, auth call and mutation outside the allowlist
       // is aborted before network send. Only the built entry and hashed assets go to preview.
       const isEntry = url.pathname === "/e2e/quote-confirmation/index.html";
