@@ -67,6 +67,17 @@ Sonnet only. The gate blocks on any entry in `findings` whatever its severity, s
 reviewer prompt asks for high and medium problems as findings and for low and info
 observations as notes. A seat that returns nothing is logged; the other verdicts still post.
 
+## One verdict per seat and head
+
+`post-verdicts.mjs` posts at most one verdict per head SHA, role and verifier id
+(`alreadyPosted`). One exception: if every earlier QA (`cloud-qa`) verdict at the head
+recorded `readiness.checks` `pending` or `red`, and this run's CHECKS snapshot is green, QA
+posts again. `ovd-merge-gate` counts only a QA verdict with green checks (`qa_not_pass`), so
+without this a QA run that raced a CI re-run would need a new commit (PR #1137). A green or
+unreadable earlier QA verdict still dedupes, so a head gets at most one green QA verdict.
+The poster reads every page of PR comments, so a re-post past the first 100 still counts.
+Reviewer seats always dedupe.
+
 ## Secrets and setup
 
 Add one new repository secret (do not replace the verifier App key):
