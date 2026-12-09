@@ -17,11 +17,14 @@ requirement to factory-ready part, and the Prototype/Production stage model.
 Today a project is a quoting basket created as a side effect of an upload
 ("Upload a group of parts to start a project automatically",
 `src/pages/ClientProjects.tsx`). Parts and Assemblies are separate rail
-destinations. A part lists under Assemblies when its latest finished CAD import
-has an assembly root (`isAssemblyPart` in
+destinations. Classification uses the part's latest succeeded or partial CAD
+import that has a root item (`loadLatestFinishedImports` in
+`src/features/quotes/api/imported-part-collection-api.ts`), so an older rooted
+import is used when the newest finished one has no root. The part lists under
+Assemblies when that root is an assembly (`isAssemblyPart` in
 `src/features/quotes/part-structure.ts`, fixed by OVD-1257). Only a part with no
-finished import falls back to its file names, where a `.SLDASM` or `.ASM` file
-makes it an assembly. The project still reflects how files arrived, not how
+such rooted import falls back to its file names, where a `.SLDASM` or `.ASM`
+file makes it an assembly. The project still reflects how files arrived, not how
 engineering work is organized.
 
 The target customer runs a product from idea to prototype to production. The
@@ -44,8 +47,8 @@ Account · Settings · Trash
 - Replaces `PROJECTS | ASSEMBLIES | PARTS` (DESIGN.md decision of 2026-12-01).
   `/parts` and `/assemblies` redirect to Library filters.
 - Assembly vs part is decided by structure (an imported root of kind assembly),
-  with file extension only as a fallback before an import finishes, as OVD-1257
-  already does today.
+  with file extension only as a fallback when no finished import has a root,
+  as OVD-1257 already does today.
 - Lifecycle pillars (text-to-CAD, DFM, FEA, CAM and so on) are actions on an
   item version, never rail entries.
 - Inbox matches the iOS `INBOX` tab, so web and iOS share one model.
