@@ -63,11 +63,11 @@ export function emitBodies({ trustedRoot, gitCwd, pr, githubLogin = VERIFIER_LOG
   return bodies;
 }
 
-export function postBodies({ token, repo, pr, sha, comments, bodies, nowSha }) {
+export function postBodies({ token, repo, pr, sha, comments, bodies, nowSha, checks = null }) {
   const posted = [];
   if (nowSha !== sha) return { posted, skipped: "HEAD moved before post; not posting a stale SHA" };
   for (const item of bodies) {
-    if (alreadyPosted(comments, { sha, role: item.role, verifierId: item.id })) {
+    if (alreadyPosted(comments, { sha, role: item.role, verifierId: item.id, checks })) {
       posted.push({ role: item.role, skipped: "already posted for this SHA" });
       continue;
     }
@@ -135,7 +135,7 @@ export function main(env = process.env) {
   const bodies = emitBodies({ trustedRoot, gitCwd, pr, payload });
   const now = ghJson(readToken || token, ghPrViewHeadArgs(pr, repo));
   const nowSha = now?.headRefOid;
-  return postBodies({ token, repo, pr, sha, comments: list, bodies, nowSha });
+  return postBodies({ token, repo, pr, sha, comments: list, bodies, nowSha, checks });
 }
 
 if (isEntryPoint(import.meta.url)) {

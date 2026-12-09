@@ -2196,6 +2196,15 @@ describe("enforced automerge gates", () => {
       expect(reasonCodes(result)).toEqual([]);
     });
 
+    // PR #1137 (head ec6cdfc): QA first posted with checks red while CI re-ran a job, then re-posted green at the same SHA.
+    it("counts a newer green QA at the same SHA over an earlier red one", () => {
+      const comments = [posted(verdict({ checks: "red" })), ...noOpus()];
+      const result = decision({ comments });
+      expect(reasonCodes(result)).toEqual([]);
+      expect(result).toMatchObject({ gate: "pass", verifier_comment_id: comments[1].id });
+      expect(reasonCodes(decision({ comments: comments.filter((_, index) => index !== 1) }))).toEqual(expect.arrayContaining(["checks_not_green", "qa_not_pass"]));
+    });
+
     it("a docs-only PR still needs the Sonnet review and QA", () => {
       const result = decision({ comments: [posted(verdict())] });
       expect(reasonCodes(result)).toEqual(expect.arrayContaining(["sonnet_not_pass"]));

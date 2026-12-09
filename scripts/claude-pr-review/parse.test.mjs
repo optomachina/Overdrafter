@@ -112,6 +112,31 @@ describe("composeComment and alreadyPosted", () => {
     expect(alreadyPosted(comments, { sha: BASE, role: "verifier", verifierId: QA_ID })).toBe(false);
     expect(alreadyPosted([{ user: { login: "github-actions[bot]" }, body: comments[0].body }], { sha: SHA, role: "verifier", verifierId: QA_ID })).toBe(false);
   });
+
+  // PR #1137 (head ec6cdfc): QA posted with checks red while a CI job re-ran, then every re-run was deduped.
+  const qaComment = (checks, role = "verifier", id = QA_ID) => ({
+    user: { login: VERIFIER_LOGIN },
+    body: `x\n\`\`\`overdrafter-verdict\n${JSON.stringify({ sha: SHA, role, verifier: { id }, readiness: { checks } }, null, 2)}\n\`\`\``,
+  });
+
+  it.each(["red", "pending"])("lets QA post again once checks are green after an earlier %s post", (earlier) => {
+    expect(alreadyPosted([qaComment(earlier)], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(false);
+    expect(alreadyPosted([qaComment("red"), qaComment(earlier)], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(false);
+  });
+
+  it("still dedupes a green QA after an earlier green post", () => {
+    expect(alreadyPosted([qaComment("green")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(true);
+    expect(alreadyPosted([qaComment("red"), qaComment("green")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(true);
+  });
+
+  it("still dedupes a non-green QA, a reviewer seat, and an unreadable earlier post", () => {
+    expect(alreadyPosted([qaComment("red")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "red" })).toBe(true);
+    expect(alreadyPosted([qaComment("red")], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "pending" })).toBe(true);
+    expect(alreadyPosted([qaComment("red")], { sha: SHA, role: "verifier", verifierId: QA_ID })).toBe(true);
+    expect(alreadyPosted([qaComment("red", "reviewer", "opus-reviewer")], { sha: SHA, role: "reviewer", verifierId: "opus-reviewer", checks: "green" })).toBe(true);
+    const unreadable = { user: { login: VERIFIER_LOGIN }, body: `x\n\`\`\`overdrafter-verdict\n{"sha": "${SHA}", "role": "verifier", "id": "${QA_ID}", oops\n\`\`\`` };
+    expect(alreadyPosted([unreadable], { sha: SHA, role: "verifier", verifierId: QA_ID, checks: "green" })).toBe(true);
+  });
 });
 
 describe("summarizeRequiredChecks", () => {
