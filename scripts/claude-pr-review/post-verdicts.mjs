@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { main as emitVerdict } from "../emit-verdict.mjs";
 import { isEntryPoint } from "../lib/entry-point.mjs";
-import { ghApiArgs, ghPrCommentArgs, ghPrViewHeadArgs, runGh, runGhJson } from "./gh.mjs";
+import { ghApiArgs, ghPrCommentArgs, ghPrViewHeadArgs, parseGhJson, runGh, runGhJson } from "./gh.mjs";
 import {
   VERIFIER_LOGIN,
   alreadyPosted,
@@ -25,6 +25,15 @@ const HEX40 = /^[0-9a-f]{40}$/;
 
 function ghJson(token, args) {
   return runGhJson(token, args);
+}
+
+/**
+ * Every issue comment on the PR, all pages. The QA re-post rule reads earlier
+ * verdicts at the head, so a green re-post past the first page must still count.
+ */
+export function readComments(token, repo, pr, run = runGh) {
+  const data = parseGhJson(run(token, ghApiArgs(`repos/${repo}/issues/${pr}/comments?per_page=100`, { paginate: true })), { paginate: true });
+  return Array.isArray(data) ? data : [];
 }
 
 function readJsonFile(path) {
@@ -110,8 +119,7 @@ export function main(env = process.env) {
   const threads = Number(env.THREADS ?? 0) || 0;
   const fresh = env.FRESH === "true";
   const runId = env.REVIEWER_RUN || env.GITHUB_RUN_ID || null;
-  const comments = ghJson(readToken || token, ghApiArgs(`repos/${repo}/issues/${pr}/comments?per_page=100`)) ?? [];
-  const list = Array.isArray(comments) ? comments : [];
+  const list = readComments(readToken || token, repo, pr);
   const payload = buildPayloads({
     sha,
     baseSha,

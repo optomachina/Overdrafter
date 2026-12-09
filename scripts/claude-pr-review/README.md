@@ -75,6 +75,7 @@ recorded `readiness.checks` `pending` or `red`, and this run's CHECKS snapshot i
 posts again. `ovd-merge-gate` counts only a QA verdict with green checks (`qa_not_pass`), so
 without this a QA run that raced a CI re-run would need a new commit (PR #1137). A green or
 unreadable earlier QA verdict still dedupes, so a head gets at most one green QA verdict.
+The poster reads every page of PR comments, so a re-post past the first 100 still counts.
 Reviewer seats always dedupe.
 
 ## Secrets and setup

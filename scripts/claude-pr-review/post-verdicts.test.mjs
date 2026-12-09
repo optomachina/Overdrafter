@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { runGh } from "./gh.mjs";
 import { QA_ID, VERIFIER_LOGIN, buildPayloads, coerceSeat } from "./parse.mjs";
-import { emitBodies, postBodies } from "./post-verdicts.mjs";
+import { emitBodies, postBodies, readComments } from "./post-verdicts.mjs";
 import { extractVerdictBlocks, validateVerdict } from "../verdict-schema.mjs";
 
 vi.mock("./gh.mjs", async (importOriginal) => ({ ...(await importOriginal()), runGh: vi.fn(() => "https://github.com/o/r/pull/7#issuecomment-1\n") }));
@@ -185,6 +185,20 @@ describe("postBodies", () => {
     const { result, calls } = post([prior("red")], "green");
     expect(calls).toBe(1);
     expect(result.posted).toEqual([{ role: "verifier", url: "https://github.com/o/r/pull/7#issuecomment-1", verdict: "PASS" }]);
+  });
+
+  it("reads every comment page, so a green re-post on page two still dedupes", () => {
+    const calls = [];
+    const run = (token, args) => {
+      calls.push(args);
+      return `${JSON.stringify([prior("red")])}\n${JSON.stringify([prior("green")])}`;
+    };
+    const comments = readComments("t", "o/r", "7", run);
+    expect(calls).toEqual([["api", "--paginate", "repos/o/r/issues/7/comments?per_page=100"]]);
+    expect(comments).toHaveLength(2);
+    const { result, calls: posts } = post(comments, "green");
+    expect(posts).toBe(0);
+    expect(result.posted).toEqual([{ role: "verifier", skipped: "already posted for this SHA" }]);
   });
 
   it("still skips a green QA after an earlier green one, and a red QA after an earlier red one", () => {
