@@ -504,14 +504,19 @@ export async function createJobsFromUploadFiles(input: {
   });
 
   const expectedNames = groups.flatMap((group) => group.files.map((file) => file.name));
-  if (targetProjectId) {
+  // A null batch id means the session changed (for example a sign-out) while the
+  // export-control answer or the project was pending. Writing a resume record then
+  // would leave the previous user's file names in this tab.
+  if (targetProjectId && batchId !== null) {
     beginUploadResume({ projectId: targetProjectId, expectedNames });
   }
 
   const jobIds: string[] = [];
   const failed: UploadGroupFailure[] = [];
   const succeededGroups: UploadFileGroup[] = [];
-  const storedFileNames: string[] = [];
+  // Files that landed inside a group that later failed. One entry per stored file,
+  // so a same-named file in the failed part of the group stays unfinished.
+  const partiallyStoredNames: string[] = [];
 
   try {
     for (const [groupIndex, group] of groups.entries()) {
@@ -521,6 +526,7 @@ export async function createJobsFromUploadFiles(input: {
       let storedCount = 0;
       let storedJobFileId: string | null = null;
       let packageHash: string | null = null;
+      const groupStoredNames: string[] = [];
 
       try {
         const title = buildDraftTitleFromPrompt("", group.files);
@@ -570,7 +576,7 @@ export async function createJobsFromUploadFiles(input: {
           onFileHashed: (_name, hash) => { packageHash = hash; },
           onFileStored: (fileName, jobFileId) => {
             storedCount += 1;
-            storedFileNames.push(fileName);
+            groupStoredNames.push(fileName);
             storedJobFileId = jobFileId;
           },
         });
@@ -610,6 +616,7 @@ export async function createJobsFromUploadFiles(input: {
           failed.push({ fileNames, reason: groupFailureReason(error), retryImport });
         } else {
           failed.push({ fileNames, reason: groupFailureReason(error) });
+          partiallyStoredNames.push(...groupStoredNames);
         }
       }
 
@@ -622,16 +629,12 @@ export async function createJobsFromUploadFiles(input: {
         });
       }
       if (targetProjectId) {
-        const doneNames = [
+        // Keep one entry per finished file: unfinishedUploadNames counts occurrences,
+        // so two files with the same name are tracked separately.
+        noteUploadResumeProgress([
           ...succeededGroups.flatMap((group) => group.files.map((file) => file.name)),
-          ...storedFileNames,
-        ];
-        const seen = new Set<string>();
-        noteUploadResumeProgress(doneNames.filter((name) => {
-          if (seen.has(name)) return false;
-          seen.add(name);
-          return true;
-        }));
+          ...partiallyStoredNames,
+        ]);
       }
     }
 

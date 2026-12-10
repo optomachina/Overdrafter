@@ -5,6 +5,7 @@ import { requestCadPackageImport } from "./cad-imports-api";
 import { registerExportControlDeclarationPrompter } from "../export-control";
 import { classifyComposerFiles } from "../cad-package-import";
 import {
+  clearUploadBatch,
   getUploadBatchSnapshot,
   resetUploadBatchStoreForTests,
 } from "@/features/quotes/upload-batch-store";
@@ -58,8 +59,8 @@ const cleanDeclaration = {
   error: null,
 };
 
-function stepFile(name: string): File {
-  const bytes = new TextEncoder().encode(`solid ${name}`);
+function stepFile(name: string, content = `solid ${name}`): File {
+  const bytes = new TextEncoder().encode(content);
   return {
     name,
     size: bytes.byteLength,
@@ -78,6 +79,8 @@ function rpcCalls(name: string): Array<Record<string, unknown>> {
 describe("createJobsFromUploadFiles batch isolation", () => {
   let failUploadForJobId: string | null = null;
   let failPrepareForFileName: string | null = null;
+  let failPrepareOccurrence: number | null = null;
+  let prepareCountForFailName = 0;
   let failReconcileForJobId: string | null = null;
   let timeoutFinalizeForJobId: string | null = null;
   let rejectFinalizeForJobId: string | null = null;
@@ -99,6 +102,8 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     failUpdateProject = false;
     failUploadForJobId = null;
     failPrepareForFileName = null;
+    failPrepareOccurrence = null;
+    prepareCountForFailName = 0;
     failReconcileForJobId = null;
     timeoutFinalizeForJobId = null;
     rejectFinalizeForJobId = null;
@@ -125,7 +130,11 @@ describe("createJobsFromUploadFiles batch isolation", () => {
         return cleanDeclaration;
       }
       if (name === "api_prepare_job_file_upload") {
-        if (args?.p_job_id === failUploadForJobId || args?.p_original_name === failPrepareForFileName) {
+        const nameMatches = args?.p_original_name === failPrepareForFileName;
+        if (nameMatches) prepareCountForFailName += 1;
+        const failsByName = nameMatches
+          && (failPrepareOccurrence === null || prepareCountForFailName === failPrepareOccurrence);
+        if (args?.p_job_id === failUploadForJobId || failsByName) {
           return { data: null, error: { message: "synthetic_mid_batch_failure", code: "P0001" } };
         }
         return {
@@ -499,6 +508,40 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     const resume = readUploadResume();
     expect(resume?.doneNames).toEqual(["bracket.SLDASM"]);
     expect(resume && unfinishedUploadNames(resume)).toEqual(["bracket.STEP"]);
+  });
+
+  it("keeps a same-named file unfinished when only its twin landed", async () => {
+    failPrepareForFileName = "bracket.STEP";
+    failPrepareOccurrence = 2;
+
+    await createJobsFromUploadFiles({
+      files: [stepFile("bracket.STEP", "solid first"), stepFile("bracket.STEP", "solid second")],
+      projectId: "project-existing",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+
+    const resume = readUploadResume();
+    expect(resume?.expectedNames).toEqual(["bracket.STEP", "bracket.STEP"]);
+    expect(resume && unfinishedUploadNames(resume)).toEqual(["bracket.STEP"]);
+  });
+
+  it("writes no resume record when the session changes before the batch starts", async () => {
+    failUploadForJobId = "job-2";
+
+    // Sign-out lands while the export-control answer is being checked: it clears the
+    // batch store and bumps its seal before the batch starts.
+    authMock.getSession.mockImplementationOnce(async () => {
+      clearUploadBatch();
+      return { data: { session: { user: { id: "user-1" } } } };
+    });
+
+    await createJobsFromUploadFiles({
+      files: [stepFile("a.step"), stepFile("b.step")],
+      projectId: "project-existing",
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+
+    expect(readUploadResume()).toBeNull();
   });
 
   it("does not rename a project the caller already chose", async () => {
