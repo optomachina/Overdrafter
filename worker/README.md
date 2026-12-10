@@ -691,12 +691,14 @@ Why:
 
 - The runtime is a long-lived queue poller.
 - Browser automation runs longer than a typical webhook request.
-- The service uses `--no-cpu-throttling` while an instance is active.
-- The deploy script defaults to `min-instances=1` so the queue poller continues to
-  make progress without an external trigger.
-- Guarded validation environments can explicitly set `CLOUD_RUN_MIN_INSTANCES=0`
-  to avoid idle-instance charges. A zero-idle service must be awakened with an
-  authenticated request while queued work is waiting.
+- The deploy script defaults to `min-instances=0` with `WORKER_DRAIN_ON_REQUEST=on`:
+  the worker claims tasks only inside an authenticated `POST /drain` from Cloud
+  Scheduler, runs with request-based CPU (`--cpu-throttling`), and is not billed
+  while idle. See [the scale-to-zero runbook](../docs/runbooks/worker-scale-to-zero.md).
+- `WORKER_DRAIN_ON_REQUEST=off` restores the continuous poll loop with
+  `--no-cpu-throttling`. Combined with `CLOUD_RUN_MIN_INSTANCES=1` it keeps an
+  instance billed around the clock (about $90 a month at 2 vCPU and 2 GiB), so
+  use it only as a deliberate, temporary override.
 
 Grant the validation caller `roles/run.invoker`, then wake the private worker while
 queued work is waiting:
@@ -761,7 +763,8 @@ Those three Xometry settings are required for the controlled 1.0 deployment.
 Omitting them selects the script's legacy Playwright storage-state mode and is
 not an approved 1.0 deployment.
 
-For a guarded validation deployment with no idle instance, explicitly opt into zero:
+The deploy script already defaults to no idle instance (`CLOUD_RUN_MIN_INSTANCES=0`);
+setting it explicitly is equivalent:
 
 ```bash
 CLOUD_RUN_MIN_INSTANCES=0 \
@@ -812,9 +815,9 @@ The worker debug routes are disabled because the deployed service runs with
 
 Recommended first-pass settings:
 
-- `min-instances=1` for continuous polling; explicitly use `0` only for guarded validation with an authenticated wake request
+- `min-instances=0` with drain-on-request mode and the authenticated `POST /drain` scheduler wake
 - `max-instances=1`
-- `concurrency=1`
+- `concurrency=4` in drain mode (`1` with the poll loop)
 - `cpu=2`
 - `memory=2Gi`
 - `timeout=3600`

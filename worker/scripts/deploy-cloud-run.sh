@@ -49,10 +49,14 @@ PLAYWRIGHT_DISABLE_SANDBOX="${PLAYWRIGHT_DISABLE_SANDBOX:-true}"
 PLAYWRIGHT_DISABLE_DEV_SHM_USAGE="${PLAYWRIGHT_DISABLE_DEV_SHM_USAGE:-true}"
 XOMETRY_BROWSER_ENGINE="${XOMETRY_BROWSER_ENGINE:-playwright}"
 CLOUD_RUN_SERVICE_ACCOUNT="${CLOUD_RUN_SERVICE_ACCOUNT:-}"
-CLOUD_RUN_MIN_INSTANCES="${CLOUD_RUN_MIN_INSTANCES:-1}"
-# on: the worker claims tasks only inside POST /drain (Cloud Scheduler), so the
-# service runs with request-based CPU and scales to zero between drains.
-WORKER_DRAIN_ON_REQUEST="${WORKER_DRAIN_ON_REQUEST:-off}"
+# Defaults scale to zero: an idle worker is not billed. The Oct 29 min=1,
+# always-on-CPU stopgap cost about $90 a month; see
+# docs/runbooks/worker-scale-to-zero.md before overriding either default.
+CLOUD_RUN_MIN_INSTANCES="${CLOUD_RUN_MIN_INSTANCES:-0}"
+# on (default): the worker claims tasks only inside POST /drain (Cloud
+# Scheduler), so the service runs with request-based CPU and scales to zero
+# between drains. off restores the continuous poll loop with background CPU.
+WORKER_DRAIN_ON_REQUEST="${WORKER_DRAIN_ON_REQUEST:-on}"
 CLOUD_RUN_MAX_INSTANCES="${CLOUD_RUN_MAX_INSTANCES:-1}"
 CLOUD_RUN_NETWORK="${CLOUD_RUN_NETWORK:-}"
 CLOUD_RUN_SUBNET="${CLOUD_RUN_SUBNET:-}"
