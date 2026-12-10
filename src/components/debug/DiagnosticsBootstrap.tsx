@@ -4,6 +4,7 @@ import { DiagnosticsPanel } from "@/components/debug/DiagnosticsPanel";
 import { resolveDiagnosticsRouteMode } from "@/components/debug/diagnostics-route-mode";
 import { UploadBatchOutcome } from "@/features/quotes/UploadBatchOutcome";
 import { clearUploadBatch } from "@/features/quotes/upload-batch-store";
+import { clearUploadResume } from "@/features/quotes/upload-resume-store";
 import { useAppSession } from "@/hooks/use-app-session";
 import {
   installDiagnostics,
@@ -22,6 +23,7 @@ export function DiagnosticsBootstrap() {
   useEffect(() => {
     if (previousUserId.current && previousUserId.current !== userId) {
       clearUploadBatch();
+      clearUploadResume();
     }
     previousUserId.current = userId;
   }, [userId]);

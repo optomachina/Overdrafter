@@ -44,6 +44,19 @@ describe("uploadResumeStore", () => {
     expect(window.sessionStorage.getItem(UPLOAD_RESUME_KEY)).toBeNull();
   });
 
+  it("counts same-named files separately", () => {
+    beginUploadResume({
+      projectId: "project-1",
+      expectedNames: ["bracket.STEP", "bracket.STEP", "plate.STEP"],
+    });
+
+    noteUploadResumeProgress(["bracket.STEP"]);
+    expect(unfinishedUploadNames(readUploadResume()!)).toEqual(["bracket.STEP", "plate.STEP"]);
+
+    noteUploadResumeProgress(["bracket.STEP", "bracket.STEP", "plate.STEP"]);
+    expect(unfinishedUploadNames(readUploadResume()!)).toEqual([]);
+  });
+
   it("ignores a record older than 24 hours and a record that is not one", () => {
     const startedAt = 1_700_000_000_000;
     window.sessionStorage.setItem(UPLOAD_RESUME_KEY, JSON.stringify({
