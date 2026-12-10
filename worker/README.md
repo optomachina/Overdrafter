@@ -713,10 +713,13 @@ SERVICE_URL="$(gcloud run services describe overdrafter-cad-worker \
   --region "$CLOUD_RUN_REGION" \
   --format='value(status.url)')"
 
-curl -fsS \
+curl -fsS -X POST \
   -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
-  "$SERVICE_URL/health"
+  "$SERVICE_URL/drain"
 ```
+
+In drain mode (the default) `POST /drain` wakes the worker to claim queued
+tasks; `GET /health` only answers the probe and claims nothing.
 
 Create the secrets once:
 
