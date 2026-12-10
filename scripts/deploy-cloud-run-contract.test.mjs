@@ -131,6 +131,7 @@ async function runDeployScript({
       "FICTIV_STORAGE_STATE_SECRET_NAME",
       "QUICKPARTS_STORAGE_STATE_SECRET_NAME",
       "WORKER_PROVIDER_SESSION_LEASE",
+      "WORKER_DRAIN_ON_REQUEST",
       "WORKER_PROVIDER_SESSION_NAMESPACE_KEY_SECRET_NAME",
       "WEERG_STORAGE_STATE_SECRET_NAME",
       "XOMETRY_PROFILE_SNAPSHOT_BUCKET",
@@ -221,8 +222,22 @@ function parseAssignments(joined) {
 }
 
 describe("deploy-cloud-run.sh drain-on-request mode", () => {
-  it("keeps the continuous poll loop with background CPU by default", async () => {
+  it("scales to zero with request-based CPU and the drain flag by default", async () => {
     const { failure, calls } = await runDeployScript({ snapshot: true });
+    expect(failure).toBeNull();
+    const deployCall = findCall(calls, ["run", "deploy"]);
+    expect(optionValue(deployCall, "--min-instances")).toBe("0");
+    expect(optionValue(deployCall, "--concurrency")).toBe("4");
+    expect(deployCall).toContain("--cpu-throttling");
+    expect(deployCall).not.toContain("--no-cpu-throttling");
+    expect(parseAssignments(optionValue(deployCall, "--set-env-vars")).WORKER_DRAIN_ON_REQUEST).toBe("on");
+  });
+
+  it("keeps the continuous poll loop with background CPU when WORKER_DRAIN_ON_REQUEST=off", async () => {
+    const { failure, calls } = await runDeployScript({
+      snapshot: true,
+      envOverrides: { WORKER_DRAIN_ON_REQUEST: "off" },
+    });
     expect(failure).toBeNull();
     const deployCall = findCall(calls, ["run", "deploy"]);
     expect(optionValue(deployCall, "--concurrency")).toBe("1");
@@ -277,7 +292,7 @@ describe("deploy-cloud-run.sh snapshot command contract", () => {
     const deployCall = findCall(calls, ["run", "deploy"]);
     expect(deployCall).toBeDefined();
     expect(deployCall).toContain("--concurrency");
-    expect(deployCall[deployCall.indexOf("--concurrency") + 1]).toBe("1");
+    expect(deployCall[deployCall.indexOf("--concurrency") + 1]).toBe("4");
     expect(deployCall).toContain("--max-instances");
     expect(deployCall[deployCall.indexOf("--max-instances") + 1]).toBe("1");
 
@@ -721,6 +736,7 @@ describe("deploy-cloud-run.sh Fictiv live-adapter contract (OVD-673)", () => {
       "XOMETRY_PROFILE_SNAPSHOT_OBJECT=profiles/synthetic.tgz",
       "XOMETRY_PROFILE_SNAPSHOT_MAX_BYTES=268435456",
       "WORKER_PROVIDER_SESSION_LEASE=on",
+      "WORKER_DRAIN_ON_REQUEST=on",
     ].join("@");
     const expectedArgv = [
       "run", "deploy", "overdrafter-cad-worker",
@@ -730,11 +746,11 @@ describe("deploy-cloud-run.sh Fictiv live-adapter contract (OVD-673)", () => {
       "--execution-environment", "gen2",
       "--min-instances", "0",
       "--max-instances", "1",
-      "--concurrency", "1",
+      "--concurrency", "4",
       "--cpu", "2",
       "--memory", "2Gi",
       "--timeout", "3600",
-      "--no-cpu-throttling",
+      "--cpu-throttling",
       "--no-allow-unauthenticated",
       "--set-env-vars", `^@^${envVars}`,
       "--update-secrets", `SUPABASE_SERVICE_ROLE_KEY=supabase-service-role-key:latest,FICTIV_STORAGE_STATE_JSON=${FICTIV_SECRET}:latest,WORKER_PROVIDER_SESSION_NAMESPACE_KEY=worker-provider-session-namespace-key:latest`,
@@ -839,12 +855,14 @@ describe("deploy-cloud-run.sh Quickparts live-adapter contract (OVD-674)", () =>
     "XOMETRY_PROFILE_SNAPSHOT_OBJECT=profiles/synthetic.tgz",
     "XOMETRY_PROFILE_SNAPSHOT_MAX_BYTES=268435456",
     "WORKER_PROVIDER_SESSION_LEASE=on",
+    "WORKER_DRAIN_ON_REQUEST=on",
   ].join(",");
 
   // The governed Xometry-only stable-egress deploy exactly as the
   // pre-OVD-674 script issued it, with the only additions being removal of
-  // any stale Quickparts (OVD-674) and Weerg (OVD-675) session mounts and the
-  // default-on OVD-462 session lease flag and namespace-key binding.
+  // any stale Quickparts (OVD-674) and Weerg (OVD-675) session mounts, the
+  // default-on OVD-462 session lease flag and namespace-key binding, and the
+  // default-on drain-on-request mode (request-based CPU, concurrency 4).
   const XOMETRY_ONLY_ARGV = [
     "run", "deploy", "overdrafter-cad-worker",
     "--project", "synthetic-project",
@@ -853,11 +871,11 @@ describe("deploy-cloud-run.sh Quickparts live-adapter contract (OVD-674)", () =>
     "--execution-environment", "gen2",
     "--min-instances", "0",
     "--max-instances", "1",
-    "--concurrency", "1",
+    "--concurrency", "4",
     "--cpu", "2",
     "--memory", "2Gi",
     "--timeout", "3600",
-    "--no-cpu-throttling",
+    "--cpu-throttling",
     "--no-allow-unauthenticated",
     "--set-env-vars", PRE_OVD674_ENV_VARS,
     "--update-secrets", "SUPABASE_SERVICE_ROLE_KEY=supabase-service-role-key:latest,WORKER_PROVIDER_SESSION_NAMESPACE_KEY=worker-provider-session-namespace-key:latest",
