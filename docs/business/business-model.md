@@ -2,7 +2,9 @@
 
 Approved by Blaine on October 11, 2026. Source: the pricing council synthesis
 (pricing council synthesis FINAL ANSWER, October 11, 2026) with Blaine's
-overrides applied. Prices below are **locked** for Alpha and the scoped Beta.
+overrides applied. The tier structure below is locked. The prices are
+provisional: final prices are TBD pending a council rerun (December 4, 2026
+update below), and none is charged until then.
 
 > **December 4, 2026 update (Blaine).** The beta is **free**. The first beta
 > customer is a design-engineering contractor (a multidisciplinary engineering
@@ -53,7 +55,7 @@ explicit approval (OVD-228).
   optical tolerances) need real RFQs. Supplier network architecture is
   recorded on OVD-707.
 
-## Locked tiers (monthly only at launch)
+## Tiers (structure locked, prices provisional; monthly only at launch)
 
 | Tier | Price | Includes | Cap |
 |---|---|---|---|

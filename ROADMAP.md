@@ -127,7 +127,8 @@ detail and the exit criteria are in `docs/MISSION.md`.
    a state machine, not tags: Released to Obsolete (required reason, blocks new
    orders, points to the replacement) and Released to Superseded, each logged
    with actor and reason (`OVD-1214`). Free-form tags stay separate. Approve and
-   release permissions are deferred (`OVD-1216`). An admin mode for the owner
+   release keep the item write check (`pdm_version_writable`); only a separate
+   approver role is deferred (`OVD-1216`). An admin mode for the owner
    account is `OVD-1217`.
 2. **Requirements capture** (now, alongside 1). Structured requirements per part
    version, plus new load-case and cost-target fields. No issue yet for the new

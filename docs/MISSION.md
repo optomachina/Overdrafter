@@ -230,8 +230,8 @@ this version", and the product must enforce that.
 
 Today the database allows Obsolete only from the two pre-release states, so this
 needs a model change. Whether Superseded only warns or also blocks new orders is
-an open question; the proposal is to warn. Who may approve and release is
-deferred to later permissioning (OVD-1216).
+an open question; the proposal is to warn. Approval and release still require the existing item write check
+(`pdm_version_writable`); only a separate approver role is deferred (OVD-1216).
 
 **2. Requirements capture (now, alongside 1).**
 Structured requirements on each part version, including new load-case and

@@ -33,7 +33,8 @@ Design from December 4, 2026. Nothing in this section exists in the schema yet.
   Releasing into Production resets the label to A. Labels are unique per item
   today, so this needs uniqueness per item, stage and label. The release gate is
   `OVD-1220`.
-- Approve and release permissions are deferred (`OVD-1216`).
+- Approve and release keep the item write check (`pdm_version_writable`); only a
+  separate approver role is deferred (`OVD-1216`).
 
 See [`docs/MISSION.md`](MISSION.md) for the policy table and gate checklist.
 

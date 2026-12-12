@@ -108,7 +108,8 @@ below); the direction itself is recorded in the decision log.
    points to the replacement) and Released to Superseded when a newer revision
    releases, each transition logged with actor and reason (`OVD-1214`).
    Free-form tags stay separate and never gate ordering. Approve and release
-   permissions are deferred (`OVD-1216`) until after the first beta.
+   keep the existing item write check (`pdm_version_writable`); only a separate
+   approver role is deferred (`OVD-1216`) until after the first beta.
 2. **Requirements capture (now, alongside 1).** Structured requirements per part
    version with load-case and cost-target fields. No issue exists yet for those
    fields; start with a schema proposal. The prototype and production stage
@@ -572,7 +573,8 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 - The 1.0 date is the soonest available because a live customer is waiting. The
   November 13 and November 20 dates are retired as targets.
 - Released versions follow a lifecycle state machine, not tags (`OVD-1214`).
-  PDM approve and release permissions are deferred (`OVD-1216`). An admin mode
+  PDM approve and release keep the item write check (`pdm_version_writable`);
+  only a separate approver role is deferred (`OVD-1216`). An admin mode
   for the owner account, who is also a normal user, has a council
   recommendation recorded on `OVD-1217`; it is not implemented.
 - Requirements capture includes the prototype and production stage model, the
