@@ -9,7 +9,7 @@ slice of this document is promoted through the gate in `ROADMAP.md` and its
 DESIGN.md decision entry is written. Where this document describes today's
 product, it is checked against the repository on the date above.
 
-It builds on `docs/MISSION.md` (pending in PR #1114): one record from
+It builds on `docs/MISSION.md`: one record from
 requirement to factory-ready part, and the Prototype/Production stage model.
 
 ## Why
