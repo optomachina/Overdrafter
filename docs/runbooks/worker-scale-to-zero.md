@@ -27,9 +27,9 @@ request timeout (3600 s) bounds one drain; anything left is picked up next run.
 
 ## Rollout
 
-1. Merge and deploy this worker build with `WORKER_DRAIN_ON_REQUEST=on`
-   (`worker/scripts/deploy-cloud-run.sh` then uses `--cpu-throttling` and
-   `--concurrency 4`).
+1. Merge and deploy this worker build. `worker/scripts/deploy-cloud-run.sh`
+   defaults to `WORKER_DRAIN_ON_REQUEST=on` and `min-instances=0`, and then uses
+   `--cpu-throttling` and `--concurrency 4`.
 2. Point the scheduler at the drain route, every minute:
 
    ```sh
@@ -48,6 +48,9 @@ returns 404 without reaching the container. Use `/health` or `/drain`.
 
 ## Rollback
 
-Deploy with `WORKER_DRAIN_ON_REQUEST=off` (the default). The poll loop returns
-with background CPU. Set the scheduler back to `GET /health` every 30 minutes, or
-restore `min-instances=1` for an always-warm worker.
+Deploy with `WORKER_DRAIN_ON_REQUEST=off`. Drain mode and `min-instances=0` are
+the deploy script defaults, so rollback must set the flag explicitly. The poll
+loop returns with background CPU, but with the default `min-instances=0` it
+polls only while something keeps an instance up. So pair `off` with either
+`CLOUD_RUN_MIN_INSTANCES=1` (always warm, billed around the clock) or a
+scheduler that sends `GET /health` every 30 minutes.
