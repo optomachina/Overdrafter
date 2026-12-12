@@ -451,16 +451,8 @@ export function useClientPartController(
       : null;
   const quoteCollectionMode = useQuoteAccess(quoteAccessIdentity, isVerifiedAuth === true);
   // OVD-997: with the client flag on, one Quantity field replaces Qty and Quote quantities, and the
-  // server decides whether it may exceed 1. Off (default): the editor is unchanged and nothing is read.
+  // server decides whether it may exceed 1. Off (default): the editor is unchanged.
   const [singleQuantityFlagOn] = useState(isControlledBetaSingleQuantityEnabled);
-  const quantityScope = useQuantityScope(quoteAccessIdentity, isVerifiedAuth === true && singleQuantityFlagOn);
-  const singleQuantity = singleQuantityFlagOn
-    ? {
-        allowAboveOne: quantityScope.status === "multiple_allowed",
-        loading: quantityScope.status === "loading",
-        unavailable: quantityScope.status === "unavailable",
-      }
-    : undefined;
   const quoteConfirmationIdentity = `${user?.id ?? ""}:${partDetail?.job.organization_id ?? ""}:${canonicalJobId}`;
   useEffect(() => {
     attemptedQuoteRef.current = null;
@@ -528,6 +520,21 @@ export function useClientPartController(
       (!isXometryFanoutScope || Boolean(vendorPreferenceQuery.data)),
     retry: false,
   });
+  const denialCode = getXometryBetaScopeDenialCode(xometryDispatchScopeQuery.error);
+  const quantityDenial = denialCode === "xometry_beta_quantity_one_required" ||
+    denialCode === "xometry_beta_single_quantity_required";
+  const quantityScope = useQuantityScope(
+    quoteAccessIdentity,
+    isVerifiedAuth === true && (singleQuantityFlagOn || quantityDenial),
+    quantityDenial ? `${denialCode}:${xometryDispatchScopeQuery.errorUpdatedAt}:${xometryDispatchScopeQuery.errorUpdateCount}` : undefined,
+  );
+  const singleQuantity = singleQuantityFlagOn
+    ? {
+        allowAboveOne: quantityScope.status === "multiple_allowed",
+        loading: quantityScope.status === "loading",
+        unavailable: quantityScope.status === "unavailable",
+      }
+    : undefined;
   const providerFanout = useProviderFanout({
     enabled: isFanoutEnabled && quoteCollectionMode.automaticEnabled,
     jobId: canonicalJobId,
@@ -2004,10 +2011,15 @@ export function useClientPartController(
   }
   // RPC failures arrive as plain PostgrestError records, not Error instances.
   const xometryDispatchScopeError = xometryDispatchScopeQuery.error
-    ? getXometryBetaScopeFailureMessage(xometryDispatchScopeQuery.error, dispatchProvider, {
-        drawingThreads: drawingHasThreads,
-        request: fallbackRequestDraft ?? undefined,
-      })
+    ? quantityDenial && quantityScope.status === "loading"
+      ? "Checking the quantity for this quote request..."
+      : quantityDenial && quantityScope.status === "unavailable"
+        ? "The quantity for this quote request couldn't be confirmed. Check the quantity and try again."
+        : getXometryBetaScopeFailureMessage(xometryDispatchScopeQuery.error, dispatchProvider, {
+            drawingThreads: drawingHasThreads,
+            request: fallbackRequestDraft ?? undefined,
+            quantityScope: quantityScope.scope,
+          })
     : null;
   const xometryDispatchScopeDenialCode = xometryDispatchScopeQuery.error
     ? getXometryBetaScopeDenialCode(xometryDispatchScopeQuery.error)

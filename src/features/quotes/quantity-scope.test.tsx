@@ -48,6 +48,22 @@ describe("quantity scope contract", () => {
     expect(parseQuantityScope(multiple(grant), identity)).toEqual(multiple(grant));
   });
 
+  it("accepts only a verified positive request grant quantity", () => {
+    const scope = { ...multiple("request"), grantedQuantity: 10 };
+    expect(parseQuantityScope(scope, identity)).toEqual(scope);
+    for (const value of [0, 1, -1, 1.5, "10"]) {
+      expect(() => parseQuantityScope({ ...scope, grantedQuantity: value }, identity)).toThrow();
+    }
+    expect(() => parseQuantityScope({ ...multiple("participant"), grantedQuantity: 10 }, identity)).toThrow();
+  });
+
+  it("accepts a null quantity as unavailable for old or non-request scopes", () => {
+    for (const scope of [single(), multiple("participant"), multiple("request")]) {
+      expect(parseQuantityScope({ ...scope, grantedQuantity: null }, identity)).toEqual(scope);
+    }
+    expect(() => parseQuantityScope({ ...single(), grantedQuantity: 10 }, identity)).toThrow();
+  });
+
   it("accepts single only with no grant", () => {
     expect(parseQuantityScope(single(), identity)).toEqual(single());
   });
@@ -110,6 +126,29 @@ describe("quantity scope hook", () => {
     rpc.mockResolvedValue({ data: single(), error: null });
     const { result } = renderHook(() => useQuantityScope(identity, true), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.status).toBe("single_only"));
+  });
+
+  it("exposes the verified request grant for denial copy", async () => {
+    rpc.mockResolvedValue({ data: { ...multiple("request"), grantedQuantity: 10 }, error: null });
+    const { result } = renderHook(() => useQuantityScope(identity, true), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.scope?.grantedQuantity).toBe(10));
+  });
+
+  it("refetches for a subsequent denial and does not expose the stale grant", async () => {
+    let resolveNext: (value: unknown) => void = () => {};
+    rpc.mockResolvedValueOnce({ data: { ...multiple("request"), grantedQuantity: 10 }, error: null })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveNext = resolve; }));
+    const { result, rerender } = renderHook(
+      ({ revision }: { revision: string }) => useQuantityScope(identity, true, revision),
+      { initialProps: { revision: "denial-1" }, wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.scope?.grantedQuantity).toBe(10));
+    rerender({ revision: "denial-2" });
+    expect(result.current).toEqual({ status: "loading" });
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+    await act(async () => resolveNext({ data: single(), error: null }));
+    await waitFor(() => expect(result.current.status).toBe("single_only"));
+    expect(result.current.scope?.grantedQuantity).toBeUndefined();
   });
 
   it.each([

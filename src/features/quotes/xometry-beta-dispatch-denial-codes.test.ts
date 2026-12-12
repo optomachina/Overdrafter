@@ -133,6 +133,20 @@ const ALL_COPY_CODES = [
 ] as const;
 
 describe("getXometryBetaScopeFailureMessage", () => {
+  it.each([
+    ["xometry_beta_quantity_one_required", "We can quote quantity 1 only right now. Set Qty to 1 and clear extra Quote quantities, then check again."],
+    ["xometry_beta_single_quantity_required", "We can quote one quantity per request. Remove extra Quote quantities so exactly one quantity of 1 or more remains, then check again. To see another quantity, request it as its own quote."],
+  ])("uses the request grant for %s", (code, originalCopy) => {
+    const denial = postgrestError(code);
+    const named = getXometryBetaScopeFailureMessage(denial, "xometry", { quantityScope: { grant: "request", grantedQuantity: 10 } });
+    expect(named).toContain("approved for quantity 10 only");
+    expect(named).toContain("Set Qty to 10");
+    const unknown = getXometryBetaScopeFailureMessage(denial, "xometry", { quantityScope: { grant: "request" } });
+    expect(unknown).toContain("approved quantity");
+    expect(unknown).not.toContain("Set Qty to 1");
+    expect(getXometryBetaScopeFailureMessage(denial, "xometry", { quantityScope: { grant: null } }))
+      .toBe(originalCopy);
+  });
   // OVD-1163: deliberate copy change. Every denial reads plainly and names no supplier.
   it.each(ALL_COPY_CODES)("keeps %s plain, supplier-neutral and bounded", (code) => {
     for (const provider of ["xometry", "fictiv"] as const) {

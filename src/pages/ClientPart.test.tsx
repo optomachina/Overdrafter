@@ -98,6 +98,7 @@ const {
   },
   mockQuantityScope: {
     status: "single_only" as "loading" | "single_only" | "multiple_allowed" | "unavailable",
+    scope: undefined as { grant: "request"; grantedQuantity: number } | undefined,
   },
   mockUseAppSession: vi.fn(),
   mockUsePartDeadline: vi.fn(),
@@ -176,7 +177,7 @@ vi.mock("@/features/quotes/quote-access", () => ({
 }));
 // The server read behind the single Quantity field (OVD-997) is controlled per test.
 vi.mock("@/features/quotes/quantity-scope", () => ({
-  useQuantityScope: () => mockQuantityScope,
+  useQuantityScope: (_identity: unknown, enabled: boolean) => enabled ? mockQuantityScope : { status: "unavailable" },
 }));
 // Enrollment is explicit fixture data; it must never make a real RPC from this
 // page suite. Success, non-enrollment, and unavailable cases are covered below.
@@ -1133,6 +1134,7 @@ describe("ClientPart", () => {
     mockQuoteCollectionMode.hasAutomaticEntitlement = true;
     mockQuoteCollectionMode.plan = "pro";
     mockQuantityScope.status = "single_only";
+    mockQuantityScope.scope = undefined;
     Object.defineProperty(window, "localStorage", {
       configurable: true,
       writable: true,
@@ -4016,6 +4018,39 @@ describe("ClientPart", () => {
   });
 
   describe("scope denial copy in the confirmation dialog (OVD-991)", () => {
+    it.each([
+      ["loading", "xometry_beta_quantity_one_required", "Checking the quantity for this quote request..."],
+      ["loading", "xometry_beta_single_quantity_required", "Checking the quantity for this quote request..."],
+      ["unavailable", "xometry_beta_quantity_one_required", "The quantity for this quote request couldn't be confirmed. Check the quantity and try again."],
+      ["unavailable", "xometry_beta_single_quantity_required", "The quantity for this quote request couldn't be confirmed. Check the quantity and try again."],
+    ] as const)("uses neutral copy while quantity scope is %s for %s", async (status, denial, message) => {
+      vi.stubEnv("VITE_CONTROLLED_BETA_SINGLE_QUANTITY", "0");
+      mockQuantityScope.status = status;
+      api.getXometryBetaDispatchScope.mockRejectedValue(scopeDenial(denial));
+      const { result } = renderPartControllerHook();
+      await waitFor(() => expect(result.current.effectiveRequestDraft).not.toBeNull());
+      act(() => result.current.setXometryDispatchUnits("inch"));
+      await waitFor(() => expect(result.current.xometryDispatchScopeError).toBe(message));
+      expect(result.current.xometryDispatchScopeError).not.toMatch(/quantity 1 only|Set Qty to 1/);
+    });
+
+    it.each(["xometry_beta_quantity_one_required", "xometry_beta_single_quantity_required"])(
+      "loads the request grant for %s with the single-quantity editor flag off",
+      async (denial) => {
+        vi.stubEnv("VITE_CONTROLLED_BETA_SINGLE_QUANTITY", "0");
+        mockQuantityScope.status = "multiple_allowed";
+        mockQuantityScope.scope = { grant: "request", grantedQuantity: 10 };
+        api.getXometryBetaDispatchScope.mockRejectedValue(scopeDenial(denial));
+        const { result } = renderPartControllerHook();
+        await waitFor(() => expect(result.current.effectiveRequestDraft).not.toBeNull());
+        expect(result.current.singleQuantity).toBeUndefined();
+        act(() => result.current.setXometryDispatchUnits("inch"));
+        await waitFor(() => expect(result.current.xometryDispatchScopeError).toContain("approved for quantity 10 only"));
+        expect(result.current.xometryDispatchScopeError).toContain("Set Qty to 10");
+        expect(result.current.xometryDispatchScopeError).not.toContain("quantity 1 only");
+      },
+    );
+
     async function openDeniedScope(denial: string, drawingThreads: string[] | undefined, savedThreads?: string) {
       const detail = createDispatchReadyPartDetail(["fictiv"]);
       api.fetchPartDetailByJobId.mockResolvedValue({
