@@ -55,10 +55,7 @@ independent default-off switches, audited enablement, and rollback sequence.
 - Configure the Checkout-only `STRIPE_PRO_MONTHLY_PRICE_ID` only when new
   subscriptions are explicitly resumed. The configured Price must be an active
   USD monthly recurring price on an active Product in the expected Stripe mode,
-  at the current catalog amount for its lookup key. These amounts are
-  provisional: final prices are TBD pending a council rerun
-  (`docs/business/business-model.md`), so confirm them with Blaine before any
-  paid pilot. Current amounts: Pro $99.00
+  at the locked catalog amount for its lookup key: Pro $99.00
   (`od_pro_month_v1`), Team $349.00 (`od_team_month_v1`), Team extra seat
   $40.00 (`od_team_seat_month_v1`), Founding Team $199.00
   (`od_founding_team_month_v1`, capped at 8 teams), and Jarvis $0.00
