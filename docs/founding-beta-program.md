@@ -1,6 +1,16 @@
 # OverDrafter Founding Beta Program
 
-Last updated: October 23, 2026
+Last updated: December 4, 2026
+
+> **December 4, 2026 update (Blaine).** The beta is **free**. The first beta
+> customer is a design-engineering contractor (a multidisciplinary engineering
+> firm with limited mechanical capability, no SolidWorks, possibly Onshape,
+> that must prototype and then produce a product). Its name is withheld from
+> this public repository on purpose. The earlier paid-beta and November 13
+> framing is removed: there is no calendar target, and 1.0 ships as soon as it
+> is certified because a live customer is waiting. Provider scope is six (SendCutSend
+> and OSH Cut joined 1.0), and CAD import and PDM are in 1.0. The October 23
+> NO-GO verdict below is kept as history; it has not been re-run.
 
 ## Purpose
 
@@ -36,28 +46,30 @@ A negative conclusion is valid. Scope does not expand to make metrics pass.
 
 ## Cohort and limits
 
-- Begin with up to three qualified personal contacts of the founder. They use
+- Begin with the design-engineering contractor named above (unnamed here) and up
+  to two other qualified personal contacts of the founder. They use
   the same eligibility rubric, terms, disclosures, access controls, and
   observation protocol as any later participant.
 - The release minimum remains three participants, five truthful production
   attempts, and at least three live offers that participants understand.
-- Four automatic quote sources must be independently admitted and
+- Six automatic quote sources must be independently admitted and
   production-certified before participant activation: Xometry, Fictiv and
-  Quickparts for the same CNC package, and RMFG for the sheet-metal package
-  (Blaine, October 20, 2026). RMFG has a separately qualified
-  process-specific route and is never a CNC source. Weerg, Geomiq and OSH Cut
-  are 1.1.
+  Quickparts for the same CNC package, and RMFG, SendCutSend and OSH Cut for
+  the sheet-metal package (Blaine, October 20, 2026; SendCutSend and OSH Cut
+  added December 4, 2026). RMFG, SendCutSend and OSH Cut have separately
+  qualified process-specific routes and are never CNC sources. Weerg and
+  Geomiq are 1.1.
 - Before release, at least one unaided eligible CNC participant attempt must
   return one current, independently traceable live offer from each of
   Xometry, Fictiv and Quickparts for the same disclosed package and scope. At
-  least one sheet-metal attempt must return a live RMFG offer inside its
-  envelope; manual review and unsupported routing are not live offers.
+  least one sheet-metal attempt must return a live offer from each of RMFG,
+  SendCutSend and OSH Cut inside its envelope; manual review and unsupported routing are not live offers.
 - Operating target: five accepted participants and ten eligible customer-
   supplied packages, subject to the run budget below.
 - Default cap: twenty automatic-provider runs across the program.
-- The four-provider set does not authorize unconditional fan-out. With
+- The six-provider set does not authorize unconditional fan-out. With
   send-to-all-applicable routing a CNC package uses three runs and a
-  sheet-metal package one. The five-attempt minimum fits (at most 15 runs);
+  sheet-metal package three. The five-attempt minimum fits (at most 15 runs);
   ten CNC packages (30 runs) and the October 11 cohort of about ten teams do
   not. The options and their arithmetic are in the runbook's
   [run budget](1-0-beta-runbook.md#run-budget); the choice is `TODO(Blaine)`
@@ -102,8 +114,8 @@ the following are verified:
 - `OVD-206`: repeatable hosted Xometry quote and forced-failure evidence;
 - `OVD-199`: private provider admission, provider-neutral exact confirmation and
   immediate pre-adapter authorization, production-certified Fictiv and
-  Quickparts CNC routes and a process-specific RMFG sheet-metal route, with
-  every non-admitted automatic provider remaining disabled;
+  Quickparts CNC routes and process-specific RMFG, SendCutSend and OSH Cut
+  sheet-metal routes, with every non-admitted automatic provider remaining disabled;
 - `OVD-319`: certified deployed journey, organization isolation, monitoring,
   spend/run stop controls, rollback, browser/accessibility checks, and no-order
   authority;

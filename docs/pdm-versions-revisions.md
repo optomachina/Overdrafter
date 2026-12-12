@@ -16,6 +16,28 @@ Nothing in this change is applied to production or staging. The migration runs o
 
 Signed-in users can execute the read helpers (`pdm_item_readable`, `pdm_item_editable`, `pdm_version_writable`), the revision allocator, and the unreleased-child warning. Those five are on the authenticated security-definer allowlist. Trigger functions and the backfill run as the table owner and are executable by `service_role` only. A signed-in user cannot call `pdm_delete_unlocked_item` directly.
 
+## Planned: released-version lifecycle and stage (not implemented)
+
+Design from December 4, 2026. Nothing in this section exists in the schema yet.
+
+- **Lifecycle is a state machine, not tags** (`OVD-1214`). Today `obsolete` is
+  reachable only from the two pre-release states. The plan adds Released to
+  Obsolete (required reason, blocks new orders, points to the replacement
+  revision) and Released to Superseded (when a newer revision of the item
+  releases). Every transition is logged with actor, reason and time, and the log
+  is append-only. Free-form tags stay a separate feature and never gate ordering.
+  Whether Superseded warns or also blocks new orders is open; the proposal is to
+  warn.
+- **Stage on the version** (`OVD-1218`, `OVD-1219`). A version would carry a
+  stage (Prototype or Production). Prototype keeps numeric labels (01, 02, 03).
+  Releasing into Production resets the label to A. Labels are unique per item
+  today, so this needs uniqueness per item, stage and label. The release gate is
+  `OVD-1220`.
+- Approve and release keep the item write check (`pdm_version_writable`); only a
+  separate approver role is deferred (`OVD-1216`).
+
+See [`docs/MISSION.md`](MISSION.md) for the policy table and gate checklist.
+
 ## Free-quote hooks
 
 These fields are stored for a later change. This migration does not change who consumes a free quote.

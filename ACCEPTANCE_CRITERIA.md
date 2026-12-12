@@ -1,6 +1,6 @@
 # OverDrafter 1.0 Acceptance Criteria
 
-Last updated: October 23, 2026
+Last updated: December 4, 2026
 
 ## Purpose
 
@@ -23,11 +23,12 @@ artifact, production observation, test, or explicit human decision behind it.
 ## Supported-package promise
 
 The exact CNC package below is the first same-package comparison milestone.
-The 1.0 launch set (Blaine, October 20, 2026) is Xometry, Fictiv and
-Quickparts for the CNC validation package and RMFG for the sheet-metal
-validation package, each only for its own envelope. Weerg, Geomiq and OSH Cut
-are 1.1. RMFG qualifies only through its process-specific envelope; this
-checklist does not make it a CNC source or extend the CNC validation geometry
+The 1.0 launch set (Blaine, October 20, 2026, widened December 4, 2026) is
+Xometry, Fictiv and Quickparts for the CNC validation package and RMFG,
+SendCutSend and OSH Cut for the sheet-metal validation package, each only for
+its own envelope. Weerg and Geomiq are 1.1. RMFG, SendCutSend and OSH Cut
+qualify only through their process-specific envelopes; this
+checklist does not make any of them a CNC source or extend the CNC validation geometry
 to fabrication processes. Provider scope, session rules, the run budget, the
 go/no-go gates, and every open `TODO(Blaine)` decision are in the
 [1.0 launch contract](docs/1-0-beta-runbook.md#10-launch-contract).
@@ -162,6 +163,41 @@ go/no-go gates, and every open `TODO(Blaine)` decision are in the
 - [x] Evaluation output remains local JSON/browser evidence and is not
       persisted or represented as a customer live offer or certified provider.
 
+## Design lifecycle gates (CAD import and PDM)
+
+Added December 4, 2026 (Blaine: CAD import and PDM are in 1.0). Same rule as the
+rest of this file: each box needs an artifact, test, production observation or
+human decision.
+
+- [ ] A signed-in, enrolled customer uploads a SOLIDWORKS Pack and Go zip or an
+      assembly STEP in the web app and gets items, versions, BOM lines and a
+      readable import report (`OVD-1205` S5, after `OVD-1211`).
+- [ ] The same import works with no SolidWorks involved: a STEP assembly or a
+      single STEP part, including one exported from Onshape, imports without
+      error and without needing the Workstation converter. Verified with a real
+      Onshape STEP export before this box is checked; native Onshape integration
+      is not a 1.0 gate (`OVD-1215` tracks the path).
+- [ ] A version moves work in progress, pending approval, released; a released
+      version cannot be edited or deleted through any path, including bulk
+      trash (`OVD-1193`).
+- [ ] A released version can move to Obsolete (reason required, new quote
+      requests blocked, replacement revision named) and becomes Superseded when
+      a newer revision releases; every transition is logged with actor and
+      reason (`OVD-1214`). Free-form tags never gate ordering.
+- [ ] Approve and release require the existing item write check
+      (`pdm_version_writable`): only a signed-in user who can edit the item may
+      approve or release a version. A separate approver role is deferred, not
+      overlooked; `OVD-1216` tracks it.
+- [ ] Each part version carries structured requirements with load-case and
+      cost-target fields. No issue exists yet; the first artifact is a schema
+      proposal.
+- [ ] Each part version carries a stage, prototype or production
+      (`OVD-1218`), and its revision scheme follows the stage (`OVD-1219`).
+- [ ] A version cannot release to Production until the release-to-Production
+      gate checklist passes (`OVD-1220`).
+- [ ] One engineering services catalog lists the services a customer can
+      request against a part version (`OVD-1221`).
+
 ## Production certification
 
 - [ ] The human owner explicitly approves authority to disclose the exact
@@ -216,9 +252,10 @@ go/no-go gates, and every open `TODO(Blaine)` decision are in the
       zero, restore narrow access, and complete two independent fresh-instance
       no-upload authentication proofs.
 - [ ] Xometry, Fictiv and Quickparts are independently admitted and
-      production-certified for the same CNC validation envelope, and RMFG for
-      the sheet-metal validation envelope, before participant activation. The
-      beta-enablement preflight fails unless all four qualify; a shortfall is
+      production-certified for the same CNC validation envelope, and RMFG,
+      SendCutSend and OSH Cut for the sheet-metal validation envelope, before
+      participant activation. The
+      beta-enablement preflight fails unless all six qualify; a shortfall is
       Blaine's decision (`TODO(Blaine)` B1), never a silent substitution.
 - [ ] The beta-enablement evidence names the effective provider set and its
       per-package split; manual RFQ
@@ -240,7 +277,8 @@ go/no-go gates, and every open `TODO(Blaine)` decision are in the
 - [ ] The Founding Beta follows `docs/founding-beta-program.md`; personal
       contacts receive the same qualification, terms, disclosures, access
       controls, and evidence protocol as every participant.
-- [ ] At least three target users—tinkerer, student/freelance engineer, or very
+- [ ] At least three target users—the first is the design-engineering
+      contractor (unnamed), then tinkerer, student/freelance engineer, or very
       small-company buyer—each test with an eligible part they supplied; five
       participants is the operating target when capacity and segment diversity
       support it.
@@ -254,8 +292,8 @@ go/no-go gates, and every open `TODO(Blaine)` decision are in the
       Quickparts for the same disclosed package and scope, with canonical offer
       records and a buyer-understood comparison. At least one sheet-metal
       attempt (on a participant's part or the sheet-metal validation part, per
-      `TODO(Blaine)` B2) returns a current, independently traceable live RMFG
-      offer inside its envelope; an unsupported or manual-review outcome is
+      `TODO(Blaine)` B2) returns a current, independently traceable live offer
+      from each of RMFG, SendCutSend and OSH Cut inside its envelope; an unsupported or manual-review outcome is
       never represented as a CNC or automatic live offer.
 - [ ] Every observed stop, misunderstanding, and unsupported package is logged;
       launch-blocking failures are fixed and retested, while expansion requests
@@ -270,7 +308,7 @@ go/no-go gates, and every open `TODO(Blaine)` decision are in the
       automatic-provider runs. Any higher-cap routing is a separately approved
       experiment whose revised spend/run boundary is recorded in `PLAN.md` and
       this checklist before participant activation. With send-to-all-applicable
-      routing a CNC package uses three runs and a sheet-metal package one, so
+      routing a CNC package uses three runs and a sheet-metal package three, so
       the five-attempt minimum fits (at most 15 runs) but ten CNC packages (30
       runs) do not. The cap or package-count choice is `TODO(Blaine)` B7 in the
       runbook's run budget. The completion report records
@@ -327,12 +365,14 @@ The following are not required for 1.0 and must not be used to hold the release:
 
 - anonymous upload or quote claim into a new account
 - self-service subscription billing or a paid customer
-- provider lanes beyond the four named 1.0 providers and their qualified
-  process-specific envelopes, including Weerg, Geomiq and OSH Cut (1.1)
+- provider lanes beyond the six named 1.0 providers and their qualified
+  process-specific envelopes, including Weerg and Geomiq (1.1)
 - native apps or CAD plug-ins
 - supplier discovery or supplier-communication agents
-- geometry characterization, estimates, heatmaps, or DFM/DFA
-- CAD/drawing automation or PDM
+- geometry characterization, estimates, or heatmaps; DFM/DFA services beyond
+  the release-to-Production gate checklist (`OVD-1220`) in the design
+  lifecycle gates above
+- CAD authoring, drawing generation, or design-file automation
 - manufacturing payment, ordering, inspection, warehousing, or fulfillment
 
 Their promotion rules and future homes are in `ROADMAP.md`.

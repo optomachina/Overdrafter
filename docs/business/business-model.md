@@ -2,11 +2,24 @@
 
 Approved by Blaine on October 11, 2026. Source: the pricing council synthesis
 (pricing council synthesis FINAL ANSWER, October 11, 2026) with Blaine's
-overrides applied. Prices below are **locked** for Alpha and the scoped Beta.
+overrides applied. The tier structure below is locked. The prices are
+provisional: final prices are TBD pending a council rerun (December 4, 2026
+update below), and none is charged until then.
+
+> **December 4, 2026 update (Blaine).** The beta is **free**. The first beta
+> customer is a design-engineering contractor (a multidisciplinary engineering
+> firm with limited mechanical capability and no SolidWorks that must prototype
+> and then produce a product). Its name is withheld from this public repository
+> on purpose. The November 13 paid-beta framing below is retired: there is no
+> calendar target, and 1.0 ships as soon as it is certified because a live
+> customer is waiting. The tier structure below is locked for later; final
+> prices are TBD pending a council rerun (see `docs/founding-beta-program.md`).
+> Charging starts only after the beta evidence and the pre-charge conditions
+> (1.2).
 
 Stripe catalog work on OVD-725 / [PR #671](https://github.com/optomachina/Overdrafter/pull/671)
 must match this document (including Jarvis free with a $10 per seat model
-usage cap). Billing stays disabled until pre charge conditions are met and
+usage cap). Billing stays disabled until pre-charge conditions are met and
 1.0 is certified (OVD-199, OVD-319). A live charge still needs separate
 explicit approval (OVD-228).
 
@@ -14,8 +27,10 @@ explicit approval (OVD-228).
 
 * **Alpha:** free for Blaine's invited friends. No charge. Invited friends get
   any tier's features at $0.
-* **Beta (scoped beta, November 13, 2026):** paid, using the locked tiers
-  below. Monthly billing only at launch. No annual plan at launch.
+* **Beta (scoped beta):** free (Blaine, December 4, 2026). It was planned as
+  paid from November 13, 2026; that plan and date are retired. The locked tier
+  structure below applies to the first paid pilot (1.2), final prices TBD, monthly billing only at launch, no
+  annual plan at launch.
 * **Jarvis:** free (not $49). Separate Stripe product. $10 per seat model
   usage cap. A sourcing cutoff never refunds Jarvis, and a Jarvis failure
   never refunds sourcing.
@@ -40,7 +55,7 @@ explicit approval (OVD-228).
   optical tolerances) need real RFQs. Supplier network architecture is
   recorded on OVD-707.
 
-## Locked tiers (monthly only at launch)
+## Tiers (structure locked, prices provisional; monthly only at launch)
 
 | Tier | Price | Includes | Cap |
 |---|---|---|---|
@@ -107,6 +122,13 @@ Before the first card:
 
 ## Wedge customer
 
+December 4, 2026: the current first customer is a design-engineering contractor
+(a multidisciplinary engineering firm with limited mechanical capability, no
+SolidWorks, possibly Onshape, that must prototype and then produce a product).
+It is on the free beta and is unnamed here on purpose. The October 11
+hypothesis below stays as the earlier wedge, to be tested against real
+customers.
+
 US commercial (uncontrolled) teams in opto mechanics, robotics, instruments
 and UAV: 3 to 25 engineers, no dedicated buyer, sourcing at least 2 to 4
 times a month, splitting work between instant platforms and local shops.
@@ -115,8 +137,9 @@ customer.
 
 ## First 90 days of monetization
 
-Scoped beta starts November 13, 2026. Gates below assume pre charge
-conditions are already met.
+The scoped beta was planned to start November 13, 2026; that date is retired and
+the beta is free. The gates below describe the later paid phase and assume pre
+charge conditions are already met.
 
 **Before the first charge**
 
