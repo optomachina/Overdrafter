@@ -43,6 +43,10 @@ try {
   // stubs below still answer getUser() if a later call reaches the network.
 }
 
+const stepJourney = window.__stepStructureJourney === true;
+const fixtureRows = stepJourney ? JSON.parse(sessionStorage.getItem("step-structure-rows") || "[]") : [];
+const saveRows = () => sessionStorage.setItem("step-structure-rows", JSON.stringify(fixtureRows));
+window.__stepStructureCalls = [];
 const drafts = [];
 window.__assemblyUploadDrafts = drafts;
 window.__assemblyFilePickerOpens = 0;
@@ -103,6 +107,7 @@ window.fetch = async (input, init) => {
         await new Promise(() => {});
       }
       const id = "00000000-0000-4000-8000-" + String(drafts.length + 1).padStart(12, "0");
+      if (stepJourney) { fixtureRows.push({ id, title: body?.p_title, files: [] }); saveRows(); }
       drafts.push({
         id,
         title: typeof body?.p_title === "string" ? body.p_title : "",
@@ -115,7 +120,7 @@ window.fetch = async (input, init) => {
     // A reload journey sets __assemblyUploadHoldAfter and needs every group
     // to succeed until that hold.
     const holdAfter = Number(window.__assemblyUploadHoldAfter || 0);
-    if (holdAfter === 0 && rpc === "api_prepare_job_file_upload" && drafts[1] && body?.p_job_id === drafts[1].id) {
+    if (!stepJourney && holdAfter === 0 && rpc === "api_prepare_job_file_upload" && drafts[1] && body?.p_job_id === drafts[1].id) {
       return json(400, {
         code: "P0001",
         message: "synthetic_mid_batch_failure",
@@ -139,7 +144,22 @@ window.fetch = async (input, init) => {
         storagePath: "org/" + String(body?.p_original_name ?? "file"),
       });
     }
-    if (rpc === "api_finalize_job_file_upload") return json(200, "file-1");
+    if (rpc === "api_finalize_job_file_upload") {
+      if (!stepJourney) return json(200, "file-1");
+      const row = fixtureRows.find((item) => item.id === body?.p_job_id);
+      const id = "file-" + body.p_job_id;
+      row.files.push({ id, name: body.p_original_name, structure: null });
+      saveRows();
+      return json(200, id);
+    }
+    if (rpc === "api_record_step_structure" && stepJourney) {
+      const file = fixtureRows.flatMap((row) => row.files).find((item) => item.id === body?.p_job_file_id);
+      if (!file) return json(404, { message: "fixture file not found" });
+      file.structure = body.p_structure;
+      window.__stepStructureCalls.push({ fileId: file.id, structure: body.p_structure });
+      saveRows();
+      return json(200, null);
+    }
     if (rpc === "api_prepare_part_intake" || rpc === "api_reconcile_job_parts") return json(200, {});
     if (rpc === "api_request_extraction") return json(200, 1);
     return json(200, null);

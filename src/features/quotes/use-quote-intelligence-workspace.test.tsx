@@ -80,6 +80,7 @@ describe("useQuoteIntelligenceWorkspace", () => {
       threads: "1/4-20 UNC",
       tightestToleranceInch: 0.002,
       fileNames: ["bracket.step"],
+      stepStructures: [null],
     });
   });
 });

@@ -238,6 +238,10 @@ export function isAssemblyUploadFile(fileName: string): boolean {
   return ASSEMBLY_EXTENSIONS.has(extension);
 }
 
+export function isStepUploadFile(fileName: string): boolean {
+  return /\.(step|stp)$/i.test(fileName);
+}
+
 /**
  * Assembly groups go first, and an assembly file goes first inside its group.
  * A reload or a later failure then leaves the assembly in place ahead of its parts.

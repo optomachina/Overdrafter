@@ -564,6 +564,18 @@ export async function fetchClientQuoteWorkspaceByJobIds(
   });
 }
 
+type ArchivedJobFileRow = { job_id: string; original_name: string; step_structure?: string | null };
+
+/**
+ * File names and STEP scan results only label assemblies in Trash. A database that does not have
+ * `step_structure` yet answers the first read with an error, so read the names alone then.
+ */
+async function selectArchivedJobFiles(jobIds: string[]) {
+  const withStructure = await supabase.from("job_files").select("job_id, original_name, step_structure").in("job_id", jobIds);
+  if (!withStructure.error) return withStructure;
+  return supabase.from("job_files").select("job_id, original_name").in("job_id", jobIds);
+}
+
 export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
   const fixtureGateway = getActiveClientWorkspaceGateway();
 
@@ -587,13 +599,13 @@ export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
     fetchProjectJobMembershipsByJobIds(jobIds),
     // File names and import root kinds only label assemblies in Trash; never block the list on them.
     Promise.resolve()
-      .then(() => supabase.from("job_files").select("job_id, original_name").in("job_id", jobIds))
+      .then(() => selectArchivedJobFiles(jobIds))
       .catch(() => null),
     isCadPackageImportEnabled()
       ? fetchImportedRootKinds(jobIds).catch(() => new Map<string, string>())
       : Promise.resolve(new Map<string, string>()),
   ]);
-  const files: { job_id: string; original_name: string }[] =
+  const files: ArchivedJobFileRow[] =
     filesResult && !filesResult.error && Array.isArray(filesResult.data) ? filesResult.data : [];
 
   const projectIds = [...new Set(projectMemberships.map((membership) => membership.project_id))];
@@ -615,6 +627,7 @@ export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
     job,
     summary: summariesByJobId.get(job.id) ?? null,
     fileNames: files.filter((file) => file.job_id === job.id).map((file) => file.original_name),
+    stepStructures: files.filter((file) => file.job_id === job.id).map((file) => file.step_structure ?? null),
     importedRootKind: importedRootKinds.get(job.id) ?? null,
     projectNames: [
       ...new Set(
