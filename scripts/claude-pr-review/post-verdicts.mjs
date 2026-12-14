@@ -131,14 +131,17 @@ export function main(env = process.env) {
     qaSeat,
     reviewSeat,
     secondReviewSeat,
+    // SECOND_SEAT=opus (prepare.mjs) makes the second seat a fresh-session Opus (OVD-1276).
+    secondModel: env.SECOND_SEAT === "opus" ? "opus" : "sonnet",
     runId,
     fresh,
   });
   if (payload.payloads.length === 0) {
     return emptyPayloadsResult(qaSeat, reviewSeat, secondReviewSeat);
   }
-  if (secondReviewSeat && !payload.payloads.some((item) => item.id === "sonnet-reviewer")) {
-    process.stderr.write("claude-pr-review/post-verdicts: the Sonnet reviewer seat gave no usable verdict; the gate will report sonnet_not_pass\n");
+  const secondId = env.SECOND_SEAT === "opus" ? "opus-reviewer-2" : "sonnet-reviewer";
+  if (secondReviewSeat && !payload.payloads.some((item) => item.id === secondId)) {
+    process.stderr.write(`claude-pr-review/post-verdicts: the second reviewer seat (${secondId}) gave no usable verdict; the gate will report sonnet_not_pass\n`);
   }
   const bodies = emitBodies({ trustedRoot, gitCwd, pr, payload });
   const now = ghJson(readToken || token, ghPrViewHeadArgs(pr, repo));

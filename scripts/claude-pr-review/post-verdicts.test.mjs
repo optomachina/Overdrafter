@@ -78,6 +78,33 @@ describe("buildPayloads", () => {
     expect(payloads[2]).toMatchObject({ role: "reviewer", verdict: "PASS_NOTES", modelFamily: "claude" });
   });
 
+  it("posts a second fresh-session Opus reviewer with its own id and run id when the second seat is Opus (OVD-1276)", () => {
+    const { payloads } = buildPayloads({
+      sha: SHA,
+      baseSha: BASE,
+      model: "opus",
+      checks: "green",
+      qaSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "verifier"),
+      reviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer"),
+      secondReviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer"),
+      secondModel: "opus",
+      fresh: true,
+      runId: "gha-999888777",
+    });
+    expect(payloads.map((item) => item.id)).toEqual([QA_ID, "opus-reviewer", "opus-reviewer-2"]);
+    expect(payloads[1].header).toBe(`Architect review (opus) @ ${SHA}
+VERDICT: PASS
+Context: fresh-session; no-build-context
+Reviewer-Run: gha-999888777
+`);
+    expect(payloads[2].header).toBe(`Architect review (opus) @ ${SHA}
+VERDICT: PASS
+Context: fresh-session; no-build-context
+Reviewer-Run: gha-999888777-opus2
+`);
+    expect(payloads[2]).toMatchObject({ role: "reviewer", verdict: "PASS", modelFamily: "claude" });
+  });
+
   it("a failed Sonnet seat does not block the Opus and QA verdicts", () => {
     const { payloads } = buildPayloads({
       sha: SHA,

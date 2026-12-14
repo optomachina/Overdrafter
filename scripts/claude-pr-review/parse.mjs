@@ -7,6 +7,8 @@ import { extractVerdictBlocks } from "../verdict-schema.mjs";
 export const VERIFIER_LOGIN = "overdrafter-verifier[bot]";
 export const QA_ID = "cloud-qa";
 export const REVIEWER_IDS = Object.freeze({ opus: "opus-reviewer", sonnet: "sonnet-reviewer" });
+/** OVD-1276: the second Opus seat on a sensitive Claude-built PR posts under its own id. */
+export const SECOND_OPUS_ID = "opus-reviewer-2";
 export const ARCHITECT_CONTEXT = "Context: fresh-session; no-build-context";
 export const REQUIRED_CHECKS = Object.freeze(["ci", "provider-go-live", "secret-scan"]);
 export const GITHUB_ACTIONS_APP_ID = 15368;
@@ -24,9 +26,14 @@ export function modelForSensitive(sensitive) {
  * non-sensitive Claude-built PR gets only a fresh-session Opus: the merge gate blocks a
  * same-family Sonnet review (reviewer_same_family) and requires the fresh Opus in its place
  * (requiredReviewModels in scripts/ovd-merge-gate.mjs). Other PRs get Sonnet.
+ * A sensitive Claude-built PR gets Opus plus a second, separate fresh-session Opus seat in place
+ * of Sonnet (OVD-1276): the gate accepts two fresh Opus passes from distinct reviewer runs there.
+ * secondSeat names the second seat's model ("sonnet", "opus" or null); sonnetSeat stays true
+ * whenever a second seat runs.
  */
 export function reviewSeats({ sensitive, claudeBuilt }) {
-  return { model: sensitive || claudeBuilt ? "opus" : "sonnet", sonnetSeat: Boolean(sensitive) };
+  const secondSeat = sensitive ? (claudeBuilt ? "opus" : "sonnet") : null;
+  return { model: sensitive || claudeBuilt ? "opus" : "sonnet", sonnetSeat: Boolean(sensitive), secondSeat };
 }
 
 export function reviewerIdFor(model) {
@@ -240,7 +247,7 @@ export function coerceSeat(raw, role) {
 const PASSING_REVIEW = new Set(["PASS", "PASS_NOTES"]);
 
 /** One reviewer verdict payload for a seat, or null when the seat gave no usable verdict. */
-function reviewerPayload({ reviewSeat, model, sha, fresh, runId }) {
+function reviewerPayload({ reviewSeat, model, sha, fresh, runId, id = reviewerIdFor(model) }) {
   if (!reviewSeat || reviewSeat.infra || !reviewSeat.verdict) return null;
   const notes = [...reviewSeat.notes];
   // Findings on a PASS block the gate (actionable_findings). Promote to CHANGES_REQUIRED.
@@ -256,7 +263,7 @@ function reviewerPayload({ reviewSeat, model, sha, fresh, runId }) {
     role: "reviewer",
     verdict,
     headerVerdict,
-    id: reviewerIdFor(model),
+    id,
     modelFamily: "claude",
     notes,
     findings: reviewSeat.findings,
@@ -276,6 +283,7 @@ export function buildPayloads({
   qaSeat,
   reviewSeat,
   secondReviewSeat = null,
+  secondModel = "sonnet",
   runId,
   fresh = false,
 }) {
@@ -303,7 +311,11 @@ export function buildPayloads({
     // OVD-1255: the gate needs an opus AND a sonnet reviewer on a sensitive PR, so the
     // hosted run posts both. The Sonnet seat is never "fresh" (that context line only
     // exists for same-family Opus review) and has its own verifier id.
-    { reviewSeat: secondReviewSeat, model: "sonnet", fresh: false, runId },
+    // OVD-1276: on a sensitive Claude-built PR the second seat is a fresh-session Opus with its
+    // own verifier id and a run id distinct from the first Opus seat's.
+    secondModel === "opus"
+      ? { reviewSeat: secondReviewSeat, model: "opus", fresh: true, runId: typeof runId === "string" && runId ? `${runId}-opus2` : runId, id: SECOND_OPUS_ID }
+      : { reviewSeat: secondReviewSeat, model: "sonnet", fresh: false, runId },
   ]) {
     const payload = reviewerPayload({ ...seat, sha });
     if (payload) payloads.push(payload);

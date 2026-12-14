@@ -63,7 +63,7 @@ merge.
 A PR that matches a sensitive path gets an Opus review, and `ovd-merge-gate` also needs a
 distinct Sonnet review (`opus_not_pass`, `sonnet_not_pass`), so the job runs both seats on
 the same prompt and posts `opus-reviewer` and `sonnet-reviewer` verdicts. Other PRs get
-Sonnet only. The gate blocks on any entry in `findings` whatever its severity, so the
+Sonnet only. A sensitive PR whose Built-by line names a Claude builder runs the second seat as a separate fresh-session Opus review instead of Sonnet (OVD-1276); it posts as `opus-reviewer-2` with its own `Reviewer-Run` id (`gha-<run id>-opus2`), and the gate accepts the two distinct fresh Opus passes in place of Opus plus Sonnet. The gate blocks on any entry in `findings` whatever its severity, so the
 reviewer prompt asks for high and medium problems as findings and for low and info
 observations as notes. A seat that returns nothing is logged; the other verdicts still post.
 
