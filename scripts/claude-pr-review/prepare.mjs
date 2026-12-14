@@ -148,7 +148,7 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
     }
   }
 
-  const { model, sonnetSeat } = reviewSeats({ sensitive, claudeBuilt });
+  const { model, sonnetSeat, secondSeat } = reviewSeats({ sensitive, claudeBuilt });
   const decision = shouldSkip({
     sameRepo,
     isDraft,
@@ -167,6 +167,7 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
     base_sha: baseSha,
     model,
     sonnet_seat: sonnetSeat ? "true" : "false",
+    second_seat: secondSeat ?? "none",
     claude_built: claudeBuilt ? "true" : "false",
     sensitive: sensitive ? "true" : "false",
     classes: classes.join(","),
