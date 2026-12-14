@@ -13,8 +13,8 @@ separately authorized quantity-10 live run.
 
 ## Decision
 
-Blaine, 2026-10-19 (OVD-987 comment): the customer chooses the quantity; there
-is no product cap ("Why are we defining the quantity? Let the user decide.").
+Decision, 2026-10-19 (OVD-987): the customer chooses the quantity; there
+is no product cap.
 With the switch on, the Xometry controlled beta admits exactly one quote
 quantity that is a positive integer. `public.normalize_positive_integer_array`
 already drops non-positive values and de-duplicates, and `integer` is the only
