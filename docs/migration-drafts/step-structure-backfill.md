@@ -1,0 +1,3 @@
+# STEP structure backfill
+
+Begin with a read-only dry run selecting job files whose `step_structure` is null and whose name ends in `.step` or `.stp`. Under supervision, a worker or one-off process can download those files from storage, run the same statement-level scan (no geometry) used at upload, and update each value only while it remains null. The backfill writes with service-role database access (the upload RPC only accepts a verified signed-in editor), and only to rows where `step_structure` is still null. Process bounded batches and resume by file ID. The operation is safe to rerun. Rows never scanned remain null and use the extension fallback. Rollback drops the column as described in the accompanying rollback file.

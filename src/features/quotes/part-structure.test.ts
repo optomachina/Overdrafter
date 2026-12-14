@@ -31,3 +31,15 @@ describe("findNativeAssemblyFile", () => {
     expect(findNativeAssemblyFile(undefined)).toBeUndefined();
   });
 });
+
+describe("STEP structure precedence", () => {
+  it("classifies scans before extensions and imports before scans", () => {
+    expect(isAssemblyPart({ fileNames: ["synthetic.step"], stepStructures: ["assembly"] })).toBe(true);
+    expect(isAssemblyPart({ fileNames: ["synthetic.step"], stepStructures: ["part"] })).toBe(false);
+    expect(isAssemblyPart({ fileNames: ["synthetic.SLDASM"], stepStructures: [null] })).toBe(true);
+    expect(isAssemblyPart({ importedRootKind: "part", stepStructures: ["assembly"] })).toBe(false);
+    expect(isAssemblyPart({ importedRootKind: "assembly", stepStructures: ["part"] })).toBe(true);
+    expect(isAssemblyPart({ fileNames: ["synthetic.SLDASM"], stepStructures: ["part"] })).toBe(true);
+    expect(isAssemblyPart({ fileNames: ["synthetic.step"], stepStructures: [null] })).toBe(false);
+  });
+});

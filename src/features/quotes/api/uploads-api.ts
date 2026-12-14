@@ -29,6 +29,7 @@ import {
   buildRefreshedAutoProjectName,
   findSameStemCadCollisions,
   groupUploadFiles,
+  isStepUploadFile,
   orderUploadBatch,
   sameStemCadCollisionWarning,
   type UploadFileGroup,
@@ -42,6 +43,7 @@ import { reconcileJobParts, requestExtraction } from "./extraction-api";
 import { findUploadedCadPackage, requestCadPackageImport } from "./cad-imports-api";
 import {
   assertCadPackagesWithinCap,
+  isMultiProductStep,
   type CadPackageKind,
   type CadPackageUpload,
 } from "@/features/quotes/cad-package-import";
@@ -679,6 +681,21 @@ export async function createJobsFromUploadFiles(input: {
   }
 }
 
+/**
+ * Records whether an uploaded STEP file holds an assembly, so it lists under Assemblies even when no
+ * CAD import ran. The scan reads statements only (no geometry) and the answer is a display hint, so
+ * a failed scan or call never fails the upload.
+ */
+async function recordStepStructure(jobFileId: string | null, file: File): Promise<void> {
+  if (!jobFileId || !isStepUploadFile(file.name)) return;
+  try {
+    const structure = (await isMultiProductStep(file)) ? "assembly" : "part";
+    await callUntypedRpc("api_record_step_structure", { p_job_file_id: jobFileId, p_structure: structure });
+  } catch {
+    // Not scanned stays null; the listing falls back to the file extension.
+  }
+}
+
 export async function uploadFilesToJob(
   jobId: string,
   files: File[],
@@ -701,6 +718,7 @@ export async function uploadFilesToJob(
   const duplicateNames: string[] = [];
   let uploadedCount = 0;
   let reusedCount = 0;
+  const stepScans: Promise<void>[] = [];
 
   for (const hashedFile of hashedFiles) {
     const { file, contentSha256 } = hashedFile;
@@ -742,6 +760,7 @@ export async function uploadFilesToJob(
     if (prepareResult.status === "reused") {
       reusedCount += 1;
       options.onFileStored?.(file.name, prepareResult.fileId);
+      stepScans.push(recordStepStructure(prepareResult.fileId, file));
       continue;
     }
 
@@ -770,8 +789,13 @@ export async function uploadFilesToJob(
     }
 
     uploadedCount += 1;
-    options.onFileStored?.(file.name, typeof finalizedFileId === "string" ? finalizedFileId : null);
+    const storedFileId = typeof finalizedFileId === "string" ? finalizedFileId : null;
+    options.onFileStored?.(file.name, storedFileId);
+    stepScans.push(recordStepStructure(storedFileId, file));
   }
+
+  // Settled before the caller refreshes its lists, so a new STEP assembly lists under Assemblies at once.
+  await Promise.allSettled(stepScans);
 
   if (reusedCount > 0) {
     toast.success(`Reused ${reusedCount} existing file${reusedCount === 1 ? "" : "s"} from your workspace.`);

@@ -1990,6 +1990,7 @@ export type Database = {
           organization_id: string
           original_name: string
           size_bytes: number | null
+          step_structure: string | null
           storage_bucket: string
           storage_path: string
           trusted_content_sha256: string | null
@@ -2009,6 +2010,7 @@ export type Database = {
           organization_id: string
           original_name: string
           size_bytes?: number | null
+          step_structure?: string | null
           storage_bucket?: string
           storage_path: string
           trusted_content_sha256?: string | null
@@ -2028,6 +2030,7 @@ export type Database = {
           organization_id?: string
           original_name?: string
           size_bytes?: number | null
+          step_structure?: string | null
           storage_bucket?: string
           storage_path?: string
           trusted_content_sha256?: string | null
@@ -5348,6 +5351,10 @@ export type Database = {
           p_worker: string
         }
         Returns: Json
+      }
+      api_record_step_structure: {
+        Args: { p_job_file_id: string; p_structure: string }
+        Returns: string
       }
       api_refresh_job_extraction_status: {
         Args: { p_job_id: string }

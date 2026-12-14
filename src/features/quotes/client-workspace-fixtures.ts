@@ -2165,6 +2165,16 @@ export function resetClientWorkspaceFixtureStateForTests(): void {
   scenarioStateCache.clear();
 }
 
+// The upload journey's synthetic transport persists finalized files between page loads.
+function uploadedJourneyRows(): Array<{ id: string; title: string; files: Array<{ id: string; name: string; structure: string | null }> }> {
+  if (typeof window === "undefined") return [];
+  try {
+    return JSON.parse(window.sessionStorage.getItem("step-structure-rows") ?? "[]");
+  } catch {
+    return [];
+  }
+}
+
 export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null {
   const scenarioId = getActiveScenarioId();
 
@@ -2174,7 +2184,11 @@ export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null
 
   return {
     getSessionData: () => cloneValue(getState(scenarioId).session),
-    fetchAccessibleJobs: async () => cloneValue(getState(scenarioId).accessibleJobs),
+    fetchAccessibleJobs: async () => {
+      const jobs = getState(scenarioId).accessibleJobs;
+      const template = jobs[0];
+      return cloneValue(template ? [...jobs, ...uploadedJourneyRows().map((row) => ({ ...template, id: row.id, title: row.title }))] : jobs);
+    },
     fetchAccessibleProjects: async () => {
       syncProjectCounts(getState(scenarioId));
       return cloneValue(getState(scenarioId).accessibleProjects);
@@ -2277,7 +2291,18 @@ export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null
     fetchClientQuoteWorkspaceByJobIds: async (jobIds) =>
       cloneValue(
         jobIds
-          .map((jobId) => getState(scenarioId).workspaceByJobId[jobId])
+          .map((jobId) => {
+            const state = getState(scenarioId);
+            const existing = state.workspaceByJobId[jobId];
+            if (existing) return existing;
+            const row = uploadedJourneyRows().find((item) => item.id === jobId);
+            const template = Object.values(state.workspaceByJobId)[0];
+            if (!row || !template) return undefined;
+            return { ...template, job: { ...template.job, id: row.id, title: row.title }, files: row.files.map((file) => ({
+              ...createJobFileRecord({ id: file.id, jobId: row.id, originalName: file.name, normalizedName: file.name, fileKind: "cad", storagePath: file.name }),
+              step_structure: file.structure,
+            })) };
+          })
           .filter((item): item is ClientQuoteWorkspaceItem => Boolean(item)),
       ),
     fetchClientActivityEventsByJobIds: async (jobIds, limitPerJob = 6) => {
@@ -2515,6 +2540,7 @@ export function getActiveClientWorkspaceGateway(): ClientWorkspaceGateway | null
         },
         summary,
         fileNames: (state.workspaceByJobId[jobId]?.files ?? []).map((file) => file.original_name),
+        stepStructures: (state.workspaceByJobId[jobId]?.files ?? []).map((file) => file.step_structure ?? null),
         projectNames,
       });
       syncProjectCounts(state);

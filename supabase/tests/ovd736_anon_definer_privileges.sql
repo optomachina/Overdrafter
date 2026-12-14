@@ -346,6 +346,7 @@ insert into ovd736_authenticated_allowlist (sig, reason) values
   ('public.api_publish_quote_package(uuid,uuid,text,boolean)', 'signed in RPC: called from src/features/quotes/api/packages-api.ts'),
   ('public.api_reconcile_job_parts(uuid)', 'signed in RPC: called from src/features/quotes/api/extraction-api.ts'),
   ('public.api_record_manual_vendor_quote(uuid,uuid,public.vendor_name,public.vendor_status,text,text,text,jsonb,jsonb)', 'signed in RPC: called from src/features/quotes/api/packages-api.ts'),
+  ('public.api_record_step_structure(uuid,text)', 'signed in RPC: called from src/features/quotes/api/uploads-api.ts'),
   ('public.api_remove_job_from_project(uuid,uuid)', 'signed in RPC: called from src/features/quotes/api/projects-api.ts'),
   ('public.api_remove_project_member(uuid)', 'signed in RPC: called from src/features/quotes/api/projects-api.ts'),
   ('public.api_request_debug_extraction(uuid,text)', 'signed in RPC: called from src/features/quotes/api/extraction-api.ts'),

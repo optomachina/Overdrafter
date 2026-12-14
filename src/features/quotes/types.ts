@@ -33,8 +33,10 @@ type GeneratedJobRecord = Database["public"]["Tables"]["jobs"]["Row"];
 export type JobRecord = Omit<GeneratedJobRecord, "custom_or_cots_override"> &
   Partial<Pick<GeneratedJobRecord, "custom_or_cots_override">>;
 type GeneratedJobFileRecord = Database["public"]["Tables"]["job_files"]["Row"];
-export type JobFileRecord = Omit<GeneratedJobFileRecord, "trusted_content_sha256" | "derived_from_job_file_id"> & {
+export type JobFileRecord = Omit<GeneratedJobFileRecord, "trusted_content_sha256" | "derived_from_job_file_id" | "step_structure"> & {
   trusted_content_sha256?: string | null;
+  /** Statement-level scan (no geometry) of an uploaded STEP file: `assembly` or `part`; null or absent when not scanned. */
+  step_structure?: string | null;
   derived_from_job_file_id?: string | null;
 };
 type GeneratedPartRecord = Database["public"]["Tables"]["parts"]["Row"];
@@ -914,6 +916,8 @@ export type ClientQuoteWorkspaceItem = {
 
 export type ArchivedJobSummary = {
   fileNames?: string[];
+  /** `job_files.step_structure` of the job's files (see `isAssemblyPart`). */
+  stepStructures?: (string | null)[];
   /** Root item kind of the latest finished CAD import, when there is one (see `isAssemblyPart`). */
   importedRootKind?: string | null;
   job: JobRecord;
