@@ -48,9 +48,8 @@ export function createFlagOnServer(port: number, flags: Record<string, string>):
     }
     // A child killed by a signal has a null exitCode, so check signalCode too.
     if (child && (child.exitCode !== null || child.signalCode !== null)) {
-      throw new Error(
-        `flag-on dev server exited early with ${child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`}`,
-      );
+      const reason = child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`;
+      throw new Error(`flag-on dev server exited early with ${reason}`);
     }
     if (Date.now() >= deadline) {
       throw new Error(`flag-on dev server did not answer at ${origin}`);
@@ -115,7 +114,7 @@ export function createFlagOnServer(port: number, flags: Record<string, string>):
       const exiting = child;
       child = undefined;
       // A child that failed to spawn has no pid and never emits 'exit'.
-      if (!exiting || exiting.pid === undefined || exiting.exitCode !== null || exiting.signalCode !== null) {
+      if (exiting?.pid === undefined ||exiting.exitCode !== null || exiting.signalCode !== null) {
         return;
       }
       await new Promise<void>((resolve) => {
