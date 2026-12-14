@@ -114,7 +114,7 @@ export function createFlagOnServer(port: number, flags: Record<string, string>):
       const exiting = child;
       child = undefined;
       // A child that failed to spawn has no pid and never emits 'exit'.
-      if (exiting?.pid === undefined ||exiting.exitCode !== null || exiting.signalCode !== null) {
+      if (exiting?.pid === undefined || exiting.exitCode !== null || exiting.signalCode !== null) {
         return;
       }
       await new Promise<void>((resolve) => {
