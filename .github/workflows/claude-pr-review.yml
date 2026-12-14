@@ -130,6 +130,7 @@ jobs:
           SHA: ${{ steps.prep.outputs.sha }}
           BASE_SHA: ${{ steps.prep.outputs.base_sha }}
           MODEL: ${{ steps.prep.outputs.model }}
+          SECOND_SEAT: ${{ steps.prep.outputs.second_seat }}
           CLASSES: ${{ steps.prep.outputs.classes }}
           CHECKS: ${{ steps.prep.outputs.checks }}
           REPOSITORY: ${{ github.repository }}
@@ -185,7 +186,10 @@ jobs:
           Return only the structured output. Use verdict PASS, PASS_NOTES, or CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED).
           PROMPT
           claude_args=$(node "$TRUSTED_ROOT/scripts/claude-pr-review/claude-args.mjs")
-          claude_args_sonnet=$(MODEL=sonnet node "$TRUSTED_ROOT/scripts/claude-pr-review/claude-args.mjs")
+          # The second seat is Sonnet, or a second Opus on a sensitive Claude-built PR (OVD-1276).
+          second_model=sonnet
+          if [ "${SECOND_SEAT:-}" = "opus" ]; then second_model=opus; fi
+          claude_args_sonnet=$(MODEL=$second_model node "$TRUSTED_ROOT/scripts/claude-pr-review/claude-args.mjs")
           {
             printf 'qa<<PROMPT_EOF\n'
             cat "$RUNNER_TEMP/qa-prompt.txt"
@@ -248,7 +252,9 @@ jobs:
       # OVD-1255: a sensitive PR needs an Opus review (above) and a distinct Sonnet review for the
       # merge gate (opus_not_pass and sonnet_not_pass). The Sonnet seat reads the same prompt.
       # A non-sensitive Claude-built PR gets only the fresh Opus seat (prepare.mjs reviewSeats).
-      - name: Claude review (sonnet seat for sensitive PRs)
+      # OVD-1276: a sensitive Claude-built PR runs this second seat as a separate fresh-session
+      # Opus review instead of Sonnet (second_seat=opus), which the gate accepts in Sonnet's place.
+      - name: Claude review (second seat for sensitive PRs)
         id: review_sonnet
         if: ${{ steps.prep.outputs.skip != 'true' && steps.prep.outputs.sonnet_seat == 'true' }}
         continue-on-error: true
@@ -314,5 +320,6 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
           FRESH: ${{ steps.prep.outputs.model == 'opus' && 'true' || 'false' }}
           SONNET_SEAT: ${{ steps.prep.outputs.sonnet_seat }}
+          SECOND_SEAT: ${{ steps.prep.outputs.second_seat }}
           REVIEWER_RUN: gha-${{ github.run_id }}
         run: node "$TRUSTED_ROOT/scripts/claude-pr-review/post-verdicts.mjs"

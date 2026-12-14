@@ -3050,3 +3050,93 @@ describe("Claude-built review seat (non-sensitive PRs)", () => {
     expect(errors({ comments: [posted(verdict())] })).toContain("sonnet_not_pass");
   });
 });
+
+describe("Sensitive Claude-built PR: second fresh Opus in place of Sonnet (OVD-1276)", () => {
+  const CLAUDE_BUILT = "Built-by: bot=architect model=model:claude-opus";
+  const sensitiveFiles = [{ filename: "src/lib/auth-options.ts", status: "modified" }];
+  const fresh = (run) => ["Context: fresh-session; no-build-context", `Reviewer-Run: ${run}`];
+  const opusPass = (run, { id = "opus-reviewer", extra = run ? fresh(run) : [], result = "PASS" } = {}) => {
+    const value = verdict({ role: "reviewer", family: "claude", result });
+    value.verifier.id = id;
+    const header = [`Architect review (opus) @ ${value.sha}`, `VERDICT: ${HEADER_VERDICTS[value.verdict]}`, ...extra].join("\n") + "\n\n";
+    return posted(value, { header });
+  };
+  const sensitiveInput = (comments, overrides = {}) => baseInput({
+    identity: "app",
+    prBody: CLAUDE_BUILT,
+    changedFiles: sensitiveFiles,
+    classification: okClassification(sensitiveFiles, ["auth"]),
+    requiredChecks: greenChecks(),
+    commitStatuses: { sha: HEAD, statuses: [jevStatus(HEAD, "risky", "low")] },
+    reviewThreads: { sha: HEAD, complete: true, threads: [] },
+    comments: [...comments, approvalComment()],
+    ...overrides,
+  });
+  const errors = (comments, overrides) => reasonCodes(gate.evaluate(sensitiveInput(comments, overrides)));
+  const qa = () => posted(verdict());
+
+  it("names the Sonnet seat as Sonnet or a second Opus only when asked", () => {
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: true, secondOpusSeat: true })).toEqual([["opus"], ["sonnet", "opus"]]);
+    expect(gate.requiredReviewModels({ opusRequired: true, claudeBuilt: true })).toEqual([["opus"], ["sonnet"]]);
+  });
+
+  it("passes with two distinct fresh-session Opus passes from separate runs", () => {
+    const result = gate.evaluate(sensitiveInput([qa(), opusPass("review_run_aaaaaa"), opusPass("review_run_bbbbbb", { id: "opus-reviewer-2" })]));
+    expect(result).toMatchObject({ gate: "pass", opus_required: true, reasons: [] });
+  });
+
+  it("does not pass with one Opus pass", () => {
+    const found = errors([qa(), opusPass("review_run_aaaaaa")]);
+    expect(found).toContain("sonnet_not_pass");
+  });
+
+  it("does not pass with two Opus passes from the same run", () => {
+    const found = errors([qa(), opusPass("review_run_aaaaaa"), opusPass("review_run_aaaaaa", { id: "opus-reviewer-2" })]);
+    expect(found).toContain("sonnet_not_pass");
+  });
+
+  it("does not count an Opus pass that is not fresh-session", () => {
+    const found = errors([qa(), opusPass("review_run_aaaaaa"), opusPass(null, { id: "opus-reviewer-2" })]);
+    expect(found).toContain("sonnet_not_pass");
+  });
+
+  it("does not count an Opus run id that appears in the build trail", () => {
+    const found = errors([qa(), opusPass("review_run_aaaaaa"), opusPass("review_run_bbbbbb", { id: "opus-reviewer-2" })], {
+      prBody: `${CLAUDE_BUILT}\nSession: review_run_bbbbbb`,
+    });
+    expect(found).toContain("sonnet_not_pass");
+  });
+
+  it("a newer Opus CHANGES_REQUIRED still hides the older Opus pass", () => {
+    const found = errors([qa(), opusPass("review_run_aaaaaa"), opusPass("review_run_bbbbbb", { id: "opus-reviewer-2", result: "FAIL" })]);
+    expect(found).toContain("verdict_conflict");
+    expect(found).not.toEqual([]);
+  });
+
+  it("still blocks a same-family Sonnet review posted beside two Opus passes", () => {
+    const found = errors([qa(), opusPass("review_run_aaaaaa"), opusPass("review_run_bbbbbb", { id: "opus-reviewer-2" }), posted(verdict({ role: "reviewer" }))]);
+    expect(found).toContain("reviewer_same_family");
+  });
+
+  it.each([
+    ["missing", "Summary without attribution"],
+    ["unknown", "Built-by: bot=unknown model=model:unknown"],
+    ["unparseable", "Built-by: ???"],
+  ])("fails closed when the builder is %s", (_name, prBody) => {
+    const found = errors([qa(), opusPass("review_run_aaaaaa"), opusPass("review_run_bbbbbb", { id: "opus-reviewer-2" })], { prBody });
+    expect(found).toContain("sonnet_not_pass");
+  });
+
+  it("leaves non-Claude builders unchanged: Opus plus Sonnet passes, two Opus passes do not", () => {
+    const codex = { prBody: BUILT_BY };
+    expect(gate.evaluate(sensitiveInput(passingComments(), codex))).toMatchObject({ gate: "pass", reasons: [] });
+    const found = errors([qa(), opusPass("review_run_aaaaaa"), opusPass("review_run_bbbbbb", { id: "opus-reviewer-2" })], codex);
+    expect(found).toContain("sonnet_not_pass");
+  });
+
+  it("leaves a non-sensitive Claude-built PR on one fresh Opus", () => {
+    const found = reasonCodes(gate.evaluate(baseInput({ identity: "app", prBody: CLAUDE_BUILT, requiredChecks: greenChecks(), comments: [qa(), opusPass("review_run_aaaaaa")] })));
+    expect(found).not.toContain("sonnet_not_pass");
+    expect(found).not.toContain("opus_not_pass");
+  });
+});

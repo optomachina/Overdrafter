@@ -95,7 +95,7 @@ describe("prepare", () => {
         files: () => [{ filename: ".github/workflows/claude-pr-review.yml" }],
       },
     });
-    expect(result).toMatchObject({ model: "opus", sonnet_seat: "true", claude_built: "true", sensitive: "true" });
+    expect(result).toMatchObject({ model: "opus", sonnet_seat: "true", second_seat: "opus", claude_built: "true", sensitive: "true" });
   });
 
   it("reviews other builders, and an unreadable routing file, as before", () => {

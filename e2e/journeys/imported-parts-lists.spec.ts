@@ -50,7 +50,9 @@ test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
     test.setTimeout(FLAG_ON_SERVER_START_TIMEOUT_MS + 10_000);
     await server.start();
   });
-  test.afterAll(() => server.stop());
+  test.afterAll(async () => {
+    await server.stop();
+  });
 
   test("opens an imported assembly and its made/purchased children from the main lists", async ({ page }) => {
     test.setTimeout(90_000);

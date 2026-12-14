@@ -79,3 +79,9 @@ step 7). The chart presents expected delivered cost against delivered date, deri
 the seeded lead time (OVD-571). Quote detail must show the quoted total and ready-to-ship
 lead time, no provider notes (OVD-996), and no buttons or links; its other summary facts
 are read-only context. The offers are simulated, so this does not prove a live quote.
+
+## Library rail (OVD-1258)
+
+| Journey | Mode / config | Coverage |
+| --- | --- | --- |
+| `library-type-switch.spec.ts` | `@fixture` / `npm run e2e:fixture` | Rail Library link from Projects; PARTS \| ASSEMBLIES switch changes the route, current state, search label and list; reload keeps the type; Back returns to Parts; iOS Collections row keeps Library current and `app=ios` across both types |
