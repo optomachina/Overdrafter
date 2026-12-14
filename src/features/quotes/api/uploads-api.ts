@@ -720,82 +720,85 @@ export async function uploadFilesToJob(
   let reusedCount = 0;
   const stepScans: Promise<void>[] = [];
 
-  for (const hashedFile of hashedFiles) {
-    const { file, contentSha256 } = hashedFile;
-    options.onFileHashed?.(file.name, contentSha256);
+  try {
+    for (const hashedFile of hashedFiles) {
+      const { file, contentSha256 } = hashedFile;
+      options.onFileHashed?.(file.name, contentSha256);
 
-    if (seenHashes.has(contentSha256)) {
-      duplicateNames.push(file.name);
-      toast.error(`${file.name} is duplicated in this upload batch and was skipped.`);
-      continue;
+      if (seenHashes.has(contentSha256)) {
+        duplicateNames.push(file.name);
+        toast.error(`${file.name} is duplicated in this upload batch and was skipped.`);
+        continue;
+      }
+
+      seenHashes.add(contentSha256);
+
+      const fileKind = inferFileKind(file.name);
+      // p_export_declaration_id is added by the OVD-723 draft and is not in the
+      // generated types yet, so these two calls are untyped.
+      const { data, error } = await callUntypedRpc("api_prepare_job_file_upload", {
+        p_job_id: jobId,
+        p_original_name: file.name,
+        p_file_kind: fileKind,
+        p_mime_type: file.type || null,
+        p_size_bytes: file.size,
+        p_content_sha256: contentSha256,
+        p_export_declaration_id: exportDeclarationId,
+      });
+
+      if (error) {
+        throw toExportControlUploadError(toJobFileUploadError(error, file.name));
+      }
+
+      const prepareResult = ensureJobFileUploadData(data, error, file.name) as PrepareJobFileUploadResult;
+
+      if (prepareResult.status === "duplicate_in_job") {
+        duplicateNames.push(file.name);
+        toast.error(`${file.name} is already attached to this part.`);
+        continue;
+      }
+
+      if (prepareResult.status === "reused") {
+        reusedCount += 1;
+        options.onFileStored?.(file.name, prepareResult.fileId);
+        stepScans.push(recordStepStructure(prepareResult.fileId, file));
+        continue;
+      }
+
+      const { error: storageError } = await supabase.storage
+        .from(prepareResult.storageBucket)
+        .upload(prepareResult.storagePath, file, { upsert: false });
+
+      if (storageError && !isStorageObjectExistsError(storageError)) {
+        throw storageError;
+      }
+
+      const { data: finalizedFileId, error: finalizeError } = await callUntypedRpc("api_finalize_job_file_upload", {
+        p_job_id: jobId,
+        p_storage_bucket: prepareResult.storageBucket,
+        p_storage_path: prepareResult.storagePath,
+        p_original_name: file.name,
+        p_file_kind: fileKind,
+        p_mime_type: file.type || null,
+        p_size_bytes: file.size,
+        p_content_sha256: contentSha256,
+        p_export_declaration_id: exportDeclarationId,
+      });
+
+      if (finalizeError) {
+        throw toExportControlUploadError(toJobFileUploadError(finalizeError, file.name));
+      }
+
+      uploadedCount += 1;
+      const storedFileId = typeof finalizedFileId === "string" ? finalizedFileId : null;
+      options.onFileStored?.(file.name, storedFileId);
+      stepScans.push(recordStepStructure(storedFileId, file));
     }
-
-    seenHashes.add(contentSha256);
-
-    const fileKind = inferFileKind(file.name);
-    // p_export_declaration_id is added by the OVD-723 draft and is not in the
-    // generated types yet, so these two calls are untyped.
-    const { data, error } = await callUntypedRpc("api_prepare_job_file_upload", {
-      p_job_id: jobId,
-      p_original_name: file.name,
-      p_file_kind: fileKind,
-      p_mime_type: file.type || null,
-      p_size_bytes: file.size,
-      p_content_sha256: contentSha256,
-      p_export_declaration_id: exportDeclarationId,
-    });
-
-    if (error) {
-      throw toExportControlUploadError(toJobFileUploadError(error, file.name));
-    }
-
-    const prepareResult = ensureJobFileUploadData(data, error, file.name) as PrepareJobFileUploadResult;
-
-    if (prepareResult.status === "duplicate_in_job") {
-      duplicateNames.push(file.name);
-      toast.error(`${file.name} is already attached to this part.`);
-      continue;
-    }
-
-    if (prepareResult.status === "reused") {
-      reusedCount += 1;
-      options.onFileStored?.(file.name, prepareResult.fileId);
-      stepScans.push(recordStepStructure(prepareResult.fileId, file));
-      continue;
-    }
-
-    const { error: storageError } = await supabase.storage
-      .from(prepareResult.storageBucket)
-      .upload(prepareResult.storagePath, file, { upsert: false });
-
-    if (storageError && !isStorageObjectExistsError(storageError)) {
-      throw storageError;
-    }
-
-    const { data: finalizedFileId, error: finalizeError } = await callUntypedRpc("api_finalize_job_file_upload", {
-      p_job_id: jobId,
-      p_storage_bucket: prepareResult.storageBucket,
-      p_storage_path: prepareResult.storagePath,
-      p_original_name: file.name,
-      p_file_kind: fileKind,
-      p_mime_type: file.type || null,
-      p_size_bytes: file.size,
-      p_content_sha256: contentSha256,
-      p_export_declaration_id: exportDeclarationId,
-    });
-
-    if (finalizeError) {
-      throw toExportControlUploadError(toJobFileUploadError(finalizeError, file.name));
-    }
-
-    uploadedCount += 1;
-    const storedFileId = typeof finalizedFileId === "string" ? finalizedFileId : null;
-    options.onFileStored?.(file.name, storedFileId);
-    stepScans.push(recordStepStructure(storedFileId, file));
+  } finally {
+    // Settled before the caller refreshes its lists (or handles a later file's failure), so a stored
+    // STEP assembly lists under Assemblies at once. allSettled never rejects, so the loop's error stands.
+    await Promise.allSettled(stepScans);
   }
-
-  // Settled before the caller refreshes its lists, so a new STEP assembly lists under Assemblies at once.
-  await Promise.allSettled(stepScans);
 
   if (reusedCount > 0) {
     toast.success(`Reused ${reusedCount} existing file${reusedCount === 1 ? "" : "s"} from your workspace.`);

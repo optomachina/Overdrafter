@@ -180,6 +180,37 @@ describe("STEP structure recording", () => {
     await expect(uploadFilesToJob("job-1", [createUploadFile("synthetic", "part.step")], cleanUploadOptions)).resolves.toMatchObject({ uploadedCount: 1 });
     expect(rpcMock).not.toHaveBeenCalledWith("api_record_step_structure", expect.anything());
   });
+
+  it("records an earlier file's scan before a later file's upload failure reaches the caller", async () => {
+    const storageFailure = new Error("storage unavailable");
+    storageMock.upload.mockReset()
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: storageFailure });
+    rpcMock.mockReset().mockImplementation(async (name: string, args: { p_original_name?: string }) => {
+      if (name === "api_declare_job_export_status") return cleanDeclarationResponse;
+      if (name === "api_prepare_job_file_upload") {
+        return { data: { status: "upload_required", storageBucket: "job-files", storagePath: args.p_original_name }, error: null };
+      }
+      if (name === "api_finalize_job_file_upload") return { data: "file-1", error: null };
+      return { data: "assembly", error: null };
+    });
+    let releaseScan: (assembly: boolean) => void = () => {};
+    scanStep.mockReturnValueOnce(new Promise<boolean>((resolve) => { releaseScan = resolve; }));
+    const settled = vi.fn();
+
+    const upload = uploadFilesToJob(
+      "job-1",
+      [createUploadFile("first", "first.step"), createUploadFile("second", "second.step")],
+      cleanUploadOptions,
+    ).then(() => null, (error: unknown) => { settled(); return error; });
+    await vi.waitFor(() => expect(storageMock.upload).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+
+    releaseScan(true);
+    await expect(upload).resolves.toBe(storageFailure);
+    expect(rpcMock).toHaveBeenCalledWith("api_record_step_structure", { p_job_file_id: "file-1", p_structure: "assembly" });
+  });
 });
 
 describe("manual quote evidence uploads", () => {
