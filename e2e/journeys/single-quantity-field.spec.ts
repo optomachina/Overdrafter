@@ -92,8 +92,8 @@ test.describe("part request single Quantity field", { tag: "@fixture" }, () => {
     await flagOnServer.start();
   });
 
-  test.afterAll(() => {
-    flagOnServer.stop();
+  test.afterAll(async () => {
+    await flagOnServer.stop();
   });
 
   test("flag OFF (default): Qty and Quote quantities stay as they were and nothing is asked of the server", async ({ page }) => {

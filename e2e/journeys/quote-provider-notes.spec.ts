@@ -49,8 +49,8 @@ test.describe("part-page quote provider notes", { tag: "@fixture" }, () => {
     await flagOnServer.start();
   });
 
-  test.afterAll(() => {
-    flagOnServer.stop();
+  test.afterAll(async () => {
+    await flagOnServer.stop();
   });
 
   test("flag OFF (default): the selected quote shows no provider notes", async ({ page }) => {
