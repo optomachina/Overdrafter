@@ -2,8 +2,8 @@
 
 Last updated: December 7, 2026
 
-Status: direction document, proposed by Blaine's December 4, 2026 request and
-awaiting his review. It states where the product is going and why. It does not
+Status: direction document, started on December 4, 2026 and
+awaiting owner review. It states where the product is going and why. It does not
 change the 1.0 release contract. `PRD.md`, `PLAN.md`, `ROADMAP.md` and
 `ACCEPTANCE_CRITERIA.md` keep their precedence (see the order in `README.md`).
 Where this document describes the current product, it is checked against the
@@ -72,7 +72,7 @@ Getting a hardware part from a design to a factory is a chain of manual handoffs
 
 ### Who it is for
 
-Blaine set the current target customer on December 4, 2026: a multidisciplinary
+Decision (December 4, 2026): the current target customer is a multidisciplinary
 engineering contracting firm with limited mechanical capability. It has no
 SolidWorks (it might have Onshape) and it has to prototype a product and then
 produce it. The first such customer is on a free beta and is building the
@@ -166,7 +166,7 @@ carry all of it. See `ARCHITECTURE.md` for the boundaries.
 
 ## Roadmap
 
-The sequence below was sent to Blaine on December 4, 2026 and he confirmed it
+The sequence below was set on December 4, 2026 and confirmed
 the same day, with CAD import and PDM in 1.0 scope. The 1.0 date is the soonest
 available because a live customer is waiting; the old November dates are
 retired. "Finish first" items are already in flight. Phases 1 and 2 run
@@ -307,7 +307,7 @@ stored load cases and cost targets, and a person accepts or rejects each one.
 
 ## Direction added December 7, 2026
 
-Four additions from Blaine on December 7, 2026. All are direction. None is in
+Four direction items added on December 7, 2026. All are direction. None is in
 1.0 scope, and none changes a 1.0 gate. The work is tracked in Linear (see
 each section) as Backlog items in incubator projects. Filing them records the
 direction; it does not admit them to a numbered release. The promotion gate in
@@ -315,12 +315,12 @@ direction; it does not admit them to a numbered release. The promotion gate in
 
 ### Shop network: more shops than anybody else, added quickly and safely
 
-Blaine's words: "We're going to add more shops than anybody else, as quickly and
-safely as possible. Adding a shop needs to take minutes and use the full scope
-of AI tools, especially voice agents and text messaging for brick and mortar
-shops. Goal is to have every shop in the world listed and quality tracked, and a
-possible option for someone to get services through. Think global load
-balancing."
+Decision: build the largest shop network, adding shops as quickly and safely
+as possible. Adding a shop should take minutes and use the full scope of AI
+tools, especially voice agents and text messaging for brick-and-mortar shops.
+The goal is every shop in the world listed and quality tracked, as a possible
+option for someone to get services through, with jobs routed across shops like
+global load balancing.
 
 What that means for the product:
 
@@ -354,20 +354,21 @@ OVD-1234 (routing like global load balancing).
 
 ### Text-to-CAD (correction, December 7, 2026)
 
-Blaine says text-to-CAD is already prototyped and he uses it daily; it just needs
-wiring up. The repository does not contain that prototype, so this is recorded on
-his statement.
+Text-to-CAD is already prototyped and in daily use; it just needs wiring up.
+The repository does not contain that prototype, so this is recorded as reported
+status.
 
 Rollout order:
 
-1. **Founder's own machine.** Planned to run on Blaine's machine for friends
+1. **Founder's own machine.** Planned to run on the founder's machine for friends
    and beta users, once it is wired up.
 2. **Bring your own machine.** A Windows installer connects to the user's
    OverDrafter account. Decided December 7, 2026 (7:19 PM): OverDrafter pays
-   for the model calls by default, with a usage cap (for example a $10 cap per
-   user); "Connect your ChatGPT" is an optional path for power users who hit the
-   cap and want to keep going on their own subscription. The cap amount and
-   period are still to be set (OVD-1237).
+   for the model calls by default, with a per-user usage cap; "Connect your
+   ChatGPT" is an optional path for power users who hit the cap and want to keep
+   going on their own subscription. Decision: the cap is $20 per user per month.
+   OverDrafter pays up to that amount; after that, users can connect their own
+   ChatGPT (OVD-1237).
 3. **Hosted machines as a service.** Virtual machines with short-term CAD
    licenses, offered as a service.
 
@@ -384,16 +385,16 @@ CAD system.
 
 ### Full engineering stack, from ideation to user reviews (December 7, 2026)
 
-Blaine's words (6:03 PM; one word removed for this public document): "We also
-want to develop best in class services in the categories of text to cad, image
-to cad, odd format input to cad (example: point clouds), analysis like
-FEA/ansys, reviews like design reviews, dfm, dfa (and others I haven't even
-heard of), be cross platform, so any CAD format in and out (license seats of
-everything, one at a time, until we can develop fully integrated plugins, helper
-apps, and user harnesses), so import nx and get out solidworks if you so wanted,
-and design in any using our cloud fleet or your own license, assembly
-instructions, inspection aid software, CAM, CMM programming. I want the whole [...]
-stack from ideation to user reviews."
+Direction: develop best-in-class services across the whole stack, from
+ideation to user reviews: text-to-CAD, image-to-CAD, odd-format input to CAD
+(for example point clouds), analysis such as FEA and Ansys-class tools, and
+reviews such as design review, DFM, DFA and other DFx. The stack is
+cross-platform, with any CAD format in and out: license seats of each CAD system
+one at a time, until fully integrated plugins, helper apps and user harnesses
+can be developed, so a user can import NX and export SolidWorks if they want,
+and design in any CAD on our cloud fleet or on their own license. It also
+covers assembly instructions, inspection aid software, CAM and CMM
+programming.
 
 This is direction, not 1.0 scope. It does not change a 1.0 gate. None of the new
 pillars (rows 3 to 11 and 13) is built. Row 1, requirements capture, is already
@@ -403,22 +404,22 @@ is a prototype that needs wiring up.
 | # | Lifecycle step | What it means | Linear |
 |---|---|---|---|
 | 1 | Ideation and requirements | Capture the idea and the requirements on the part version | Requirements capture in the roadmap above |
-| 2 | Text-to-CAD | Create CAD from text. Prototyped and used daily by Blaine; needs wiring up | OVD-1235 (stages OVD-1236 to OVD-1238) |
+| 2 | Text-to-CAD | Create CAD from text. Prototyped and in daily use; needs wiring up | OVD-1235 (stages OVD-1236 to OVD-1238) |
 | 3 | Image-to-CAD | Turn sketches, photos and screenshots into CAD | OVD-1240 |
 | 4 | Point-cloud and odd-format input to CAD | Turn point clouds, scans and other unusual formats into CAD | OVD-1241 |
 | 5 | Any-format CAD in and out | Cross-platform: import one CAD format and export another, for example NX in and SolidWorks out. License seats of the CAD systems one at a time, until fully integrated plugins, helper apps and user harnesses can be developed. Design in any CAD on our cloud fleet or on the user's own license | OVD-1242 |
 | 6 | Analysis | FEA and other Ansys-class analysis, tied to load cases | OVD-1244 |
-| 7 | Reviews | Design review, DFM, DFA. Suggestions for other DFx, to confirm with Blaine: DFT (test), DFS (serviceability), DFC (cost), DFQ (quality), DFSC (supply chain), and tolerance stack-up analysis | OVD-1243 |
+| 7 | Reviews | Design review, DFM, DFA. Suggestions for other DFx, to confirm: DFT (test), DFS (serviceability), DFC (cost), DFQ (quality), DFSC (supply chain), and tolerance stack-up analysis | OVD-1243 |
 | 8 | Assembly instructions | Step-by-step instructions generated from an assembly | OVD-1245 |
 | 9 | Inspection aid | Software that helps inspect parts against drawings and requirements | OVD-1246 |
 | 10 | CAM | Toolpaths and machining setup from CAD | OVD-1247 |
 | 11 | CMM programming | Inspection programs for coordinate measuring machines | OVD-1248 |
 | 12 | Manufacturing via the shop network | Get the part made through the shop network above | OVD-1230 |
-| 13 | User reviews | Feedback from end users of the finished product, tied to the version and fed into the next revision (interpretation to confirm with Blaine) | OVD-1249 |
+| 13 | User reviews | Feedback from end users of the finished product, tied to the version and fed into the next revision (interpretation to confirm) | OVD-1249 |
 
 The text-to-CAD epic (OVD-1235) is one pillar of this stack, not a separate
 direction. The umbrella epic is OVD-1239 in the CAD & Design Lifecycle
-incubator. Pillars are recorded as Backlog items in incubator projects, as Blaine asked,
+incubator. Pillars are recorded as Backlog items in incubator projects, as planned,
 to capture the direction. The incubator rule against narrative parent issues
 still applies to scheduling: these issues are not scheduled work and are not
 admitted to a numbered release.

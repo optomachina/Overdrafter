@@ -32,7 +32,7 @@ All 13 states at 430 and 375: rendered; control border contrast at least 3:1 aga
 
 ## v4. North Star command loop plus Critiquito fixes (approved 2026-10-16; refined by v4.1)
 
-Approved by Blaine on 2026-10-16 as "v3 plus your fixes from the Critiquito pass". Critique: `critique-v3.md`; fix list: not kept in the repo (see History).
+Approved on 2026-10-16 as v3 plus the fixes from the Critiquito pass. Critique: `critique-v3.md`; fix list: not kept in the repo (see History).
 Files: `tools/index.v4.src.html` → `tools/build.v4.py` → `mock/v4.html` (`?state=`); `tools/shoot.v4.js` → one full page PNG per state at 430 in `screenshots/v4/`, the same states at 375 in `screenshots/v4/375/`, the combined strip `screenshots/v4/combined-direct-parallel-decide-result-committed.png`, and `screenshots/v4/checks-report.json`.
 
 **States (13):** `empty`, `direct`, `parallel`, `decide`, `evidence` (calculation sheet), `result`, `commit` (confirm sheet), `committed` (with undo), `more` (sheet), `paused`, `failed` (CAD failed), `checkfail` (independent check failed, not committable), `offline`.
@@ -345,7 +345,7 @@ Baseline / Working / Committed returns as **one quiet tappable line** under the 
 #### v3 checks (node tools/shoot.v3.js)
 Same as v2 (overflow, 11px, 44px, no dash or ellipsis, at most one accent element, sample label, no script errors). Last run: 5/5 pass.
 
-> **History.** v2 (2026-10-15, 9:30 PM PT) superseded v1 and is itself superseded by v3. v1 (sections 1 to 11 below) is superseded by v3 for layout, chrome and states; its behavior notes remain reference only. Blaine: "It's too busy, needs to be less." v2 below is the current direction. Sections 4 to 9 describe v1 and stay for reference: they still apply for behavior (events, idempotency, AR detection, model-viewer, gate, units data, decisions in §10) but **not** for layout, chrome or the state list wherever v2 says otherwise.
+> **History.** v2 (2026-10-15, 9:30 PM PT) superseded v1 and is itself superseded by v3. v1 (sections 1 to 11 below) is superseded by v3 for layout, chrome and states; its behavior notes remain reference only. Direction: less busy, quieter layout. v2 below is the current direction. Sections 4 to 9 describe v1 and stay for reference: they still apply for behavior (events, idempotency, AR detection, model-viewer, gate, units data, decisions in §10) but **not** for layout, chrome or the state list wherever v2 says otherwise.
 
 ### v2. Quiet chat (superseded by v3)
 

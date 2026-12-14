@@ -32,7 +32,7 @@ targets. The full statement is in [`docs/MISSION.md`](docs/MISSION.md).
 
 What changes in this file:
 
-Blaine answered the open questions on December 4, 2026:
+Decisions on the open questions, December 4, 2026:
 
 - CAD package import and PDM (the **design lifecycle** below) are in 1.0 scope.
   They have gates in `ACCEPTANCE_CRITERIA.md`.
@@ -49,7 +49,7 @@ Blaine answered the open questions on December 4, 2026:
 
 ## Direction added December 7, 2026
 
-Four additions from Blaine on December 7, 2026. All are direction, not 1.0
+Four direction items added on December 7, 2026. All are direction, not 1.0
 scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
 [`docs/MISSION.md`](docs/MISSION.md), section "Direction added December 7, 2026".
 
@@ -63,17 +63,19 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
   agents), `OVD-1233` (global directory with quality tracking) and `OVD-1234`
   (routing). It extends existing items such as `OVD-708`, `OVD-713`, `OVD-716`
   and `OVD-965`.
-- **Text-to-CAD.** Blaine says it is already prototyped and he uses it daily; it
-  needs wiring up. Rollout: (1) on his own machine for friends and beta users;
+- **Text-to-CAD.** It is already prototyped and in daily use; it
+  needs wiring up. Rollout: (1) on the founder's own machine for friends and beta users;
   (2) bring your own machine, with a Windows installer that connects to the
   user's OverDrafter account. Decided December 7, 2026: OverDrafter pays for
-  the model calls by default with a usage cap (for example $10 per user), and
-  "Connect your ChatGPT" is an optional path for power users who hit the cap;
+  the model calls by default with a per-user usage cap, and
+  "Connect your ChatGPT" is an optional path for power users who hit the cap.
+  Decision: the cap is $20 per user per month; OverDrafter pays up to that
+  amount, and after that users can connect their own ChatGPT (OVD-1237);
   (3) virtual machines with short-term CAD
   licenses, offered as a service. This revises the December 4 statement that
   OverDrafter is not a CAD authoring tool. Linear: epic `OVD-1235` with stages
   `OVD-1236`, `OVD-1237` and `OVD-1238`.
-- **Full engineering stack (December 7, 2026, 6:03 PM).** Blaine wants the whole
+- **Full engineering stack (December 7, 2026).** Direction: the whole
   stack from ideation to user reviews: text-to-CAD, image-to-CAD, point-cloud and
   other odd-format input to CAD, any-format CAD in and out (CAD license seats one
   at a time, until plugins, helper apps and user harnesses can be developed; for
@@ -172,7 +174,7 @@ professionals whose time is expensive.
 
 Prove that invited buyers independently complete the exact authenticated,
 supported-part-to-safely-confirmed-multi-provider-quotes-to-vendor-handoff
-journey. The 1.0 launch set (Blaine, October 20, 2026, widened December 4, 2026)
+journey. The 1.0 launch set (set October 20, 2026, widened December 4, 2026)
 is six automatic quote providers, each independently admitted and
 production-certified for its own envelope: Xometry, Fictiv and Quickparts for the
 CNC validation package and RMFG, SendCutSend and OSH Cut for the sheet-metal

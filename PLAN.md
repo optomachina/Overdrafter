@@ -29,7 +29,7 @@ Status routing follows `AGENTS.md` and is strict:
 
 **OverDrafter 1.0 — Part to Quote (controlled design-partner beta)**
 
-Target customer (Blaine, December 4, 2026): a multidisciplinary engineering
+Target customer (decision, December 4, 2026): a multidisciplinary engineering
 contracting firm with limited mechanical capability and no SolidWorks (it might
 have Onshape) that has to prototype and then produce a product. The first such
 customer is on a free beta and is building the enclosure for a novel wireless
@@ -42,7 +42,7 @@ Release outcome: an invited buyer independently completes the authenticated,
 production journey from one package inside the exact CNC validation envelope
 to trustworthy, comparable quote decisions from the six independently
 admitted and production-certified, package-eligible sources in the 1.0 launch
-set (Blaine, October 20, 2026, widened December 4, 2026). A CNC package is
+set (October 20, 2026, widened December 4, 2026). A CNC package is
 quoted by the CNC sources and a sheet-metal package by the sheet-metal sources:
 Xometry, Fictiv and Quickparts for the CNC validation package and RMFG, SendCutSend and OSH Cut for
 the sheet-metal validation package, each only for its own envelope. Weerg and
@@ -52,7 +52,7 @@ SolidWorks can bring a CAD package in through STEP or an Onshape export, hold
 released versions in PDM, and then get quotes. This release remains controlled;
 it is not public general availability.
 
-The 1.0 date is the soonest available: a live customer is waiting (Blaine,
+The 1.0 date is the soonest available: a live customer is waiting (decision,
 December 4, 2026). The earlier November 13 beta target and November 20 fallback
 are retired and are not targets. Release is evidence-based. “Bug-free” is not a
 usable gate, and a first paid customer belongs to the 1.2 commercial pilot: the
@@ -61,7 +61,7 @@ beta is free. The measurable 1.0 gates are in `ACCEPTANCE_CRITERIA.md`.
 ## Status and direction update — December 4, 2026
 
 This section is newer than the numbered queue below and wins where they differ.
-Blaine confirmed the sequencing the same day (see the December 4 sentence
+The sequencing was confirmed the same day (see the December 4 sentence
 below); the direction itself is recorded in the decision log.
 
 ### Where the old queue is out of date
@@ -70,8 +70,8 @@ below); the direction itself is recorded in the decision log.
   "Next: `OVD-419`" sentence and the `OVD-199` Blocked line below are history.
 - The November 13 beta target and November 20 fallback in
   `docs/plans/beta-launch-plan.md` have passed and are retired as targets.
-  `OVD-319` is still in Backlog, so the beta is not enabled. Blaine set the new
-  1.0 date on December 4, 2026: the soonest available, because a live customer
+  `OVD-319` is still in Backlog, so the beta is not enabled. The new
+  1.0 date was set on December 4, 2026: the soonest available, because a live customer
   is waiting.
 - `OVD-1168` (urgent, Backlog): a live Xometry quote failed with
   `login_required` because the hosted session was not authenticated.
@@ -129,7 +129,7 @@ Exit criteria for each phase are in `docs/MISSION.md`.
 ### Admission note
 
 The promotion gate in `ROADMAP.md` and the work admission rule below still
-apply. Blaine moved CAD import and PDM into 1.0 on December 4, 2026. Items 1 and
+apply. CAD import and PDM moved into 1.0 on December 4, 2026. Items 1 and
 2 are 1.0 scope, and `ACCEPTANCE_CRITERIA.md` carries their gates. Items 3 to 5
 are still later work. No safety, provider-admission or no-order gate is relaxed
 to make room for them. With the date set to the soonest available, anything that
@@ -173,7 +173,7 @@ requirements, quote, handoff) waits.
 - anonymous quote creation or account claim/transfer
 - subscription activation, manufacturing payment, or in-app ordering
 - unadmitted or uncertified automatic vendor integrations
-- Weerg and Geomiq as 1.0 automatic quote sources; they are 1.1 (Blaine,
+- Weerg and Geomiq as 1.0 automatic quote sources; they are 1.1 (decision,
   October 20, 2026), and no owner clearance, merged adapter or local live
   evaluation adds them to the launch set
 - supplier directory and outreach agents (the December 7, 2026 shop-network
@@ -181,8 +181,8 @@ requirements, quote, handoff) waits.
 - geometry/cost intelligence and automated DFM/DFA/FEA execution (the services
   catalog and the stage checklists are captured as requirements, not run)
 - CAD/drawing generation, reconstruction, or editing (PDM and CAD package import
-  moved into 1.0 scope on December 4, 2026). Text-to-CAD is prototyped per
-  Blaine (December 7, 2026) and needs wiring up; it is not 1.0 scope.
+  moved into 1.0 scope on December 4, 2026). Text-to-CAD is prototyped
+  (December 7, 2026) and needs wiring up; it is not 1.0 scope.
 - inspection, warehousing, shipping, and fulfillment
 - native mobile, desktop, or CAD plug-in release work
 - team procurement workflow
@@ -305,7 +305,7 @@ release impact rather than silently inheriting an older image's qualification.
    - Certify Fictiv first. RapidDirect is outside the named 1.0
      portfolio and is not a release gate; consider it for 1.1 only if it fits
      an existing qualified 1.0 envelope.
-   - The 1.0 launch set (Blaine, October 20, 2026; widened December 4, 2026) is
+   - The 1.0 launch set (October 20, 2026; widened December 4, 2026) is
      Xometry, Fictiv and Quickparts for the CNC validation package and RMFG,
      SendCutSend and OSH Cut for the sheet-metal validation package. Weerg and
      Geomiq are 1.1. RMFG, SendCutSend and OSH Cut each require evidence-backed
@@ -313,7 +313,7 @@ release impact rather than silently inheriting an older image's qualification.
      Candidate status, account existence, and source integration are not
      admission or proof of live quoting. A substitution cannot silently remove
      a named provider from the six-provider 1.0 commitment; shipping with
-     fewer than six or with a substitute is an explicit Blaine decision
+     fewer than six or with a substitute is an explicit owner decision
      (`TODO(Blaine)` B1 in `docs/1-0-beta-runbook.md`).
    - Keep eMachineShop available as a default-on manual RFQ source. It has no
      live adapter, so its admission policy and browser dispatch stay disabled.
@@ -483,7 +483,7 @@ Current sentence (superseded by the December 4, 2026 sentence below; kept as his
 > sequential no-upload authentication checks. The approved three-provider
 > offline wave proceeds independently, with operational criteria left unproven.**
 
-December 4, 2026 sentence (sequencing confirmed by Blaine's answers the same day, with
+December 4, 2026 sentence (sequencing confirmed the same day, with
 CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 > **Next: finish the three in-flight items (import behind `OVD-1211`, the beta
@@ -495,12 +495,13 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ### December 7, 2026 (7:19 PM) — Text-to-CAD model costs and ChatGPT integration
 
-- Decided by Blaine ("I like it"): for bring-your-own-machine text-to-CAD
-  (`OVD-1237`), OverDrafter pays for model calls by default with a usage cap
-  (for example a $10 cap per user). "Connect your ChatGPT" is an optional path
-  for power users who hit the cap and want to keep going on their own
-  subscription. Still open: the cap amount and period, and what happens when
-  the cap is hit.
+- Decision: for bring-your-own-machine text-to-CAD
+  (`OVD-1237`), OverDrafter pays for model calls by default with a per-user
+  usage cap. "Connect your ChatGPT" is an optional path for power users who hit
+  the cap and want to keep going on their own subscription. Decision: the cap is
+  $20 per user per month. OverDrafter pays up to that amount; after that, users
+  can connect their own ChatGPT. The earlier open question on the cap amount and
+  period is answered.
 - ChatGPT integration is added to the roadmap as direction, not 1.0 scope.
   Scope: signing in with ChatGPT to power the OverDrafter agent. Linear
   `OVD-1253` (Backlog, CAD & Design Lifecycle incubator), linked to `OVD-1235`
@@ -513,7 +514,7 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ### December 7, 2026 (6:03 PM) — Full engineering stack, from ideation to user reviews
 
-- Blaine wants best-in-class services across the lifecycle: text-to-CAD,
+- Direction: best-in-class services across the lifecycle: text-to-CAD,
   image-to-CAD, odd-format input to CAD such as point clouds, analysis like FEA,
   reviews like design reviews, DFM and DFA, cross-platform CAD (any format in
   and out, license seats of everything one at a time, until
@@ -524,19 +525,19 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ### December 7, 2026 — Shop network vision and text-to-CAD correction
 
-- Blaine: "We're going to add more shops than anybody else, as quickly and
-  safely as possible. Adding a shop needs to take minutes and use the full scope
-  of AI tools, especially voice agents and text messaging for brick and mortar
-  shops. Goal is to have every shop in the world listed and quality tracked, and
-  a possible option for someone to get services through. Think global load
-  balancing." Recorded as direction in `docs/MISSION.md` and `ROADMAP.md`. Not
+- Decision: build the largest shop network, adding shops as quickly and safely
+  as possible. Adding a shop should take minutes and use the full scope of AI
+  tools, especially voice agents and text messaging for brick-and-mortar shops.
+  The goal is every shop in the world listed and quality tracked, as a possible
+  option for someone to get services through, with jobs routed across shops like
+  global load balancing. Recorded as direction in `docs/MISSION.md` and `ROADMAP.md`. Not
   1.0 scope. Linear epic `OVD-1230` and children `OVD-1231` to `OVD-1234`, in
   the Supplier Network incubator, linked to existing items (`OVD-708`,
   `OVD-713`, `OVD-716`, `OVD-965`).
-- Text-to-CAD is already prototyped and Blaine uses it daily; it needs wiring
+- Text-to-CAD is already prototyped and in daily use; it needs wiring
   up. Rollout: founder's own machine for friends and beta users; bring your own
   machine with a Windows installer connected to the user's OverDrafter account
-  (model calls paid by OverDrafter by default with a usage cap, with "Connect
+  (model calls paid by OverDrafter by default with a $20 per user per month cap, with "Connect
   your ChatGPT" optional, decided December 7, 2026; see above); virtual machines with
   short-term CAD licenses as a service. Linear epic `OVD-1235`, stages
   `OVD-1236` to `OVD-1238`. This revises the December 4 statement that
@@ -544,7 +545,7 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ### December 4, 2026 — Six-provider 1.0 launch set
 
-- Blaine moved SendCutSend and OSH Cut into 1.0 (sheet-metal and plate parts).
+- SendCutSend and OSH Cut moved into 1.0 (sheet-metal and plate parts).
   The launch set is now six automatic quote providers, each independently
   admitted and production-certified for its own envelope: Xometry, Fictiv and
   Quickparts for the CNC validation package and RMFG, SendCutSend and OSH Cut
@@ -552,7 +553,7 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 - This widens the October 20 four-provider set below, which is kept as history.
   The beta-enablement preflight fails unless all six qualify. A provider that
   fails is never dropped or replaced silently; shipping with fewer than six or
-  with a substitute is an explicit Blaine decision (`TODO(Blaine)` B1 in
+  with a substitute is an explicit owner decision (`TODO(Blaine)` B1 in
   `docs/1-0-beta-runbook.md`).
 - The permissions matrix `in_1_0` flags, the registry `oneDotZero` list and
   the contract test pins were updated together in the same pull request. No
@@ -583,12 +584,12 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ### December 4, 2026 — Design-engineering direction
 
-- Blaine asked for the roadmap docs to reflect the evolution of OverDrafter from
-  a CAD and manufacturing quoting tool into the upstream design-engineering
-  layer, and for a mission document (`docs/MISSION.md`). The sequencing above
-  was sent to him the same day.
-- CAD package import and PDM were proposed as a track alongside 1.0. Blaine's
-  answers the same day (see the next entry) moved them into 1.0 scope.
+- Direction (December 4, 2026): the roadmap docs reflect the evolution of
+  OverDrafter from a CAD and manufacturing quoting tool into the upstream
+  design-engineering layer, and a mission document (`docs/MISSION.md`) records
+  it. The sequencing above was set the same day.
+- CAD package import and PDM were proposed as a track alongside 1.0. The
+  decisions the same day (see the next entry) moved them into 1.0 scope.
 - Import defaults from December 2 and 3 (reuse and duplicates, purchased parts,
   last-saved configuration, multi-body STEP) are in `docs/cad-package-import.md`
   and `OVD-1205`.
@@ -669,7 +670,7 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ### October 20, 2026 — Four-provider 1.0 launch set
 
-- Blaine set the 1.0 launch set to four automatic quote providers, each
+- The 1.0 launch set was set to four automatic quote providers, each
   independently admitted and production-certified for its own envelope:
   Xometry, Fictiv and Quickparts for the CNC validation package and RMFG for
   the sheet-metal validation package. Recorded on `OVD-199` and `OVD-319`.
@@ -678,7 +679,7 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
   a local live evaluation does not add any of them to the launch set.
 - The beta-enablement preflight fails unless all four qualify. A provider that
   fails is never dropped or replaced silently; shipping with fewer than four or
-  with a substitute is an explicit Blaine decision (`TODO(Blaine)` B1 in
+  with a substitute is an explicit owner decision (`TODO(Blaine)` B1 in
   `docs/1-0-beta-runbook.md`).
 - Supersedes the September 28 seven-provider portfolio and its five-CNC-source
   proof below. Source integration, live quote verification, provider admission
