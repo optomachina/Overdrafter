@@ -32,7 +32,8 @@ export function modelForSensitive(sensitive) {
  * whenever a second seat runs.
  */
 export function reviewSeats({ sensitive, claudeBuilt }) {
-  const secondSeat = sensitive ? (claudeBuilt ? "opus" : "sonnet") : null;
+  let secondSeat = null;
+  if (sensitive) secondSeat = claudeBuilt ? "opus" : "sonnet";
   return { model: sensitive || claudeBuilt ? "opus" : "sonnet", sonnetSeat: Boolean(sensitive), secondSeat };
 }
 
