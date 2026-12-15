@@ -480,10 +480,12 @@ const ClientPart = () => {
   const previewCadFile = importedRootFile ?? cadFile;
   const focused = useFocusedImportedPart(jobId, focusedItemId, partDetail?.files ?? [], importPreviewEnabled && Boolean(importedAssembly.data));
   const focusedPart = focused.part;
-  const focusedTitle = focusedPart ? [focusedPart.name, focusedPart.partNumber].filter(Boolean).join(" · ") : displayPartTitle;
+  const focusedLoading = Boolean(focusedItemId && importPreviewEnabled && (importedAssembly.isLoading || (importedAssembly.data && (focused.isLoading || focused.isFileLoading))));
+  const focusedTitle = focusedPart && !focusedLoading ? [focusedPart.name, focusedPart.partNumber].filter(Boolean).join(" · ") : displayPartTitle;
   const parentSearch = new URLSearchParams(location.search);
   parentSearch.delete("item");
-  const parentHref = `${location.pathname}${parentSearch.size ? `?${parentSearch}` : ""}${location.hash}`;
+  const parentQuery = parentSearch.toString();
+  const parentHref = `${location.pathname}${parentQuery ? `?${parentQuery}` : ""}${location.hash}`;
   // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
   // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
   const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);
@@ -517,7 +519,7 @@ const ClientPart = () => {
   const [isQuoteRequestFlowOpen, setIsQuoteRequestFlowOpen] = useState(false);
 
   useEffect(() => {
-    if (searchParams.get("quote") !== "request") {
+    if (searchParams.get("quote") !== "request" || focusedPart || focusedLoading) {
       return;
     }
 
@@ -525,7 +527,7 @@ const ClientPart = () => {
     const nextSearchParams = new URLSearchParams(searchParams);
     nextSearchParams.delete("quote");
     setSearchParams(nextSearchParams, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, focusedPart, focusedLoading]);
 
   const hasPublishedPackage = hasPublishedQuotePackage(partDetail);
   const validSelectedQuoteOption =
@@ -626,7 +628,7 @@ const ClientPart = () => {
   };
 
   const handleQuoteRequestFlowOpenChange = (open: boolean) => {
-    if (open && isRequestWritePending) {
+    if (open && (isRequestWritePending || focusedPart || focusedLoading)) {
       return;
     }
 
@@ -770,7 +772,7 @@ const ClientPart = () => {
   // OVD-1227: a job whose CAD is an assembly, or that imported one, gets the assembly page whatever its route.
   const isAssemblyView = hasBom;
   // An assembly gets a quote status only once a request exists; it is not offered a request for itself.
-  const showQuoteStatusCard = Boolean(quoteRequestViewModel) &&
+  const showQuoteStatusCard = !focusedPart && Boolean(quoteRequestViewModel) &&
     !(isAssemblyView && quoteRequestViewModel?.status === "not_requested");
   const quoteStatusCard = quoteRequestViewModel && showQuoteStatusCard ? (
     <ClientQuoteRequestStatusCard
@@ -853,7 +855,7 @@ const ClientPart = () => {
       <ClientExtractionStatusNotice diagnostics={extractionDiagnostics} />
       <ExportControlStatusNotice jobId={jobId} />
       <CadImportProgressCard jobId={jobId} fileName={importSourceName} />
-      {canRecoverQuoteRequest ? (
+      {canRecoverQuoteRequest && !focusedPart ? (
         <section aria-label="Previous quote request" className="space-y-2">
           <p className="text-xs text-muted-foreground">
             Your previous request has an unconfirmed outcome. Reopen its original confirmation to check safely.
@@ -993,7 +995,7 @@ const ClientPart = () => {
         return;
     }
   };
-  const nextActionButton = (className?: string) => nextAction?.actionLabel && !nextActionCarriedByStatusCard ? (
+  const nextActionButton = (className?: string) => !focusedPart && nextAction?.actionLabel && !nextActionCarriedByStatusCard ? (
     <Button type="button" variant="outline" className={cn(HEADER_BUTTON, PRIMARY_BUTTON, "shrink-0", className)} aria-label={nextAction.kind === "request_quote" ? "Quote this part" : undefined} onClick={runNextAction}>
       {nextAction.actionLabel}
     </Button>
@@ -1006,7 +1008,7 @@ const ClientPart = () => {
     nextAction?.kind === "quote_in_progress" ||
     nextAction?.kind === "closed"
   );
-  const nextActionBlock = nextAction && !nextActionCarriedByStatusCard ? (
+  const nextActionBlock = !focusedPart && nextAction && !nextActionCarriedByStatusCard ? (
     <section
       aria-label="Next step"
       data-next-action={nextAction.kind}
@@ -1048,15 +1050,17 @@ const ClientPart = () => {
     </section>
   ) : null;
 
-  const viewer = focusedPart && !focused.isFileLoading && !focused.file ? (
+  const viewer = focusedLoading ? (
+    <div role="status" className="flex h-full items-center justify-center text-sm text-muted-foreground">Loading imported part…</div>
+  ) : focusedPart && !focused.file ? (
     <div className="h-full w-full"><CadPreviewThumbnail asset={focusedPart.preview} fallbackSource={null} /></div>
   ) : (
     <PartViewerRow
-      key={focusedPart && !focused.isFileLoading ? `${jobId}:${focusedPart.itemId}` : jobId}
+      key={focusedPart ? `${jobId}:${focusedPart.itemId}` : undefined}
       layout="fill"
       itemKey={focusedPart && !focused.isFileLoading ? `${jobId}:${focusedPart.itemId}` : jobId}
       cadFile={focusedPart && !focused.isFileLoading ? focused.file : previewCadFile}
-      drawingFile={focusedPart && !focused.isFileLoading ? null : drawingFile}
+      drawingFile={drawingFile}
       drawingPreview={drawingPreview}
       drawingPdfUrl={drawingPdfUrl}
       drawingPreviewPageUrls={drawingPreviewPageUrls}
@@ -1180,7 +1184,7 @@ const ClientPart = () => {
 
   const bomPane = partDetail ? (
     <div className="space-y-3">
-      <ImportedAssemblyPanel focusDetail={false} jobId={jobId} files={partDetail.files} className="border-0 bg-transparent p-0" />
+      <ImportedAssemblyPanel focusDetail={false} showPreview={false} jobId={jobId} files={partDetail.files} className="border-0 bg-transparent p-0" />
       <AssemblyDetailSection
         cadFile={cadFile}
         stepBom={assemblyBom}
@@ -1326,7 +1330,7 @@ const ClientPart = () => {
         <DropdownMenuSeparator className="bg-border" />
         <DropdownMenuItem
           onSelect={closeMenuThen(() => setConfirmTrash(true))}
-          disabled={isPartArchiveBusy}
+          disabled={isPartArchiveBusy || Boolean(focusedPart)}
           className={STATUS_TONE.action}
         >
           <Archive className="mr-2 h-4 w-4" />
@@ -1368,8 +1372,8 @@ const ClientPart = () => {
   const showQuoteButton = !isAssemblyView || !quoteUnavailable;
   const primaryActions = (
     <>
-      {showQuoteButton ? quoteButton(false) : null}
-      {isOrderReviewEnabled() ? reviewOrderButton : null}
+      {!focusedPart && showQuoteButton ? quoteButton(false) : null}
+      {!focusedPart && isOrderReviewEnabled() ? reviewOrderButton : null}
     </>
   );
 
@@ -1394,16 +1398,16 @@ const ClientPart = () => {
             <span aria-hidden="true" className="hidden text-muted-foreground lg:inline">/</span>
           </>
         ) : null}
-        {focusedPart && importedAssembly.data ? <Link to={parentHref} className="text-xs text-muted-foreground underline">Part of {importedAssembly.data.name}</Link> : null}
+        {focusedPart && !focusedLoading && importedAssembly.data ? <> <Link to={parentHref} className="min-w-0 max-w-[200px] truncate rounded-[2px] px-1 py-0.5 text-xs text-muted-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red">Part of {importedAssembly.data.name}</Link><span aria-hidden="true" className="text-muted-foreground">/</span></> : null}
         <h1
           className="min-w-[6.5rem] truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
-          title={focusedPart?.name ?? presentation?.description ?? undefined}
+          title={(!focusedLoading && focusedPart?.name) || presentation?.description || undefined}
         >
           {focusedTitle || "Part"}
         </h1>
         {sourcingControl}
       </nav>
-      {statusWord ? (
+      {!focusedPart && statusWord ? (
         <span
           data-part-status
           className="hidden shrink-0 rounded-[2px] border border-border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground lg:inline"
@@ -1498,7 +1502,7 @@ const ClientPart = () => {
       </AlertDialog>
       <XometryBetaDispatchConfirmationDialog
         key={quoteConfirmationIdentity}
-        open={isQuoteRequestFlowOpen}
+        open={isQuoteRequestFlowOpen && !focusedPart && !focusedLoading}
         onOpenChange={handleQuoteRequestFlowOpenChange}
         stepFile={partDetail?.part?.derivedStepFile ?? partDetail?.part?.cadFile ?? null}
         declaredModelUnits={xometryDispatchUnits}
@@ -1656,7 +1660,7 @@ const ClientPart = () => {
                 {layoutMode === "tablet" && hasActivity ? <PanelContent value="activity">{activityPane}</PanelContent> : null}
                 {layoutMode === "tablet" ? <PanelContent value="comments">{commentsPane}</PanelContent> : null}
               </Tabs>
-              {layoutMode === "phone" && ((nextAction?.actionLabel && !nextActionCarriedByStatusCard) || showQuoteButton || isOrderReviewEnabled()) ? (
+              {layoutMode === "phone" && !focusedPart && ((nextAction?.actionLabel && !nextActionCarriedByStatusCard) || showQuoteButton || isOrderReviewEnabled()) ? (
                 <div className="flex shrink-0 items-center gap-2 border-t border-border bg-paper px-3 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 [&>button]:h-11 [&>button]:flex-1">
                   {nextActionButton()}
                   {primaryActions}
@@ -1698,7 +1702,7 @@ const ClientPart = () => {
       ) : null}
 
       <ProjectNameDialog
-        open={showRenameDialog}
+        open={showRenameDialog && !focusedPart}
         onOpenChange={(open) => {
           setShowRenameDialog(open);
           if (!open) {

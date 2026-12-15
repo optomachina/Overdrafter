@@ -19,7 +19,8 @@ type ImportedAssemblyPanelProps = {
   jobId: string;
   files?: readonly JobFileRecord[];
   className?: string;
-  focusDetail?: boolean;
+  focusDetail: boolean;
+  showPreview: boolean;
 };
 
 /**
@@ -27,7 +28,7 @@ type ImportedAssemblyPanelProps = {
  * top-level assembly and its bill of materials. Renders nothing when the flag is off, the job has no
  * finished import, or the read fails (the progress card reports status).
  */
-export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetail = true }: ImportedAssemblyPanelProps) {
+export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetail, showPreview }: ImportedAssemblyPanelProps) {
   const location = useLocation();
   const focusedItemId = new URLSearchParams(location.search).get("item");
   const focusRef = useRef<HTMLElement>(null);
@@ -57,14 +58,14 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
     <section aria-label="Imported assembly" className={cn(STATUS_TONE.callout, "px-3 py-3", className)}>
       {focusedItemId ? <section ref={focusRef} tabIndex={-1} aria-label="Imported part detail" className="mb-4 rounded-[2px] border border-border p-3 focus:outline-none">
         {part ? <>
-          <h2 className="text-base font-semibold">{part.name}</h2>
+          {showPreview ? <h2 className="text-base font-semibold">{part.name}</h2> : <p className="text-base font-semibold">{part.name}</p>}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {part.partNumber ? <span>{part.partNumber}</span> : null}
             <PartSourcingControl target={{ itemId: part.itemId }} value={part.purchased ? "cots" : "custom"} />
             <span>Used in {data.name}</span>
           </div>
-          {partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
-            : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null}
+          {showPreview && (partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
+            : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null)}
           {part.jobFileId ? <VersionHistoryPanel jobFileId={part.jobFileId} className="mt-3" /> : null}
         </> : <p className="text-xs text-muted-foreground">{focused.isLoading ? "Loading imported part…" : "This imported part could not be loaded. The assembly bill of materials is below."}</p>}
       </section> : null}
