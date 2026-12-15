@@ -5,7 +5,7 @@
 > `db reset --linked` and the prod project ref in runnable files) was cut from this PR and needs a
 > follow-up issue.
 >
-> **CI job (Blaine approved, 2026-10-16: "#820 too, and its ci.yml job card is approved"):** the
+> **CI job (approved 2026-10-16, together with #820 and its ci.yml job):** the
 > `migration-immutability` job now ships in `.github/workflows/ci.yml` in report mode. It is
 > `continue-on-error` and not in the `ci` aggregate, so it never blocks a merge. Making it required or
 > passing `--enforce` needs a separate approval. The node:test wrapper still runs from the PR head, so a PR
