@@ -36,6 +36,13 @@ The checker compares the base (`HEAD^1`) with the head (`HEAD`) using
 
 To change what an applied migration does, add a new, later migration.
 
+## Expand, then guard
+
+Code that needs a newly added column or RPC must remain compatible with the
+older schema until the migration has been applied. Use a capability probe with
+a fallback for missing-schema errors, or a default-off feature flag. Propagate
+unrelated errors instead of treating them as evidence of a missing object.
+
 ## Override: `migration-edit-approved`
 
 The label waives the violations only when all of these hold, per the PR
