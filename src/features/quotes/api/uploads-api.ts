@@ -362,7 +362,12 @@ async function refreshAutoProjectName(projectId: string): Promise<void> {
   const earliestJob = [...jobs].sort(
     (left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id),
   )[0];
-  const name = buildRefreshedAutoProjectName(project.name, earliestJob?.title ?? null, jobs.length);
+  const name = buildRefreshedAutoProjectName(
+    project.name,
+    earliestJob?.title ?? null,
+    jobs.length,
+    jobs.map((job) => job.title),
+  );
   if (name === null) {
     return;
   }

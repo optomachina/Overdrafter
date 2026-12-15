@@ -207,15 +207,20 @@ export function parseAutoProjectName(name: string): { lead: string; count: numbe
  * The auto name recounted after parts were added to an existing project, or null to leave the name
  * alone. The auto name always leads with the label of the earliest-created part, so only a name in
  * the auto form whose lead equals that part's title counts as generated; any other name was set by
- * a person and is never overwritten.
+ * a person and is never overwritten. A name equal to any part's title is also left alone: an
+ * assembly-named project carries its assembly's title, which may itself read like the auto form.
  */
 export function buildRefreshedAutoProjectName(
   currentName: string,
   earliestPartTitle: string | null,
   totalParts: number,
+  partTitles: readonly string[] = [],
 ): string | null {
   const parsed = parseAutoProjectName(currentName);
   if (!parsed || totalParts < 1 || earliestPartTitle === null) {
+    return null;
+  }
+  if (partTitles.some((title) => title.trim().slice(0, 120) === currentName)) {
     return null;
   }
   if (earliestPartTitle.trim().slice(0, 120) !== parsed.lead) {

@@ -523,6 +523,15 @@ describe("auto project name refresh", () => {
     expect(buildRefreshedAutoProjectName("Dolly + 3 parts", "dolly", 2)).toBeNull();
   });
 
+  it("leaves the name alone when it equals a part's title", () => {
+    const titles = ["frame", "frame + 2 parts ", "c", "d", "e"];
+    expect(buildRefreshedAutoProjectName("frame + 2 parts", "frame", 5, titles)).toBeNull();
+  });
+
+  it("still recounts a genuine auto name when the part titles are passed", () => {
+    expect(buildRefreshedAutoProjectName("a + 2 parts", "a", 5, ["a", "b", "c", "d", "e"])).toBe("a + 4 parts");
+  });
+
   it("returns null when the count is already right", () => {
     expect(buildRefreshedAutoProjectName("a + 2 parts", "a", 3)).toBeNull();
     expect(buildRefreshedAutoProjectName("a + 2 parts", "a", 0)).toBeNull();

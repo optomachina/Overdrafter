@@ -629,6 +629,22 @@ describe("createJobsFromUploadFiles batch isolation", () => {
       expect(rpcCalls("api_update_project")).toEqual([]);
     });
 
+    it("does not recount a package-named project whose package label reads like the auto form", async () => {
+      await createJobsFromUploadFiles({
+        files: [stepFile("frame.step")],
+        cadPackages: [{ file: stepFile("frame + 2 parts.step"), kind: "step_assembly" }],
+        exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+      });
+      expect(rpcCalls("api_create_project")[0]?.p_name).toBe("frame + 2 parts");
+
+      stageProject("frame + 2 parts", ["frame", "frame + 2 parts", "c", "d", "e"]);
+      rpcMock.mockClear();
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
     it("does not overwrite a rename that lands between the two reads", async () => {
       stageProject("a + 2 parts", ["a", "b", "c", "d", "e"]);
       let projectReads = 0;
