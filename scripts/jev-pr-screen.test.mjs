@@ -19,6 +19,7 @@ import {
   finalTier,
   loadScreenSensitivePaths,
   mapBounded,
+  markerFields,
   maxTier,
   parseScreenArgs,
   prFilePaths,
@@ -1078,19 +1079,63 @@ describe("jev screen marker", () => {
     expect(jev.calls).toBe(1);
   });
 
-  it("writes markers only for accepted answers, and a failed write keeps the result", async () => {
+  it("writes markers for accepted and non-risky uncertain answers, never for a failed call, and a failed write keeps the result", async () => {
     const github = fakeGitHub({ heads: { 846: SHA } });
     const [uncertain] = await screen([readme()], { ...quiet, ask: countingJev("low", 0.4).ask, marker: github.io });
     expect(uncertain).toMatchObject({ final: "normal", marker_hit: false });
+    // An uncertain answer is recorded as jevTier normal at its real, low confidence.
+    expect(github.posts()).toHaveLength(1);
+    expect(parseMarkerDescription(github.store[SHA][0].description)).toMatchObject({ tier: "normal", jevTier: "normal", confidence: 0.4 });
+
     const failed = async () => ({ ok: false, reason: "timeout" });
-    await screen([readme()], { ...quiet, ask: failed, marker: github.io });
-    expect(github.posts()).toHaveLength(0);
+    const empty = fakeGitHub({ heads: { 846: SHA } });
+    await screen([readme()], { ...quiet, ask: failed, marker: empty.io });
+    expect(empty.posts()).toHaveLength(0);
 
     const warnings = [];
     const broken = fakeGitHub({ heads: { 846: SHA }, failWrites: true });
     const [record] = await screen([readme()], { ...quiet, ask: countingJev("normal").ask, marker: broken.io, warn: (line) => warnings.push(line) });
     expect(record).toMatchObject({ ok: true, final: "normal", marker_hit: false });
     expect(warnings.join("\n")).toMatch(/marker write for #846 failed \(api_error\)/);
+  });
+
+  it("writes no marker for an uncertain risky choice or a deterministic risky PR", async () => {
+    const riskyChoice = fakeGitHub({ heads: { 846: SHA } });
+    const [risky] = await screen([readme()], { ...quiet, ask: countingJev("risky", 0.3).ask, marker: riskyChoice.io });
+    expect(risky).toMatchObject({ final: "normal", marker_hit: false });
+    expect(riskyChoice.posts()).toHaveLength(0);
+
+    const sensitive = fakeGitHub({ heads: { 846: SHA } });
+    const [migration] = await screen([{ ...readme(), files: [MIGRATION_SQL] }], { ...quiet, ask: countingJev("low", 0.3).ask, marker: sensitive.io, files: () => acq([MIGRATION_SQL]) });
+    expect(migration).toMatchObject({ deterministic: "risky", final: "risky" });
+    expect(sensitive.posts()).toHaveLength(0);
+
+    const declared = fakeGitHub({ heads: { 846: SHA } });
+    await screen([{ ...readme(), deterministic: "risky" }], { ...quiet, ask: countingJev("normal", 0.3).ask, marker: declared.io });
+    expect(declared.posts()).toHaveLength(0);
+  });
+
+  it("replays an uncertain marker on a hit without calling Jev, at least normal", async () => {
+    const github = fakeGitHub({ heads: { 846: SHA } });
+    await screen([readme()], { ...quiet, ask: countingJev("low", 0.42).ask, marker: github.io });
+    const jev = countingJev("low", 0.99);
+    const [hit] = await screen([readme()], { ...quiet, ask: jev.ask, marker: github.io });
+    expect(jev.calls).toBe(0);
+    expect(hit).toMatchObject({ marker_hit: true, marker_tier: "normal", final: "normal" });
+    expect(hit.jev).toMatchObject({ tier: "normal", status: "uncertain", confidence: 0.42 });
+    expect(github.posts()).toHaveLength(1);
+  });
+
+  it("markerFields keeps the final tier and never marks a risky uncertain screen", () => {
+    expect(markerFields({ status: "accepted", choice: "low", confidence: 0.9 }, "low")).toEqual({ tier: "low", jevTier: "low" });
+    expect(markerFields({ status: "accepted", choice: "risky", confidence: 0.9 }, "low")).toEqual({ tier: "risky", jevTier: "risky" });
+    expect(markerFields({ status: "uncertain", choice: "low", confidence: 0.1 }, "low")).toEqual({ tier: "normal", jevTier: "normal" });
+    expect(markerFields({ status: "uncertain", choice: "normal", confidence: 0.1 }, "normal")).toEqual({ tier: "normal", jevTier: "normal" });
+    expect(markerFields({ status: "uncertain", choice: "risky", confidence: 0.1 }, "low")).toBeNull();
+    expect(markerFields({ status: "uncertain", choice: "low", confidence: 0.1 }, "risky")).toBeNull();
+    expect(markerFields({ status: "uncertain", choice: "low", confidence: 0.1 }, "Risky")).toBeNull();
+    expect(markerFields({ status: "uncertain", choice: "odd", confidence: 0.1 }, "low")).toBeNull();
+    expect(markerFields({ status: "failed", reason: "timeout" }, "low")).toBeNull();
   });
 
   it("uses a marker only when the SHA is the PR's current head", async () => {

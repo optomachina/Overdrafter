@@ -1,6 +1,6 @@
 {
   "schema": "overdrafter.agent-graph/v1",
-  "version": "1.0.0-draft.5",
+  "version": "1.0.0-draft.6",
   "note": "Canonical OverDrafter agent graph. Written in the JSON subset of YAML so it parses with no dependencies. Owns routing, verdicts and the merge gate; AGENTS.md owns approvals, the auto-merge allowlist and sensitive paths. Validate with: node scripts/validate-agent-graph.mjs",
   "root": "grok-bot",
   "nodes": {
@@ -200,6 +200,7 @@
     "rules": [
       "Green CI and an approving bot review are not verdicts; only the verifier's verdict counts, and the verifier must not have authored the code.",
       "Review the diff, never an abstract plan. A finding raised by two model families is the strongest signal.",
+      "A PASS_NOTES review or QA verdict may carry low or medium findings and notes without leaving open findings; a high finding or high note, FAIL, CHANGES_REQUIRED, or a plain PASS carrying findings is open.",
       "Land only the contiguous verified run, bottom-up, and read each merge back on main. A queued merge or armed auto-merge is not a merge.",
       "Babysitting (rebases, threads, CI reruns) never authorizes a merge. Classify a CI failure before retrying: one fresh build for a flake, never blind retries.",
       "verify-overdrafter is the first verification investment; verifiers use it once it exists."
