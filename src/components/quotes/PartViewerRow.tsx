@@ -20,6 +20,7 @@ type PartViewerRowProps = {
   readonly isLoading: boolean;
   readonly onOpenDialog?: () => void;
   readonly referenceActions?: AssemblyReferenceActions;
+  readonly excludedBomGroups?: ReadonlySet<string>;
   readonly onAssemblyBom?: (bom: BomLine[], previewJobFileId: string) => void;
   /** `fill` (OVD-1227): the viewer takes its container's height with overlaid controls. */
   readonly layout?: "stacked" | "fill";
@@ -40,6 +41,7 @@ export function PartViewerRow({
   onOpenDialog,
   referenceActions,
   onAssemblyBom,
+  excludedBomGroups,
   layout = "stacked",
   className,
 }: PartViewerRowProps) {
@@ -61,6 +63,7 @@ export function PartViewerRow({
           layout={layout}
           referenceActions={referenceActions}
           onAssemblyBom={onAssemblyBom}
+          excludedBomGroups={excludedBomGroups}
         />
       )}
       drawingPanel={<ClientDrawingPreviewPanel

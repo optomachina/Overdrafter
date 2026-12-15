@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OcctMesh, OcctNode, OcctReadResult } from "occt-import-js";
-import { meshMetrics, rollupAssembly, productName, compareToReference, findPartNumber, classifyLine, shouldCost, bomFlags, buildCostedBom } from "./index";
+import { meshMetrics, rollupAssembly, productName, compareToReference, findPartNumber, classifyLine, shouldCost, bomFlags, buildCostedBom, referenceBomGroups } from "./index";
 function box(x: number, y: number, z: number): OcctMesh {
   return { attributes: { position: { array: [0,0,0, x,0,0, x,y,0, 0,y,0, 0,0,z, x,0,z, x,y,z, 0,y,z] } }, index: { array: [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7] } };
 }
@@ -20,6 +20,18 @@ describe("assembly BOM", () => {
     expect(compareToReference(lines, [{ name: "2426T65", quantity: 2 }, { name: "Plate", quantity: 1 }]).matched).toBe(true);
     expect(() => rollupAssembly(r, 0)).toThrow(RangeError);
     expect(buildCostedBom(r).totals.hardwareUsdPerBuild).toBeNull();
+  });
+  it("excludes only groups whose imported lines are all Reference from costs and totals", () => {
+    const r = result([node("Plate_Default", [0]), node("Shared_Default", [0]), node("Screw_Default", [0])]);
+    const excluded = referenceBomGroups([
+      { name: "Plate", configuration: "Default", partType: "reference" },
+      { name: "Shared", configuration: "Default", partType: "reference" },
+      { name: "Shared", configuration: "Default", partType: "custom" },
+      { name: "Screw", configuration: "Default", partType: "cots" },
+    ]);
+    const bom = buildCostedBom(r, 1, excluded);
+    expect(bom.lines.map(line => line.name)).toEqual(["Screw", "Shared"]);
+    expect(bom.flags.every(flag => !flag.keys.includes("Plate_Default"))).toBe(true);
   });
   it("splits only valid final configuration suffixes", () => {
     expect(productName("Dolly Tray_Rivet")).toEqual({ name: "Dolly Tray", configuration: "Rivet" });
