@@ -6,7 +6,7 @@
   "nodes": {
     "grok-bot": {
       "role": "root",
-      "note": "only seat that talks to Blaine; countersigns gate-loosening changes; council seat"
+      "note": "only seat that talks to the owner; countersigns gate-loosening changes; council seat"
     },
     "jev": {
       "role": "router",
@@ -46,7 +46,7 @@
     "codex": {
       "role": "reviewer",
       "family": "openai",
-      "note": "second reviewer family (Blaine, 2026-10-16)"
+      "note": "second reviewer family (the owner, 2026-10-16)"
     },
     "grok": {
       "role": "reviewer",
@@ -204,15 +204,15 @@
       "Babysitting (rebases, threads, CI reruns) never authorizes a merge. Classify a CI failure before retrying: one fresh build for a flake, never blind retries.",
       "verify-overdrafter is the first verification investment; verifiers use it once it exists."
     ],
-    "auto_merge_allowlist": "AGENTS.md#approval-timing-and-low-risk-auto-merge-blaine-2026-10-14",
+    "auto_merge_allowlist": "AGENTS.md#approval-timing-and-low-risk-auto-merge-the-owner-2026-10-14",
     "sensitive_paths": "AGENTS.md#sensitive-paths-single-shared-list"
   },
   "protected": {
     "live-database-change": "manual; never automated",
-    "gate-loosening": "root-agent countersign plus Blaine's OK"
+    "gate-loosening": "root-agent countersign plus the owner's OK"
   },
   "runtime_routing": {
-    "note": "Where work runs (Blaine, 2026-10-16). Placement only; does not change edges, verdicts or the merge gate.",
+    "note": "Where work runs (the owner, 2026-10-16). Placement only; does not change edges, verdicts or the merge gate.",
     "cloud": {
       "does": [
         "coordinate",
@@ -233,8 +233,8 @@
         "claude-code",
         "codex"
       ],
-      "where": "Blaine's Macs",
-      "when": "Blaine's subscriptions have spare capacity",
+      "where": "the owner's Macs",
+      "when": "the owner's subscriptions have spare capacity",
       "why": "local runs avoid Cursor usage credits",
       "limited_by": [
         "machine",
@@ -242,7 +242,7 @@
         "mac-sleep"
       ]
     },
-    "bottleneck": "review and Blaine's approval queue",
+    "bottleneck": "review and the owner's approval queue",
     "priority": {
       "issue": "OVD-845",
       "note": "auto-merge eligibility"
@@ -265,7 +265,7 @@
       "rules": [
         {
           "id": "jev-first",
-          "rule": "Jev goes first for screening, triage, risk and review screens, and scoring. Jev only decides; it never writes code or text. Log every call. When Jev is throttled, failing or low-confidence, Sonnet does the screen instead; a fallback screen never counts as jev_not_risky, so that PR cannot auto-merge and needs Blaine's OK."
+          "rule": "Jev goes first for screening, triage, risk and review screens, and scoring. Jev only decides; it never writes code or text. Log every call. When Jev is throttled, failing or low-confidence, Sonnet does the screen instead; a fallback screen never counts as jev_not_risky, so that PR cannot auto-merge and needs the owner's OK."
         },
         {
           "id": "build-furthest-behind-pace",

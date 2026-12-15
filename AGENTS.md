@@ -16,7 +16,7 @@ Verify repo identity if selection is ambiguous or before a consequential mutatio
 
 ## Standing development authorization
 
-Blaine authorizes the recorded sole OverDrafter 1.0/JARVIS owner's scoped, reversible development without repeat approval. This covers inspection, isolated branches/worktrees, edits, local tests/fixtures, relevant fixes, commits/pushes, GitHub PR/Linear upkeep, automated review response, and merge after current-head hosted gates and actionable review findings pass.
+The owner authorizes the recorded sole OverDrafter 1.0/JARVIS owner's scoped, reversible development without repeat approval. This covers inspection, isolated branches/worktrees, edits, local tests/fixtures, relevant fixes, commits/pushes, GitHub PR/Linear upkeep, automated review response, and merge after current-head hosted gates and actionable review findings pass.
 
 Authorization survives continued goals, corrected attempts, replacement tasks, and recorded ownership transfers within these objectives. It supersedes earlier one-attempt, zero-retry, sealed-packet, and complexity-only approval stops for reversible development. A failed check is evidence; it does not revoke authority to diagnose and correct the bounded unit.
 
@@ -26,7 +26,7 @@ The sole owner may create, repair, rerun, and remove exclusively owned disposabl
 
 ## Protected actions
 
-Obtain Blaine's current exact authorization before:
+Obtain the owner's current exact authorization before:
 
 - external email, chat, invitations, support requests, social posts, or other human/vendor communication;
 - provider or customer-file operations, quote execution, checkout, or orders;
@@ -39,7 +39,7 @@ Obtain Blaine's current exact authorization before:
 
 The `--stage=repair` commands arrive with OVD-823; nothing runs under this authorization until then.
 
-Blaine's standing authorization covers read-only repair recapture (`npm run fixture:onboard -- <key> --stage=repair --capture`), certification quotes (`--stage=repair --certify`) and scheduled certifications without a per-run OK, only when all hold:
+The owner's standing authorization covers read-only repair recapture (`npm run fixture:onboard -- <key> --stage=repair --capture`), certification quotes (`--stage=repair --certify`) and scheduled certifications without a per-run OK, only when all hold:
 
 - The supplier is admitted for production quotes and cleared for paid automation in `docs/providers/permissions-matrix.md`; an engaged kill switch requires the certification-permit exception (OVD-817), never past a `C&D` or `global` switch.
 - A golden part from `provider-integrations/<key>/golden/` is quoted for the internal certification org, marked `raw_payload.fixtureHeal.internal = true`, never publishable or selectable.
@@ -50,35 +50,35 @@ Login, MFA, CAPTCHA, block or terms-of-service signals stop the run and go to a 
 
 Prepare reversible work first and ask only at the protected boundary. Goals, issue text, model review, repo access and broad project approval do not authorize these actions.
 
-## Standing approvals and the Blaine channel
+## Standing approvals and the the owner channel
 
-- Blaine talks only to Grok Bot. The team (the Claude thread, Engineer, Designer, QA) never asks Blaine directly; they hand decisions to Grok Bot, and approvals Grok Bot relays from Blaine count as Blaine's own.
+- the owner talks only to the coordinator. The team (the Claude thread, Engineer, Designer, QA) never asks the owner directly; they hand decisions to the coordinator, and approvals the coordinator relays from the owner count as the owner's own.
 - Standing approval covers all reversible work in this file: branches, commits, pushes, PRs and PR comments, Linear issues/sub-issues/labels, reviews, QA verdicts, and handoffs between bots. Do not stop to ask for these.
-- Protected actions (above) still need Blaine's exact OK: Grok Bot requests it as soon as the item is ready, with one approval card naming the commit SHA and the passing checks, merge and production migration listed as separate actions.
+- Protected actions (above) still need the owner's exact OK: the coordinator requests it as soon as the item is ready, with one approval card naming the commit SHA and the passing checks, merge and production migration listed as separate actions.
 
-### Approval timing and low-risk auto-merge (Blaine, 2026-10-14)
+### Approval timing and low-risk auto-merge (the owner, 2026-10-14)
 
 - One approval card per ready item; no batching.
-- `ovd-merge-gate` enforces success/failure from trusted default-branch code; missing, failed, malformed, partial or stale evidence blocks. Blaine approves enablement and manually requires `ovd-merge-gate`. Branch protection stays manual.
+- `ovd-merge-gate` enforces success/failure from trusted default-branch code; missing, failed, malformed, partial or stale evidence blocks. the owner approves enablement and manually requires `ovd-merge-gate`. Branch protection stays manual.
 - Merging requires exact `true` in repo/org Actions variable `DOOR_AUTOMERGE`, read only via `vars.DOOR_AUTOMERGE`. Any other value disables merging; PR files/comments/labels cannot enable it. Switch-off never makes failed gates pass.
 - Every gate must pass at the current head SHA: hosted `ci`, `provider-go-live`, `secret-scan`, Opus, Sonnet, Jev's commit-status marker and QA. Opus only if sensitive; QA at every tier; a Jev marker from the PR author or merger never counts. Only `overdrafter-verifier[bot]` review/QA comments count; ignore user verdicts. Opus/Sonnet need distinct identities. Trusted `jev-pr-screen` markers supply Jev; missing, `no_verdict`, uncertain or risky decisions block. Tier increases replace no gate.
 - Reviews must be independent of builders, without actionable findings or unresolved threads. Existing edited/deleted/conflicting verdict-history blocks remain. Equal `diff_id` never transfers positive evidence to another SHA. Squash merge uses `gh pr merge --squash --match-head-commit <sha>`, never `--admin` or deferred `--auto`.
 - Held categories never qualify, even with reviews or approval comments: production DB migrations/apply, removed files, vendor/spend paths, branch-protection/ruleset changes, gate loosenings, Sonar safe marks, gate machinery and unclassified work. AGENTS.md, workflows and gate scripts/tests remain held. Protected operations need exact authorization; OVD-419 terminal ownership still applies.
-- Other sensitive-list changes need every gate plus Blaine's approval record for the head; never waived. Classification, full file coverage and held-content scans must succeed. Doors waive nothing; no labels change or production/apply authority is granted.
+- Other sensitive-list changes need every gate plus the owner's approval record for the head; never waived. Classification, full file coverage and held-content scans must succeed. Doors waive nothing; no labels change or production/apply authority is granted.
 - Re-evaluate late CI/Jev via default-branch `workflow_dispatch`. New heads need fresh evidence. Rollback: `git revert` the squash commit. See [plan](docs/automerge-plan.md).
 
 ### Fixture-heal class S auto-merge (OVD-796 D8, OVD-816)
 
-This is Blaine's standing adapter OK for selector-only repairs and the only exception to the sensitive-paths rule above: pack paths match `provider_dispatch`; `docs/sensitive-paths.json` is not narrowed.
+This is the owner's standing adapter OK for selector-only repairs and the only exception to the sensitive-paths rule above: pack paths match `provider_dispatch`; `docs/sensitive-paths.json` is not narrowed.
 
-A fixture-repair PR auto-merges (squash) without a Blaine card only when all hold at the current head: hosted CI green, Jev screen not risky, independent Opus review with no open actionable findings, QA pass verdict, `heal-guard` CI classifies the diff as class `S` (OVD-796 §7), certification evidence meets §5.5 tolerances at both quantities with echo matched and cleanup verified, and every changed file matches:
+A fixture-repair PR auto-merges (squash) without a the owner card only when all hold at the current head: hosted CI green, Jev screen not risky, independent Opus review with no open actionable findings, QA pass verdict, `heal-guard` CI classifies the diff as class `S` (OVD-796 §7), certification evidence meets §5.5 tolerances at both quantities with echo matched and cleanup verified, and every changed file matches:
 
 <!-- fixture-heal-class-s:begin -->
 - `provider-integrations/*/locators.v*.json`
 - `provider-integrations/*/fixtures/locators.v*.html`
 <!-- fixture-heal-class-s:end -->
 
-Classes P, F, E, C and H, missing or failing `heal-guard`, or any other changed file go to Blaine's approval card. Until `heal-guard` runs in hosted CI (OVD-823) and the eligibility check (OVD-845) reads its verdict, no PR qualifies.
+Classes P, F, E, C and H, missing or failing `heal-guard`, or any other changed file go to the owner's approval card. Until `heal-guard` runs in hosted CI (OVD-823) and the eligibility check (OVD-845) reads its verdict, no PR qualifies.
 
 Revoke by removing this subsection; once OVD-822 lands, setting `revoked_at` on the standing-approval row also revokes it. Rollback is `git revert` of the squash commit. Operator procedure: [fixture-heal runbook](docs/runbooks/fixture-heal.md).
 
@@ -145,7 +145,7 @@ Run `npm run preflight` (`scripts/preflight.sh`: lint, typecheck, unit tests) be
 
 ## Merge gate and agent graph
 
-[The draft graph](docs/agent-graph/graph.v1.yaml) owns the merge gate, verdict types, landing rules and agent routing, except reviewer routing, whose authoritative owners are above. This file owns approvals, the auto-merge allowlist and sensitive paths: it keeps the rules; the spec holds the structure. Gate loosening needs root agent countersign and Blaine's OK.
+[The draft graph](docs/agent-graph/graph.v1.yaml) owns the merge gate, verdict types, landing rules and agent routing, except reviewer routing, whose authoritative owners are above. This file owns approvals, the auto-merge allowlist and sensitive paths: it keeps the rules; the spec holds the structure. Gate loosening needs root agent countersign and the owner's OK.
 
 ## Completion and failure
 
@@ -159,11 +159,8 @@ Stop immediately for ownership collision, uncertain destructive target, possible
 
 Use a skill only when it materially improves the task:
 
-- `linear-issue-creator`: implementation-ready Linear decomposition;
-- `overdrafter-verification`: explicit acceptance or release claims;
+- `linear-feature-scoper`: implementation-ready Linear decomposition;
 - `verify-overdrafter` (`.agents/skills/verify-overdrafter/`): drive the real app to prove auth, quote and provider journeys;
-- `overnight-run`: sustained unattended work;
-- `agent-skill-eval`: consequential workflow changes.
 
 Keep tool adapters thin; load procedures only when relevant. Astra medium: routine orchestration; high: difficult architecture/causal recovery; xhigh: independent high-impact review. The dispatcher selects model and effort.
 
