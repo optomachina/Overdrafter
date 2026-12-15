@@ -16,6 +16,19 @@
  * `codex exec` reads), never git, and is never printed. Shell commands
  * Codex runs inherit only the core variables (PATH, HOME, ...). Every failure
  * leaves {} in OUT and exits 0; the post step then posts no Codex verdict.
+ *
+ * Threat model: the review reads untrusted PR content, so a prompt-injected
+ * command could try to read the key (for example from /proc of the codex
+ * process, which must hold it) and echo it into the review text that gets
+ * posted publicly. The step is read-only and has no network egress beyond the
+ * model API (sandbox read-only, web search off). codex-review.sh hands the key
+ * to this script on a file descriptor, not in its environment, and this script
+ * reads it once and deletes OPENAI_API_KEY / OPENAI_API_KEY_FD from its own
+ * environment, so the key lives only in the codex child's environment. The
+ * compensating control is the output scrub: if any string in the saved seat,
+ * or the raw last message, holds the key (plain, reversed, hex, base64 or
+ * base64url) or an sk-style token, the whole output is discarded and OUT keeps
+ * {} (fail closed), with only a generic log line.
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -99,19 +112,84 @@ export function seatFromOutput(text) {
   return { verdict: seat.verdict, notes: seat.notes, findings: seat.findings };
 }
 
+/**
+ * Take the OpenAI key out of env: OPENAI_API_KEY, or else the file descriptor named by
+ * OPENAI_API_KEY_FD (how codex-review.sh passes it). Both names are deleted from env, so
+ * with env = process.env this Node process keeps no copy in its environment.
+ */
+export function takeApiKey(env, { readFd = (fd) => readFileSync(fd, "utf8") } = {}) {
+  let key = typeof env.OPENAI_API_KEY === "string" ? env.OPENAI_API_KEY : "";
+  const fd = env.OPENAI_API_KEY_FD;
+  delete env.OPENAI_API_KEY;
+  delete env.OPENAI_API_KEY_FD;
+  if (!key && /^\d+$/.test(fd ?? "")) {
+    try {
+      key = readFd(Number(fd));
+    } catch {
+      key = "";
+    }
+  }
+  return String(key).trim();
+}
+
+const SK_TOKEN = /(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/;
+
+/** Encoded forms of the key worth checking, each long enough not to match by chance. */
+export function secretForms(key) {
+  const value = String(key ?? "");
+  if (value.length < 8) return value ? [value] : [];
+  const forms = new Set([value, [...value].reverse().join(""), Buffer.from(value).toString("hex")]);
+  // base64 of the key at each of the three alignments it can sit at inside a longer
+  // string; the last group depends on what follows, so drop it.
+  for (let offset = 0; offset < 3; offset += 1) {
+    const b64 = Buffer.from(value.slice(offset)).toString("base64").replace(/=+$/, "");
+    const core = b64.slice(0, Math.max(0, b64.length - 4));
+    if (core.length >= 8) {
+      forms.add(core);
+      forms.add(core.replace(/\+/g, "-").replace(/\//g, "_"));
+    }
+  }
+  return [...forms];
+}
+
+function* strings(value) {
+  if (typeof value === "string") yield value;
+  else if (Array.isArray(value)) for (const item of value) yield* strings(item);
+  else if (isRecord(value)) for (const [name, item] of Object.entries(value)) {
+    yield name;
+    yield* strings(item);
+  }
+}
+
+/** True when any string in value holds the key in a checked form, or an sk-style token. */
+export function leaksSecret(value, key) {
+  const forms = secretForms(key);
+  for (const text of strings(value)) {
+    if (SK_TOKEN.test(text)) return true;
+    const lower = text.toLowerCase();
+    for (const form of forms) {
+      if (text.includes(form)) return true;
+      if (/^[0-9a-f]+$/.test(form) && lower.includes(form)) return true;
+    }
+  }
+  return false;
+}
+
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value)}\n`, { encoding: "utf8", mode: 0o600 });
 
 /**
  * Run the seat. Returns { status, reason }; status is "saved" when OUT
  * holds a seat, otherwise "skipped" with a reason (OUT then holds {}).
- * spawn is the child-process seam for tests.
+ * spawn and readFd are the child-process and key-descriptor seams for tests.
  */
-export function runCodexReview({ env = process.env, spawn = spawnSync } = {}) {
+export function runCodexReview({ env = process.env, spawn = spawnSync, readFd } = {}) {
   const out = env.OUT || (env.RUNNER_TEMP ? join(env.RUNNER_TEMP, "review-codex.json") : null);
   if (!out) throw new Error("OUT or RUNNER_TEMP is required");
   writeJson(out, {});
   const skip = (reason) => ({ status: "skipped", reason });
-  const apiKey = env.OPENAI_API_KEY;
+  if (!env.OPENAI_API_KEY && !env.OPENAI_API_KEY_FD) return skip("OPENAI_API_KEY is not set; the Codex seat is dormant");
+  // Read the key once and drop it from this process's environment before any child runs.
+  const apiKey = takeApiKey(env, { readFd });
   if (!apiKey) return skip("OPENAI_API_KEY is not set; the Codex seat is dormant");
   const { SHA: sha, BASE_SHA: baseSha, GIT_CWD: gitCwd, HEAD_DIR: headDir, REVIEW_PROMPT: promptPath, TRUSTED_ROOT: trustedRoot, CODEX_BIN: codexBin } = env;
   if (!HEX40.test(sha ?? "") || !HEX40.test(baseSha ?? "") || !gitCwd || !headDir || !promptPath || !trustedRoot || !codexBin) {
@@ -148,6 +226,8 @@ export function runCodexReview({ env = process.env, spawn = spawnSync } = {}) {
   }
   const seat = seatFromOutput(text);
   if (!seat) return skip("codex output is not a valid seat");
+  // Fail closed: a seat that could carry the key into a public comment is never saved.
+  if (leaksSecret([text, seat], apiKey)) return skip("codex output was discarded by the secret scrub");
   writeJson(out, seat);
   return { status: "saved", reason: null };
 }

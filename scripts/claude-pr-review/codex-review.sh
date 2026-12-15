@@ -3,6 +3,13 @@
 # run codex-review.mjs with it. Dormant (writes {} and exits 0) until the
 # OPENAI_API_KEY repo secret exists. npm never sees the key, and nothing here
 # prints it. Every failure leaves {} in OUT and exits 0.
+#
+# The step is read-only and has no network egress beyond the model API. Node
+# gets the key on file descriptor 3 (OPENAI_API_KEY_FD), not in its
+# environment; codex-review.mjs passes it only to the codex child, whose /proc
+# entry still holds it. The compensating control for a prompt-injected read of
+# the key is the output scrub in codex-review.mjs, which discards any review
+# that contains it (fail closed).
 set +x
 set -euo pipefail
 
@@ -31,5 +38,6 @@ if ! env -u OPENAI_API_KEY npm install --no-save --ignore-scripts --no-audit --n
 fi
 
 export CODEX_BIN="$prefix/node_modules/.bin/codex"
-node "$HERE/codex-review.mjs" || say "codex-review.mjs failed; skipping the Codex seat"
+env -u OPENAI_API_KEY OPENAI_API_KEY_FD=3 node "$HERE/codex-review.mjs" 3<<<"$OPENAI_API_KEY" \
+  || say "codex-review.mjs failed; skipping the Codex seat"
 exit 0

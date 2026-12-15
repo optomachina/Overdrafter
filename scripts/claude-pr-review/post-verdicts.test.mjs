@@ -111,11 +111,11 @@ describe("buildPayloads", () => {
     expect(payloads).toEqual([]);
   });
 
-  it.each(["PASS", "PASS_NOTES"])("keeps a %s seat with only low/medium findings as PASS_NOTES", (seatVerdict) => {
+  it("keeps a PASS_NOTES seat with only low/medium findings as PASS_NOTES", () => {
     const { payloads } = buildPayloads({
       sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
       reviewSeat: coerceSeat({
-        verdict: seatVerdict,
+        verdict: "PASS_NOTES",
         notes: [],
         findings: [
           { severity: "medium", file: "scripts/x.mjs", line: 2, message: "later" },
@@ -131,14 +131,77 @@ describe("buildPayloads", () => {
   it("never posts a plain PASS that carries findings", () => {
     const seat = { verdict: "PASS", infra: false, notes: [], findings: [{ severity: "low", file: "a.mjs", line: 1, model: "claude", message: "" }] };
     const { payloads } = buildPayloads({ sha: SHA, baseSha: BASE, model: "sonnet", checks: "green", reviewSeat: seat });
-    expect(payloads[0]).toMatchObject({ verdict: "PASS_NOTES", headerVerdict: "PASS_NOTES" });
+    expect(payloads[0]).toMatchObject({ verdict: "FAIL", headerVerdict: "CHANGES_REQUIRED" });
+  });
+
+  it.each([
+    ["a low finding", [{ severity: "low", file: "scripts/x.mjs", line: 2, message: "nit" }]],
+    ["a medium finding", [{ severity: "medium", file: "scripts/x.mjs", line: 2, message: "later" }]],
+    ["an unplaceable low finding", [{ severity: "low", file: "n/a", message: "nit" }]],
+  ])("promotes a raw PASS seat with %s to CHANGES_REQUIRED, even though coerceSeat says PASS_NOTES", (_name, findings) => {
+    for (const modelFamily of ["claude", "codex"]) {
+      const seat = coerceSeat({ verdict: "PASS", notes: [], findings }, "reviewer", modelFamily);
+      expect(seat).toMatchObject({ rawVerdict: "PASS" });
+      const { payloads } = buildPayloads({
+        sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
+        ...(modelFamily === "codex" ? { codexSeat: seat } : { reviewSeat: seat }),
+      });
+      expect(payloads[0]).toMatchObject({ verdict: "FAIL", headerVerdict: "CHANGES_REQUIRED", modelFamily });
+      expect(payloads[0].notes.some((note) => note.startsWith("high: ") && note.includes("gave PASS but reported findings"))).toBe(true);
+    }
+  });
+
+  it("lets a raw PASS with notes only become PASS_NOTES", () => {
+    const seat = coerceSeat({ verdict: "PASS", notes: ["low: typo"], findings: [] }, "reviewer");
+    expect(seat).toMatchObject({ verdict: "PASS_NOTES", rawVerdict: "PASS" });
+    const { payloads } = buildPayloads({ sha: SHA, baseSha: BASE, model: "sonnet", checks: "green", reviewSeat: seat });
+    expect(payloads[0]).toMatchObject({ verdict: "PASS_NOTES", headerVerdict: "PASS_NOTES", notes: ["low: typo"] });
+  });
+
+  it("blocks a PASS_NOTES seat with a high finding", () => {
+    const { payloads } = buildPayloads({
+      sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
+      reviewSeat: coerceSeat({ verdict: "PASS_NOTES", notes: ["low: x"], findings: [{ severity: "high", file: "a.mjs", line: 1, message: "bug" }] }, "reviewer"),
+    });
+    expect(payloads[0]).toMatchObject({ verdict: "FAIL", headerVerdict: "CHANGES_REQUIRED" });
+  });
+
+  it.each([
+    ["high", "n/a"],
+    ["high", undefined],
+    ["high", "../etc/passwd"],
+    [undefined, "n/a"],
+    ["critical", "/tmp/x"],
+  ])("blocks a PASS_NOTES seat whose %s-severity finding has no usable file (%s), for Claude and Codex", (severity, file) => {
+    for (const modelFamily of ["claude", "codex"]) {
+      const seat = coerceSeat({ verdict: "PASS_NOTES", notes: ["low: x"], findings: [{ severity, file, message: "dropped" }] }, "reviewer", modelFamily);
+      expect(seat.findings).toEqual([]);
+      expect(seat.unplacedBlocking).toBe(1);
+      const { payloads } = buildPayloads({
+        sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
+        ...(modelFamily === "codex" ? { codexSeat: seat } : { reviewSeat: seat }),
+      });
+      expect(payloads[0]).toMatchObject({ verdict: "FAIL", headerVerdict: "CHANGES_REQUIRED", modelFamily, findings: [] });
+      expect(payloads[0].notes).toContain(`high: hosted ${modelFamily === "codex" ? "Codex" : "Claude"} review reported a high or unrated finding with no usable file`);
+    }
+  });
+
+  it("still drops an unplaceable low/medium/info finding from a PASS_NOTES seat", () => {
+    const seat = coerceSeat({
+      verdict: "PASS_NOTES",
+      notes: ["low: x"],
+      findings: ["low", "medium", "info"].map((severity) => ({ severity, file: "n/a", message: "dropped" })),
+    }, "reviewer", "codex");
+    expect(seat.unplacedBlocking).toBe(0);
+    const { payloads } = buildPayloads({ sha: SHA, baseSha: BASE, model: "sonnet", checks: "green", codexSeat: seat });
+    expect(payloads[0]).toMatchObject({ verdict: "PASS_NOTES", headerVerdict: "PASS_NOTES", findings: [], notes: ["low: x"] });
   });
 
   it("posts a codex seat as its own reviewer with model family codex", () => {
     const { payloads } = buildPayloads({
       sha: SHA, baseSha: BASE, model: "opus", checks: "green", fresh: true, runId: "gha-999888777",
       reviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer"),
-      codexSeat: coerceSeat({ verdict: "PASS", notes: ["low: nit"], findings: [{ severity: "medium", file: "a.mjs", line: 1, message: "m" }] }, "reviewer", "codex"),
+      codexSeat: coerceSeat({ verdict: "PASS_NOTES", notes: ["low: nit"], findings: [{ severity: "medium", file: "a.mjs", line: 1, message: "m" }] }, "reviewer", "codex"),
     });
     expect(payloads.map((item) => item.id)).toEqual(["opus-reviewer", "codex-reviewer"]);
     expect(payloads[1]).toMatchObject({ role: "reviewer", verdict: "PASS_NOTES", modelFamily: "codex" });
@@ -147,7 +210,7 @@ describe("buildPayloads", () => {
 
     const failed = buildPayloads({
       sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
-      codexSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [{ severity: "high", file: "a.mjs", line: 1, message: "bug" }] }, "reviewer", "codex"),
+      codexSeat: coerceSeat({ verdict: "PASS_NOTES", notes: [], findings: [{ severity: "high", file: "a.mjs", line: 1, message: "bug" }] }, "reviewer", "codex"),
     });
     expect(failed.payloads[0]).toMatchObject({ id: "codex-reviewer", verdict: "FAIL", headerVerdict: "CHANGES_REQUIRED" });
     expect(failed.payloads[0].notes).toEqual(["high: hosted Codex review requested changes; see findings"]);
@@ -223,13 +286,31 @@ describe("emitBodies", () => {
     expect(parsed.findings).toHaveLength(2);
   });
 
+  it("emits a valid FAIL block for a raw PASS with findings and for an unplaceable high Codex finding", () => {
+    const { dir, base, head } = tempRepo();
+    const payload = buildPayloads({
+      sha: head, baseSha: base, model: "opus", checks: "green", fresh: true, runId: "gha-46582866937",
+      ciRunUrl: "https://github.com/optomachina/Overdrafter/actions/runs/46581320428",
+      reviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [{ severity: "low", file: "a.txt", line: 1, message: "nit" }] }, "reviewer"),
+      codexSeat: coerceSeat({ verdict: "PASS_NOTES", notes: ["low: x"], findings: [{ severity: "high", file: "n/a", message: "no file" }] }, "reviewer", "codex"),
+    });
+    const bodies = emitIn(dir, payload);
+    expect(bodies.map((b) => [b.id, b.verdict])).toEqual([["opus-reviewer", "FAIL"], ["codex-reviewer", "FAIL"]]);
+    for (const body of bodies) {
+      expect(body.body).toContain("VERDICT: CHANGES_REQUIRED\n");
+      const parsed = JSON.parse(extractVerdictBlocks(body.body)[0]);
+      expect(validateVerdict(parsed).ok).toBe(true);
+      expect(parsed.notes.some((note) => note.startsWith("high: "))).toBe(true);
+    }
+  });
+
   it("emits a valid PASS_NOTES block for a review with only medium/info findings", () => {
     const { dir, base, head } = tempRepo();
     const payload = buildPayloads({
       sha: head, baseSha: base, model: "opus", checks: "green", fresh: true, runId: "gha-46582866937",
       ciRunUrl: "https://github.com/optomachina/Overdrafter/actions/runs/46581320428",
       reviewSeat: coerceSeat({
-        verdict: "PASS",
+        verdict: "PASS_NOTES",
         notes: [],
         findings: [
           { severity: "medium", file: ".github/workflows/jev-pr-screen.yml", line: 53, message: "tighten later" },

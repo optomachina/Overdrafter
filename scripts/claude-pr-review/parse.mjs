@@ -75,15 +75,39 @@ export function notesFromSeat(seat) {
   return notes;
 }
 
+const SEVERITIES = Object.freeze(["high", "medium", "low", "info"]);
+
+/** A repo-relative file a posted finding can name, or null for a missing, placeholder or unsafe path. */
+function placeableFile(item) {
+  const file = typeof item?.file === "string" ? item.file.trim() : "";
+  if (!file || file === "n/a" || file === "none" || file === "-" || !SAFE_PATH.test(file)) return null;
+  return file;
+}
+
+/**
+ * How many findings findingsFromSeat drops (no usable file) that must still block: a high
+ * finding, or one whose severity is missing or unknown. Dropped low/medium/info findings are
+ * not counted.
+ */
+export function unplacedBlockingCount(seat) {
+  let count = 0;
+  for (const item of Array.isArray(seat?.findings) ? seat.findings : []) {
+    if (placeableFile(item)) continue;
+    const severity = typeof item?.severity === "string" ? item.severity.trim().toLowerCase() : "";
+    if (!["medium", "low", "info"].includes(severity)) count += 1;
+  }
+  return count;
+}
+
 export function findingsFromSeat(seat, modelFamily) {
   const findings = [];
   for (const item of Array.isArray(seat?.findings) ? seat.findings : []) {
-    const file = typeof item?.file === "string" ? item.file.trim() : "";
-    if (!file || file === "n/a" || file === "none" || file === "-" || !SAFE_PATH.test(file)) continue;
+    const file = placeableFile(item);
+    if (!file) continue;
     const severity = String(item?.severity ?? "low").toLowerCase();
     const line = item?.line == null || item?.line === "" ? null : Number(item.line);
     findings.push({
-      severity: ["high", "medium", "low", "info"].includes(severity) ? severity : "low",
+      severity: SEVERITIES.includes(severity) ? severity : "low",
       file,
       line: Number.isInteger(line) && line >= 1 ? line : null,
       model: modelFamily,
@@ -238,6 +262,11 @@ export function coerceSeat(raw, role, modelFamily = "claude") {
   if (next === "PASS" && (notes.length || findings.length)) next = "PASS_NOTES";
   return {
     verdict: next,
+    // The verdict the seat itself gave, before the PASS -> PASS_NOTES coercion above.
+    rawVerdict: verdict,
+    // Any finding entry at all, placed or dropped: a raw PASS with one does not pass.
+    rawFindingCount: Array.isArray(seat.findings) ? seat.findings.length : 0,
+    unplacedBlocking: unplacedBlockingCount(seat),
     infra,
     notes,
     findings,
@@ -253,11 +282,23 @@ function reviewerPayload({ reviewSeat, model, sha, fresh, runId, id = reviewerId
   const notes = [...reviewSeat.notes];
   const label = modelFamily === "codex" ? "Codex" : "Claude";
   // A high finding on a pass blocks the gate (actionable_findings). Promote it to CHANGES_REQUIRED.
-  // Low/medium findings ride on PASS_NOTES (coerceSeat turns a PASS with findings into PASS_NOTES),
-  // which the gate counts as a pass.
+  // Low/medium findings ride on PASS_NOTES, which the gate counts as a pass, but only when the
+  // seat itself said PASS_NOTES: a seat that said plain PASS and still reported a finding is
+  // inconsistent and is promoted to CHANGES_REQUIRED. A high or unknown-severity finding with no
+  // usable file is dropped from the posted findings, so it blocks through a high note instead.
   let headerVerdict = reviewSeat.verdict;
-  if (PASSING_REVIEW.has(headerVerdict) && reviewSeat.findings.some((finding) => finding.severity === "high")) headerVerdict = "CHANGES_REQUIRED";
-  if (headerVerdict === "PASS" && reviewSeat.findings.length) headerVerdict = "PASS_NOTES";
+  const rawVerdict = reviewSeat.rawVerdict ?? reviewSeat.verdict;
+  const rawFindingCount = reviewSeat.rawFindingCount ?? reviewSeat.findings.length;
+  const unplaced = reviewSeat.unplacedBlocking ?? 0;
+  if (PASSING_REVIEW.has(headerVerdict)) {
+    if (reviewSeat.findings.some((finding) => finding.severity === "high")) headerVerdict = "CHANGES_REQUIRED";
+    if (rawVerdict === "PASS" && rawFindingCount > 0) {
+      headerVerdict = "CHANGES_REQUIRED";
+      notes.push(`high: hosted ${label} review gave PASS but reported findings; a pass with findings must be PASS_NOTES`);
+    }
+    if (unplaced > 0) headerVerdict = "CHANGES_REQUIRED";
+  }
+  if (unplaced > 0) notes.push(`high: hosted ${label} review reported a high or unrated finding with no usable file`);
   if (headerVerdict === "PASS_NOTES" && notes.length === 0) notes.push(`info: review notes from hosted ${label} review`);
   // overdrafter.verdict/v1 only carries PASS | PASS_NOTES | FAIL. The gate reads a
   // FAIL block under an Architect header as CHANGES_REQUIRED (HEADER_VERDICT), so a

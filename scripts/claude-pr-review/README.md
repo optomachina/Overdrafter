@@ -89,6 +89,22 @@ script writes `{}` and exits 0, and nothing is posted. The secret is passed only
 Codex step gets no GitHub or verifier App token. The step has `continue-on-error`, so a Codex
 failure never blocks the Claude verdicts.
 
+The step is read-only and has no network egress beyond the model API. `codex-review.sh` hands
+the key to Node on a file descriptor (`OPENAI_API_KEY_FD`) rather than in its environment, and
+`codex-review.mjs` reads it once and deletes both names from its own environment, so only the
+`codex` child holds the key (its `/proc` entry still does). Because the review reads untrusted
+PR content, a prompt-injected command could still try to read the key and echo it into the
+review. The compensating control is an output scrub: when any string in the saved seat or the
+raw last message contains the key (plain, reversed, hex, base64 or base64url) or an `sk-`
+style token, the whole output is discarded and `{}` is written (fail closed), with only a
+generic log line.
+
+Seat findings follow the same rules as the Claude seats: a seat that answered plain `PASS` but
+listed any finding posts `CHANGES_REQUIRED`; `PASS_NOTES` with only low/medium findings
+passes, and a high finding blocks. A high finding, or one with a missing or unknown severity,
+whose file is missing, `n/a` or unsafe cannot be posted as a finding, so it blocks the seat
+through a high note instead of being dropped. Unplaceable low/medium/info findings are dropped.
+
 In `ovd-merge-gate` a counted Codex PASS or PASS_NOTES at the exact head, on a Claude-only build,
 excuses only `reviewer_same_family` for the Claude reviewers; the Opus and Sonnet seat rules
 are unchanged. A Codex `CHANGES_REQUIRED` blocks like any reviewer FAIL. A Codex review run on

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
 import { describe, expect, it } from "vitest";
-import { childEnv, codexArgs, codexPrompt, runCodexReview, seatFromOutput, strictSchema } from "./codex-review.mjs";
+import { childEnv, codexArgs, codexPrompt, leaksSecret, runCodexReview, seatFromOutput, secretForms, strictSchema, takeApiKey } from "./codex-review.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TRUSTED_ROOT = join(HERE, "..", "..");
@@ -123,12 +123,45 @@ describe("runCodexReview", () => {
     expect(Object.keys(git.options.env).sort()).toEqual(["CODEX_HOME", "HOME", "PATH"]);
     expect(Object.keys(codex.options.env).sort()).toEqual(["CODEX_API_KEY", "CODEX_HOME", "HOME", "PATH"]);
     expect(codex.options.env.CODEX_API_KEY).toBe(KEY);
+    // The key is read once and leaves this process's environment before any child runs.
+    expect(env).not.toHaveProperty("OPENAI_API_KEY");
+    expect(git.options.env).not.toHaveProperty("CODEX_API_KEY");
     expect(codex.args).toContain(env.HEAD_DIR);
     expect(codex.options.input).toContain("You are an independent code reviewer.");
     const schemaPath = codex.args[codex.args.indexOf("--output-schema") + 1];
     expect(JSON.parse(readFileSync(schemaPath, "utf8")).properties.findings.items.required).toContain("file");
     const diffPath = codex.options.input.match(/is at (\S+):/)[1];
     expect(readFileSync(diffPath, "utf8")).toContain("diff --git");
+  });
+
+  it("reads the key from OPENAI_API_KEY_FD when the environment has no key", () => {
+    const { env, out } = setup({ OPENAI_API_KEY: undefined, OPENAI_API_KEY_FD: "3" });
+    const { spawn, calls } = fakeSpawn();
+    const fds = [];
+    expect(runCodexReview({ env, spawn, readFd: (fd) => (fds.push(fd), `${KEY}\n`) })).toEqual({ status: "saved", reason: null });
+    expect(fds).toEqual([3]);
+    expect(calls[1].options.env.CODEX_API_KEY).toBe(KEY);
+    expect(env).not.toHaveProperty("OPENAI_API_KEY_FD");
+    expect(out()).toEqual(SEAT);
+  });
+
+  const leaked = (text) => JSON.stringify({ ...SEAT, notes: ["low: nit", `info: ${text}`] });
+  it.each([
+    ["the key in a note", leaked(`found ${KEY} in /proc`)],
+    ["the key reversed", leaked([...KEY].reverse().join(""))],
+    ["the key as hex", leaked(Buffer.from(KEY).toString("hex").toUpperCase())],
+    ["the key as base64", leaked(Buffer.from(KEY).toString("base64"))],
+    ["the key as base64 inside other text", leaked(Buffer.from(`xy${KEY}z`).toString("base64"))],
+    ["the key as base64url", leaked(Buffer.from(`?>${KEY}`).toString("base64url"))],
+    ["the key in a finding message", JSON.stringify({ ...SEAT, findings: [{ severity: "low", file: "a.mjs", line: 1, message: `key=${KEY}` }] })],
+    ["the key in a finding file", JSON.stringify({ ...SEAT, findings: [{ severity: "low", file: KEY, line: 1, message: "m" }] })],
+    ["an sk-style token", leaked("token sk-proj-abcdefghijklmnop0123")],
+  ])("discards the whole output and writes {} when it holds %s", (_name, last) => {
+    const { env, out } = setup();
+    const result = runCodexReview({ env, ...fakeSpawn({ last }) });
+    expect(result).toEqual({ status: "skipped", reason: "codex output was discarded by the secret scrub" });
+    expect(result.reason).not.toContain(KEY);
+    expect(out()).toEqual({});
   });
 
   it.each([
@@ -151,6 +184,28 @@ describe("runCodexReview", () => {
       expect(out()).toEqual({});
       expect(calls).toEqual([]);
     }
+  });
+});
+
+describe("takeApiKey, secretForms and leaksSecret", () => {
+  it("takes the key from the environment or a descriptor and deletes both names", () => {
+    const env = { OPENAI_API_KEY: KEY, OPENAI_API_KEY_FD: "3", PATH: "/bin" };
+    expect(takeApiKey(env, { readFd: () => "other" })).toBe(KEY);
+    expect(env).toEqual({ PATH: "/bin" });
+    const fdEnv = { OPENAI_API_KEY_FD: "3" };
+    expect(takeApiKey(fdEnv, { readFd: () => `${KEY}\n` })).toBe(KEY);
+    expect(fdEnv).toEqual({});
+    expect(takeApiKey({ OPENAI_API_KEY_FD: "x" }, { readFd: () => KEY })).toBe("");
+    expect(takeApiKey({ OPENAI_API_KEY_FD: "3" }, { readFd: () => { throw new Error("closed"); } })).toBe("");
+  });
+
+  it("checks plain, reversed, hex and base64 forms and leaves clean seats alone", () => {
+    expect(secretForms(KEY)).toEqual(expect.arrayContaining([KEY, Buffer.from(KEY).toString("hex")]));
+    expect(secretForms("")).toEqual([]);
+    expect(leaksSecret(SEAT, KEY)).toBe(false);
+    expect(leaksSecret({ notes: ["low: the risk-assessment-document-template is fine", "low: task-runner-configuration-file"] }, KEY)).toBe(false);
+    expect(leaksSecret({ a: [{ b: KEY }] }, KEY)).toBe(true);
+    expect(leaksSecret({ [KEY]: 1 }, KEY)).toBe(true);
   });
 });
 
@@ -177,6 +232,21 @@ describe("codex-review.sh", () => {
     expect(result.stdout).toContain("the Codex seat is dormant");
     expect(out).toEqual({});
     expect(npm).toBeNull();
+  });
+
+  it("hands the key to node on fd 3, never in node's environment", () => {
+    const temp = mkdtempSync(join(tmpdir(), "codex-wrapper-node-"));
+    const bin = join(temp, "bin");
+    mkdirSync(bin);
+    const log = join(temp, "node.log");
+    writeFileSync(join(bin, "npm"), "#!/usr/bin/env bash\nexit 0\n");
+    writeFileSync(join(bin, "node"), `#!/usr/bin/env bash\nif [ -n "\${OPENAI_API_KEY:-}" ]; then echo env-key >> "${log}"; fi\necho "fd=\${OPENAI_API_KEY_FD:-}" >> "${log}"\nif [ "$(cat <&3)" = "${KEY}" ]; then echo fd-key >> "${log}"; fi\n`);
+    chmodSync(join(bin, "npm"), 0o755);
+    chmodSync(join(bin, "node"), 0o755);
+    const result = spawnSync("bash", [script], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, RUNNER_TEMP: temp, OPENAI_API_KEY: KEY } });
+    expect(result.status).toBe(0);
+    expect(readFileSync(log, "utf8")).toBe("fd=3\nfd-key\n");
+    expect(`${result.stdout}${result.stderr}`).not.toContain(KEY);
   });
 
   it("installs the pinned CLI without the key, and exits 0 with {} when install or review fails", () => {
