@@ -42,9 +42,9 @@ const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): Imp
   ...overrides,
 });
 
-function renderPanel(path = "/assemblies/package", files: JobFileRecord[] = []) {
+function renderPanel(path = "/assemblies/package", files: JobFileRecord[] = [], focusDetail = true, showPreview = true) {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-  return { client, ...render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} /></MemoryRouter></QueryClientProvider>) };
+  return { client, ...render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} focusDetail={focusDetail} showPreview={showPreview} /></MemoryRouter></QueryClientProvider>) };
 }
 
 describe("ImportedAssemblyPanel", () => {
@@ -157,6 +157,27 @@ describe("focused imported part detail", () => {
     await act(async () => { client.setQueryData(["job-imported-assembly", "job-1"], assembly(2)); });
     expect(focus).not.toHaveBeenCalled();
     expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it("does not focus, scroll, or render a preview when the page owns the viewer", async () => {
+    const child = { id: "child-file", original_name: "child.step" } as JobFileRecord;
+    fetchAssembly.mockResolvedValue(assembly(1));
+    fetchParts.mockResolvedValue([{ jobId: "job-1", parts: [{ itemId: "child", name: "Child", jobFileId: child.id }] }]);
+    const scroll = vi.fn();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      renderPanel("/assemblies/package?item=child", [child], false, false);
+      await screen.findByText("Child");
+      expect(focus).not.toHaveBeenCalled();
+      expect(scroll).not.toHaveBeenCalled();
+      expect(conversion).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("cad-model")).toBeNull();
+    } finally {
+      focus.mockRestore();
+      HTMLElement.prototype.scrollIntoView = originalScroll;
+    }
   });
 
   it("keeps the assembly usable if the selected part cannot be read", async () => {
