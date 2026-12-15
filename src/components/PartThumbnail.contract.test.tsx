@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PartThumbnail } from "./PartThumbnail";
-import { resolvePartPreviewSource } from "@/lib/part-preview-source";
+import { resolvePartPreviewSource } from "@/features/quotes/part-preview-source";
 import type { CadPreviewAssetRecord } from "@/features/quotes/types";
 import { downloadStoredFileBlob } from "@/lib/stored-file";
 
@@ -27,7 +27,7 @@ describe("native preview contract", () => {
   it.each(["b", "missing"]) ("does not use another native file's conversion for %s", (id) => {
     show(id);
     expect(screen.queryByLabelText("Geometry a.step")).not.toBeInTheDocument();
-    expect(screen.getByRole("img")).toHaveAccessibleName(id === "b" ? "Preview not generated yet" : "Preview unavailable");
+    expect(screen.getByRole("img")).toHaveAccessibleName(id === "b" ? "Preview not generated yet" : "Part preview unavailable");
   });
   it("renders a downloaded persisted asset", async () => {
     vi.mocked(downloadStoredFileBlob).mockResolvedValueOnce(new Blob(["image"]));

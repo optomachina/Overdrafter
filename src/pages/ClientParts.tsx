@@ -3,7 +3,7 @@ import { useImportedPartCollection } from "@/features/quotes/use-imported-part-c
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { FolderKanban, Search } from "lucide-react";
-import { resolvePartPreviewSource, type PartPreviewResolution } from "@/lib/part-preview-source";
+import { resolvePartPreviewSource, type PartPreviewResolution } from "@/features/quotes/part-preview-source";
 import { PartThumbnail } from "@/components/PartThumbnail";
 import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
 import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
