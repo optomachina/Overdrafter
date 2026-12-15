@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
+import { applyJobPartTypeToCachedReads, applyPartTypeToCachedReads } from "@/features/quotes/part-sourcing-cache";
 import type { CustomOrCots } from "@/features/quotes/part-sourcing";
 import { cn } from "@/lib/utils";
 
@@ -23,14 +25,25 @@ const OPTIONS: { value: CustomOrCots; label: string }[] = [
 
 export function PartSourcingControl({ target, value, disabled = false, title, className, onSuccess }: PartSourcingControlProps) {
   const queryClient = useQueryClient();
+  const [saving, setSaving] = useState<CustomOrCots | null>(null);
   const mutation = useMutation({
-    mutationFn: (selection: CustomOrCots) =>
-      setCustomOrCots({
-        selection,
-        itemId: "itemId" in target ? target.itemId : null,
-        jobId: "jobId" in target ? target.jobId : null,
-      }),
-    onSuccess: async () => {
+    mutationFn: async (selection: CustomOrCots) => {
+      setSaving(selection);
+      try {
+        return await setCustomOrCots({
+          selection,
+          itemId: "itemId" in target ? target.itemId : null,
+          jobId: "jobId" in target ? target.jobId : null,
+        });
+      } finally {
+        // Once saved, the page shows the stored value; the slow refetch after it must not pin an older choice.
+        setSaving(null);
+      }
+    },
+    onSuccess: async (result, selection) => {
+      const savedItemId = "itemId" in target ? target.itemId : result?.itemId;
+      if (savedItemId) await applyPartTypeToCachedReads(queryClient, [savedItemId], selection, result?.sequence);
+      else if ("jobId" in target) await applyJobPartTypeToCachedReads(queryClient, target.jobId, selection);
       onSuccess?.();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["job-imported-assembly"] }),
@@ -42,7 +55,7 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
     },
   });
   const pending = mutation.isPending;
-  const active = mutation.variables && pending ? mutation.variables : value;
+  const active = saving ?? value;
 
   return (
     <div

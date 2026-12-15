@@ -85,3 +85,20 @@ are read-only context. The offers are simulated, so this does not prove a live q
 | Journey | Mode / config | Coverage |
 | --- | --- | --- |
 | `library-type-switch.spec.ts` | `@fixture` / `npm run e2e:fixture` | Rail Library link from Projects; PARTS \| ASSEMBLIES switch changes the route, current state, search label and list; reload keeps the type; Back returns to Parts; iOS Collections row keeps Library current and `app=ios` across both types |
+
+## Control map
+
+`control-map.json` registers the initial library row and review controls with their
+fixture, action, expected outcome and executable journey. The Vitest check under
+`src/journeys/` checks source IDs and registered test titles, including skips.
+
+```bash
+node scripts/capture-ui-evidence.mjs --help
+node scripts/capture-ui-evidence.mjs made-part-row
+node scripts/capture-ui-evidence.mjs --all
+```
+
+The optional second argument selects an evidence parent directory. Each run writes
+fixture identity and Git revision along with Playwright traces and before/after
+screenshots under `output/playwright/ui-control-map` by default. The fixture lane
+uses local synthetic data; it does not verify a deployed build.

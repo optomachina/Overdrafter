@@ -291,4 +291,86 @@ describe("focused imported part detail", () => {
     expect(await screen.findByText(/This imported part could not be loaded/)).toBeTruthy();
     expect(screen.getByText("Synthetic Assembly")).toBeTruthy();
   });
+
+  it("shows a saved part type at once, before the slow refetch returns", async () => {
+    const before = assembly(3);
+    const after = assembly(3);
+    after.lines[0] = { ...after.lines[0], partType: "reference" };
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(after); }));
+    vi.mocked(setCustomOrCots).mockResolvedValue({ selection: "reference", itemId: "item-0" });
+    renderPanel();
+    const first = (await screen.findByText("PART 000")).closest("tr")!;
+    expect(screen.getByText(/3 parts · 6 pcs/)).toBeTruthy();
+    fireEvent.click(within(first).getByRole("button", { name: "Reference" }));
+    await waitFor(() => expect(within(first).getByRole("button", { name: "Reference" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getByText(/2 parts · 4 pcs/)).toBeTruthy();
+    expect(within(first).getByText(/excluded from BOM and quotes/)).toBeTruthy();
+    release?.();
+  });
+
+  it("shows a bulk part type change at once, before the slow refetch returns", async () => {
+    const before = assembly(3);
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(before); }));
+    vi.mocked(setCustomOrCots).mockResolvedValue({ selection: "reference" });
+    renderPanel();
+    await screen.findByText("PART 000");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 000" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 002" }));
+    fireEvent.click(within(screen.getByLabelText("Bulk actions")).getByRole("button", { name: "Reference" }));
+    await waitFor(() => expect(screen.getAllByText(/excluded from BOM and quotes/)).toHaveLength(2));
+    expect(screen.getByText(/1 part · 2 pcs/)).toBeTruthy();
+    release?.();
+  });
+
+  it("shows only the parts that saved when part of a bulk change fails", async () => {
+    const before = assembly(3);
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(before); }));
+    vi.mocked(setCustomOrCots).mockImplementation(async ({ itemId, selection }) => {
+      if (itemId === "item-2") throw new Error("failed");
+      return { selection, itemId: itemId ?? undefined };
+    });
+    renderPanel();
+    await screen.findByText("PART 000");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 000" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 002" }));
+    fireEvent.click(within(screen.getByLabelText("Bulk actions")).getByRole("button", { name: "Reference" }));
+    const first = screen.getByText("PART 000").closest("tr")!;
+    const third = screen.getByText("PART 002").closest("tr")!;
+    await waitFor(() => expect(within(first).getByText(/excluded from BOM and quotes/)).toBeTruthy());
+    expect(within(third).queryByText(/excluded from BOM and quotes/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("1 update(s) failed");
+    expect(screen.getByText(/2 parts · 4 pcs/)).toBeTruthy();
+    release?.();
+  });
+
+  it("keeps a newer row change when an overlapping bulk save finishes later", async () => {
+    const before = assembly(3);
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(before); }));
+    let releaseBulk: (() => void) | undefined;
+    let sent = 0;
+    vi.mocked(setCustomOrCots).mockImplementation(async ({ itemId, selection }) => {
+      const sequence = ++sent;
+      if (itemId === "item-2") await new Promise<void>((resolve) => { releaseBulk = resolve; });
+      return { selection, itemId: itemId ?? undefined, sequence };
+    });
+    renderPanel();
+    await screen.findByText("PART 000");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 000" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 002" }));
+    fireEvent.click(within(screen.getByLabelText("Bulk actions")).getByRole("button", { name: "Reference" }));
+    const first = screen.getByText("PART 000").closest("tr")!;
+    await waitFor(() => expect(within(first).getByText(/excluded from BOM and quotes/)).toBeTruthy());
+    fireEvent.click(within(first).getByRole("button", { name: "COTS" }));
+    await waitFor(() => expect(within(first).getByRole("button", { name: "COTS" }).getAttribute("aria-pressed")).toBe("true"));
+    releaseBulk?.();
+    const third = screen.getByText("PART 002").closest("tr")!;
+    await waitFor(() => expect(within(third).getByText(/excluded from BOM and quotes/)).toBeTruthy());
+    expect(within(first).getByRole("button", { name: "COTS" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(first).queryByText(/excluded from BOM and quotes/)).toBeNull();
+    release?.();
+  });
 });

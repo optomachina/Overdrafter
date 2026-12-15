@@ -1,6 +1,7 @@
 import { useFocusedImportedPart } from "@/features/quotes/use-focused-imported-part";
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { applyPartTypeToCachedReads } from "@/features/quotes/part-sourcing-cache";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
 import type { CustomOrCots } from "@/features/quotes/part-sourcing";
@@ -171,8 +172,12 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
     setBulkError("");
     try {
       const results = await mapWithConcurrency(targets, BOM_LOOKUP_CONCURRENCY, async (itemId) => {
-        try { await setCustomOrCots({ itemId, selection }); return true; }
+        let saved: Awaited<ReturnType<typeof setCustomOrCots>>;
+        try { saved = await setCustomOrCots({ itemId, selection }); }
         catch { return false; }
+        // Show each part as soon as its own save lands, so a long bulk update does not hold back the rows.
+        await applyPartTypeToCachedReads(queryClient, [itemId], selection, saved?.sequence);
+        return true;
       });
       const failed = results.filter((success) => !success).length;
       const missing = data.lines.filter((line) => keys.has(line.key) && !line.itemId).length;
