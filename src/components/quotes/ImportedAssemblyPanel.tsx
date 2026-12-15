@@ -1,7 +1,6 @@
-import { useImportedJobFile } from "@/features/quotes/use-imported-job-file";
+import { useFocusedImportedPart } from "@/features/quotes/use-focused-imported-part";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { fetchImportedPartCollection } from "@/features/quotes/api/imported-part-collection-api";
 import { VersionHistoryPanel } from "@/features/pdm-history/VersionHistoryPanel";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
 import { ClientCadPreviewPanel } from "@/components/quotes/ClientQuoteAssetPanels";
@@ -20,15 +19,16 @@ type ImportedAssemblyPanelProps = {
   jobId: string;
   files?: readonly JobFileRecord[];
   className?: string;
+  focusDetail: boolean;
+  showPreview: boolean;
 };
 
 /**
  * OVD-1205: what a finished Pack and Go or assembly-STEP import recorded for this upload, the
- * top-level assembly and its bill of materials. Imported parts are items, not job parts, so
- * nothing else on the part page shows them. Renders nothing when the flag is off, the job has no
+ * top-level assembly and its bill of materials. Renders nothing when the flag is off, the job has no
  * finished import, or the read fails (the progress card reports status).
  */
-export function ImportedAssemblyPanel({ jobId, files = [], className }: ImportedAssemblyPanelProps) {
+export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetail, showPreview }: ImportedAssemblyPanelProps) {
   const location = useLocation();
   const focusedItemId = new URLSearchParams(location.search).get("item");
   const focusRef = useRef<HTMLElement>(null);
@@ -40,21 +40,15 @@ export function ImportedAssemblyPanel({ jobId, files = [], className }: Imported
     enabled,
     retry: false,
   });
-  const focused = useQuery({
-    queryKey: ["imported-part-focus", jobId],
-    queryFn: () => fetchImportedPartCollection([jobId]),
-    enabled: enabled && Boolean(focusedItemId),
-    retry: false,
-  });
-  const part = focused.data?.[0]?.parts.find((entry) => entry.itemId === focusedItemId);
-  const partFile = useImportedJobFile(part?.jobFileId, files, enabled);
+  const focused = useFocusedImportedPart(jobId, focusedItemId, files, enabled);
+  const { part, file: partFile } = focused;
   const detailReady = Boolean(data && part);
   useEffect(() => {
-    if (detailReady) {
+    if (detailReady && focusDetail) {
       focusRef.current?.scrollIntoView?.({ block: "start" });
       focusRef.current?.focus({ preventScroll: true });
     }
-  }, [detailReady, focusedItemId]);
+  }, [detailReady, focusedItemId, focusDetail]);
   if (!enabled || !data) return null;
 
   const shown = expanded || focusedItemId ? data.lines : data.lines.slice(0, INITIAL_ROWS);
@@ -70,10 +64,10 @@ export function ImportedAssemblyPanel({ jobId, files = [], className }: Imported
             <PartSourcingControl target={{ itemId: part.itemId }} value={part.purchased ? "cots" : "custom"} />
             <span>Used in {data.name}</span>
           </div>
-          {partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
-            : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null}
+          {showPreview && (partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
+            : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null)}
           {part.jobFileId ? <VersionHistoryPanel jobFileId={part.jobFileId} className="mt-3" /> : null}
-        </> : <p className="text-xs text-muted-foreground">{focused.isLoading ? "Loading imported part…" : "This imported part could not be loaded. The assembly bill of materials is below."}</p>}
+        </> : focused.isLoading && !showPreview ? null : <p className="text-xs text-muted-foreground">{focused.isLoading ? "Loading imported part…" : "This imported part could not be loaded. The assembly bill of materials is below."}</p>}
       </section> : null}
       <p className="text-sm font-medium">{data.name}</p>
       <p className="mt-0.5 text-xs text-muted-foreground">
