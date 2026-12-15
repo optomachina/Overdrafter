@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(37);
+select plan(43);
 
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values
@@ -212,6 +212,17 @@ select throws_ok(
   'custom_or_cots_target_required',
   'the RPC requires exactly one of item or job');
 reset role;
+
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"c0750000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select is(public.api_set_custom_or_cots('reference', null, 'c0750000-0000-4000-8000-000000000020')->>'selection', 'reference', 'editor can set Reference');
+select is(public.api_set_custom_or_cots('reference', (select item_id from public.item_versions where id = (select id from t where key = 'bracket')), null)->>'selection', 'reference', 'editor can set an item Reference');
+select throws_ok($$select public.api_request_quote_scoped('c0750000-0000-4000-8000-000000000020', '{}')$$, 'P0001', 'reference_parts_are_not_quoted', 'Reference quote refused');
+select throws_ok($$select public.api_get_xometry_beta_dispatch_scope('c0750000-0000-4000-8000-000000000020', 'inch')$$, 'P0001', 'reference_parts_are_not_quoted', 'Reference scope refused');
+select is(public.api_request_quotes(array['c0750000-0000-4000-8000-000000000020']::uuid[])->0->>'reasonCode', 'reference_parts_are_not_quoted', 'Reference batch result');
+reset role;
+select throws_ok($$insert into private.xometry_beta_dispatch_permits (job_id) values ('c0750000-0000-4000-8000-000000000020')$$, 'P0001', 'reference_parts_are_not_quoted', 'Reference permit refused');
 
 select * from finish();
 rollback;

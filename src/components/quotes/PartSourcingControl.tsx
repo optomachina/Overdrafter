@@ -12,14 +12,16 @@ type PartSourcingControlProps = {
   disabled?: boolean;
   title?: string;
   className?: string;
+  onSuccess?: () => void;
 };
 
 const OPTIONS: { value: CustomOrCots; label: string }[] = [
   { value: "custom", label: "Custom" },
   { value: "cots", label: "COTS" },
+  { value: "reference", label: "Reference" },
 ];
 
-export function PartSourcingControl({ target, value, disabled = false, title, className }: PartSourcingControlProps) {
+export function PartSourcingControl({ target, value, disabled = false, title, className, onSuccess }: PartSourcingControlProps) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: (selection: CustomOrCots) =>
@@ -29,6 +31,7 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
         jobId: "jobId" in target ? target.jobId : null,
       }),
     onSuccess: async () => {
+      onSuccess?.();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["job-imported-assembly"] }),
         queryClient.invalidateQueries({ queryKey: ["imported-part-focus"] }),

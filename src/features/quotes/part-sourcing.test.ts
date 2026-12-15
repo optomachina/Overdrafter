@@ -18,6 +18,7 @@ describe("effectiveCustomOrCots", () => {
     expect(effectiveCustomOrCots({ override: "custom", importedPurchased: true })).toBe("custom");
     expect(effectiveCustomOrCots({ override: "cots", importedPurchased: false })).toBe("cots");
     expect(effectiveCustomOrCots({ override: "cots", importedPurchased: true })).toBe("cots");
+    expect(effectiveCustomOrCots({ override: "reference", importedPurchased: true })).toBe("reference");
   });
 });
 
@@ -25,6 +26,7 @@ describe("isCots and override reads", () => {
   it("reads a stored override off a job or item row", () => {
     expect(readCustomOrCotsOverride({ custom_or_cots_override: "cots" })).toBe("cots");
     expect(readCustomOrCotsOverride({ custom_or_cots_override: "custom" })).toBe("custom");
+    expect(readCustomOrCotsOverride({ custom_or_cots_override: "reference" })).toBe("reference");
     expect(readCustomOrCotsOverride({ custom_or_cots_override: null })).toBeNull();
     expect(readCustomOrCotsOverride({})).toBeNull();
   });

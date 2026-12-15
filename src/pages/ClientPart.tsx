@@ -1,3 +1,4 @@
+import { referenceBomGroups } from "@/features/assembly-bom/costed-bom";
 import { useImportedJobFile } from "@/features/quotes/use-imported-job-file";
 import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
@@ -49,7 +50,7 @@ import { FoundingBetaAccessNotice } from "@/components/quotes/FoundingBetaAccess
 import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ImportedAssemblyPanel } from "@/components/quotes/ImportedAssemblyPanel";
 import { PartSourcingControl } from "@/components/quotes/PartSourcingControl";
-import { COTS_QUOTE_BLOCKER, isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
+import { COTS_QUOTE_BLOCKER, REFERENCE_QUOTE_BLOCKER, isReference, isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
 import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { DrawingPreviewDialog } from "@/components/quotes/DrawingPreviewDialog";
@@ -498,6 +499,8 @@ const ClientPart = () => {
   );
   const versionHistory = useItemHistory(fixtureMode ? null : cadFile?.id ?? drawingFile?.id ?? null);
   const [settleTimedOut, setSettleTimedOut] = useState(false);
+  const [reviewRequest, setReviewRequest] = useState(0);
+  const [reviewedItems, setReviewedItems] = useState<Set<string>>(new Set());
   const railRef = useRef<HTMLElement>(null);
   const [comments, setComments] = useState<LocalComment[]>([]);
   const [commentDraft, setCommentDraft] = useState("");
@@ -589,6 +592,7 @@ const ClientPart = () => {
 
   const focusedItemId = searchParams.get("item");
   const focusedImportedLine = importedAssembly.data?.lines.find((line) => line.itemId === focusedItemId);
+  const jobIsReference = isReference({ override: readCustomOrCotsOverride(partDetail?.job) });
   const jobIsCots = isCots({ override: readCustomOrCotsOverride(partDetail?.job) });
   const quoteRequestViewModel =
     partDetail?.job
@@ -901,7 +905,7 @@ const ClientPart = () => {
     <UsedInPanel jobId={jobId} namesByJobId={accessibleJobNames} enabled={Boolean(user) && isVerifiedAuth} className="border-0" />
   ) : null;
 
-  const madeLines = assemblyData ? assemblyData.lines.filter((line) => !line.purchased) : null;
+  const madeLines = assemblyData ? assemblyData.lines.filter((line) => !line.purchased && line.partType !== "reference") : null;
   const purchasedLines = assemblyData ? assemblyData.lines.filter((line) => line.purchased) : null;
   const quoteStatus = quoteRequestViewModel?.status ?? null;
   const hasQuoteContent =
@@ -922,8 +926,8 @@ const ClientPart = () => {
   const activePanelTab = requestedPanelTab && availablePanelTabs.has(requestedPanelTab) ? requestedPanelTab : defaultPanelTab;
 
   // Quote gating follows the job's own Custom/COTS selection, not the focused ?item= line.
-  const quoteUnavailable = isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled || jobIsCots;
-  const quoteBlockedMessage = jobIsCots ? COTS_QUOTE_BLOCKER : quoteAccessMessage;
+  const quoteUnavailable = isQuoteCollectionModeLoading || !automaticQuoteCollectionEnabled || jobIsCots || jobIsReference;
+  const quoteBlockedMessage = jobIsReference ? REFERENCE_QUOTE_BLOCKER : jobIsCots ? COTS_QUOTE_BLOCKER : quoteAccessMessage;
   // OVD-1227: one placeholder until the part, its quote access and its imported assembly have settled, so the page
   // never stacks "checking…" states; past the timeout each slow read shows its own normal state in place.
   const isDetailSettling =
@@ -971,6 +975,8 @@ const ClientPart = () => {
         openPanelTab("quotes");
         return;
       case "review_parts":
+        // Changing to the already-active tab alone does not trigger a new review.
+        setReviewRequest((value) => value + 1);
         openPanelTab("bom");
         return;
       case "review_specification":
@@ -1054,6 +1060,7 @@ const ClientPart = () => {
       isLoading={isDrawingPreviewLoading}
       onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
       referenceActions={assemblyReferenceActions}
+      excludedBomGroups={referenceBomGroups(assemblyData?.lines ?? [])}
       onAssemblyBom={(bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
     />
   );
@@ -1168,7 +1175,7 @@ const ClientPart = () => {
 
   const bomPane = partDetail ? (
     <div className="space-y-3">
-      <ImportedAssemblyPanel jobId={jobId} files={partDetail.files} className="border-0 bg-transparent p-0" />
+      <ImportedAssemblyPanel reviewRequest={reviewRequest} reviewedItems={reviewedItems} onReviewed={(ids) => setReviewedItems((old) => new Set([...old, ...ids]))} onReviewHandled={() => setReviewRequest(0)} jobId={jobId} files={partDetail.files} className="border-0 bg-transparent p-0" />
       <AssemblyDetailSection
         cadFile={cadFile}
         stepBom={assemblyBom}
@@ -1364,9 +1371,9 @@ const ClientPart = () => {
   const statusWord = quoteRequestViewModel?.label ?? null;
   // An item-level mark only hides that line from the fabrication lists; quoting always covers the whole job.
   const sourcingControl = focusedImportedLine?.itemId ? (
-    <PartSourcingControl target={{ itemId: focusedImportedLine.itemId }} title={ITEM_COTS_HINT} value={focusedImportedLine.purchased ? "cots" : "custom"} />
+    <PartSourcingControl target={{ itemId: focusedImportedLine.itemId }} title={ITEM_COTS_HINT} value={focusedImportedLine.partType ?? (focusedImportedLine.purchased ? "cots" : "custom")} />
   ) : !isAssemblyView && partDetail?.job ? (
-    <PartSourcingControl target={{ jobId: partDetail.job.id }} value={jobIsCots ? "cots" : "custom"} />
+    <PartSourcingControl target={{ jobId: partDetail.job.id }} value={jobIsReference ? "reference" : jobIsCots ? "cots" : "custom"} />
   ) : null;
   const headerContent = (
     <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">

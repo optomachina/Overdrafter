@@ -1,6 +1,6 @@
 import type { CadImportStatus } from "./cad-imports-api";
 import { untypedSupabase } from "./shared/rpc";
-import { isCots } from "@/features/quotes/part-sourcing";
+import { effectiveCustomOrCots, isCots, type CustomOrCots } from "@/features/quotes/part-sourcing";
 import { BOM_LOOKUP_CHUNK, BOM_LOOKUP_CONCURRENCY, fetchAllRows, mapWithConcurrency } from "./cad-import-assembly-api";
 import type { CadPreviewAssetRecord } from "../types";
 
@@ -20,6 +20,7 @@ export type ImportedCollectionPart = {
   name: string;
   partNumber: string | null;
   purchased: boolean;
+  partType?: CustomOrCots;
   preview: CadPreviewAssetRecord | null;
   jobFileId?: string | null;
 };
@@ -88,14 +89,15 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
         const version = versions.get(line.child_item_version_id);
         const item = items.get(version?.item_id ?? "");
         if (!item || !version) continue;
-        const purchased = isCots({
+        const partType = effectiveCustomOrCots({
           override: item.custom_or_cots_override,
           importedPurchased: inheritedPurchased || item.is_purchased || line.is_bought_part,
         });
+        const purchased = partType === "cots";
         if (item.kind !== "assembly" && item.id !== root.id) {
           const existing = parts.get(item.id);
           parts.set(item.id, { itemId: item.id, name: item.display_name, partNumber: item.part_number,
-            jobFileId: version.job_file_id, purchased: Boolean(purchased || existing?.purchased), preview: previewByPart.get(version.source_part_id ?? "") ?? existing?.preview ?? null });
+            jobFileId: version.job_file_id, ...(partType === "reference" ? { partType } : {}), purchased: Boolean(purchased || existing?.purchased), preview: previewByPart.get(version.source_part_id ?? "") ?? existing?.preview ?? null });
         }
         visit(version.id, Boolean(purchased));
       }

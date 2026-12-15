@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PartSourcingControl } from "./PartSourcingControl";
@@ -30,7 +30,8 @@ describe("PartSourcingControl", () => {
     expect(screen.getByRole("group", { name: "Custom or COTS" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Custom" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "COTS" }));
-    await vi.waitFor(() => expect(setCustomOrCots).toHaveBeenCalledWith({ selection: "cots", itemId: "item-1", jobId: null }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "COTS" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(setCustomOrCots).toHaveBeenCalledWith({ selection: "cots", itemId: "item-1", jobId: null });
   });
 
   it("does not rewrite the current selection", () => {

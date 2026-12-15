@@ -1366,6 +1366,12 @@ describe("ClientPart", () => {
 
     const next = within(rail).getByRole("region", { name: "Next step" });
     expect(next).toHaveTextContent("Review the 2 made parts before quoting.");
+    fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
+    const panel = await screen.findByRole("complementary", { name: "Part panel" });
+    expect(panel).toHaveTextContent("Plate");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
+    expect(await screen.findByRole("complementary", { name: "Part panel" })).toHaveTextContent("Bracket");
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Comments" }), { button: 0 });
     fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true"));

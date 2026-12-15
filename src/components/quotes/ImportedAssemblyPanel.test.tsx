@@ -1,9 +1,10 @@
 const fileLookup = vi.hoisted(() => vi.fn(async (): Promise<JobFileRecord | null> => null));
 vi.mock("@/features/quotes/api/imported-job-file-api", () => ({ fetchImportedJobFile: fileLookup }));
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import type { JobFileRecord } from "@/features/quotes/types";
 import { ImportedAssemblyPanel } from "./ImportedAssemblyPanel";
 import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
@@ -42,9 +43,9 @@ const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): Imp
   ...overrides,
 });
 
-function renderPanel(path = "/assemblies/package", files: JobFileRecord[] = []) {
+function renderPanel(path = "/assemblies/package", files: JobFileRecord[] = [], reviewRequest = 0) {
   const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
-  return { client, ...render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} /></MemoryRouter></QueryClientProvider>) };
+  return { client, ...render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} reviewRequest={reviewRequest} /></MemoryRouter></QueryClientProvider>) };
 }
 
 describe("ImportedAssemblyPanel", () => {
@@ -52,12 +53,83 @@ describe("ImportedAssemblyPanel", () => {
     fetchAssembly.mockResolvedValue(assembly(3));
     renderPanel();
     expect(await screen.findByText("Synthetic Assembly")).toBeTruthy();
-    expect(screen.getByText(/Configuration Default · 3 parts · 6 placements/)).toBeTruthy();
+    expect(screen.getByText(/Configuration Default · 3 parts · 6 pcs/)).toBeTruthy();
     expect(screen.getByText("PART 000")).toBeTruthy();
     expect(screen.getByText("PN-0")).toBeTruthy();
     expect(screen.getAllByRole("group", { name: "Custom or COTS" })).toHaveLength(3);
     expect(screen.getAllByRole("button", { name: "COTS" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Custom" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(2);
+  });
+
+  it("opens a row, navigates parts and returns focus on Escape", async () => {
+    fetchAssembly.mockResolvedValue(assembly(3));
+    fetchParts.mockResolvedValue([]);
+    renderPanel();
+    const row = (await screen.findByText("PART 000")).closest("tr")!;
+    fireEvent.click(row);
+    const panel = screen.getByRole("complementary", { name: "Part panel" });
+    expect(document.activeElement).toBe(panel);
+    expect(panel.textContent).toContain("1 of 3");
+    fireEvent.click(screen.getByRole("button", { name: "Next part" }));
+    expect(panel.textContent).toContain("2 of 3");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
+    expect(document.activeElement?.textContent).toContain("PART 001");
+  });
+
+  it("opens the first unreviewed Custom part on a review request", async () => {
+    const fixture = assembly(3);
+    fixture.lines[0].partType = "reference";
+    fetchAssembly.mockResolvedValue(fixture);
+    fetchParts.mockResolvedValue([]);
+    renderPanel("/assemblies/package", [], 1);
+    const panel = await screen.findByRole("complementary", { name: "Part panel" });
+    expect(panel.textContent).toContain("PART 002");
+  });
+
+  it("supports modifier selection and select all", async () => {
+    fetchAssembly.mockResolvedValue(assembly(4));
+    renderPanel();
+    const first = (await screen.findByText("PART 000")).closest("tr")!;
+    fireEvent.click(first, { ctrlKey: true });
+    fireEvent.click(screen.getByText("PART 002").closest("tr")!, { shiftKey: true });
+    expect(screen.getByText("3 selected")).toBeTruthy();
+    expect((screen.getByRole("checkbox", { name: "Select all parts" }) as HTMLInputElement).indeterminate).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all parts" }));
+    expect(screen.getByText("4 selected")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByText("4 selected")).toBeNull();
+  });
+
+  it("isolates controls and reports partial bulk failures", async () => {
+    fetchAssembly.mockResolvedValue(assembly(3));
+    vi.mocked(setCustomOrCots).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("failed"));
+    renderPanel();
+    const first = (await screen.findByText("PART 000")).closest("tr")!;
+    fireEvent.click(first.querySelector("[role=group] button")!);
+    expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 000" }));
+    expect(screen.queryByLabelText("Bulk actions")).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
+    fireEvent.click(screen.getByText("PART 001").closest("tr")!, { metaKey: true });
+    expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Set part type" }), { target: { value: "reference" } });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("1 update(s) failed"));
+    expect(first.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("suggests Reference for placeholder names without saving automatically", async () => {
+    const fixture = assembly(2);
+    fixture.lines[0].name = "PLACEHOLDER fixture";
+    fixture.lines[1].partType = "reference";
+    fetchAssembly.mockResolvedValue(fixture);
+    fetchParts.mockResolvedValue([]);
+    renderPanel();
+    fireEvent.click((await screen.findByText("PLACEHOLDER fixture")).closest("tr")!);
+    expect(screen.getByRole("button", { name: /Suggested: Reference/ })).toBeTruthy();
+    expect(setCustomOrCots).not.toHaveBeenCalled();
+    expect(screen.getByText(/1 part · 2 pcs/)).toBeTruthy();
+    expect(screen.getByText(/excluded from BOM and quotes/)).toBeTruthy();
   });
 
   it("caps a long bill of materials and expands on request", async () => {
@@ -146,7 +218,7 @@ describe("focused imported part detail", () => {
     fetchAssembly.mockReturnValue(new Promise<ImportedAssembly>((resolve) => { resolveAssembly = resolve; }));
     fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", parts: [{ itemId: "child", name: "Synthetic child", preview: null }] }]);
     const { client } = renderPanel("/assemblies/package?item=child");
-    await vi.waitFor(() => expect(client.getQueryData(["imported-part-focus", "job-1"])).toBeDefined());
+    await waitFor(() => expect(client.getQueryData(["imported-part-focus", "job-1"])).toBeDefined());
     expect(screen.queryByRole("region", { name: "Imported part detail" })).toBeNull();
     await act(async () => { resolveAssembly(assembly(1)); });
     const detail = await screen.findByRole("region", { name: "Imported part detail" });

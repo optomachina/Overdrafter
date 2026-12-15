@@ -326,6 +326,7 @@ export function ClientCadPreviewPanel({
   className,
   referenceActions,
   onAssemblyBom,
+  excludedBomGroups,
   layout = "stacked",
 }: {
   cadFile: JobFileRecord | null;
@@ -336,6 +337,7 @@ export function ClientCadPreviewPanel({
   referenceActions?: AssemblyReferenceActions;
   /** Instance counts from the 3D viewer's STEP parse, reported once the viewer has read the file, with that file's id. */
   onAssemblyBom?: (bom: BomLine[], previewJobFileId: string) => void;
+  excludedBomGroups?: ReadonlySet<string>;
 }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   const fill = layout === "fill";
@@ -397,7 +399,7 @@ export function ClientCadPreviewPanel({
       {conversionNote}
       {staleNote}
       {openViewer}
-      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer source={previewSource} onClose={() => setViewerOpen(false)} onBom={handleBom} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
+      <Dialog open={viewerOpen} onOpenChange={setViewerOpen}><DialogContent aria-describedby={undefined} className="h-[100dvh] w-screen max-w-none p-0"><DialogTitle className="sr-only">3D viewer</DialogTitle>{previewSource && <Suspense fallback={<p>Loading 3D viewer…</p>}><AssemblyViewer excludedBomGroups={excludedBomGroups} source={previewSource} onClose={() => setViewerOpen(false)} onBom={handleBom} references={referencesPanel(undefined, "border-0 bg-transparent p-0")} /></Suspense>}</DialogContent></Dialog>
       <div className={cn("overflow-hidden border border-border bg-muted", fill ? "min-h-0 flex-1 rounded-[2px]" : "mt-4 rounded-[22px]")}>
         {!cadFile ? (
           <div className={cn("flex flex-col items-center justify-center px-6 text-center", emptyHeight)}>
