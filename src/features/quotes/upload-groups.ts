@@ -225,10 +225,27 @@ export function buildRefreshedAutoProjectName(
   return refreshed === currentName ? null : refreshed;
 }
 
-export function buildAutoProjectName(_prompt: string, groups: UploadFileGroup[]): string {
-  return buildProjectNameFromLabels(
-    groups.map((group) => (group.files.length === 1 ? buildDraftTitleFromPrompt("", group.files) : group.displayStem)),
-  );
+function uploadGroupLabel(group: UploadFileGroup): string {
+  return group.files.length === 1 ? buildDraftTitleFromPrompt("", group.files) : group.displayStem;
+}
+
+/**
+ * The name for a project created from an upload. When the groups hold an assembly, the project is
+ * named after the top-level assembly alone: the first group with a native assembly file (the
+ * groups arrive in `orderUploadBatch` order), else the first CAD package group. Without an
+ * assembly the name is the "lead + N parts" form.
+ */
+export function buildAutoProjectName(
+  _prompt: string,
+  groups: UploadFileGroup[],
+  options: { isCadPackageGroup?: (group: UploadFileGroup) => boolean } = {},
+): string {
+  const topAssembly = groups.find((group) => group.files.some((file) => isAssemblyUploadFile(file.name)))
+    ?? (options.isCadPackageGroup ? groups.find(options.isCadPackageGroup) : undefined);
+  if (topAssembly) {
+    return buildProjectNameFromLabels([uploadGroupLabel(topAssembly)]);
+  }
+  return buildProjectNameFromLabels(groups.map(uploadGroupLabel));
 }
 
 const ASSEMBLY_EXTENSIONS = new Set(["sldasm", "asm"]);
