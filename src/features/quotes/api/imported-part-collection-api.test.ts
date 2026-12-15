@@ -124,7 +124,7 @@ describe("imported collection session reader", () => {
     db.tables.item_versions = [version("root", "assembly")];
     db.tables.items = [item("assembly", "assembly")];
     db.tables.assembly_bom_lines = [edge("root", "missing-child")];
-    expect(await fetchImportedPartCollection(["package"])).toEqual([{ jobId: "package", name: "assembly", rootKind: "assembly", purchased: false, jobFileId: null, parts: [] }]);
+    expect(await fetchImportedPartCollection(["package"])).toMatchObject([{ jobId: "package", name: "assembly", rootKind: "assembly", purchased: false, jobFileId: null, parts: [] }]);
     db.failure = "cad_imports";
     await expect(fetchImportedPartCollection(["package"])).rejects.toThrow("Read unavailable");
   });
@@ -156,9 +156,9 @@ describe("imported collection session reader", () => {
     async (_name, selection) => {
       const tables = () => ({
         cad_imports: [imported("package", "root")],
-        item_versions: [version("root", "assembly"), version("sub", "gearbox"), version("inner", "inner-sub"), version("shaft", "shaft"), version("pin", "pin"), version("bolt", "bolt"), version("rod", "rod")],
-        items: [item("assembly", "assembly"), item("gearbox", "assembly", selection === "custom"), item("inner-sub", "assembly"), item("shaft"), { ...item("pin"), custom_or_cots_override: "custom" }, item("bolt"), item("rod")],
-        assembly_bom_lines: [edge("root", "sub"), edge("root", "rod"), edge("sub", "inner"), edge("sub", "shaft"), edge("inner", "pin"), edge("inner", "bolt")],
+        item_versions: [version("root", "assembly"), version("sub", "gearbox"), version("inner", "inner-sub"), version("shaft", "shaft"), version("pin", "pin"), version("bolt", "bolt"), version("rod", "rod"), version("frame", "frame"), version("twin", "twin"), version("twin2", "twin2")],
+        items: [item("assembly", "assembly"), item("gearbox", "assembly", selection === "custom"), item("inner-sub", "assembly"), item("shaft"), { ...item("pin"), custom_or_cots_override: "custom" }, item("bolt"), item("rod"), item("frame", "assembly", true), item("twin"), item("twin2")],
+        assembly_bom_lines: [edge("root", "sub"), edge("root", "rod"), edge("sub", "inner"), edge("sub", "shaft"), edge("inner", "pin"), edge("inner", "bolt"), edge("root", "frame"), edge("sub", "twin"), edge("root", "twin"), edge("sub", "twin2"), edge("frame", "twin2")],
       });
       db.tables = tables();
       const cached = await fetchImportedPartCollection(["package"]);
@@ -178,24 +178,8 @@ describe("imported collection session reader", () => {
       expect(byId.get("pin")?.purchased).toBe(false);
       expect(byId.get("rod")?.purchased).toBe(false);
       expect(byId.get("shaft")?.purchased).toBe(selection === "cots");
+      expect(byId.get("twin")?.purchased).toBe(selection === "cots");
+      expect(byId.get("twin2")?.purchased).toBe(true);
     },
   );
-
-  it("marks parts reachable by more than one route, and leaves them alone on a subassembly change", async () => {
-    db.tables = {
-      cad_imports: [imported("package", "root")],
-      item_versions: [version("root", "assembly"), version("a", "sub-a"), version("b", "sub-b"), version("shared", "shared"), version("solo", "solo")],
-      items: [item("assembly", "assembly"), item("sub-a", "assembly"), item("sub-b", "assembly", true), item("shared"), item("solo")],
-      assembly_bom_lines: [edge("root", "a"), edge("root", "b"), edge("a", "shared"), edge("b", "shared"), edge("a", "solo")],
-    };
-    const cached = await fetchImportedPartCollection(["package"]);
-    const flags = Object.fromEntries(cached[0].parts.map((part) => [part.itemId, Boolean(part.shared)]));
-    expect(flags).toEqual({ shared: true, solo: false });
-    const client = new QueryClient();
-    client.setQueryData(["imported-part-collection"], cached);
-    await applyPartTypeToCachedReads(client, ["sub-a"], "cots");
-    const after = (client.getQueryData(["imported-part-collection"]) as typeof cached)[0].parts;
-    expect(after.find((part) => part.itemId === "solo")?.purchased).toBe(true);
-    expect(after.find((part) => part.itemId === "shared")).toEqual(cached[0].parts.find((part) => part.itemId === "shared"));
-  });
 });

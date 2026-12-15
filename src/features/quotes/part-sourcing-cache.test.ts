@@ -39,7 +39,7 @@ describe("applyPartTypeToCachedReads", () => {
     const pending = read().catch(() => undefined);
     await applyPartTypeToCachedReads(client, ["a"], "cots");
     await pending;
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise((resolve) => setTimeout(resolve, 400));
     expect(calls).toBe(2);
     expect(client.getQueryData(["job-imported-assembly", "job-1"])).toBeTruthy();
   });
@@ -64,11 +64,31 @@ describe("applyPartTypeToCachedReads", () => {
 
   it("carries a subassembly change to the parts under it unless they have their own type", async () => {
     const client = new QueryClient();
-    const under = (itemId: string, override: string | null) => ({ ...part(itemId), override, imported: false, lineage: [{ itemId: "sub", override: null, imported: false }] });
-    client.setQueryData(["imported-part-collection"], [{ jobId: "j", name: "A", rootKind: "assembly", parts: [under("inherits", null), under("own", "custom"), { ...part("outside"), override: null, imported: false, lineage: [] }] }]);
+    const node = (itemId: string, kind: string, override: string | null = null) => ({ itemId, kind, override, purchased: false });
+    const typeGraph = {
+      root: "v-root",
+      rootItemId: "root",
+      nodes: { "v-root": node("root", "assembly"), "v-sub": node("sub", "assembly"), "v-inherits": node("inherits", "part"), "v-own": node("own", "part", "custom"), "v-outside": node("outside", "part") },
+      children: { "v-root": [{ child: "v-sub", bought: false }, { child: "v-outside", bought: false }], "v-sub": [{ child: "v-inherits", bought: false }, { child: "v-own", bought: false }] },
+    };
+    client.setQueryData(["imported-part-collection"], [{ jobId: "j", name: "A", rootKind: "assembly", parts: [part("inherits"), part("own"), part("outside")], typeGraph }]);
     await applyPartTypeToCachedReads(client, ["sub"], "cots");
     const [assembly] = client.getQueryData(["imported-part-collection"]) as ImportedCollectionAssembly[];
-    expect(assembly.parts.map((entry) => [entry.itemId, entry.partType, entry.purchased])).toEqual([["inherits", "cots", true], ["own", "custom", false], ["outside", undefined, false]]);
+    expect(assembly.parts.map((entry) => [entry.itemId, entry.partType, entry.purchased])).toEqual([["inherits", "cots", true], ["own", "custom", false], ["outside", "custom", false]]);
+    await applyPartTypeToCachedReads(client, ["sub"], "custom");
+    const [back] = client.getQueryData(["imported-part-collection"]) as ImportedCollectionAssembly[];
+    expect(back.parts.map((entry) => entry.purchased)).toEqual([false, false, false]);
+  });
+
+  it("restarts an unrelated read that was cancelled along the way, once saves go quiet", async () => {
+    const client = new QueryClient();
+    let calls = 0;
+    client.setQueryData(["imported-part-collection", "other"], []);
+    void client.fetchQuery({ queryKey: ["imported-part-collection", "other"], staleTime: 0, queryFn: () => new Promise((resolve) => { calls += 1; setTimeout(() => resolve([]), 5); }) }).catch(() => undefined);
+    await applyPartTypeToCachedReads(client, ["a"], "cots");
+    await applyPartTypeToCachedReads(client, ["b"], "cots");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(calls).toBe(2);
   });
 });
 

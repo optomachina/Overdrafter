@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
-import type { ImportedCollectionAssembly, ImportedCollectionPart } from "@/features/quotes/api/imported-part-collection-api";
-import { effectiveCustomOrCots, type CustomOrCots } from "@/features/quotes/part-sourcing";
+import { resolveImportedPartTypes, type ImportedCollectionAssembly } from "@/features/quotes/api/imported-part-collection-api";
+import type { CustomOrCots } from "@/features/quotes/part-sourcing";
 
 let saveClock = 0;
 const latestAppliedSave = new Map<string, number>();
@@ -32,46 +32,64 @@ export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemI
   if (ids.size === 0) return;
   // A read that started before the save could otherwise land afterwards and put the old type back.
   const keys = ["job-imported-assembly", "imported-part-focus", "imported-part-collection"];
-  // A first read with nothing cached yet is restarted after it is cancelled, so its view does not stay empty.
-  const firstReads = queryClient.getQueryCache().findAll({ predicate: (query) => keys.includes(String(query.queryKey[0])) && query.state.data === undefined && query.state.fetchStatus === "fetching" });
+  const inFlight = queryClient.getQueryCache().findAll({ predicate: (query) => keys.includes(String(query.queryKey[0])) && query.state.fetchStatus === "fetching" });
   await Promise.all(keys.map((key) => queryClient.cancelQueries({ queryKey: [key] })));
-  for (const query of firstReads) void query.fetch().catch(() => undefined);
+  restartReads(queryClient, inFlight);
   const purchased = selection === "cots";
   queryClient.setQueriesData<ImportedAssembly | null>({ queryKey: ["job-imported-assembly"] }, (old) =>
     old ? { ...old, lines: old.lines.map((line) => (line.itemId && ids.has(line.itemId) ? { ...line, partType: selection, purchased } : line)) } : old,
   );
-  const updateCollections = (old: ImportedCollectionAssembly[] | undefined) =>
-    old?.map((assembly) => ({ ...assembly, parts: assembly.parts.map((part) => replayPartType(part, ids, selection)) }));
+  const updateCollections = (old: ImportedCollectionAssembly[] | undefined) => replayCollection(old, ids, selection);
   queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-focus"] }, updateCollections);
   queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-collection"] }, updateCollections);
 }
 
+const restarts = new WeakMap<QueryClient, { timer: ReturnType<typeof setTimeout>; queries: Set<Query> }>();
+type Query = ReturnType<ReturnType<QueryClient["getQueryCache"]>["findAll"]>[number];
+
 /**
- * A part takes its type from its own stored value or, failing that, from the subassembly above it, so a
- * change to a subassembly reaches every part under it. The lineage kept on each part lets that be replayed
- * here the same way the collection read works it out.
+ * Reads cancelled to keep a stale answer out are started again once saves go quiet, so another job's view
+ * or a first load is never left without its refresh. Several saves in a row restart them once.
  */
-function replayPartType(part: ImportedCollectionPart, ids: ReadonlySet<string>, selection: CustomOrCots): ImportedCollectionPart {
-  const lineage = part.lineage;
-  const underChanged = Boolean(lineage?.some((step) => ids.has(step.itemId)));
-  if (!ids.has(part.itemId) && !underChanged) return part;
-  if (!lineage) return { ...part, partType: selection, purchased: selection === "cots" };
-  // Its own saved type wins on every route. Under a changed subassembly it may sit on several routes with
-  // different answers, so it is left for the refetch rather than guessed.
-  if (part.shared && !ids.has(part.itemId)) return part;
-  let inheritedPurchased = false;
-  for (const step of lineage) {
-    inheritedPurchased = effectiveCustomOrCots({ override: ids.has(step.itemId) ? selection : step.override, importedPurchased: inheritedPurchased || step.imported }) === "cots";
-  }
-  const override = ids.has(part.itemId) ? selection : part.override;
-  const partType = effectiveCustomOrCots({ override, importedPurchased: inheritedPurchased || Boolean(part.imported) });
-  return {
-    ...part,
-    override,
-    partType,
-    purchased: partType === "cots",
-    lineage: lineage.map((step) => (ids.has(step.itemId) ? { ...step, override: selection } : step)),
-  };
+function restartReads(queryClient: QueryClient, queries: Query[]): void {
+  if (queries.length === 0) return;
+  const pending = restarts.get(queryClient);
+  if (pending) clearTimeout(pending.timer);
+  const all = pending?.queries ?? new Set<Query>();
+  for (const query of queries) all.add(query);
+  const timer = setTimeout(() => {
+    restarts.delete(queryClient);
+    for (const query of all) void query.fetch().catch(() => undefined);
+  }, RESTART_DELAY_MS);
+  restarts.set(queryClient, { timer, queries: all });
+}
+
+const RESTART_DELAY_MS = 150;
+
+/**
+ * Replays saved types on a cached collection the way the read works them out, so a subassembly change
+ * reaches the parts under it, including parts reachable by several routes.
+ */
+function replayCollection(assemblies: ImportedCollectionAssembly[] | undefined, ids: ReadonlySet<string>, selection: CustomOrCots): ImportedCollectionAssembly[] | undefined {
+  return assemblies?.map((assembly) => {
+    const graph = assembly.typeGraph;
+    if (!graph) {
+      return { ...assembly, parts: assembly.parts.map((part) => (ids.has(part.itemId) ? { ...part, partType: selection, purchased: selection === "cots" } : part)) };
+    }
+    const touched = Object.values(graph.nodes).some((node) => ids.has(node.itemId));
+    if (!touched) return assembly;
+    const nodes = Object.fromEntries(Object.entries(graph.nodes).map(([versionId, node]) => [versionId, ids.has(node.itemId) ? { ...node, override: selection } : node]));
+    const typeGraph = { ...graph, nodes };
+    const resolved = resolveImportedPartTypes(typeGraph);
+    return {
+      ...assembly,
+      typeGraph,
+      parts: assembly.parts.map((part) => {
+        const type = resolved.get(part.itemId);
+        return type ? { ...part, partType: type.partType, purchased: type.purchased } : part;
+      }),
+    };
+  });
 }
 
 type CachedPartDetail = { job?: { id: string; custom_or_cots_override?: string | null } | null };

@@ -15,24 +15,51 @@ type ImportRow = { id: string; job_id: string; root_item_version_id: string; cre
 type Version = { id: string; item_id: string; source_part_id: string | null; job_file_id: string | null };
 type Item = { id: string; display_name: string; part_number: string | null; kind: string; is_purchased: boolean; custom_or_cots_override: string | null };
 type Bom = { assembly_item_version_id: string; child_item_version_id: string; is_bought_part: boolean };
-/** One subassembly on the way down to a part: what decides its own type, so a change to it can be replayed on the part. */
-export type ImportedCollectionStep = { itemId: string; override: string | null; imported: boolean };
 export type ImportedCollectionPart = {
   itemId: string;
   name: string;
   partNumber: string | null;
   purchased: boolean;
   partType?: CustomOrCots;
-  /** The part's own stored type and importer guess, and the subassemblies above it, top first. */
-  override?: string | null;
-  imported?: boolean;
-  lineage?: ImportedCollectionStep[];
-  /** Reachable by more than one route, so its type cannot be worked out from a single lineage. */
-  shared?: boolean;
   preview: CadPreviewAssetRecord | null;
   jobFileId?: string | null;
 };
-export type ImportedCollectionAssembly = { jobId: string; name: string; rootKind: string; purchased?: boolean; jobFileId?: string | null; parts: ImportedCollectionPart[] };
+/** What decides each part's type: each version's own stored type and importer guess, and who contains whom. */
+export type ImportedTypeGraph = {
+  root: string;
+  rootItemId: string;
+  nodes: Record<string, { itemId: string; kind: string; override: string | null; purchased: boolean }>;
+  children: Record<string, { child: string; bought: boolean }[]>;
+};
+export type ImportedCollectionAssembly = { jobId: string; name: string; rootKind: string; purchased?: boolean; jobFileId?: string | null; parts: ImportedCollectionPart[]; typeGraph?: ImportedTypeGraph };
+
+/**
+ * Works out each part's type from the graph: its own stored type wins, otherwise the importer's guess or a
+ * COTS subassembly above it makes it COTS. A part reached by several routes is COTS if any route says so.
+ * "overrides" are saved types not yet in the graph, so a save can be replayed without reading again.
+ */
+export function resolveImportedPartTypes(graph: ImportedTypeGraph, overrides: ReadonlyMap<string, CustomOrCots> = new Map()): Map<string, { partType: CustomOrCots; purchased: boolean }> {
+  const resolved = new Map<string, { partType: CustomOrCots; purchased: boolean }>();
+  const visited = new Set<string>();
+  const visit = (id: string, inheritedPurchased: boolean) => {
+    const visitKey = id + ":" + String(inheritedPurchased);
+    if (visited.has(visitKey)) return;
+    visited.add(visitKey);
+    for (const line of graph.children[id] ?? []) {
+      const node = graph.nodes[line.child];
+      if (!node) continue;
+      const partType = effectiveCustomOrCots({ override: overrides.get(node.itemId) ?? node.override, importedPurchased: inheritedPurchased || node.purchased || line.bought });
+      const purchased = partType === "cots";
+      if (node.kind !== "assembly" && node.itemId !== graph.rootItemId) {
+        const merged = purchased || Boolean(resolved.get(node.itemId)?.purchased);
+        resolved.set(node.itemId, { partType: merged && partType !== "reference" ? "cots" : partType, purchased: merged });
+      }
+      visit(line.child, purchased);
+    }
+  };
+  visit(graph.root, false);
+  return resolved;
+}
 
 function table<T>(name: string): Query<T> {
   return untypedSupabase.from(name) as unknown as Query<T>;
@@ -87,11 +114,17 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
   return [...latest.values()].flatMap((row) => {
     const root = items.get(versions.get(row.root_item_version_id)?.item_id ?? "");
     if (!root) return [];
+    const typeGraph: ImportedTypeGraph = { root: row.root_item_version_id, rootItemId: root.id, nodes: {}, children: {} };
+    for (const [versionId, version] of versions) {
+      const item = items.get(version.item_id);
+      if (item) typeGraph.nodes[versionId] = { itemId: item.id, kind: item.kind, override: item.custom_or_cots_override, purchased: item.is_purchased };
+    }
+    for (const [versionId, lines] of edges) typeGraph.children[versionId] = lines.map((line) => ({ child: line.child_item_version_id, bought: line.is_bought_part }));
+    const resolved = resolveImportedPartTypes(typeGraph);
     const parts = new Map<string, ImportedCollectionPart>();
     const visited = new Set<string>();
-    const parentsOf = new Map<string, Set<string>>();
-    const visit = (id: string, inheritedPurchased: boolean, lineage: ImportedCollectionStep[]) => {
-      const visitKey = `${id}:${inheritedPurchased}`;
+    const visit = (id: string, inheritedPurchased: boolean) => {
+      const visitKey = id + ":" + String(inheritedPurchased);
       if (visited.has(visitKey)) return;
       visited.add(visitKey);
       for (const line of edges.get(id) ?? []) {
@@ -102,23 +135,17 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
           override: item.custom_or_cots_override,
           importedPurchased: inheritedPurchased || item.is_purchased || line.is_bought_part,
         });
-        const purchased = partType === "cots";
-        const parentItem = versions.get(id)?.item_id;
-        if (parentItem) parentsOf.set(item.id, (parentsOf.get(item.id) ?? new Set<string>()).add(parentItem));
-        const imported = item.is_purchased || line.is_bought_part;
-        if (item.kind !== "assembly" && item.id !== root.id) {
+        const type = resolved.get(item.id);
+        if (item.kind !== "assembly" && item.id !== root.id && type) {
           const existing = parts.get(item.id);
           parts.set(item.id, { itemId: item.id, name: item.display_name, partNumber: item.part_number,
-            override: item.custom_or_cots_override, imported, lineage,
-            jobFileId: version.job_file_id, ...(partType === "reference" ? { partType } : {}), purchased: Boolean(purchased || existing?.purchased), preview: previewByPart.get(version.source_part_id ?? "") ?? existing?.preview ?? null });
+            jobFileId: version.job_file_id, ...(type.partType === "reference" ? { partType: type.partType } : {}), purchased: type.purchased, preview: previewByPart.get(version.source_part_id ?? "") ?? existing?.preview ?? null });
         }
-        visit(version.id, Boolean(purchased), [...lineage, { itemId: item.id, override: item.custom_or_cots_override, imported }]);
+        visit(version.id, partType === "cots");
       }
     };
-    visit(row.root_item_version_id, false, []);
-    const multiple = (itemId: string) => (parentsOf.get(itemId)?.size ?? 0) > 1;
-    for (const part of parts.values()) if (multiple(part.itemId) || part.lineage?.some((step) => multiple(step.itemId))) part.shared = true;
-    return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: isCots({ override: root.custom_or_cots_override, importedPurchased: root.is_purchased }), jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
+    visit(row.root_item_version_id, false);
+    return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: isCots({ override: root.custom_or_cots_override, importedPurchased: root.is_purchased }), jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()], typeGraph }];
   });
 }
 
