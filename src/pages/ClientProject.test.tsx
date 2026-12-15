@@ -2348,6 +2348,16 @@ describe("offline quote options", () => {
     api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
     const client = createOfflineQuoteOptionsClient(scenario, api);
     render(buildProjectTree("/projects/project-1", client));
+    const queryKey = scenario === "cold open" ? "project-jobs" : "client-quote-workspace";
+    await waitFor(() => expect(client.getQueryCache().getAll().some(
+      (query) => query.queryKey[0] === queryKey && query.state.status === "pending" && query.state.fetchStatus === "paused",
+    )).toBe(true));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await waitFor(() => {
+      expect(within(screen.getByRole("region", { name: "Project summary" })).getByRole("status"))
+        .toHaveTextContent("Loading project parts…");
+      expect(screen.queryByText(/No active parts in this project/)).not.toBeInTheDocument();
+    });
     await expectOfflineQuoteOptionsRecovery(client, scenario, api);
   });
 

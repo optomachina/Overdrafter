@@ -1491,7 +1491,7 @@ const ClientProject = () => {
 
           <ProjectSummaryPanel
             summary={projectSummaryPanel}
-            isLoading={projectJobsQuery.isLoading || projectWorkspaceItemsQuery.isLoading}
+            isLoading={areQuoteOptionsLoading(projectJobsQuery, projectWorkspaceItemsQuery)}
             loadFailed={projectJobsQuery.isLoadingError || projectWorkspaceItemsQuery.isLoadingError}
           />
 
@@ -1502,7 +1502,7 @@ const ClientProject = () => {
                   <div role="alert" className="px-6 py-12 text-center text-muted-foreground">
                     Unable to load project parts. Please try again.
                   </div>
-                ) : projectJobsQuery.isLoading || projectWorkspaceItemsQuery.isLoading ? (
+                ) : areQuoteOptionsLoading(projectJobsQuery, projectWorkspaceItemsQuery) ? (
                   <div className="flex min-h-[240px] items-center justify-center">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
