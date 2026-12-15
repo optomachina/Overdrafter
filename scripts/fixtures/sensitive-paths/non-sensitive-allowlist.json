@@ -131,6 +131,8 @@
     "scripts/manage-ovd373-temporary-db-access.test.mjs",
     "scripts/merge-readback.mjs",
     "scripts/merge-readback.test.mjs",
+    "scripts/migration-drift.mjs",
+    "scripts/migration-drift.node-test.mjs",
     "scripts/ovd1035-contract-rollback.test.mjs",
     "scripts/ovd410-recovery-host-startup.sh",
     "scripts/ovd418-production-ledger-contract.mjs",
