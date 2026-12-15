@@ -11,7 +11,7 @@ describe("CI job selection", () => {
     [["supabase/migrations/example.sql"], ["lint", "test", "unit", "browser-test", "rls-deny-coverage", "ovd591-qualification", "ovd591-retention-qualification", "free-quote-sql-qualification", "migration-immutability"]],
     [["e2e/example.ts"], ["lint", "unit", "browser-test"]],
   ])("selects needed jobs for %s", (paths, expected) => expect(selected(paths)).toEqual(expected));
-  it.each([[], ["unknown.file"], ["package.json"], ["worker/package-lock.json"], ["src/vite.config.ts"], ["e2e/admin-operations.config.ts"], [".github/workflows/ci.yml"], ["shared/a.ts"], ["scripts/a.mjs"], ["docs/migration-drafts/a.md"], ["docs/sensitive-paths.json"], ["docs/agent-graph/a.md"], ["../src/a.ts"]])("runs all for uncertain or shared inputs %s", (paths) => expect(selected(paths)).toEqual(all()));
+  it.each([[], ["unknown.file"], ["package.json"], ["worker/package-lock.json"], ["src/vite.config.ts"], ["e2e/admin-operations.config.ts"], [".github/workflows/ci.yml"], ["shared/a.ts"], ["scripts/a.mjs"], ["docs/migration-drafts/a.md"], ["docs/sensitive-paths.json"], ["docs/agent-graph/a.md"], ["AGENTS.md"], ["CLAUDE.md"], ["worker/AGENTS.md"], ["WORKFLOW.md"], ["README.md"], ["supabase/functions/_shared/billingCatalog.ts"], ["../src/a.ts"]])("runs all for uncertain or shared inputs %s", (paths) => expect(selected(paths)).toEqual(all()));
   it.each(["push", "merge_group"])("runs all for %s", (event) => expect(selected(["docs/a.md"], event)).toEqual(all()));
   it("combines selections and sees both sides of renames", () => {
     const run = (_command, args) => { expect(args).toContain("--no-renames"); return "docs/a.md\0src/a.ts\0"; };
