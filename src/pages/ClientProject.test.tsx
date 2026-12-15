@@ -968,6 +968,19 @@ describe("ClientProject", () => {
     expect(inspector).toBeInTheDocument();
   });
 
+  it("shows an empty project without quote or selection claims", async () => {
+    api.fetchJobsByProject.mockResolvedValueOnce([]);
+
+    renderWithClient("/projects/project-1");
+
+    expect(await screen.findByText("This project has no active parts. Parts moved to Trash do not appear here.")).toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: "Project summary" });
+    expect(within(summary).getByText("No parts in this project yet. Add parts to start quoting.")).toBeInTheDocument();
+    expect(within(summary).queryByText("Every part in this project has at least one quote.")).not.toBeInTheDocument();
+    expect(within(summary).queryByText("A selection has been made for every quoted part.")).not.toBeInTheDocument();
+    expect(within(summary).queryByText(/establish the current project critical path/)).not.toBeInTheDocument();
+  });
+
   it("renders a project summary with spend, critical path, coverage, and spend distribution", async () => {
     const projectJobs = [
       createProjectJobFixture({

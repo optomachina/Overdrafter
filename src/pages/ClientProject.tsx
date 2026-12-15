@@ -269,6 +269,10 @@ function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: 
 }
 
 function buildProjectSummaryCallouts(summary: ProjectSummaryModel) {
+  if (summary.totalCount === 0) {
+    return ["No parts in this project yet. Add parts to start quoting."];
+  }
+
   const quoteCallout =
     summary.unquotedCount > 0
       ? `${formatPartCountLabel(summary.unquotedCount)}${summary.unquotedCount === 1 ? " has" : " have"} not been quoted yet.`
@@ -1483,7 +1487,11 @@ const ClientProject = () => {
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
                 ) : visibleJobs.length === 0 ? (
-                  <div className="px-6 py-12 text-center text-muted-foreground">No parts match the current project filter.</div>
+                  <div className="px-6 py-12 text-center text-muted-foreground">
+                    {activeFilter !== "all" || projectSearch.trim()
+                      ? "No parts match the current project filter."
+                      : "This project has no active parts. Parts moved to Trash do not appear here."}
+                  </div>
                 ) : (
                   <Table className="w-full min-w-[760px] text-foreground">
                   <TableHeader>
