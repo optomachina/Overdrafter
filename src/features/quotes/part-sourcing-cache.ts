@@ -31,7 +31,7 @@ export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemI
   }));
   if (ids.size === 0) return;
   // A read that started before the save could otherwise land afterwards and put the old type back.
-  await Promise.all(["job-imported-assembly", "imported-part-focus", "imported-part-collection"].map((key) => queryClient.cancelQueries({ queryKey: [key] })));
+  await Promise.all(["job-imported-assembly", "imported-part-focus", "imported-part-collection"].map((key) => queryClient.cancelQueries({ queryKey: [key] }, { revert: false })));
   const purchased = selection === "cots";
   queryClient.setQueriesData<ImportedAssembly | null>({ queryKey: ["job-imported-assembly"] }, (old) =>
     old ? { ...old, lines: old.lines.map((line) => (line.itemId && ids.has(line.itemId) ? { ...line, partType: selection, purchased } : line)) } : old,

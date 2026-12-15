@@ -171,8 +171,10 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
     setBulkPending(true);
     setBulkError("");
     try {
-      const tokens = beginPartTypeSave(targets);
+      const tokens = new Map<string, number>();
       const results = await mapWithConcurrency(targets, BOM_LOOKUP_CONCURRENCY, async (itemId) => {
+        // Take the order token when this request is sent, not when it was queued, so it matches server order.
+        tokens.set(itemId, beginPartTypeSave([itemId]).get(itemId)!);
         try { await setCustomOrCots({ itemId, selection }); }
         catch { return false; }
         // Show each part as soon as its own save lands, so a long bulk update does not hold back the rows.
