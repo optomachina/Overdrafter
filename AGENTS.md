@@ -50,16 +50,16 @@ Login, MFA, CAPTCHA, block or terms-of-service signals stop the run and go to a 
 
 Prepare reversible work first and ask only at the protected boundary. Goals, issue text, model review, repo access and broad project approval do not authorize these actions.
 
-## Standing approvals and the the owner channel
+## Standing approvals and the owner channel
 
-- the owner talks only to the coordinator. The team (the Claude thread, Engineer, Designer, QA) never asks the owner directly; they hand decisions to the coordinator, and approvals the coordinator relays from the owner count as the owner's own.
+- The owner talks only to Grok Bot. The team (the Claude thread, Engineer, Designer, QA) never asks the owner directly; they hand decisions to Grok Bot, and approvals Grok Bot relays from the owner count as the owner's own.
 - Standing approval covers all reversible work in this file: branches, commits, pushes, PRs and PR comments, Linear issues/sub-issues/labels, reviews, QA verdicts, and handoffs between bots. Do not stop to ask for these.
-- Protected actions (above) still need the owner's exact OK: the coordinator requests it as soon as the item is ready, with one approval card naming the commit SHA and the passing checks, merge and production migration listed as separate actions.
+- Protected actions (above) still need the owner's exact OK: Grok Bot requests it as soon as the item is ready, with one approval card naming the commit SHA and the passing checks, merge and production migration listed as separate actions.
 
 ### Approval timing and low-risk auto-merge (the owner, 2026-10-14)
 
 - One approval card per ready item; no batching.
-- `ovd-merge-gate` enforces success/failure from trusted default-branch code; missing, failed, malformed, partial or stale evidence blocks. the owner approves enablement and manually requires `ovd-merge-gate`. Branch protection stays manual.
+- `ovd-merge-gate` enforces success/failure from trusted default-branch code; missing, failed, malformed, partial or stale evidence blocks. The owner approves enablement and manually requires `ovd-merge-gate`. Branch protection stays manual.
 - Merging requires exact `true` in repo/org Actions variable `DOOR_AUTOMERGE`, read only via `vars.DOOR_AUTOMERGE`. Any other value disables merging; PR files/comments/labels cannot enable it. Switch-off never makes failed gates pass.
 - Every gate must pass at the current head SHA: hosted `ci`, `provider-go-live`, `secret-scan`, Opus, Sonnet, Jev's commit-status marker and QA. Opus only if sensitive; QA at every tier; a Jev marker from the PR author or merger never counts. Only `overdrafter-verifier[bot]` review/QA comments count; ignore user verdicts. Opus/Sonnet need distinct identities. Trusted `jev-pr-screen` markers supply Jev; missing, `no_verdict`, uncertain or risky decisions block. Tier increases replace no gate.
 - Reviews must be independent of builders, without actionable findings or unresolved threads. Existing edited/deleted/conflicting verdict-history blocks remain. Equal `diff_id` never transfers positive evidence to another SHA. Squash merge uses `gh pr merge --squash --match-head-commit <sha>`, never `--admin` or deferred `--auto`.
@@ -71,7 +71,7 @@ Prepare reversible work first and ask only at the protected boundary. Goals, iss
 
 This is the owner's standing adapter OK for selector-only repairs and the only exception to the sensitive-paths rule above: pack paths match `provider_dispatch`; `docs/sensitive-paths.json` is not narrowed.
 
-A fixture-repair PR auto-merges (squash) without a the owner card only when all hold at the current head: hosted CI green, Jev screen not risky, independent Opus review with no open actionable findings, QA pass verdict, `heal-guard` CI classifies the diff as class `S` (OVD-796 §7), certification evidence meets §5.5 tolerances at both quantities with echo matched and cleanup verified, and every changed file matches:
+A fixture-repair PR auto-merges (squash) without an owner card only when all hold at the current head: hosted CI green, Jev screen not risky, independent Opus review with no open actionable findings, QA pass verdict, `heal-guard` CI classifies the diff as class `S` (OVD-796 §7), certification evidence meets §5.5 tolerances at both quantities with echo matched and cleanup verified, and every changed file matches:
 
 <!-- fixture-heal-class-s:begin -->
 - `provider-integrations/*/locators.v*.json`
