@@ -80,6 +80,15 @@ describe("codexArgs and childEnv", () => {
     expect(() => codexArgs({ headDir: "/h" })).toThrow();
   });
 
+  it("disables project-doc loading so the PR head's AGENTS.md and AGENTS.override.md are not instructions", () => {
+    const args = codexArgs({ headDir: "/h", schemaPath: "/s.json", outPath: "/o.json" });
+    const overrides = args.flatMap((arg, i) => (args[i - 1] === "-c" ? [arg] : []));
+    expect(overrides).toContain("project_doc_max_bytes=0");
+    expect(overrides.filter((value) => value.startsWith("project_doc"))).toEqual(["project_doc_max_bytes=0"]);
+    // The override is applied before --cd, the only flag that points codex at the PR head.
+    expect(args.indexOf("project_doc_max_bytes=0")).toBeLessThan(args.indexOf("--cd"));
+  });
+
   it("passes only PATH, a private HOME and the key under CODEX_API_KEY", () => {
     const env = { PATH: "/bin", OPENAI_API_KEY: KEY, GITHUB_TOKEN: "x", VERIFIER_TOKEN: "y", CLAUDE_CODE_OAUTH_TOKEN: "z" };
     expect(childEnv(env, { home: "/w/home" })).toEqual({ PATH: "/bin", HOME: "/w/home", CODEX_HOME: "/w/home/.codex" });
@@ -127,6 +136,7 @@ describe("runCodexReview", () => {
     expect(env).not.toHaveProperty("OPENAI_API_KEY");
     expect(git.options.env).not.toHaveProperty("CODEX_API_KEY");
     expect(codex.args).toContain(env.HEAD_DIR);
+    expect(codex.args.slice(codex.args.indexOf("project_doc_max_bytes=0") - 1, codex.args.indexOf("project_doc_max_bytes=0") + 1)).toEqual(["-c", "project_doc_max_bytes=0"]);
     expect(codex.options.input).toContain("You are an independent code reviewer.");
     const schemaPath = codex.args[codex.args.indexOf("--output-schema") + 1];
     expect(JSON.parse(readFileSync(schemaPath, "utf8")).properties.findings.items.required).toContain("file");

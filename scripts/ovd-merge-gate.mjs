@@ -760,6 +760,9 @@ export function evaluateVerdicts(given = {}) {
  * (ALLOWED_AUTHORS), written by .github/workflows/jev-pr-screen.yml; the
  * merger exclusion stays, so an optomachina marker never counts.
  */
+/** Below this Jev confidence a marker counts only as an uncertain screen recorded as jevTier normal. */
+const MIN_JEV_CONFIDENCE = 0.5;
+
 export function jevGate(snapshot, sha, { writers = ALLOWED_AUTHORS, excluded = [] } = {}) {
   if (!HEX40.test(sha ?? "") || snapshot?.sha !== sha || !Array.isArray(snapshot?.statuses)) return { ok: false, tier: null };
   const dependent = new Set([...MERGER_LOGINS, ...list(excluded)].map(lower).filter(Boolean));
@@ -770,9 +773,12 @@ export function jevGate(snapshot, sha, { writers = ALLOWED_AUTHORS, excluded = [
     ? parseMarkerDescription(status.description) : null);
   // A rejected/risky marker cannot be hidden by an older or weaker success. A low confidence
   // is no rejection: jev-pr-screen writes an uncertain answer only as jevTier normal, and only
-  // when neither Jev's choice nor the final tier is risky (markerFields).
+  // when neither Jev's choice nor the final tier is risky (markerFields). The gate checks that
+  // itself: a marker below MIN_JEV_CONFIDENCE counts only when its jevTier is normal.
   if (!markers.length || markers.some((marker) => marker?.model !== JEV_MODEL || marker.screener !== SCREENER_ID
-      || marker.jevTier === "risky")) return { ok: false, tier: null };
+      || marker.jevTier === "risky" || (marker.confidence < MIN_JEV_CONFIDENCE && marker.jevTier !== "normal"))) {
+    return { ok: false, tier: null };
+  }
   const tiers = ["low", "normal", "risky"];
   return { ok: true, tier: tiers[Math.max(...markers.map((marker) => tiers.indexOf(marker.tier)))] };
 }

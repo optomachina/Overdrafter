@@ -64,7 +64,11 @@ export function strictSchema(schema) {
   return out;
 }
 
-/** `codex exec` arguments: read-only sandbox, no web search, ephemeral, prompt on stdin. */
+/**
+ * `codex exec` arguments: read-only sandbox, no web search, ephemeral, prompt on stdin.
+ * `project_doc_max_bytes=0` stops codex from loading the PR head's AGENTS.md or
+ * AGENTS.override.md as standing instructions; the PR under review must not steer its reviewer.
+ */
 export function codexArgs({ headDir, schemaPath, outPath }) {
   if (!headDir || !schemaPath || !outPath) throw new Error("headDir, schemaPath and outPath are required");
   return [
@@ -77,6 +81,7 @@ export function codexArgs({ headDir, schemaPath, outPath }) {
     "--color", "never",
     "-c", 'web_search="disabled"',
     "-c", 'shell_environment_policy.inherit="core"',
+    "-c", "project_doc_max_bytes=0",
     "--cd", headDir,
     "--output-schema", schemaPath,
     "--output-last-message", outPath,

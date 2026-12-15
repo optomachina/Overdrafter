@@ -2094,6 +2094,18 @@ describe("enforced automerge gates", () => {
     expect(errors({commitStatuses:{sha:HEAD,statuses:[{...lowConfidence("normal","normal"),description:"v3 tier=low jev=normal c=0.3"}]}})).toContain("jev_not_pass");
   });
 
+  it("below confidence 0.5 only a jevTier normal marker counts; a low or risky jevTier blocks", () => {
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("normal","normal",0.49)]}})).toEqual([]);
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("low","low")]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("normal","low")]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("low","low",0.49)]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("risky","risky")]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[jevStatus(),lowConfidence("low","low")]}})).toContain("jev_not_pass");
+    // At 0.5 and above the jevTier is Jev's confident answer; risky still blocks.
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("low","low",0.5)]}})).toEqual([]);
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("risky","risky",0.9)]}})).toContain("jev_not_pass");
+  });
+
   describe("PASS_NOTES findings", () => {
     const finding = (severity) => ({severity,file:"src/a.ts",line:3,summary:`${severity} item`});
     const withReviewer = (value) => [posted(verdict()), posted(value), posted(verdict({role:"reviewer",family:"opus"}))];

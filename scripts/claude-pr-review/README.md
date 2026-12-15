@@ -111,6 +111,10 @@ are unchanged. A Codex `CHANGES_REQUIRED` blocks like any reviewer FAIL. A Codex
 a box (outside this workflow) is advisory only: only `overdrafter-verifier[bot]` verdicts count,
 and that App's key exists only in GitHub secrets.
 
+### Residual risk
+
+The Codex seat runs an LLM agent over the PR head with the model API key held by the codex process. The step is read-only, has no network egress beyond the model API, and only runs for same-repo, non-fork PRs, whose authors already have write access. The key reaches only that step. The output scrub (exact and encoded forms of the key, and sk-style tokens) is a compensating control; it cannot catch a key that is split across fields. Adding the `OPENAI_API_KEY` secret is therefore an owner decision: use a key with a low spend cap, and rotate it if a review ever looks odd. The codex install is version-pinned with `--ignore-scripts` but is not hash-verified.
+
 ## One verdict per seat and head
 
 `post-verdicts.mjs` posts at most one verdict per head SHA, role and verifier id
