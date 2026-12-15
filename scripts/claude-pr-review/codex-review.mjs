@@ -213,7 +213,8 @@ export function runCodexReview({ env = process.env, spawn = spawnSync, readFd } 
   const prompt = codexPrompt(readFileSync(promptPath, "utf8"), { diffPath, baseSha });
   const run = spawn(codexBin, codexArgs({ headDir, schemaPath, outPath: last }), {
     input: prompt,
-    stdio: ["pipe", "inherit", "inherit"],
+    // Codex output never reaches the job log: only the scrubbed last message is kept.
+    stdio: ["pipe", "ignore", "ignore"],
     env: childEnv(env, { home, apiKey }),
     timeout: CODEX_TIMEOUT_MS,
   });
