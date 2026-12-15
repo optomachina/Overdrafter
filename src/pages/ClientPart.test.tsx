@@ -14,7 +14,8 @@ import { deriveFanoutApprovalReference } from "@/features/quotes/provider-fanout
 import ClientPart from "./ClientPart";
 import { createQuoteDisplayCode } from "@/features/quotes/quote-intelligence-view-model";
 
-const importedPreview = vi.hoisted(() => ({ realViewer: false, fetchAssembly: vi.fn(), conversion: vi.fn() }));
+const importedPreview = vi.hoisted(() => ({ realViewer: false, fetchAssembly: vi.fn(), fetchParts: vi.fn(), conversion: vi.fn() }));
+vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: importedPreview.fetchParts }));
 vi.mock("@/features/quotes/api/cad-import-assembly-api", () => ({ fetchImportedAssembly: importedPreview.fetchAssembly }));
 vi.mock("@/features/native-conversion/use-native-conversion", () => ({
   useNativeConversion: (...args: unknown[]) => importedPreview.conversion(...args) ?? { data: null, isLoading: false },
@@ -616,7 +617,7 @@ vi.mock("@/components/quotes/PartViewerRow", async (importOriginal) => {
           data-testid="part-viewer-row"
         />
       ) : (
-        <div data-testid="part-viewer-row">Viewer row</div>
+        <div data-testid="part-viewer-row" data-file={props.cadFile?.id} data-item={props.itemKey} data-bom={Boolean(props.onAssemblyBom)}>Viewer row</div>
       );
     },
   };
@@ -1125,6 +1126,7 @@ describe("ClientPart", () => {
     vi.resetAllMocks();
     importedPreview.realViewer = false;
     importedPreview.fetchAssembly.mockResolvedValue(null);
+    importedPreview.fetchParts.mockResolvedValue([]);
     fileLookup.mockResolvedValue(null);
     mockQuoteCollectionMode.automaticEnabled = true;
     mockQuoteCollectionMode.state = "eligible";
@@ -1303,6 +1305,54 @@ describe("ClientPart", () => {
     const blocker = "This part is marked COTS and is not sent for fabrication quotes.";
     if (quoteDisabled) expect(screen.getAllByText(blocker).length).toBeGreaterThan(0);
     else expect(screen.queryByText(blocker)).not.toBeInTheDocument();
+  });
+
+  it("opens a focused imported part with its own viewer and a link to its assembly", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const root = mockPartWithCadFile({ original_name: "assembly.step" });
+    const child = { ...root, id: "child-file", original_name: "child.step" };
+    importedPreview.fetchAssembly.mockResolvedValue({ name: "Assembly", jobFileId: root.id, lines: [], warnings: [], placements: 1, status: "succeeded" });
+    importedPreview.fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", parts: [{ itemId: "child", name: "Child part", partNumber: "P-123", jobFileId: child.id, preview: null }] }]);
+    fileLookup.mockResolvedValue(child);
+    renderWithClient("/assemblies/job-1?item=child&app=ios");
+    expect(await screen.findByRole("heading", { level: 1, name: /Child part.*P-123/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-file", child.id));
+    expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-item", "job-1:child");
+    expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-bom", "false");
+    expect(screen.getByRole("link", { name: "Part of Assembly" })).toHaveAttribute("href", "/assemblies/job-1?app=ios");
+    expect(lastShellProps?.title).toContain("Child part");
+  });
+
+  it("uses the child thumbnail when its file cannot be resolved", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const root = mockPartWithCadFile({ original_name: "assembly.step" });
+    importedPreview.fetchAssembly.mockResolvedValue({ name: "Assembly", jobFileId: root.id, lines: [], warnings: [], placements: 1, status: "succeeded" });
+    importedPreview.fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", parts: [{ itemId: "child", name: "Child part", partNumber: null, jobFileId: "missing", preview: { id: "thumbnail", storage_bucket: "previews", storage_path: "child.png", mime_type: "image/png" } }] }]);
+    renderWithClient("/assemblies/job-1?item=child");
+    await screen.findByRole("heading", { level: 1, name: "Child part" });
+    await waitFor(() => expect(storedFile.downloadStoredFileBlob).toHaveBeenCalledWith(expect.objectContaining({ storage_path: "child.png" })));
+    expect(screen.queryByTestId("part-viewer-row")).not.toBeInTheDocument();
+  });
+
+  it("keeps the assembly viewer when the selected item is missing", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const root = mockPartWithCadFile({ original_name: "assembly.step" });
+    importedPreview.fetchAssembly.mockResolvedValue({ name: "Assembly", jobFileId: root.id, lines: [], warnings: [], placements: 0, status: "succeeded" });
+    renderWithClient("/assemblies/job-1?item=missing");
+    expect(await screen.findByText(/This imported part could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-file", root.id);
+    expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-bom", "true");
+  });
+
+  it("keeps the assembly viewer and title without an item", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    const root = mockPartWithCadFile({ original_name: "assembly.step" });
+    importedPreview.fetchAssembly.mockResolvedValue({ name: "Assembly", jobFileId: root.id, lines: [], warnings: [], placements: 0, status: "succeeded" });
+    renderWithClient("/assemblies/job-1");
+    await waitFor(() => expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-file", root.id));
+    expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-bom", "true");
+    expect(lastShellProps?.title).toBe("Assemblies / BRKT-001 rev A");
+    expect(importedPreview.fetchParts).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("previews the imported root with a reused file outside the current job: %s", async (reused) => {

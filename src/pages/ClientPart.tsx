@@ -1,9 +1,11 @@
+import { useFocusedImportedPart } from "@/features/quotes/use-focused-imported-part";
+import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
 import { useImportedJobFile } from "@/features/quotes/use-imported-job-file";
 import { SingleTrashDialog } from "@/features/trash/SingleTrashDialog";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useMatch, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useMatch, useSearchParams } from "react-router-dom";
 import {
   Archive,
   Bell,
@@ -460,6 +462,8 @@ const ClientPart = () => {
   const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(selectedQuoteOption?.key ?? null);
   // /assemblies/:jobId renders this page under the Assemblies destination.
   const underAssemblies = Boolean(useMatch("/assemblies/:jobId"));
+  const location = useLocation();
+  const focusedItemId = searchParams.get("item");
   const layoutMode = useDetailLayoutMode();
   // The bottom panel / narrow tab the user picked; null follows the page default (BOM for assemblies).
   const [requestedPanelTab, setPanelTab] = useState<string | null>(null);
@@ -474,6 +478,12 @@ const ClientPart = () => {
   const importedRootFile = useImportedJobFile(importedAssembly.data?.jobFileId, partDetail?.files ?? [],
     importPreviewEnabled && Boolean(partDetail) && !importedAssembly.isError);
   const previewCadFile = importedRootFile ?? cadFile;
+  const focused = useFocusedImportedPart(jobId, focusedItemId, partDetail?.files ?? [], importPreviewEnabled && Boolean(importedAssembly.data));
+  const focusedPart = focused.part;
+  const focusedTitle = focusedPart ? [focusedPart.name, focusedPart.partNumber].filter(Boolean).join(" · ") : displayPartTitle;
+  const parentSearch = new URLSearchParams(location.search);
+  parentSearch.delete("item");
+  const parentHref = `${location.pathname}${parentSearch.size ? `?${parentSearch}` : ""}${location.hash}`;
   // The 3D viewer's STEP counts, tagged with the converted STEP they were read from; the assembly section drops them
   // once the conversion's output changes (a reconversion), so old counts never combine with a new report.
   const [assemblyBom, setAssemblyBom] = useState<KeyedStepBom | null>(null);
@@ -587,7 +597,6 @@ const ClientPart = () => {
     return null;
   }
 
-  const focusedItemId = searchParams.get("item");
   const focusedImportedLine = importedAssembly.data?.lines.find((line) => line.itemId === focusedItemId);
   const jobIsCots = isCots({ override: readCustomOrCotsOverride(partDetail?.job) });
   const quoteRequestViewModel =
@@ -1039,12 +1048,15 @@ const ClientPart = () => {
     </section>
   ) : null;
 
-  const viewer = (
+  const viewer = focusedPart && !focused.isFileLoading && !focused.file ? (
+    <div className="h-full w-full"><CadPreviewThumbnail asset={focusedPart.preview} fallbackSource={null} /></div>
+  ) : (
     <PartViewerRow
+      key={focusedPart && !focused.isFileLoading ? `${jobId}:${focusedPart.itemId}` : jobId}
       layout="fill"
-      itemKey={jobId}
-      cadFile={previewCadFile}
-      drawingFile={drawingFile}
+      itemKey={focusedPart && !focused.isFileLoading ? `${jobId}:${focusedPart.itemId}` : jobId}
+      cadFile={focusedPart && !focused.isFileLoading ? focused.file : previewCadFile}
+      drawingFile={focusedPart && !focused.isFileLoading ? null : drawingFile}
       drawingPreview={drawingPreview}
       drawingPdfUrl={drawingPdfUrl}
       drawingPreviewPageUrls={drawingPreviewPageUrls}
@@ -1053,8 +1065,8 @@ const ClientPart = () => {
       drawingPreviewStatusMessage={drawingPreviewStatusMessage}
       isLoading={isDrawingPreviewLoading}
       onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
-      referenceActions={assemblyReferenceActions}
-      onAssemblyBom={(bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
+      referenceActions={focusedPart ? undefined : assemblyReferenceActions}
+      onAssemblyBom={focusedPart ? undefined : (bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
     />
   );
 
@@ -1168,7 +1180,7 @@ const ClientPart = () => {
 
   const bomPane = partDetail ? (
     <div className="space-y-3">
-      <ImportedAssemblyPanel jobId={jobId} files={partDetail.files} className="border-0 bg-transparent p-0" />
+      <ImportedAssemblyPanel focusDetail={false} jobId={jobId} files={partDetail.files} className="border-0 bg-transparent p-0" />
       <AssemblyDetailSection
         cadFile={cadFile}
         stepBom={assemblyBom}
@@ -1382,11 +1394,12 @@ const ClientPart = () => {
             <span aria-hidden="true" className="hidden text-muted-foreground lg:inline">/</span>
           </>
         ) : null}
+        {focusedPart && importedAssembly.data ? <Link to={parentHref} className="text-xs text-muted-foreground underline">Part of {importedAssembly.data.name}</Link> : null}
         <h1
           className="min-w-[6.5rem] truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
-          title={presentation?.description ?? undefined}
+          title={focusedPart?.name ?? presentation?.description ?? undefined}
         >
-          {displayPartTitle || "Part"}
+          {focusedTitle || "Part"}
         </h1>
         {sourcingControl}
       </nav>
@@ -1514,7 +1527,7 @@ const ClientPart = () => {
       />
       <QuoteIntelligenceShell
         layout="fixed"
-        title={underAssemblies ? `Assemblies / ${displayPartTitle || "Assembly"}` : displayPartTitle || "Part"}
+        title={underAssemblies ? `Assemblies / ${focusedTitle || "Assembly"}` : focusedTitle || "Part"}
         foundingBetaAccess={{
           organizationId: partDetail?.job.organization_id,
           userId: user.id,
