@@ -115,8 +115,12 @@ export function validateOvd419ServiceRootAnnotations(value, expectedUrl) {
   if (value[optional[5]] !== undefined) requireValue(value[optional[5]] === "false");
 }
 
-/** Validate the closed source-defined metadata on a full Service template. */
-export function validateOvd419ServiceTemplateMetadata(value) {
+/**
+ * Validate the closed source-defined metadata on a full Service template.
+ * Drain mode pins request-based CPU ("true"); otherwise CPU stays always-on ("false").
+ */
+export function validateOvd419ServiceTemplateMetadata(value, { drainMode = false } = {}) {
+  requireValue(typeof drainMode === "boolean");
   shape(value, ["annotations", "labels"]);
   validateOvd419ResourceLabels(value.labels);
   const annotations = value.annotations;
@@ -129,7 +133,7 @@ export function validateOvd419ServiceTemplateMetadata(value) {
   const shared = Object.fromEntries(Object.entries(annotations)
     .filter(([key]) => [...routing, ...generic, "run.googleapis.com/execution-environment"].includes(key)));
   validateOvd419ResourceAnnotations(shared, { network: true });
-  requireValue(annotations[service[0]] === "1" && annotations[service[1]] === "false"
+  requireValue(annotations[service[0]] === "1" && annotations[service[1]] === (drainMode ? "true" : "false")
     && annotations[service[2]] === "gen2");
   if (annotations["autoscaling.knative.dev/minScale"] !== undefined) {
     requireValue(annotations["autoscaling.knative.dev/minScale"] === "0");

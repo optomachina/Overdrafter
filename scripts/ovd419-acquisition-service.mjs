@@ -103,8 +103,10 @@ function snapshotEnvironment(entry, name) {
   } else requireValue(/^[1-9]\d{0,9}$/.test(entry.value));
 }
 
+const DRAIN_FLAG = "WORKER_DRAIN_ON_REQUEST";
+
 function environment(entries, packet) {
-  requireValue(Array.isArray(entries) && entries.length === 19);
+  requireValue(Array.isArray(entries) && (entries.length === 19 || entries.length === 20));
   const byName = new Map();
   for (const entry of entries) {
     requireValue(entry !== null && typeof entry === "object" && Object.getPrototypeOf(entry) === Object.prototype
@@ -130,9 +132,15 @@ function environment(entries, packet) {
   };
   const snapshots = ["XOMETRY_PROFILE_SNAPSHOT_BUCKET", "XOMETRY_PROFILE_SNAPSHOT_OBJECT",
     "XOMETRY_PROFILE_SNAPSHOT_MAX_BYTES"];
-  const expected = new Set([...Object.keys(fixed), ...snapshots, "SUPABASE_SERVICE_ROLE_KEY"]);
+  // The drain flag is the only optional entry. Unlike the verifier, which treats
+  // a non-literal flag as non-drain, this closed contract rejects any present
+  // flag that is not one plain literal "on": duplicates, secret sources and other values.
+  const drainMode = byName.has(DRAIN_FLAG);
+  const expected = new Set([...Object.keys(fixed), ...snapshots, "SUPABASE_SERVICE_ROLE_KEY",
+    ...(drainMode ? [DRAIN_FLAG] : [])]);
   requireValue(byName.size === expected.size && [...byName.keys()].every(name => expected.has(name)));
   for (const [name, value] of Object.entries(fixed)) directEnvironment(byName.get(name), value);
+  if (drainMode) directEnvironment(byName.get(DRAIN_FLAG), "on");
   for (const name of snapshots) snapshotEnvironment(byName.get(name), name);
   const secret = byName.get("SUPABASE_SERVICE_ROLE_KEY");
   shape(secret, ["name", "valueFrom"]); shape(secret.valueFrom, ["secretKeyRef"]);
@@ -143,6 +151,7 @@ function environment(entries, packet) {
     && (reference.key === "latest" || /^[1-9]\d{0,18}$/.test(reference.key))
     && ["latest", packet.baseline.secretVersion].includes(reference.key));
   return {
+    drainMode,
     workerBuild: byName.get("WORKER_BUILD_VERSION").value,
     snapshotScope: {
       bucket: byName.get(snapshots[0]).value,
@@ -197,12 +206,14 @@ export function validateSyntheticFullService(raw, options) {
     shape(value.spec.traffic[0], ["latestRevision", "percent"]);
     requireValue(value.spec.traffic[0].latestRevision === true && value.spec.traffic[0].percent === 100);
     shape(value.spec.template, ["metadata", "spec"]);
-    validateOvd419ServiceTemplateMetadata(value.spec.template.metadata);
     const template = value.spec.template.spec;
     shape(template, ["containerConcurrency", "containers", "serviceAccountName", "timeoutSeconds"]);
-    requireValue(template.containerConcurrency === 1 && template.serviceAccountName === NETWORK.serviceAccount
-      && template.timeoutSeconds === 3600 && Array.isArray(template.containers) && template.containers.length === 1);
+    requireValue(Array.isArray(template.containers) && template.containers.length === 1);
+    // Drain mode comes only from the validated container environment, never from options.
     const service = container(template.containers[0], options.packet);
+    validateOvd419ServiceTemplateMetadata(value.spec.template.metadata, { drainMode: service.drainMode });
+    requireValue(template.containerConcurrency === (service.drainMode ? 4 : 1)
+      && template.serviceAccountName === NETWORK.serviceAccount && template.timeoutSeconds === 3600);
     return frozen({
       schema: "OVD419-SYNTHETIC-FULL-SERVICE-NOT-AUTHORITY-v1",
       kind: "service",
