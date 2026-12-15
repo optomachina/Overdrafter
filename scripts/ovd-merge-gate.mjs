@@ -775,6 +775,116 @@ export function jevGate(snapshot, sha, { writers = ALLOWED_AUTHORS, excluded = [
   return { ok: true, tier: tiers[Math.max(...markers.map((marker) => tiers.indexOf(marker.tier)))] };
 }
 
+// This deliberately accepts a small, unambiguous subset of column syntax. Unknown
+// SQL, including expressions and quoted identifiers, remains subject to approval.
+export function isAdditiveMigrationSql(text) {
+  if (typeof text !== "string") return false;
+  const token = /\s+|--[^\n]*(?:\n|$)|\/\*(?:[^*]|\*(?!\/))*\*\/|'(?:''|[^'])*'|[A-Za-z_][A-Za-z_0-9$]*|\d+(?:\.\d+)?|[(),;.\[\]-]/gy;
+  const tokens = [];
+  let pos = 0;
+  while (pos < text.length) {
+    token.lastIndex = pos;
+    const match = token.exec(text);
+    if (!match) return false;
+    pos = token.lastIndex;
+    if (match[0].startsWith("'") && match[0].includes("\\")) return false;
+    if (!/^(?:\s|--|\/\*)/.test(match[0])) tokens.push(match[0]);
+  }
+  const ident = "[A-Za-z_][A-Za-z_0-9]*";
+  const name = `(?:public \\. )?${ident}`;
+  // Types and defaults are intentionally restricted to avoid accepting executable
+  // expressions or table constraints as column definitions.
+  const type = `(?:double precision|character varying|(?:timestamp|time) (?:with|without) time zone|${ident})`;
+  const column = new RegExp(`^${ident} ${type}(?: \\( \\d+(?: , \\d+)? \\))?(?: \\[ \\])?(?: (?:NOT NULL|NULL|PRIMARY KEY|UNIQUE|DEFAULT (?:NULL|TRUE|FALSE|-?\\d+(?:\\.\\d+)?|'(?:''|[^'])*')))*$`, "i");
+  const forbidden = /\b(?:DROP|RENAME|ALTER|GRANT|REVOKE|POLICY|ROW|LEVEL|SECURITY|DEFINER|CREATE|FUNCTION|PROCEDURE|TRIGGER|VIEW|TYPE|EXTENSION|SCHEMA|ROLE|SET|DO|INSERT|UPDATE|DELETE|TRUNCATE|COPY|REFERENCES|SELECT|CONSTRAINT|CHECK|GENERATED|COLLATE)\b/i;
+  function columns(parts, add) {
+    let depth = 0, start = 0;
+    const groups = [];
+    for (let i = 0; i <= parts.length; i++) {
+      if (parts[i] === "(") depth++;
+      if (parts[i] === ")" && --depth < 0) return false;
+      if (i === parts.length || (parts[i] === "," && depth === 0)) {
+        groups.push(parts.slice(start, i)); start = i + 1;
+      }
+    }
+    if (depth !== 0 || !groups.length) return false;
+    return groups.every((group) => {
+      if (add) {
+        if (group.shift()?.toUpperCase() !== "ADD" || group.shift()?.toUpperCase() !== "COLUMN") return false;
+        if (group[0]?.toUpperCase() === "IF" && group[1]?.toUpperCase() === "NOT" && group[2]?.toUpperCase() === "EXISTS") group.splice(0, 3);
+      }
+      const value = group.join(" ");
+      // Ignore literals when checking reserved words; their contents are inert.
+      const bare = value.replace(/'(?:''|[^'])*'/g, "''");
+      if (forbidden.test(bare) || !column.test(value)) return false;
+      const constraints = bare.match(/\b(?:NOT NULL|PRIMARY KEY|UNIQUE|DEFAULT|NULL)\b/gi) ?? [];
+      const kinds = constraints.map((item) => item.toUpperCase()).filter((item, index, all) => !(item === "NULL" && index > 0 && all[index - 1]?.toUpperCase() === "DEFAULT"));
+      return new Set(kinds).size === kinds.length && !(kinds.includes("NULL") && kinds.includes("NOT NULL"));
+    });
+  }
+  const created = new Map();
+  const tableKey = (value) => value.replace(/^public \. /i, "").toLowerCase();
+  let start = 0, operations = 0, transaction = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] !== ";") continue;
+    const statement = tokens.slice(start, i); start = i + 1;
+    const line = statement.join(" ");
+    if (/^BEGIN$/i.test(line)) {
+      if (transaction !== 0 || operations) return false;
+      transaction = 1; continue;
+    }
+    if (/^COMMIT$/i.test(line)) {
+      if (transaction !== 1 || !operations) return false;
+      transaction = 2; continue;
+    }
+    if (transaction === 2) return false;
+    const create = new RegExp(`^CREATE TABLE (?:IF NOT EXISTS )?(${name}) \\( `, "i").exec(line);
+    const rls = new RegExp(`^ALTER TABLE (${name}) (ENABLE|FORCE) ROW LEVEL SECURITY$`, "i").exec(line);
+    const alter = new RegExp(`^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${name}) `, "i").exec(line);
+    if (create && statement.at(-1) === ")") {
+      const prefix = create[0].trim().split(" ").length;
+      if (!columns(statement.slice(prefix, -1), false)) return false;
+      const key = tableKey(create[1]);
+      if (created.has(key)) return false;
+      created.set(key, false);
+    } else if (rls) {
+      const key = tableKey(rls[1]);
+      if (!created.has(key)) return false;
+      if (rls[2].toUpperCase() === "ENABLE") {
+        if (created.get(key)) return false;
+        created.set(key, true);
+      }
+    } else if (alter) {
+      const prefix = alter[0].trim().split(" ").length;
+      if (!columns(statement.slice(prefix), true)) return false;
+    } else return false;
+    operations++;
+  }
+  return start === tokens.length && operations > 0 && transaction !== 1 && [...created.values()].every(Boolean);
+}
+
+export function additiveSchemaExemption(files, classification, readFileText) {
+  if (!Array.isArray(files) || !files.length || classification?.status !== "ok" ||
+      !Array.isArray(classification.classes) || !classification.classes.length ||
+      classification.classes.some((c) => !["schema", "migrations"].includes(c)) ||
+      !Array.isArray(classification.files) || typeof readFileText !== "function") return [];
+  const paths = [];
+  for (const file of files) {
+    const matches = classification.files.filter((entry) => entry?.path === file?.filename);
+    if (matches.length !== 1 || !Array.isArray(matches[0].classes)) return [];
+    const classes = matches[0].classes;
+    if (classes.some((c) => !["schema", "migrations"].includes(c) || !classification.classes.includes(c))) return [];
+    if (!classes.length) {
+      if (changedPaths(file).some((path) => /^supabase\/migrations\//i.test(path))) return [];
+      continue;
+    }
+    if (file.status !== "added" || file.previous_filename || !/^supabase\/migrations\/[^/]+\.sql$/.test(file.filename)) return [];
+    try { if (!isAdditiveMigrationSql(readFileText(file.filename))) return []; } catch { return []; }
+    paths.push(file.filename);
+  }
+  return paths.length && classification.classes.every((c) => classification.files.some((f) => f.classes?.includes(c))) ? paths : [];
+}
+
 /** Detector classes that hold the PR, whatever the reviews say. */
 const CLASS_HOLDS = Object.freeze([
   ["gate_machinery", "gate_machinery"],
@@ -815,8 +925,11 @@ function fileHolds(file) {
 }
 
 /** Held work never qualifies for this lane, even with approval comments. */
-export function heldCategories(files, classification) {
-  return [...new Set([...classificationHolds(files, classification), ...list(files).flatMap(fileHolds)])];
+export function heldCategories(files, classification, additiveFiles = []) {
+  const classHolds = classificationHolds(files, classification).filter((hold) => hold !== "prod_db_migration" || !additiveFiles.length || list(classification?.held_categories).includes(hold));
+  const fileResults = list(files).flatMap((file) => additiveFiles.includes(file.filename)
+    ? heldContent(typeof file.patch === "string" ? file.patch : "") : fileHolds(file));
+  return [...new Set([...classHolds, ...fileResults])];
 }
 
 const reviewModel = (entry) => {
@@ -1097,7 +1210,9 @@ export function evaluate(given = {}) {
   const builders = [input.prAuthor, ...list(input.commits).flatMap((commit) => [commit?.author?.login, commit?.committer?.login])];
   const jev = jevGate(input.commitStatuses, input.headSha, { writers: input.jevWriters ?? ALLOWED_AUTHORS, excluded: builders });
   if (!jev.ok) reasons.push({ code: "jev_not_pass", detail: "missing, no_verdict, stale, uncertain, risky or non-independent jev-pr-screen marker (a marker from the PR author, a committer or the merger never counts)" });
-  const held = heldCategories(input.changedFiles, input.classification);
+  const additiveFiles = classifierProblem(input.classification, input.headSha, list(input.changedFiles)) ? [] :
+    additiveSchemaExemption(input.changedFiles, input.classification, (path) => input.headFileTexts?.[path]);
+  const held = heldCategories(input.changedFiles, input.classification, additiveFiles);
   for (const category of held) reasons.push({ code: `held:${category}`, detail: `held category ${category} requires Blaine's separate operation` });
   // Opus is required only on sensitive (high-risk) PRs: those whose changed paths match
   // docs/sensitive-paths.json, the same list the hosted Claude review uses to choose its
@@ -1122,12 +1237,14 @@ export function evaluate(given = {}) {
   if (!threadsResolved(input.reviewThreads, input.headSha)) reasons.push({ code: "threads_unresolved", detail: "review threads are unresolved, unknown or stale" });
   // Sensitive-list work keeps its approval_missing reasons: Blaine's per-head
   // approval record is never waived (council 6538642259, Opus 6534928475 finding 1).
-  summary.reasons = dedupeReasons([...summary.reasons, ...reasons]);
+  summary.reasons = dedupeReasons([...summary.reasons.filter((reason) => !(additiveFiles.length && ["approval_missing:schema", "approval_missing:migrations"].includes(reason.code))), ...reasons]);
   summary.gate = summary.reasons.length ? "fail" : "pass";
   summary.automerge = summary.gate === "pass" ? "eligible" : "blocked";
   summary.enforced = true;
   summary.tier = jev.tier;
   summary.held_categories = held;
+  summary.additive_schema = additiveFiles.length > 0;
+  summary.additive_schema_files = additiveFiles;
   summary.opus_required = opusRequired;
   return summary;
 }
@@ -1234,6 +1351,7 @@ export function formatSummary(summary) {
     `automerge: \`${summary.automerge}\``,
     "",
   ];
+  if (summary.additive_schema) lines.push(`additive_schema: ` + "`true`", "", ...list(summary.additive_schema_files).map((file) => `- ${oneLine(file)}`), "");
   for (const reason of summary.reasons) lines.push(`- \`${reason.code}\`: ${oneLine(reason.detail)}`);
   if (summary.reasons.length) lines.push("");
   const warnings = list(summary.warnings).filter((warning) => warning?.code !== "identity_not_enforced");
@@ -1466,7 +1584,7 @@ const MAX_SCAN_TOTAL_BYTES = 4 * 1024 * 1024;
  * Files are read one at a time (inSequence), so a large PR never fans out
  * hundreds of concurrent API reads.
  */
-async function scanHeldContent(pull) {
+async function scanHeldContent(pull, headFileTexts) {
   if (pull.files.length > MAX_SCAN_FILES) throw new Error(`held-content scan exceeds ${MAX_SCAN_FILES}-file ceiling`);
   const held = new Set();
   let scannedBytes = 0;
@@ -1477,6 +1595,7 @@ async function scanHeldContent(pull) {
     if (bytes > MAX_SCAN_FILE_BYTES) throw new Error(`held-content scan: ${file.filename} is ${bytes} bytes, over the ${MAX_SCAN_FILE_BYTES}-byte per-file ceiling`);
     scannedBytes += bytes;
     if (scannedBytes > MAX_SCAN_TOTAL_BYTES) throw new Error(`held-content scan: the changed files exceed the ${MAX_SCAN_TOTAL_BYTES}-byte total ceiling at ${file.filename}`);
+    headFileTexts[file.filename] = text;
     for (const hold of heldContent(text)) held.add(hold);
   }
   return [...held];
@@ -1493,7 +1612,8 @@ export async function classifyPull({ client, repo, pr, headSha, root, loadConfig
     if (!config) return { classification: { status: "error", sha: headSha, errors: configErrors ?? ["detector config did not load"] }, files: null };
     const pull = await fetchPullRequest(client, repo, pr, { expectedHeadSha: headSha });
     const result = await detectImpl({ ...pull, config, allowEmpty: pull.changedFiles === 0 });
-    result.held_categories = await scanHeldContent(pull);
+    const headFileTexts = Object.create(null);
+    result.held_categories = await scanHeldContent(pull, headFileTexts);
     const incomplete = pull.errors.length ? "the changed-file list is incomplete or stale" : null;
     const loosening = await gateLooseningForPull({ ...pull, baseRaw, sensitivePathsText, incomplete });
     result.gate_loosening = loosening.gateLoosening;
@@ -1507,7 +1627,7 @@ export async function classifyPull({ client, repo, pr, headSha, root, loadConfig
       result.errors.push(...loosening.errors);
       result.status = "error";
     }
-    return { classification: result, files: pull.files };
+    return { classification: result, files: pull.files, headFileTexts };
   } catch (error) {
     return { classification: { status: "error", sha: headSha, errors: [`classifier threw: ${error?.message ?? String(error)}`] }, files: null };
   }
@@ -1850,7 +1970,7 @@ export async function runGate({ client, repo, pr, sha, cwd, root, token, fetch =
   const verifiedEvidence = validHead && Array.isArray(comments) ? await verifyEvidence({ client, repo, comments, headSha }) : {};
   const deletedVerdicts = [...(prior ?? []), ...deletedVerdictsFromEvent(event)];
   const { diffId, error: diffIdError } = headDiffId({ pr, repo, headSha, baseRef: pull?.base?.ref, cwd, token, fetch, git, diff });
-  const { classification, files } = await classify({ client, repo, pr, headSha, root });
+  const { classification, files, headFileTexts } = await classify({ client, repo, pr, headSha, root });
   const requiredChecks = validHead ? await attempt(() => client.paginate(`/repos/${repo}/commits/${headSha}/check-runs?filter=all`, (data) => data?.check_runs)) : undefined;
   const statuses = validHead ? await attempt(() => client.paginate(`/repos/${repo}/commits/${headSha}/statuses`)) : undefined;
   const threads = reviewThreads ?? await attempt(() => readReviewThreads(client, repo, pr, headSha));
@@ -1879,6 +1999,7 @@ export async function runGate({ client, repo, pr, sha, cwd, root, token, fetch =
     prBody: typeof pull?.body === "string" ? pull.body : null,
     jevWriters,
     changedFiles: files,
+    headFileTexts,
     classification,
     mode: MODE,
     identity: IDENTITY,

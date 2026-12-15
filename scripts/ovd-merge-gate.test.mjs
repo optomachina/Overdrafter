@@ -3140,3 +3140,79 @@ describe("Sensitive Claude-built PR: second fresh Opus in place of Sonnet (OVD-1
     expect(found).not.toContain("opus_not_pass");
   });
 });
+
+describe("additive schema exemption", () => {
+  const file = { filename: "supabase/migrations/20261215000000_add.sql", status: "added" };
+  const sql = "BEGIN; CREATE TABLE public.items (id bigint PRIMARY KEY, name text NOT NULL); ALTER TABLE items ENABLE ROW LEVEL SECURITY; COMMIT;";
+  const classification = () => ({ ...okClassification([file], ["schema", "migrations"]), files: [{ path: file.filename, classes: ["schema", "migrations"] }] });
+  it.each([
+    sql,
+    "CREATE TABLE IF NOT EXISTS items (id integer); ALTER TABLE items ENABLE ROW LEVEL SECURITY;",
+    "ALTER TABLE IF EXISTS ONLY public.items ADD COLUMN IF NOT EXISTS name text;",
+    "ALTER TABLE items ADD COLUMN a integer, ADD COLUMN b numeric(10, 2);",
+    "-- comment\nCREATE TABLE items (name text DEFAULT 'hello'); ALTER TABLE items ENABLE ROW LEVEL SECURITY; /* comment */",
+    "CREATE TABLE Items (id int); ALTER TABLE public.ITEMS ENABLE ROW LEVEL SECURITY;",
+    "CREATE TABLE public.items (id int); ALTER TABLE public.items FORCE ROW LEVEL SECURITY; ALTER TABLE items ENABLE ROW LEVEL SECURITY;",
+    "CREATE TABLE a (id int); CREATE TABLE b (id int); ALTER TABLE b ENABLE ROW LEVEL SECURITY; ALTER TABLE a ENABLE ROW LEVEL SECURITY;",
+  ])("accepts supported SQL: %s", (value) => expect(gate.isAdditiveMigrationSql(value)).toBe(true));
+  it.each([
+    ["drop", "DROP TABLE items;"], ["rename", "ALTER TABLE items RENAME TO other;"],
+    ["alter column", "ALTER TABLE items ALTER COLUMN a TYPE text;"], ["grant", "GRANT SELECT ON items TO public;"],
+    ["revoke", "REVOKE SELECT ON items FROM public;"], ["policy", "CREATE POLICY p ON items USING (true);"],
+    ["rls", "ALTER TABLE items ENABLE ROW LEVEL SECURITY;"],
+    ["create without RLS", "CREATE TABLE items (id int);"],
+    ["RLS for another table", "CREATE TABLE items (id int); ALTER TABLE other ENABLE ROW LEVEL SECURITY;"],
+    ["RLS before create", "ALTER TABLE items ENABLE ROW LEVEL SECURITY; CREATE TABLE items (id int);"],
+    ["one of two tables without RLS", "CREATE TABLE a (id int); CREATE TABLE b (id int); ALTER TABLE a ENABLE ROW LEVEL SECURITY;"],
+    ["other schema create", "CREATE TABLE auth.items (id int); ALTER TABLE auth.items ENABLE ROW LEVEL SECURITY;"],
+    ["other schema alter", "ALTER TABLE storage.items ADD COLUMN id int;"],
+    ["other schema RLS", "CREATE TABLE items (id int); ALTER TABLE extensions.items ENABLE ROW LEVEL SECURITY;"],
+    ["disable RLS", "CREATE TABLE items (id int); ALTER TABLE items ENABLE ROW LEVEL SECURITY; ALTER TABLE items DISABLE ROW LEVEL SECURITY;"],
+    ["no force RLS", "CREATE TABLE items (id int); ALTER TABLE items ENABLE ROW LEVEL SECURITY; ALTER TABLE items NO FORCE ROW LEVEL SECURITY;"],
+    ["RLS IF EXISTS", "CREATE TABLE items (id int); ALTER TABLE IF EXISTS items ENABLE ROW LEVEL SECURITY;"],
+    ["RLS ONLY", "CREATE TABLE items (id int); ALTER TABLE ONLY items ENABLE ROW LEVEL SECURITY;"],
+    ["force existing table", "ALTER TABLE items FORCE ROW LEVEL SECURITY;"],
+    ["definer", "CREATE FUNCTION f() RETURNS int SECURITY DEFINER LANGUAGE sql AS 'SELECT 1';"],
+    ["do", "DO 'BEGIN NULL; END';"], ["insert", "INSERT INTO items VALUES (1);"],
+    ["dollar quote", "CREATE TABLE items (a text DEFAULT $$hello$$);"],
+    ["auth reference", "CREATE TABLE items (id uuid REFERENCES auth.users(id));"],
+    ["trailing garbage", "CREATE TABLE items (id int); nonsense"],
+    ["update", "UPDATE items SET id = 1;"], ["delete", "DELETE FROM items;"],
+    ["truncate", "TRUNCATE items;"], ["copy", "COPY items TO 'x';"],
+    ...["PROCEDURE", "TRIGGER", "VIEW", "TYPE", "EXTENSION", "SCHEMA", "ROLE"].map((kind) => [kind, `CREATE ${kind} x;`]),
+    ["set role", "SET ROLE admin;"], ["unterminated comment", "CREATE TABLE t (x int); /*"],
+    ["mixed action", "ALTER TABLE items ADD COLUMN x int, DROP COLUMN y;"],
+    ["backslash string", "CREATE TABLE items (x text DEFAULT 'a\\b');"],
+    ["duplicate constraint", "CREATE TABLE items (x text NOT NULL NOT NULL);"],
+  ])("rejects %s", (_name, value) => expect(gate.isAdditiveMigrationSql(value)).toBe(false));
+  it("rejects edits, removals, renames, missing content and additional sensitive classes", () => {
+    for (const status of ["modified", "removed", "renamed"]) expect(gate.additiveSchemaExemption([{ ...file, status }], classification(), () => sql)).toEqual([]);
+    expect(gate.additiveSchemaExemption([file], classification(), () => undefined)).toEqual([]);
+    expect(gate.additiveSchemaExemption([file], { ...classification(), classes: ["schema", "migrations", "auth"] }, () => sql)).toEqual([]);
+  });
+  it("uses classified head content through the full gate", async () => {
+    for (const content of [sql, "DROP TABLE items;"]) {
+      const api = fakeGithub({ files: [file], content, comments: passingComments() });
+      const result = await runCli(["evaluate", "--pr", "7", "--sha", HEAD, "--json"], api, { classify: classifyPull });
+      const summary = JSON.parse(result.out);
+      expect(summary.additive_schema).toBe(false);
+      expect(reasonCodes(summary)).toEqual(expect.arrayContaining(["held:prod_db_migration", "approval_missing:migrations"]));
+      if (content === sql) expect(summary.sensitive_classes).toContain("rls");
+    }
+  });
+  it("changes only the schema approval and migration hold in the enforced decision", () => {
+    const input = baseInput({ changedFiles: [file], classification: classification(), comments: passingComments(),
+      headFileTexts: { [file.filename]: sql }, requiredChecks: greenChecks(),
+      commitStatuses: { sha: HEAD, statuses: [jevStatus()] }, reviewThreads: { sha: HEAD, complete: true, threads: [] }, identity: "app" });
+    const result = gate.evaluate(input);
+    expect(result.gate).toBe("pass");
+    expect(result.additive_schema).toBe(true);
+    expect(result.additive_schema_files).toEqual([file.filename]);
+    expect(result.opus_required).toBe(true);
+    expect(formatSummary(result)).toContain(file.filename);
+    expect(reasonCodes(gate.evaluate({ ...input, requiredChecks: [] }))).toContain("ci_not_pass");
+    expect(reasonCodes(gate.evaluate({ ...input, classification: { ...classification(), held_categories: ["prod_db_migration"] } }))).toContain("held:prod_db_migration");
+    const rejected = gate.evaluate({ ...input, headFileTexts: { [file.filename]: "DROP TABLE items;" } });
+    expect(reasonCodes(rejected)).toEqual(expect.arrayContaining(["approval_missing:schema", "approval_missing:migrations", "held:prod_db_migration"]));
+  });
+});
