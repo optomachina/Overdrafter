@@ -336,7 +336,7 @@ describe("Playwright execution lane configuration", () => {
 
   it.each(["admin-operations", "quote-confirmation"])("uploads the cwd-relative JSON report and test output for %s", lane => {
     const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-    const browserJob = ci.split("  browser-test:")[1].split("\n  build:")[0];
+    const browserJob = ci.split("\n  browser-test:\n")[1].split("\n  build:")[0];
     const steps = browserJob.split("      - name:");
     const testStep = steps.find(step => step.includes(`--output=${lane}-results `));
     const uploadStep = steps.find(step => step.includes(`name: ${lane}-browser-evidence`));
@@ -366,7 +366,7 @@ describe("Playwright execution lane configuration", () => {
     expect(ci).toContain("run: npm run e2e:fixture");
     expect(ci).toContain("run: npm run e2e:authenticated");
     expect(ci).toContain("needs.browser-test.result");
-    expect(ci).toContain('[ "$BROWSER_TEST_RESULT" != "success" ]');
+    expect(ci).toContain('check browser-test "$BROWSER_TEST_NEEDED" "$BROWSER_TEST_RESULT"');
     expect(ci).toContain("needs.ovd420-recovery-egress-network.result");
   });
 });

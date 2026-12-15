@@ -157,7 +157,7 @@ describe("Free quote browser fixture contracts (not browser acceptance)", () => 
     const pkg = JSON.parse(read("../package.json"));
     expect(pkg.scripts["e2e:quote-confirmation"]).toContain("tsc --noEmit -p e2e/quote-confirmation/tsconfig.json && playwright test --config e2e/quote-confirmation/playwright.config.ts");
     const workflow = read("../.github/workflows/ci.yml");
-    const browserJob = workflow.split("  browser-test:")[1].split("\n  build:")[0];
+    const browserJob = workflow.split("\n  browser-test:\n")[1].split("\n  build:")[0];
     expect(browserJob).toContain("run: npm run e2e:quote-confirmation -- --output=quote-confirmation-results --reporter=line,json");
     expect(browserJob).not.toContain("continue-on-error");
     expect(workflow).toContain("needs.browser-test.result");

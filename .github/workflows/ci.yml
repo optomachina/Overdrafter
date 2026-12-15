@@ -24,7 +24,50 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lint: ${{ steps.select.outputs.lint }}
+      typecheck: ${{ steps.select.outputs.typecheck }}
+      test: ${{ steps.select.outputs.test }}
+      unit: ${{ steps.select.outputs.unit }}
+      browser-test: ${{ steps.select.outputs.browser-test }}
+      build: ${{ steps.select.outputs.build }}
+      rls-deny-coverage: ${{ steps.select.outputs.rls-deny-coverage }}
+      verify-worker: ${{ steps.select.outputs.verify-worker }}
+      extraction-gate: ${{ steps.select.outputs.extraction-gate }}
+      ovd420-recovery-egress-network: ${{ steps.select.outputs.ovd420-recovery-egress-network }}
+      ovd591-qualification: ${{ steps.select.outputs.ovd591-qualification }}
+      ovd591-retention-qualification: ${{ steps.select.outputs.ovd591-retention-qualification }}
+      free-quote-sql-qualification: ${{ steps.select.outputs.free-quote-sql-qualification }}
+      migration-immutability: ${{ steps.select.outputs.migration-immutability }}
+    steps:
+      - name: Checkout full history
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select jobs
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+        run: |
+          selection="$RUNNER_TEMP/ci-selection"
+          if [ "$CHECKOUT_OUTCOME" = success ] && node scripts/ci-job-selection.mjs "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA" > "$selection"; then
+            cat "$selection" >> "$GITHUB_OUTPUT"
+          else
+            for job in lint typecheck test unit browser-test build rls-deny-coverage verify-worker extraction-gate ovd420-recovery-egress-network ovd591-qualification ovd591-retention-qualification free-quote-sql-qualification migration-immutability; do echo "$job=true" >> "$GITHUB_OUTPUT"; done
+          fi
+
   lint:
+    if: ${{ always() && needs.changes.outputs.lint != 'false' }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -56,6 +99,8 @@ jobs:
         run: bash scripts/preflight.sh lint
 
   typecheck:
+    if: ${{ always() && needs.changes.outputs.typecheck != 'false' }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -72,7 +117,8 @@ jobs:
   # The contract, database and integration checks. The vitest suite runs in the
   # unit job. Only this job needs ovd591-qualification (for the policy tests).
   test:
-    needs: ovd591-qualification
+    if: ${{ always() && needs.changes.outputs.test != 'false' }}
+    needs: [changes, ovd591-qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -193,6 +239,8 @@ jobs:
   # shard installs the same tools. No vitest file uses the local Supabase stack;
   # the one suite that does (test:integration:quote) runs in the test job.
   unit:
+    if: ${{ always() && needs.changes.outputs.unit != 'false' }}
+    needs: changes
     # Pinned to noble: the OCR step below installs exact noble package versions,
     # so an ubuntu-latest image change must not break every PR.
     runs-on: ubuntu-24.04
@@ -267,6 +315,8 @@ jobs:
   # Pinned to noble: Playwright 1.58.2 has no Chromium build for ubuntu26.04-x64,
   # and ubuntu-latest now resolves to that image. The unit job is already pinned.
   browser-test:
+    if: ${{ always() && needs.changes.outputs.browser-test != 'false' }}
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -384,6 +434,8 @@ jobs:
           if-no-files-found: warn
 
   build:
+    if: ${{ always() && needs.changes.outputs.build != 'false' }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -409,6 +461,8 @@ jobs:
   # Baseline growth and edits to the checker or this job are reported as
   # gate_loosening (Grok Bot countersign + Blaine's card); report only.
   rls-deny-coverage:
+    if: ${{ always() && needs.changes.outputs.rls-deny-coverage != 'false' }}
+    needs: changes
     name: rls-deny-coverage
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -463,6 +517,8 @@ jobs:
           if-no-files-found: warn
 
   verify-worker:
+    if: ${{ always() && needs.changes.outputs.verify-worker != 'false' }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -493,6 +549,8 @@ jobs:
   # the job after emitting its line, and so does any non-gate step, which fails
   # ci in every mode.
   extraction-gate:
+    if: ${{ always() && needs.changes.outputs.extraction-gate != 'false' }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -594,6 +652,8 @@ jobs:
           if [ "$result" = "error" ]; then exit "$code"; fi
 
   ovd420-recovery-egress-network:
+    if: ${{ always() && needs.changes.outputs.ovd420-recovery-egress-network != 'false' }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -608,12 +668,18 @@ jobs:
         run: sudo bash scripts/verify-ovd420-recovery-egress-network.sh
 
   ovd591-qualification:
+    if: ${{ always() && needs.changes.outputs.ovd591-qualification != 'false' }}
+    needs: changes
     uses: ./.github/workflows/ovd591-qualification.yml
 
   ovd591-retention-qualification:
+    if: ${{ always() && needs.changes.outputs.ovd591-retention-qualification != 'false' }}
+    needs: changes
     uses: ./.github/workflows/ovd591-retention-qualification.yml
 
   free-quote-sql-qualification:
+    if: ${{ always() && needs.changes.outputs.free-quote-sql-qualification != 'false' }}
+    needs: changes
     uses: ./.github/workflows/free-quote-sql-qualification.yml
 
   # OVD-871: supabase/migrations is append-only (docs/migration-immutability.md).
@@ -628,6 +694,8 @@ jobs:
   # timeline shows Blaine applied it after the head was pushed; that waiver and
   # edits to the checker or this job are reported as gate_loosening.
   migration-immutability:
+    if: ${{ always() && needs.changes.outputs.migration-immutability != 'false' }}
+    needs: changes
     name: migration-immutability
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -721,6 +789,7 @@ jobs:
     name: ci
     if: ${{ always() }}
     needs:
+      - changes
       - lint
       - typecheck
       - test
@@ -739,55 +808,57 @@ jobs:
     steps:
       - name: Check dependency results
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           LINT_RESULT: ${{ needs.lint.result }}
+          LINT_NEEDED: ${{ needs.changes.outputs.lint }}
           TYPECHECK_RESULT: ${{ needs.typecheck.result }}
+          TYPECHECK_NEEDED: ${{ needs.changes.outputs.typecheck }}
           TEST_RESULT: ${{ needs.test.result }}
+          TEST_NEEDED: ${{ needs.changes.outputs.test }}
           UNIT_RESULT: ${{ needs.unit.result }}
+          UNIT_NEEDED: ${{ needs.changes.outputs.unit }}
           BROWSER_TEST_RESULT: ${{ needs.browser-test.result }}
+          BROWSER_TEST_NEEDED: ${{ needs.changes.outputs.browser-test }}
           BUILD_RESULT: ${{ needs.build.result }}
-          WORKER_RESULT: ${{ needs.verify-worker.result }}
+          BUILD_NEEDED: ${{ needs.changes.outputs.build }}
+          VERIFY_WORKER_RESULT: ${{ needs.verify-worker.result }}
+          VERIFY_WORKER_NEEDED: ${{ needs.changes.outputs.verify-worker }}
           EXTRACTION_GATE_RESULT: ${{ needs.extraction-gate.result }}
-          OVD420_NETWORK_RESULT: ${{ needs.ovd420-recovery-egress-network.result }}
-          OVD591_SQL_RESULT: ${{ needs.ovd591-qualification.result }}
-          OVD591_RETENTION_SQL_RESULT: ${{ needs.ovd591-retention-qualification.result }}
-          FREE_QUOTE_SQL_RESULT: ${{ needs.free-quote-sql-qualification.result }}
+          EXTRACTION_GATE_NEEDED: ${{ needs.changes.outputs.extraction-gate }}
+          OVD420_RECOVERY_EGRESS_NETWORK_RESULT: ${{ needs.ovd420-recovery-egress-network.result }}
+          OVD420_RECOVERY_EGRESS_NETWORK_NEEDED: ${{ needs.changes.outputs.ovd420-recovery-egress-network }}
+          OVD591_QUALIFICATION_RESULT: ${{ needs.ovd591-qualification.result }}
+          OVD591_QUALIFICATION_NEEDED: ${{ needs.changes.outputs.ovd591-qualification }}
+          OVD591_RETENTION_QUALIFICATION_RESULT: ${{ needs.ovd591-retention-qualification.result }}
+          OVD591_RETENTION_QUALIFICATION_NEEDED: ${{ needs.changes.outputs.ovd591-retention-qualification }}
+          FREE_QUOTE_SQL_QUALIFICATION_RESULT: ${{ needs.free-quote-sql-qualification.result }}
+          FREE_QUOTE_SQL_QUALIFICATION_NEEDED: ${{ needs.changes.outputs.free-quote-sql-qualification }}
         run: |
-          echo "lint=$LINT_RESULT"
-          echo "typecheck=$TYPECHECK_RESULT"
-          echo "test=$TEST_RESULT"
-          echo "unit=$UNIT_RESULT"
-          echo "browser-test=$BROWSER_TEST_RESULT"
-          echo "build=$BUILD_RESULT"
-          echo "verify-worker=$WORKER_RESULT"
-          echo "extraction-gate=$EXTRACTION_GATE_RESULT"
-          echo "ovd420-recovery-egress-network=$OVD420_NETWORK_RESULT"
-          echo "ovd591-qualification=$OVD591_SQL_RESULT"
-          echo "ovd591-retention-qualification=$OVD591_RETENTION_SQL_RESULT"
-          echo "free-quote-sql-qualification=$FREE_QUOTE_SQL_RESULT"
-
-          ok=success
-          if [ "$LINT_RESULT" != "$ok" ] || \
-             [ "$TYPECHECK_RESULT" != "$ok" ] || \
-             [ "$TEST_RESULT" != "$ok" ] || \
-             [ "$UNIT_RESULT" != "$ok" ] || \
-             [ "$BROWSER_TEST_RESULT" != "success" ] || \
-             [ "$BUILD_RESULT" != "$ok" ] || \
-             [ "$WORKER_RESULT" != "$ok" ] || \
-             [ "$OVD420_NETWORK_RESULT" != "$ok" ] || \
-             [ "$OVD591_SQL_RESULT" != "success" ] || \
-             [ "$OVD591_RETENTION_SQL_RESULT" != "$ok" ] || \
-             [ "$FREE_QUOTE_SQL_RESULT" != "success" ]; then
-            exit 1
-          fi
-
-          # Internal step skips still leave the job successful. Any other job
-          # result, including a timeout reported as cancelled, must block the merge.
-          if [ "$EXTRACTION_GATE_RESULT" != "success" ]; then
-            exit 1
-          fi
+          set -euo pipefail
+          [ "$CHANGES_RESULT" = success ] || exit 1
+          check() {
+            local name="$1" needed="$2" result="$3"
+            echo "$name: needed=$needed result=$result"
+            case "$needed:$result" in
+              true:success|false:skipped) ;;
+              *) exit 1 ;;
+            esac
+          }
+          check lint "$LINT_NEEDED" "$LINT_RESULT"
+          check typecheck "$TYPECHECK_NEEDED" "$TYPECHECK_RESULT"
+          check test "$TEST_NEEDED" "$TEST_RESULT"
+          check unit "$UNIT_NEEDED" "$UNIT_RESULT"
+          check browser-test "$BROWSER_TEST_NEEDED" "$BROWSER_TEST_RESULT"
+          check build "$BUILD_NEEDED" "$BUILD_RESULT"
+          check verify-worker "$VERIFY_WORKER_NEEDED" "$VERIFY_WORKER_RESULT"
+          check extraction-gate "$EXTRACTION_GATE_NEEDED" "$EXTRACTION_GATE_RESULT"
+          check ovd420-recovery-egress-network "$OVD420_RECOVERY_EGRESS_NETWORK_NEEDED" "$OVD420_RECOVERY_EGRESS_NETWORK_RESULT"
+          check ovd591-qualification "$OVD591_QUALIFICATION_NEEDED" "$OVD591_QUALIFICATION_RESULT"
+          check ovd591-retention-qualification "$OVD591_RETENTION_QUALIFICATION_NEEDED" "$OVD591_RETENTION_QUALIFICATION_RESULT"
+          check free-quote-sql-qualification "$FREE_QUOTE_SQL_QUALIFICATION_NEEDED" "$FREE_QUOTE_SQL_QUALIFICATION_RESULT"
 
       - name: Checkout extraction gate decision script
-        if: ${{ always() }}
+        if: ${{ always() && needs.changes.outputs.extraction-gate != 'false' }}
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
@@ -809,7 +880,7 @@ jobs:
       # only the parsed result line (fail/error: warning in report, fail in
       # enforce); any unsuccessful extraction-gate job fails ci above in every mode.
       - name: Decide extraction gate
-        if: ${{ always() }}
+        if: ${{ always() && needs.changes.outputs.extraction-gate != 'false' }}
         env:
           EXTRACTION_GATE_MODE: ${{ vars.EXTRACTION_GATE_MODE }}
           EXTRACTION_GATE_OUTPUT: ${{ needs.extraction-gate.outputs.result-line }}
