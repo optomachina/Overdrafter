@@ -40,11 +40,13 @@ jobs:
             exit 2
           }
           [ -n "$LEDGER_URL" ] || unavailable "ledger secret is not configured"
-          # libpq uses the last sslmode it sees, so appending one forces TLS
+          # libpq uses the last value it sees, so appending these forces a
+          # verified TLS connection to the database's public root certificate
           # whatever the secret contains.
+          tls="sslmode=verify-full&sslrootcert=$GITHUB_WORKSPACE/.github/certs/supabase-prod-ca-2021.crt"
           case "$LEDGER_URL" in
-            *\?*) url="$LEDGER_URL&sslmode=require" ;;
-            *) url="$LEDGER_URL?sslmode=require" ;;
+            *\?*) url="$LEDGER_URL&$tls" ;;
+            *) url="$LEDGER_URL?$tls" ;;
           esac
           psql "$url" -v ON_ERROR_STOP=1 -At -c "select version from supabase_migrations.schema_migrations order by version" > ledger.txt 2> psql-error.txt || { head -n 1 psql-error.txt >&2; unavailable "ledger export failed"; }
           set +e
