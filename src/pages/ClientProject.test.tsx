@@ -973,12 +973,19 @@ describe("ClientProject", () => {
 
     renderWithClient("/projects/project-1");
 
-    expect(await screen.findByText("This project has no active parts. Parts moved to Trash do not appear here.")).toBeInTheDocument();
+    const emptyTableMessage = "No active parts in this project. Parts moved to Trash do not appear here.";
+    expect(await screen.findByText(emptyTableMessage)).toBeInTheDocument();
     const summary = screen.getByRole("region", { name: "Project summary" });
-    expect(within(summary).getByText("No parts in this project yet. Add parts to start quoting.")).toBeInTheDocument();
+    expect(within(summary).getByText("No active parts in this project. Add parts to start quoting.")).toBeInTheDocument();
+    expect(within(summary).getByText("No parts")).toBeInTheDocument();
+    expect(within(summary).getByText("No selections")).toBeInTheDocument();
     expect(within(summary).queryByText("Every part in this project has at least one quote.")).not.toBeInTheDocument();
     expect(within(summary).queryByText("A selection has been made for every quoted part.")).not.toBeInTheDocument();
     expect(within(summary).queryByText(/establish the current project critical path/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Published" }));
+    expect(screen.getByText(emptyTableMessage)).toBeInTheDocument();
+    expect(screen.queryByText("No parts match the current project filter.")).not.toBeInTheDocument();
   });
 
   it("renders a project summary with spend, critical path, coverage, and spend distribution", async () => {
@@ -1278,6 +1285,10 @@ describe("ClientProject", () => {
     }
     renderWithClient("/projects/project-1");
     const button = await screen.findByRole("button", { name: "Review order" });
+    const summary = screen.getByRole("region", { name: "Project summary" });
+    expect(within(summary).getByText("Loading project parts…")).toBeInTheDocument();
+    expect(within(summary).queryByText(/No active parts|No parts|No selections/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Parts moved to Trash do not appear here/)).not.toBeInTheDocument();
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription("Loading quote options…");
     expect(screen.queryByText("Choose a quote to continue")).not.toBeInTheDocument();
@@ -1292,6 +1303,9 @@ describe("ClientProject", () => {
     renderWithClient("/projects/project-1");
     const button = await screen.findByRole("button", { name: "Review order" });
     await waitFor(() => expect(button).toHaveAccessibleDescription("Unable to load quote options. Please try again."));
+    expect(screen.getAllByText("Unable to load project parts. Please try again.")).toHaveLength(2);
+    expect(screen.queryByText(/No active parts in this project/)).not.toBeInTheDocument();
+    expect(screen.queryByText("No parts")).not.toBeInTheDocument();
     expect(button).toBeDisabled();
     expect(screen.queryByText("Choose a quote to continue")).not.toBeInTheDocument();
     expect(screen.queryByText("Choose a package option to continue")).not.toBeInTheDocument();
@@ -1341,7 +1355,7 @@ describe("ClientProject", () => {
     renderWithClient("/projects/project-1");
     const summary = await screen.findByRole("region", { name: "Project summary" });
     if (published) {
-      expect(within(summary).getByText("No selections yet")).toBeInTheDocument();
+      expect(await within(summary).findByText("No selections yet")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Review order" })).toBeDisabled();
       await waitFor(() => expect(screen.getByRole("button", { name: "Review order" })).toHaveAccessibleDescription("Choose a package option to continue"));
     } else {

@@ -181,6 +181,7 @@ type ProjectSummaryModel = {
 type ProjectSummaryPanelProps = {
   summary: ProjectSummaryModel;
   isLoading: boolean;
+  loadFailed: boolean;
 };
 
 function formatPartCountLabel(count: number, suffix = "part") {
@@ -270,7 +271,7 @@ function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: 
 
 function buildProjectSummaryCallouts(summary: ProjectSummaryModel) {
   if (summary.totalCount === 0) {
-    return ["No parts in this project yet. Add parts to start quoting."];
+    return ["No active parts in this project. Add parts to start quoting."];
   }
 
   const quoteCallout =
@@ -377,7 +378,7 @@ function ProjectSummaryCallouts({ callouts }: Readonly<{ callouts: string[] }>) 
   );
 }
 
-function ProjectSummaryPanel({ summary, isLoading }: Readonly<ProjectSummaryPanelProps>) {
+function ProjectSummaryPanel({ summary, isLoading, loadFailed }: Readonly<ProjectSummaryPanelProps>) {
   const statCards = buildProjectSummaryStatCards(summary);
   const badges = buildProjectSummaryBadgeModel(summary, isLoading);
   const callouts = buildProjectSummaryCallouts(summary);
@@ -391,18 +392,25 @@ function ProjectSummaryPanel({ summary, isLoading }: Readonly<ProjectSummaryPane
             Budget, coverage, and schedule at a glance
           </h2>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {!isLoading && !loadFailed && <div className="flex flex-wrap items-center gap-2">
           <Badge className={badges.quoteCoverage.className}>{badges.quoteCoverage.label}</Badge>
           <Badge className={badges.selectionCoverage.className}>{badges.selectionCoverage.label}</Badge>
-        </div>
+        </div>}
       </div>
 
-      <ProjectSummaryStatCards statCards={statCards} />
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]">
-        <ProjectSummarySpendDistribution summary={summary} />
-        <ProjectSummaryCallouts callouts={callouts} />
-      </div>
+      {loadFailed || isLoading ? (
+        <p className="mt-4 text-sm text-muted-foreground">
+          {loadFailed ? "Unable to load project parts. Please try again." : "Loading project parts…"}
+        </p>
+      ) : (
+        <>
+          <ProjectSummaryStatCards statCards={statCards} />
+          <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]">
+            <ProjectSummarySpendDistribution summary={summary} />
+            <ProjectSummaryCallouts callouts={callouts} />
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -1477,20 +1485,25 @@ const ClientProject = () => {
           <ProjectSummaryPanel
             summary={projectSummaryPanel}
             isLoading={projectJobsQuery.isLoading || projectWorkspaceItemsQuery.isLoading}
+            loadFailed={projectJobsQuery.isLoadingError || projectWorkspaceItemsQuery.isLoadingError}
           />
 
           <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
             <div className="min-w-0 flex-1 space-y-5">
               <div className="overflow-x-auto rounded-lg border border-ws-border-subtle bg-ws-card">
-                {projectJobsQuery.isLoading || projectWorkspaceItemsQuery.isLoading ? (
+                {projectJobsQuery.isLoadingError || projectWorkspaceItemsQuery.isLoadingError ? (
+                  <div className="px-6 py-12 text-center text-muted-foreground">
+                    Unable to load project parts. Please try again.
+                  </div>
+                ) : projectJobsQuery.isLoading || projectWorkspaceItemsQuery.isLoading ? (
                   <div className="flex min-h-[240px] items-center justify-center">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
                 ) : visibleJobs.length === 0 ? (
                   <div className="px-6 py-12 text-center text-muted-foreground">
-                    {activeFilter !== "all" || projectSearch.trim()
-                      ? "No parts match the current project filter."
-                      : "This project has no active parts. Parts moved to Trash do not appear here."}
+                    {projectJobs.length === 0
+                      ? "No active parts in this project. Parts moved to Trash do not appear here."
+                      : "No parts match the current project filter."}
                   </div>
                 ) : (
                   <Table className="w-full min-w-[760px] text-foreground">
