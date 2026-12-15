@@ -3,30 +3,19 @@ import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly
 import { resolveImportedPartTypes, type ImportedCollectionAssembly } from "@/features/quotes/api/imported-part-collection-api";
 import type { CustomOrCots } from "@/features/quotes/part-sourcing";
 
-let saveClock = 0;
-const latestAppliedSave = new Map<string, number>();
-
-/**
- * Marks the start of a save so a slower earlier save that finishes later cannot put its old value back
- * over a newer one. Pass the returned tokens to applyPartTypeToCachedReads when the save completes.
- */
-export function beginPartTypeSave(itemIds: Iterable<string>): Map<string, number> {
-  const tokens = new Map<string, number>();
-  for (const id of itemIds) tokens.set(id, ++saveClock);
-  return tokens;
-}
+const latestAppliedSequence = new Map<string, number>();
 
 /**
  * Shows a saved part type straight away in the cached assembly and imported-part reads. The refetch that
  * follows a save can arrive many seconds later on a busy page, so the rows and counts would otherwise
- * keep the old type until then. The refetch still runs and replaces this with the stored value.
+ * keep the old type until then. The refetch still runs and replaces this with the stored value. "sequence" is
+ * the save's send order from setCustomOrCots; an older save finishing late is not shown over a newer one.
  */
-export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemIds: Iterable<string>, selection: CustomOrCots, tokens?: Map<string, number>): Promise<void> {
+export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemIds: Iterable<string>, selection: CustomOrCots, sequence?: number): Promise<void> {
   const ids = new Set([...itemIds].filter((id) => {
-    const token = tokens?.get(id);
-    if (token === undefined) return true;
-    if (token < (latestAppliedSave.get(id) ?? 0)) return false;
-    latestAppliedSave.set(id, token);
+    if (sequence === undefined) return true;
+    if (sequence < (latestAppliedSequence.get(id) ?? 0)) return false;
+    latestAppliedSequence.set(id, sequence);
     return true;
   }));
   if (ids.size === 0) return;

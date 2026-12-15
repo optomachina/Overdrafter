@@ -351,9 +351,11 @@ describe("focused imported part detail", () => {
     let release: (() => void) | undefined;
     fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(before); }));
     let releaseBulk: (() => void) | undefined;
+    let sent = 0;
     vi.mocked(setCustomOrCots).mockImplementation(async ({ itemId, selection }) => {
+      const sequence = ++sent;
       if (itemId === "item-2") await new Promise<void>((resolve) => { releaseBulk = resolve; });
-      return { selection, itemId: itemId ?? undefined };
+      return { selection, itemId: itemId ?? undefined, sequence };
     });
     renderPanel();
     await screen.findByText("PART 000");

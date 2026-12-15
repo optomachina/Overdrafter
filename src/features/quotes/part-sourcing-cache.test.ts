@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { ImportedCollectionAssembly } from "@/features/quotes/api/imported-part-collection-api";
-import { applyJobPartTypeToCachedReads, applyPartTypeToCachedReads, beginPartTypeSave } from "./part-sourcing-cache";
+import { applyJobPartTypeToCachedReads, applyPartTypeToCachedReads } from "./part-sourcing-cache";
 
 const part = (itemId: string, purchased = false) => ({ itemId, name: itemId, partNumber: null, purchased, preview: null });
 const collection = (): ImportedCollectionAssembly[] => [
@@ -47,10 +47,8 @@ describe("applyPartTypeToCachedReads", () => {
   it("ignores a save that a newer save of the same part has already shown", async () => {
     const client = new QueryClient();
     client.setQueryData(["imported-part-collection"], collection());
-    const older = beginPartTypeSave(["a"]);
-    const newer = beginPartTypeSave(["a"]);
-    await applyPartTypeToCachedReads(client, ["a"], "reference", newer);
-    await applyPartTypeToCachedReads(client, ["a"], "cots", older);
+    await applyPartTypeToCachedReads(client, ["a"], "reference", 20);
+    await applyPartTypeToCachedReads(client, ["a"], "cots", 10);
     const [assembly] = client.getQueryData(["imported-part-collection"]) as ImportedCollectionAssembly[];
     expect(assembly.parts[0].partType).toBe("reference");
   });

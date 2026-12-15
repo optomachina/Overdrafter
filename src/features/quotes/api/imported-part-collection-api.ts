@@ -114,12 +114,19 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
   return [...latest.values()].flatMap((row) => {
     const root = items.get(versions.get(row.root_item_version_id)?.item_id ?? "");
     if (!root) return [];
+    // Only this import's own subtree: other jobs' versions are read in the same batch but are not its business.
     const typeGraph: ImportedTypeGraph = { root: row.root_item_version_id, rootItemId: root.id, nodes: {}, children: {} };
-    for (const [versionId, version] of versions) {
-      const item = items.get(version.item_id);
+    const reachable = [row.root_item_version_id];
+    for (let at = 0; at < reachable.length; at += 1) {
+      const versionId = reachable[at];
+      const lines = edges.get(versionId) ?? [];
+      typeGraph.children[versionId] = lines.map((line) => ({ child: line.child_item_version_id, bought: line.is_bought_part }));
+      for (const line of lines) if (!reachable.includes(line.child_item_version_id)) reachable.push(line.child_item_version_id);
+    }
+    for (const versionId of reachable) {
+      const item = items.get(versions.get(versionId)?.item_id ?? "");
       if (item) typeGraph.nodes[versionId] = { itemId: item.id, kind: item.kind, override: item.custom_or_cots_override, purchased: item.is_purchased };
     }
-    for (const [versionId, lines] of edges) typeGraph.children[versionId] = lines.map((line) => ({ child: line.child_item_version_id, bought: line.is_bought_part }));
     const resolved = resolveImportedPartTypes(typeGraph);
     const parts = new Map<string, ImportedCollectionPart>();
     const visited = new Set<string>();
