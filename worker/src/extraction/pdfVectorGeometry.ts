@@ -383,47 +383,58 @@ function mergeAxisRules(rules: readonly GeometryBounds[], horizontal: boolean): 
     : { x0: axis, y0: start, x1: axis, y1: end });
 }
 
+/** Does any kept stroke touch the value? Located value: the stroke must be a meaningful share of its text height. */
+function valueHasStrike(strikes: readonly GeometryBounds[], value: CellValue, region: GeometryBounds | undefined): boolean {
+  const boxes = value.boxes?.length ? value.boxes : region ? [region] : null;
+  return strikes.some((stroke) => {
+    const length = Math.hypot(stroke.x1-stroke.x0, stroke.y1-stroke.y0);
+    // Fallback region: any kept stroke counts.
+    return boxes === null || boxes.some((box) => (value.boxes?.length
+      ? length >= STRIKE_MIN_SHARE_OF_HEIGHT * (box.y1-box.y0) : true) && segmentTouchesBox(stroke, box));
+  });
+}
+
+/** Does an axis-aligned rule run through the inside of a word box, for a meaningful share of it? */
+function axisRuleCrossesBox(rule: GeometryBounds, box: GeometryBounds): boolean {
+  const epsilon = 1e-6;
+  const horizontal = Math.abs(rule.y1-rule.y0) < 0.01;
+  const start = horizontal ? Math.min(rule.x0, rule.x1) : Math.min(rule.y0, rule.y1);
+  const end = horizontal ? Math.max(rule.x0, rule.x1) : Math.max(rule.y0, rule.y1);
+  const boxStart = horizontal ? box.x0 : box.y0;
+  const boxEnd = horizontal ? box.x1 : box.y1;
+  const crossAxis = horizontal ? rule.y0 : rule.x0;
+  const crossStart = horizontal ? box.y0 : box.x0;
+  const crossEnd = horizontal ? box.y1 : box.x1;
+  return crossAxis > crossStart + epsilon && crossAxis < crossEnd - epsilon &&
+    start < boxEnd - epsilon && end > boxStart + epsilon &&
+    end - start >= STRIKE_MIN_SHARE_OF_HEIGHT * Math.min(boxEnd - boxStart, box.y1 - box.y0);
+}
+
+/**
+ * Rules also contain axis-aligned strokes. Only their intersection with located value words is
+ * strike evidence: testing the whole cell would mistake its borders and dividers for strikes.
+ */
+function valueHasAxisRuleStrike(rules: readonly GeometryBounds[], boxes: readonly GeometryBounds[]): boolean {
+  return boxes.some((box) => {
+    const inside = rules.filter((rule) => Math.abs(rule.y1-rule.y0) < 0.01
+      ? rule.y0 > box.y0 && rule.y0 < box.y1
+      : rule.x0 > box.x0 && rule.x0 < box.x1);
+    const axisRules = [...inside, ...mergeAxisRules(inside, true), ...mergeAxisRules(inside, false)];
+    return axisRules.some((rule) => axisRuleCrossesBox(rule, box));
+  });
+}
+
 export function geometryIssuesInRegion(geometry: PageVectorGeometry | undefined, region: GeometryBounds | undefined, value?: CellValue): string[] {
   if (!geometry) return ["vector_geometry_unavailable"];
   const causes = geometry.complete ? [] : ["vector_geometry_incomplete"];
+  // Inspect a small margin around both label and value, including paint just beyond a cell edge.
+  const margin = 2;
   for (const issue of geometry.issues) {
     const b = issue.bounds;
-    // Inspect a small margin around both label and value, including paint just beyond a cell edge.
-    const margin = 2;
     if (!region || !b || (b.x0 <= region.x1+margin && b.x1 >= region.x0-margin &&
       b.y0 <= region.y1+margin && b.y1 >= region.y0-margin)) causes.push(issue.cause);
   }
-  if (value && geometry.strikes) {
-    const boxes = value.boxes?.length ? value.boxes : region ? [region] : null;
-    const struck = geometry.strikes.some((stroke) => {
-      const length = Math.hypot(stroke.x1-stroke.x0, stroke.y1-stroke.y0);
-      // Located value: the stroke must be a meaningful share of its text height. Fallback region: any kept stroke counts.
-      return boxes === null || boxes.some((box) => (value.boxes?.length
-        ? length >= STRIKE_MIN_SHARE_OF_HEIGHT * (box.y1-box.y0) : true) && segmentTouchesBox(stroke, box));
-    });
-    if (struck) causes.push("strike_through_value");
-  }
-  // Rules also contain axis-aligned strokes. Only their intersection with located value words is
-  // strike evidence: testing the whole cell would mistake its borders and dividers for strikes.
-  if (value?.boxes?.length && value.boxes.some((box) => {
-    const rules = (geometry.rules ?? []).filter((rule) => Math.abs(rule.y1-rule.y0) < 0.01
-      ? rule.y0 > box.y0 && rule.y0 < box.y1
-      : rule.x0 > box.x0 && rule.x0 < box.x1);
-    const axisRules = [...rules, ...mergeAxisRules(rules, true), ...mergeAxisRules(rules, false)];
-    const epsilon = 1e-6;
-    return axisRules.some((rule) => {
-      const horizontal = Math.abs(rule.y1-rule.y0) < 0.01;
-      const start = horizontal ? Math.min(rule.x0, rule.x1) : Math.min(rule.y0, rule.y1);
-      const end = horizontal ? Math.max(rule.x0, rule.x1) : Math.max(rule.y0, rule.y1);
-      const boxStart = horizontal ? box.x0 : box.y0;
-      const boxEnd = horizontal ? box.x1 : box.y1;
-      const crossAxis = horizontal ? rule.y0 : rule.x0;
-      const crossStart = horizontal ? box.y0 : box.x0;
-      const crossEnd = horizontal ? box.y1 : box.x1;
-      return crossAxis > crossStart + epsilon && crossAxis < crossEnd - epsilon &&
-        start < boxEnd - epsilon && end > boxStart + epsilon &&
-        end - start >= STRIKE_MIN_SHARE_OF_HEIGHT * Math.min(boxEnd - boxStart, box.y1 - box.y0);
-    });
-  })) causes.push("strike_through_value");
+  if (value && geometry.strikes && valueHasStrike(geometry.strikes, value, region)) causes.push("strike_through_value");
+  if (value?.boxes?.length && valueHasAxisRuleStrike(geometry.rules ?? [], value.boxes)) causes.push("strike_through_value");
   return [...new Set(causes)];
 }

@@ -227,10 +227,13 @@ describe("I7 complete vector geometry", () => {
       expect(segmentTouchesBox({ x0: 5, y0: 5, x1: 6, y1: 7 }, b)).toBe(true);
     });
 
+    type Bounds = { x0: number; y0: number; x1: number; y1: number };
+    // The causes complete geometry holding only these rules gives a value located at exactly `box`.
+    const ruleCausesFor = (box: Bounds) => (rules: Bounds[]) =>
+      geometryIssuesInRegion({ complete: true, issues: [], rules }, box, { boxes: [box] });
+
     it("merges overlapping and nearly abutting collinear rules, but not gaps or different axes", () => {
-      const box = { x0: 0, y0: 0, x1: 10, y1: 10 };
-      const causes = (rules: Array<{ x0: number; y0: number; x1: number; y1: number }>) =>
-        geometryIssuesInRegion({ complete: true, issues: [], rules }, box, { boxes: [box] });
+      const causes = ruleCausesFor({ x0: 0, y0: 0, x1: 10, y1: 10 });
       const line = (x0: number, x1: number, y = 5) => ({ x0, x1, y0: y, y1: y });
       expect(causes([line(0, 3), line(2, 5), line(5.005, 8, 5.005)])).toContain("strike_through_value");
       expect(causes([line(0, 3), line(3.1, 6), line(6.1, 9)])).not.toContain("strike_through_value");
@@ -238,9 +241,7 @@ describe("I7 complete vector geometry", () => {
     });
 
     it("strikes narrow words with short merged rules, but ignores boundary touches", () => {
-      const box = { x0: 10, y0: 10, x1: 14, y1: 30 };
-      const causes = (rules: Array<{ x0: number; y0: number; x1: number; y1: number }>) =>
-        geometryIssuesInRegion({ complete: true, issues: [], rules }, box, { boxes: [box] });
+      const causes = ruleCausesFor({ x0: 10, y0: 10, x1: 14, y1: 30 });
       expect(causes([{ x0: 10, y0: 20, x1: 12, y1: 20 }, { x0: 12, y0: 20, x1: 14, y1: 20 }])).toContain("strike_through_value");
       expect(causes([{ x0: 0, y0: 20, x1: 10, y1: 20 }])).not.toContain("strike_through_value");
       expect(causes([{ x0: 12, y0: 0, x1: 12, y1: 10 }])).not.toContain("strike_through_value");
