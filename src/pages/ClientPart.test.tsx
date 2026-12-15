@@ -1321,7 +1321,7 @@ describe("ClientPart", () => {
     expect(screen.getByTestId("part-viewer-row")).toHaveAttribute("data-bom", "false");
     expect(screen.getByRole("link", { name: "Part of Assembly" })).toHaveAttribute("href", "/assemblies/job-1?app=ios");
     expect(lastShellProps?.title).toContain("Child part");
-    expect(screen.queryByRole("heading", { level: 2, name: "Child part" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Imported part detail" })).getByRole("heading", { level: 2, name: "Child part" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Quote" })).not.toBeInTheDocument();
   });
 

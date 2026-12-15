@@ -58,7 +58,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
     <section aria-label="Imported assembly" className={cn(STATUS_TONE.callout, "px-3 py-3", className)}>
       {focusedItemId ? <section ref={focusRef} tabIndex={-1} aria-label="Imported part detail" className="mb-4 rounded-[2px] border border-border p-3 focus:outline-none">
         {part ? <>
-          {showPreview ? <h2 className="text-base font-semibold">{part.name}</h2> : <p className="text-base font-semibold">{part.name}</p>}
+          <h2 className="text-base font-semibold">{part.name}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {part.partNumber ? <span>{part.partNumber}</span> : null}
             <PartSourcingControl target={{ itemId: part.itemId }} value={part.purchased ? "cots" : "custom"} />
