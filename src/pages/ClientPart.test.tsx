@@ -1325,6 +1325,43 @@ describe("ClientPart", () => {
     expect(screen.queryByRole("button", { name: "Quote" })).not.toBeInTheDocument();
   });
 
+  it("does not offer the assembly drawing in the child viewer", async () => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    importedPreview.realViewer = true;
+    const root = mockPartWithCadFile({ original_name: "assembly.step" });
+    const child = { ...root, id: "child-file", original_name: "child.step" };
+    const drawing = { ...root, id: "drawing-file", file_kind: "drawing" as const, original_name: "assembly.pdf", mime_type: "application/pdf" };
+    const detail = createPartDetail();
+    api.fetchPartDetailByJobId.mockResolvedValue({ ...detail, files: [root, drawing], part: { ...detail.part, cad_file_id: root.id, cadFile: root, drawingFile: drawing } });
+    importedPreview.fetchAssembly.mockResolvedValue({ name: "Assembly", jobFileId: root.id, lines: [], warnings: [], placements: 1, status: "succeeded" });
+    importedPreview.fetchParts.mockResolvedValue([{ jobId: "job-1", parts: [{ itemId: "child", name: "Child part", jobFileId: child.id }] }]);
+    fileLookup.mockResolvedValue(child);
+    renderWithClient("/assemblies/job-1?item=child");
+    await screen.findByRole("heading", { level: 1, name: "Child part" });
+    expect(await screen.findByTestId("cad-model")).toHaveTextContent("child.step");
+    expect(screen.getByRole("tab", { name: "Drawing" })).toBeDisabled();
+    expect(screen.queryByTitle("assembly.pdf PDF preview")).not.toBeInTheDocument();
+  });
+
+  it.each(["desktop", "phone"])("hides assembly actions from the focused part menu on %s", async (layout) => {
+    vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
+    if (layout === "phone") vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const root = mockPartWithCadFile();
+    const child = { ...root, id: "child-file", original_name: "child.step" };
+    importedPreview.fetchAssembly.mockResolvedValue({ name: "Assembly", jobFileId: root.id, lines: [], warnings: [], placements: 1, status: "succeeded" });
+    importedPreview.fetchParts.mockResolvedValue([{ jobId: "job-1", parts: [{ itemId: "child", name: "Child part", jobFileId: child.id }] }]);
+    fileLookup.mockResolvedValue(child);
+    renderWithClient("/assemblies/job-1?item=child");
+    await screen.findByRole("heading", { level: 1, name: "Child part" });
+    fireEvent.click(screen.getByRole("button", { name: "More part actions" }));
+    expect(screen.getByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
+    for (const name of [/download cad file/i, /upload part files/i, /manage projects/i, /favorite/i, /subscribe/i, /version history/i, /rename/i]) {
+      expect(screen.queryByRole("menuitem", { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("menuitem", { name: "Delete part" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Download CAD file" })).not.toBeInTheDocument();
+  });
+
   it("waits for the selected part and file before showing its viewer and title", async () => {
     vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
     const root = mockPartWithCadFile({ original_name: "assembly.step" });
@@ -1336,7 +1373,10 @@ describe("ClientPart", () => {
     fileLookup.mockReturnValue(new Promise((resolve) => { resolveFile = resolve; }));
     renderWithClient("/assemblies/job-1?item=child");
     await waitFor(() => expect(importedPreview.fetchParts).toHaveBeenCalled());
-    expect(screen.getAllByText("Loading imported part…").some((element) => element.getAttribute("role") === "status")).toBe(true);
+    expect(screen.getByText("Loading imported part…")).toHaveAttribute("role", "status");
+    fireEvent.click(screen.getByRole("button", { name: "More part actions" }));
+    expect(screen.getByRole("menuitem", { name: "Delete part" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "More part actions" }));
     expect(screen.queryByTestId("part-viewer-row")).not.toBeInTheDocument();
     expect(lastShellProps?.title).toBe("Assemblies / BRKT-001 rev A");
     await act(async () => resolveParts([{ jobId: "job-1", parts: [{ itemId: "child", name: "Child part", jobFileId: child.id }] }]));
@@ -1496,6 +1536,7 @@ describe("ClientPart", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it.each(["eligible", "not_enrolled", "unavailable"] as const)(

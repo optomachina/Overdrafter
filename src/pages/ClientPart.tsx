@@ -558,7 +558,7 @@ const ClientPart = () => {
 
       if (
         event.defaultPrevented ||
-        !jobId ||
+        !jobId || focusedPart || focusedLoading ||
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
@@ -579,7 +579,7 @@ const ClientPart = () => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleToggleCurrentPartPin, jobId]);
+  }, [handleToggleCurrentPartPin, jobId, focusedPart, focusedLoading]);
 
   if (isAuthInitializing && (!user || !isVerifiedAuth)) {
     // A persisted session means the user is probably signed in: draw the shell now and keep
@@ -1058,17 +1058,17 @@ const ClientPart = () => {
     <PartViewerRow
       key={focusedPart ? `${jobId}:${focusedPart.itemId}` : undefined}
       layout="fill"
-      itemKey={focusedPart && !focused.isFileLoading ? `${jobId}:${focusedPart.itemId}` : jobId}
-      cadFile={focusedPart && !focused.isFileLoading ? focused.file : previewCadFile}
-      drawingFile={drawingFile}
-      drawingPreview={drawingPreview}
-      drawingPdfUrl={drawingPdfUrl}
-      drawingPreviewPageUrls={drawingPreviewPageUrls}
-      drawingViewerMode={drawingViewerMode}
-      drawingPreviewState={drawingPreviewState}
-      drawingPreviewStatusMessage={drawingPreviewStatusMessage}
-      isLoading={isDrawingPreviewLoading}
-      onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
+      itemKey={focusedPart ? `${jobId}:${focusedPart.itemId}` : jobId}
+      cadFile={focusedPart ? focused.file : previewCadFile}
+      drawingFile={focusedPart ? null : drawingFile}
+      drawingPreview={focusedPart ? null : drawingPreview}
+      drawingPdfUrl={focusedPart ? null : drawingPdfUrl}
+      drawingPreviewPageUrls={focusedPart ? [] : drawingPreviewPageUrls}
+      drawingViewerMode={focusedPart ? "download" : drawingViewerMode}
+      drawingPreviewState={focusedPart ? "missing" : drawingPreviewState}
+      drawingPreviewStatusMessage={focusedPart ? null : drawingPreviewStatusMessage}
+      isLoading={focusedPart ? false : isDrawingPreviewLoading}
+      onOpenDialog={!focusedPart && drawingFile ? () => setShowDrawingPreview(true) : undefined}
       referenceActions={focusedPart ? undefined : assemblyReferenceActions}
       onAssemblyBom={focusedPart ? undefined : (bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
     />
@@ -1259,7 +1259,7 @@ const ClientPart = () => {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64 rounded-[2px] border-border bg-ws-overlay p-1 text-foreground shadow-none">
-        {layoutMode === "phone" ? (
+        {layoutMode === "phone" && !focusedPart && !focusedLoading ? (
           <>
             <DropdownMenuItem
               disabled={!cadFile}
@@ -1283,7 +1283,7 @@ const ClientPart = () => {
             <DropdownMenuSeparator className="bg-border" />
           </>
         ) : null}
-        {projectMemberships.length === 1 ? (
+        {!focusedPart && !focusedLoading && projectMemberships.length === 1 ? (
           <DropdownMenuItem
             onSelect={closeMenuThen(() => navigate(appAwareHref(`/projects/${projectMemberships[0]!.project.id}`)))}
           >
@@ -1291,15 +1291,16 @@ const ClientPart = () => {
             Open project
           </DropdownMenuItem>
         ) : null}
-        {!projectCollaborationUnavailable ? (
+        {!focusedPart && !focusedLoading && !projectCollaborationUnavailable ? (
           <DropdownMenuItem onSelect={closeMenuThen(() => setShowMoveDialog(true))}>
             <FolderInput className="mr-2 h-4 w-4" />
             Manage projects
           </DropdownMenuItem>
         ) : null}
-        {projectMemberships.length === 1 || !projectCollaborationUnavailable ? (
+        {!focusedPart && !focusedLoading && (projectMemberships.length === 1 || !projectCollaborationUnavailable) ? (
           <DropdownMenuSeparator className="bg-border" />
         ) : null}
+        {!focusedPart && !focusedLoading ? <>
         <DropdownMenuItem
           onSelect={closeMenuThen(() => toast.message("Make a copy is not wired for part workspaces yet."))}
         >
@@ -1315,10 +1316,12 @@ const ClientPart = () => {
           {isFavorite ? "Unfavorite" : "Favorite"}
           <DropdownMenuShortcut>F</DropdownMenuShortcut>
         </DropdownMenuItem>
+        </> : null}
         <DropdownMenuItem onSelect={closeMenuThen(() => void handleCopyLink())}>
           <Copy className="mr-2 h-4 w-4" />
           Copy link
         </DropdownMenuItem>
+        {!focusedPart && !focusedLoading ? <>
         <DropdownMenuItem onSelect={closeMenuThen(() => toast.success("Reminder set for tomorrow morning."))}>
           <Bell className="mr-2 h-4 w-4" />
           Remind me
@@ -1327,10 +1330,11 @@ const ClientPart = () => {
           <History className="mr-2 h-4 w-4" />
           Show version history
         </DropdownMenuItem>
+        </> : null}
         <DropdownMenuSeparator className="bg-border" />
         <DropdownMenuItem
           onSelect={closeMenuThen(() => setConfirmTrash(true))}
-          disabled={isPartArchiveBusy || Boolean(focusedPart)}
+          disabled={isPartArchiveBusy || Boolean(focusedPart) || focusedLoading}
           className={STATUS_TONE.action}
         >
           <Archive className="mr-2 h-4 w-4" />
@@ -1398,7 +1402,7 @@ const ClientPart = () => {
             <span aria-hidden="true" className="hidden text-muted-foreground lg:inline">/</span>
           </>
         ) : null}
-        {focusedPart && !focusedLoading && importedAssembly.data ? <> <Link to={parentHref} className="min-w-0 max-w-[200px] truncate rounded-[2px] px-1 py-0.5 text-xs text-muted-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red">Part of {importedAssembly.data.name}</Link><span aria-hidden="true" className="text-muted-foreground">/</span></> : null}
+        {focusedPart && !focusedLoading && importedAssembly.data ? <><Link to={parentHref} className="min-w-0 max-w-[200px] truncate rounded-[2px] px-1 py-0.5 text-xs text-muted-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red">Part of {importedAssembly.data.name}</Link><span aria-hidden="true" className="text-muted-foreground">/</span></> : null}
         <h1
           className="min-w-[6.5rem] truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
           title={(!focusedLoading && focusedPart?.name) || presentation?.description || undefined}
@@ -1420,7 +1424,7 @@ const ClientPart = () => {
         {partDetail?.job && presentation && layoutMode !== "phone" ? (
           <>
             <div className="mr-1 flex items-center gap-1">{primaryActions}</div>
-            <Button
+            {!focusedPart && !focusedLoading ? <><Button
               type="button"
               variant="ghost"
               size="icon"
@@ -1447,6 +1451,7 @@ const ClientPart = () => {
             >
               <Upload className="h-4 w-4" strokeWidth={1.5} />
             </Button>
+            </> : null}
             <Button
               type="button"
               variant="ghost"
