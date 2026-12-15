@@ -1,6 +1,7 @@
 import { test, expect } from "../test";
 import type { Page } from "@playwright/test";
 import { createFlagOnServer, FLAG_ON_SERVER_START_TIMEOUT_MS } from "./flag-on-dev-server";
+import { filterRows } from "./synthetic-import-tables";
 
 const server = createFlagOnServer(4187, { VITE_ENABLE_CAD_PACKAGE_IMPORT: "1" });
 const sourceJob = "fx-job-needs-attention";
@@ -51,15 +52,7 @@ async function serveTables(page: Page, tables: Tables, writes: { itemId: string;
       if (item) item.custom_or_cots_override = body.p_selection;
       return route.fulfill({ status: 200, headers, body: JSON.stringify({ selection: body.p_selection, itemId: body.p_item_id }) });
     }
-    let rows = [...(tables[name] ?? [])];
-    for (const [column, value] of url.searchParams) {
-      if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[column]) === value.slice(3));
-      if (value.startsWith("in.(")) {
-        const ids = value.slice(4, -1).split(",");
-        rows = rows.filter((row) => ids.includes(String(row[column])));
-      }
-    }
-    await route.fulfill({ status: 200, headers, body: JSON.stringify(rows) });
+    await route.fulfill({ status: 200, headers, body: JSON.stringify(filterRows(tables[name] ?? [], url.searchParams)) });
   });
 }
 

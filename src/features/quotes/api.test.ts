@@ -240,7 +240,7 @@ const supabaseMock = vi.hoisted(() => {
   };
   jobFilesEq.mockImplementation(() => jobFilesQuery);
   jobFilesIn.mockImplementation(() => jobFilesQuery);
-  const jobFilesSelect = vi.fn(() => jobFilesQuery);
+  const jobFilesSelect = vi.fn((_columns?: string) => jobFilesQuery);
 
   const projectJobsOrder = vi.fn();
   const projectJobsEq = vi.fn();
@@ -2207,6 +2207,48 @@ describe("quotes api helpers", () => {
         projectNames: [],
       }),
     ]);
+  });
+
+  it.each([
+    { code: "42703", fallback: true },
+    { code: "PGRST204", fallback: true },
+    { code: "42501", fallback: false },
+  ])("handles archived file label errors with code $code", async ({ code, fallback }) => {
+    supabaseMock.rpc.mockResolvedValueOnce({ data: [], error: null });
+    supabaseMock.jobsNot.mockResolvedValueOnce({
+      data: [buildClientWorkspaceJobRecord({ archived_at: "2026-03-02T00:00:00Z" })],
+      error: null,
+    });
+    supabaseMock.jobsIn.mockResolvedValueOnce({ data: [buildClientWorkspaceRequestMetadata()], error: null });
+    supabaseMock.partsOrder.mockResolvedValueOnce({ data: [], error: null });
+    supabaseMock.jobFilesOrder.mockResolvedValueOnce({ data: [], error: null });
+    supabaseMock.projectJobsIn.mockResolvedValueOnce({ data: [], error: null });
+
+    const fullQuery = vi.fn().mockResolvedValue({
+      data: null,
+      error: { code, message: "Unable to read step_structure" },
+    });
+    const namesQuery = vi.fn().mockResolvedValue({
+      data: [{ job_id: "job-1", original_name: "assembly.step" }],
+      error: null,
+    });
+    supabaseMock.jobFilesSelect.mockImplementation((columns) => {
+      if (columns === "job_id, original_name, step_structure") return { ...supabaseMock.jobFilesQuery, in: fullQuery };
+      if (columns === "job_id, original_name") return { ...supabaseMock.jobFilesQuery, in: namesQuery };
+      return supabaseMock.jobFilesQuery;
+    });
+
+    await expect(fetchArchivedJobs()).resolves.toEqual([
+      expect.objectContaining({
+        job: expect.objectContaining({ id: "job-1" }),
+        fileNames: fallback ? ["assembly.step"] : [],
+        stepStructures: fallback ? [null] : [],
+      }),
+    ]);
+    expect(fullQuery).toHaveBeenCalledOnce();
+    expect(fullQuery).toHaveBeenCalledWith("job_id", ["job-1"]);
+    expect(namesQuery).toHaveBeenCalledTimes(fallback ? 1 : 0);
+    if (fallback) expect(namesQuery).toHaveBeenCalledWith("job_id", ["job-1"]);
   });
 
   it("uploads job files through prepare/finalize RPCs and returns a summary", async () => {
