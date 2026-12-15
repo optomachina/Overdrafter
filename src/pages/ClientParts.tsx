@@ -386,6 +386,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
           return (
             <div>
             <Link
+              data-control-id={row.isAssembly ? "assembly-row" : row.importedItemId ? "imported-part-row" : "made-part-row"}
               to={withLocalFixtureContext(row.href)}
               onMouseEnter={() => rowPrefetch.schedule(row.kind, row.sourceJobId ?? row.id)}
               onMouseLeave={rowPrefetch.cancel}
