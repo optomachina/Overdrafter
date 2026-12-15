@@ -3,6 +3,7 @@ import { useImportedPartCollection } from "@/features/quotes/use-imported-part-c
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { FolderKanban, Search } from "lucide-react";
+import { resolvePartPreviewSource, type PartPreviewResolution } from "@/lib/part-preview-source";
 import { PartThumbnail } from "@/components/PartThumbnail";
 import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
 import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
@@ -93,10 +94,12 @@ function PartPreview({
   asset,
   kind,
   source,
+  state,
 }: Readonly<{
   asset: CadPreviewAssetRecord | null;
   kind: "part" | "project_group";
   source: CadPreviewSource | null | undefined;
+  state?: PartPreviewResolution["kind"];
 }>) {
   if (kind === "project_group") {
     return (
@@ -107,7 +110,7 @@ function PartPreview({
     );
   }
 
-  return <PartThumbnail asset={asset} source={source} />;
+  return <PartThumbnail asset={asset} source={source} state={state} />;
 }
 
 // Matches the sidebar's hover intent, so sweeping the pointer across the list does not
@@ -377,6 +380,9 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
             : cadPreviewSourcesByJobId.get(row.id) : null;
           const previewAsset = row.kind === "part" ? row.importedPreview ?? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
 
+          const files = (quoteWorkspace.workspaceQuery.data ?? []).flatMap((item) => item.files);
+          const resolution = resolvePartPreviewSource({ fileId: row.kind === "part" ? row.previewJobFileId ?? (quoteWorkspace.workspaceQuery.data ?? []).find((item) => item.job.id === row.id)?.part?.cadFile?.id : null, files, asset: previewAsset, fallbackSource: previewSource });
+
           return (
             <div>
             <Link
@@ -388,7 +394,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
               className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
             >
               <span className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-[2px] border border-paper-hairline bg-paper-surface text-paper-muted sm:h-[72px] sm:w-[72px]">
-                <PartPreview asset={previewAsset} kind={row.kind} source={previewSource} />
+                <PartPreview asset={previewAsset} kind={row.kind} source={resolution.source} state={resolution.kind} />
               </span>
               <span className="min-w-0">
                 <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
