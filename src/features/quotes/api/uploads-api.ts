@@ -40,7 +40,7 @@ import { archiveJob } from "./archive-api";
 import { createClientDraft } from "./jobs-api";
 import { createProject, fetchJobsByProject, fetchProject, updateProject } from "./projects-api";
 import { reconcileJobParts, requestExtraction } from "./extraction-api";
-import { findAssemblyJobIds, findUploadedCadPackage, requestCadPackageImport } from "./cad-imports-api";
+import { findUploadedCadPackage, requestCadPackageImport } from "./cad-imports-api";
 import {
   assertCadPackagesWithinCap,
   isMultiProductStep,
@@ -363,17 +363,7 @@ async function refreshAutoProjectName(projectId: string): Promise<void> {
     (left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id),
   )[0];
   const name = buildRefreshedAutoProjectName(project.name, earliestJob?.title ?? null, jobs.length);
-  if (name === null || !earliestJob) {
-    return;
-  }
-  // An assembly-named project carries its assembly's title, which may itself read like the auto
-  // form. The name came from an assembly when the lead job is one, or when an assembly job's title
-  // is the whole name (a package is created after the loose parts). A failed lookup leaves the name
-  // alone too.
-  const titledLikeName = jobs.filter((job) => job.id !== earliestJob.id && job.title.trim().slice(0, 120) === project.name);
-  const sourceJobIds = [earliestJob.id, ...titledLikeName.map((job) => job.id)];
-  const assemblyJobIds = await findAssemblyJobIds(sourceJobIds).catch(() => null);
-  if (!assemblyJobIds || sourceJobIds.some((jobId) => assemblyJobIds.has(jobId))) {
+  if (name === null) {
     return;
   }
   // Re-read right before writing so a rename that landed in the meantime is not overwritten.

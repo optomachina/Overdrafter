@@ -1,7 +1,6 @@
 import type { CadPackageKind } from "@/features/quotes/cad-package-import";
 import { callUntypedRpc, untypedSupabase } from "./shared/rpc";
 import { supabase } from "@/integrations/supabase/client";
-import { getActiveClientWorkspaceGateway } from "@/features/quotes/client-workspace-fixtures";
 
 export type CadImportStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 
@@ -80,54 +79,6 @@ type CadImportsQuery = {
     };
   };
 };
-
-const NATIVE_ASSEMBLY_FILE_NAME_PATTERN = /\.(sldasm|asm|zip)$/i;
-const STEP_FILE_NAME_PATTERN = /\.(step|stp)$/i;
-
-type CadImportJobsQuery = {
-  select: (columns: string) => {
-    in: (column: string, values: string[]) => Promise<{ data: unknown; error: unknown }>;
-  };
-};
-
-function jobIdsOf(rows: unknown): Set<string> {
-  const ids = new Set<string>();
-  for (const row of Array.isArray(rows) ? rows : []) {
-    const jobId = (row as { job_id?: unknown } | null)?.job_id;
-    if (typeof jobId === "string") ids.add(jobId);
-  }
-  return ids;
-}
-
-/**
- * The jobs among `jobIds` that hold an assembly: an uploaded (not derived) native assembly or Pack
- * and Go zip, a package import, or an uploaded STEP with no parts row. The last covers an assembly
- * STEP whose import request failed before its import row existed: a package upload skips
- * reconcile, and reconcile is what creates parts rows. An ordinary STEP whose reconcile failed has
- * none either and reads as an assembly here, so use this only to leave something alone. Throws
- * when a lookup fails, since that answers neither way.
- */
-export async function findAssemblyJobIds(jobIds: readonly string[]): Promise<Set<string>> {
-  // Fixture jobs carry no stored files, imports or parts.
-  if (getActiveClientWorkspaceGateway() || jobIds.length === 0) return new Set();
-  const ids = [...new Set(jobIds)];
-  const [files, imports, parts] = await Promise.all([
-    supabase.from("job_files").select("job_id, original_name").in("job_id", ids).is("derived_from_job_file_id", null),
-    (untypedSupabase.from("cad_imports") as CadImportJobsQuery).select("job_id").in("job_id", ids),
-    supabase.from("parts").select("job_id").in("job_id", ids),
-  ]);
-  if (files.error) throw files.error;
-  if (imports.error) throw imports.error;
-  if (parts.error) throw parts.error;
-  const assemblies = jobIdsOf(imports.data);
-  const withParts = jobIdsOf(parts.data);
-  for (const file of files.data ?? []) {
-    const nativeAssembly = NATIVE_ASSEMBLY_FILE_NAME_PATTERN.test(file.original_name);
-    const unreconciledStep = STEP_FILE_NAME_PATTERN.test(file.original_name) && !withParts.has(file.job_id);
-    if (nativeAssembly || unreconciledStep) assemblies.add(file.job_id);
-  }
-  return assemblies;
-}
 
 /** The job's imports, newest first. RLS returns only imports of jobs the user can access. */
 export async function fetchJobCadImports(jobId: string): Promise<CadImport[]> {
