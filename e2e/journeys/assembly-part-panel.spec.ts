@@ -89,6 +89,7 @@ test.describe("assembly part panel", { tag: "@fixture" }, () => {
     await expect(panel).toBeVisible();
     await expect(panel).toContainText("SYNTHETIC MOTOR, PLACEHOLDER");
     await expect(panel.getByRole("link", { name: "Back to assembly" })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "Open part page" })).toHaveAttribute("href", new RegExp(`/assemblies/${sourceJob}\\?item=synthetic-motor`));
     await expect(panel).toContainText("Suggested: Reference");
     expect(writes).toHaveLength(0);
     await page.screenshot({ path: test.info().outputPath("02-panel.png") });

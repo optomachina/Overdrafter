@@ -1,4 +1,4 @@
-import { useImportedJobFile } from "@/features/quotes/use-imported-job-file";
+import { useFocusedImportedPart } from "@/features/quotes/use-focused-imported-part";
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
@@ -30,15 +30,16 @@ type ImportedAssemblyPanelProps = {
   reviewedItems?: Set<string>;
   onReviewed?: (ids: string[]) => void;
   onReviewHandled?: () => void;
+  focusDetail: boolean;
+  showPreview: boolean;
 };
 
 /**
  * OVD-1205: what a finished Pack and Go or assembly-STEP import recorded for this upload, the
- * top-level assembly and its bill of materials. Imported parts are items, not job parts, so
- * nothing else on the part page shows them. Renders nothing when the flag is off, the job has no
+ * top-level assembly and its bill of materials. Renders nothing when the flag is off, the job has no
  * finished import, or the read fails (the progress card reports status).
  */
-export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequest = 0, reviewedItems, onReviewed, onReviewHandled }: ImportedAssemblyPanelProps) {
+export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetail, showPreview, reviewRequest = 0, reviewedItems, onReviewed, onReviewHandled }: ImportedAssemblyPanelProps) {
   const location = useLocation();
   const focusedItemId = new URLSearchParams(location.search).get("item");
   const focusRef = useRef<HTMLElement>(null);
@@ -66,21 +67,21 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
     enabled,
     retry: false,
   });
-  const focused = useQuery({
+  const focused = useFocusedImportedPart(jobId, focusedItemId, files, enabled);
+  const { part, file: partFile } = focused;
+  const panelParts = useQuery({
     queryKey: ["imported-part-focus", jobId],
     queryFn: () => fetchImportedPartCollection([jobId]),
-    enabled: enabled && Boolean(focusedItemId || openKey),
+    enabled: enabled && Boolean(openKey),
     retry: false,
   });
-  const part = focused.data?.[0]?.parts.find((entry) => entry.itemId === focusedItemId);
-  const partFile = useImportedJobFile(part?.jobFileId, files, enabled);
   const detailReady = Boolean(data && part);
   useEffect(() => {
-    if (detailReady) {
+    if (detailReady && focusDetail) {
       focusRef.current?.scrollIntoView?.({ block: "start" });
       focusRef.current?.focus({ preventScroll: true });
     }
-  }, [detailReady, focusedItemId]);
+  }, [detailReady, focusedItemId, focusDetail]);
   useEffect(() => {
     if (!reviewRequest) { handledReview.current = 0; return; }
     if (!data || handledReview.current === reviewRequest) return;
@@ -189,7 +190,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
   };
   const currentIndex = data.lines.findIndex((line) => line.key === openKey);
   const current = data.lines[currentIndex];
-  const currentPart = focused.data?.[0]?.parts.find((entry) => entry.itemId === current?.itemId);
+  const currentPart = panelParts.data?.find((entry) => entry.jobId === jobId)?.parts.find((entry) => entry.itemId === current?.itemId);
 
   const bomLines = data.lines.filter((line) => line.partType !== "reference");
   const bomQuantity = bomLines.reduce((sum, line) => sum + line.quantity, 0);
@@ -207,10 +208,10 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
             <PartSourcingControl target={{ itemId: part.itemId }} value={part.partType ?? (part.purchased ? "cots" : "custom")} />
             <span>Used in {data.name}</span>
           </div>
-          {partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
-            : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null}
+          {showPreview && (partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
+            : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null)}
           {part.jobFileId ? <VersionHistoryPanel jobFileId={part.jobFileId} className="mt-3" /> : null}
-        </> : <p className="text-xs text-muted-foreground">{focused.isLoading ? "Loading imported part…" : "This imported part could not be loaded. The assembly bill of materials is below."}</p>}
+        </> : focused.isLoading && !showPreview ? null : <p className="text-xs text-muted-foreground">{focused.isLoading ? "Loading imported part…" : "This imported part could not be loaded. The assembly bill of materials is below."}</p>}
       </section> : null}
       <p className="text-sm font-medium">{data.name}</p>
       <p className="mt-0.5 text-xs text-muted-foreground">
@@ -273,7 +274,8 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
         {current.itemId ? <PartSourcingControl target={{ itemId: current.itemId }} value={current.partType ?? (current.purchased ? "cots" : "custom")} onSuccess={() => markReviewed([current.itemId!])} className="mt-3" /> : null}
         {/placeholder/i.test(current.name) && current.partType !== "reference" && current.itemId ? <Button type="button" variant="outline" size="sm" className="mt-2" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set([current.key]))}>Suggested: Reference · Accept</Button> : null}
         <p className="mt-2 text-xs text-muted-foreground">{current.partType === "reference" ? "Reference: for fit only; excluded from BOM and quotes." : current.purchased ? "COTS: purchased and included on the BOM; excluded from machining quotes." : "Custom: made to drawing, included on the BOM and quoted."}</p>
-        <p className="mt-3 text-xs"><Link className="underline underline-offset-2" to={buildAppAwareHref(`/assemblies/${encodeURIComponent(jobId)}`, new URLSearchParams(location.search).get("app") === "ios" ? "ios" : null)} onClick={closePanel}>Back to assembly</Link></p>
+        {current.itemId ? <p className="mt-3 text-xs"><Link className="underline underline-offset-2" to={`/assemblies/${encodeURIComponent(jobId)}?item=${encodeURIComponent(current.itemId)}`} onClick={() => setOpenKey(null)}>Open part page</Link></p> : null}
+        <p className="mt-2 text-xs"><Link className="underline underline-offset-2" to={buildAppAwareHref(`/assemblies/${encodeURIComponent(jobId)}`, new URLSearchParams(location.search).get("app") === "ios" ? "ios" : null)} onClick={closePanel}>Back to assembly</Link></p>
         <div className="mt-4 flex items-center gap-3 text-sm"><Button type="button" variant="outline" size="sm" disabled={currentIndex === 0} onClick={() => openLine(data.lines[currentIndex - 1].key)}>Previous part</Button><span>{currentIndex + 1} of {data.lines.length}</span><Button type="button" variant="outline" size="sm" disabled={currentIndex === data.lines.length - 1} onClick={() => openLine(data.lines[currentIndex + 1].key)}>Next part</Button></div>
       </aside> : null}
       {data.warnings.length > 0 ? (
