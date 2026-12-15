@@ -117,11 +117,12 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
     // Only this import's own subtree: other jobs' versions are read in the same batch but are not its business.
     const typeGraph: ImportedTypeGraph = { root: row.root_item_version_id, rootItemId: root.id, nodes: {}, children: {} };
     const reachable = [row.root_item_version_id];
+    const seen = new Set(reachable);
     for (let at = 0; at < reachable.length; at += 1) {
       const versionId = reachable[at];
       const lines = edges.get(versionId) ?? [];
       typeGraph.children[versionId] = lines.map((line) => ({ child: line.child_item_version_id, bought: line.is_bought_part }));
-      for (const line of lines) if (!reachable.includes(line.child_item_version_id)) reachable.push(line.child_item_version_id);
+      for (const line of lines) if (!seen.has(line.child_item_version_id)) { seen.add(line.child_item_version_id); reachable.push(line.child_item_version_id); }
     }
     for (const versionId of reachable) {
       const item = items.get(versions.get(versionId)?.item_id ?? "");

@@ -56,7 +56,8 @@ function restartReads(queryClient: QueryClient, queries: Query[]): void {
   restarts.set(queryClient, { timer, queries: all });
 }
 
-const RESTART_DELAY_MS = 150;
+// Long enough that a bulk save of many parts cancels and restarts the reads once, not once per part.
+const RESTART_DELAY_MS = 1000;
 
 /**
  * Replays saved types on a cached collection the way the read works them out, so a subassembly change

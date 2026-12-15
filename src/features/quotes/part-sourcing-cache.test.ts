@@ -39,7 +39,7 @@ describe("applyPartTypeToCachedReads", () => {
     const pending = read().catch(() => undefined);
     await applyPartTypeToCachedReads(client, ["a"], "cots");
     await pending;
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(calls).toBe(2);
     expect(client.getQueryData(["job-imported-assembly", "job-1"])).toBeTruthy();
   });
@@ -85,7 +85,7 @@ describe("applyPartTypeToCachedReads", () => {
     void client.fetchQuery({ queryKey: ["imported-part-collection", "other"], staleTime: 0, queryFn: () => new Promise((resolve) => { calls += 1; setTimeout(() => resolve([]), 5); }) }).catch(() => undefined);
     await applyPartTypeToCachedReads(client, ["a"], "cots");
     await applyPartTypeToCachedReads(client, ["b"], "cots");
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 1300));
     expect(calls).toBe(2);
   });
 });
