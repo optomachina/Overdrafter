@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
-import type { ImportedCollectionAssembly } from "@/features/quotes/api/imported-part-collection-api";
-import type { CustomOrCots } from "@/features/quotes/part-sourcing";
+import type { ImportedCollectionAssembly, ImportedCollectionPart } from "@/features/quotes/api/imported-part-collection-api";
+import { effectiveCustomOrCots, type CustomOrCots } from "@/features/quotes/part-sourcing";
 
 let saveClock = 0;
 const latestAppliedSave = new Map<string, number>();
@@ -41,12 +41,34 @@ export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemI
     old ? { ...old, lines: old.lines.map((line) => (line.itemId && ids.has(line.itemId) ? { ...line, partType: selection, purchased } : line)) } : old,
   );
   const updateCollections = (old: ImportedCollectionAssembly[] | undefined) =>
-    old?.map((assembly) => ({
-      ...assembly,
-      parts: assembly.parts.map((part) => (ids.has(part.itemId) ? { ...part, partType: selection, purchased } : part)),
-    }));
+    old?.map((assembly) => ({ ...assembly, parts: assembly.parts.map((part) => replayPartType(part, ids, selection)) }));
   queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-focus"] }, updateCollections);
   queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-collection"] }, updateCollections);
+}
+
+/**
+ * A part takes its type from its own stored value or, failing that, from the subassembly above it, so a
+ * change to a subassembly reaches every part under it. The lineage kept on each part lets that be replayed
+ * here the same way the collection read works it out.
+ */
+function replayPartType(part: ImportedCollectionPart, ids: ReadonlySet<string>, selection: CustomOrCots): ImportedCollectionPart {
+  const lineage = part.lineage;
+  const underChanged = Boolean(lineage?.some((step) => ids.has(step.itemId)));
+  if (!ids.has(part.itemId) && !underChanged) return part;
+  if (!lineage) return { ...part, partType: selection, purchased: selection === "cots" };
+  let inheritedPurchased = false;
+  for (const step of lineage) {
+    inheritedPurchased = effectiveCustomOrCots({ override: ids.has(step.itemId) ? selection : step.override, importedPurchased: inheritedPurchased || step.imported }) === "cots";
+  }
+  const override = ids.has(part.itemId) ? selection : part.override;
+  const partType = effectiveCustomOrCots({ override, importedPurchased: inheritedPurchased || Boolean(part.imported) });
+  return {
+    ...part,
+    override,
+    partType,
+    purchased: partType === "cots",
+    lineage: lineage.map((step) => (ids.has(step.itemId) ? { ...step, override: selection } : step)),
+  };
 }
 
 type CachedPartDetail = { job?: { id: string; custom_or_cots_override?: string | null } | null };

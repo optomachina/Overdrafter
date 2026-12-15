@@ -14,11 +14,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderControl(value: "custom" | "cots" = "custom") {
-  const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 }, mutations: { retry: false } } });
+function renderControl(value: "custom" | "cots" = "custom", target: { itemId: string } | { jobId: string } = { itemId: "item-1" }, client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 }, mutations: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
-      <PartSourcingControl target={{ itemId: "item-1" }} value={value} />
+      <PartSourcingControl target={target} value={value} />
     </QueryClientProvider>,
   );
 }
@@ -38,5 +37,15 @@ describe("PartSourcingControl", () => {
     renderControl("cots");
     fireEvent.click(screen.getByRole("button", { name: "COTS" }));
     expect(setCustomOrCots).not.toHaveBeenCalled();
+  });
+
+  it("shows a job-level save in the cached part detail at once", async () => {
+    setCustomOrCots.mockResolvedValue({ selection: "reference", jobId: "job-1" });
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { retry: false } } });
+    client.setQueryData(["part-detail", "job-1"], { job: { id: "job-1", custom_or_cots_override: null } });
+    renderControl("custom", { jobId: "job-1" }, client);
+    fireEvent.click(screen.getByRole("button", { name: "Reference" }));
+    await waitFor(() => expect(setCustomOrCots).toHaveBeenCalledWith({ selection: "reference", itemId: null, jobId: "job-1" }));
+    await waitFor(() => expect((client.getQueryData(["part-detail", "job-1"]) as { job: { custom_or_cots_override: string } }).job.custom_or_cots_override).toBe("reference"));
   });
 });

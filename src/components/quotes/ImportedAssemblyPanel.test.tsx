@@ -324,6 +324,28 @@ describe("focused imported part detail", () => {
     release?.();
   });
 
+  it("shows only the parts that saved when part of a bulk change fails", async () => {
+    const before = assembly(3);
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(before); }));
+    vi.mocked(setCustomOrCots).mockImplementation(async ({ itemId, selection }) => {
+      if (itemId === "item-2") throw new Error("failed");
+      return { selection, itemId: itemId ?? undefined };
+    });
+    renderPanel();
+    await screen.findByText("PART 000");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 000" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 002" }));
+    fireEvent.click(within(screen.getByLabelText("Bulk actions")).getByRole("button", { name: "Reference" }));
+    const first = screen.getByText("PART 000").closest("tr")!;
+    const third = screen.getByText("PART 002").closest("tr")!;
+    await waitFor(() => expect(within(first).getByText(/excluded from BOM and quotes/)).toBeTruthy());
+    expect(within(third).queryByText(/excluded from BOM and quotes/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("1 update(s) failed");
+    expect(screen.getByText(/2 parts · 4 pcs/)).toBeTruthy();
+    release?.();
+  });
+
   it("keeps a newer row change when an overlapping bulk save finishes later", async () => {
     const before = assembly(3);
     let release: (() => void) | undefined;

@@ -15,12 +15,18 @@ type ImportRow = { id: string; job_id: string; root_item_version_id: string; cre
 type Version = { id: string; item_id: string; source_part_id: string | null; job_file_id: string | null };
 type Item = { id: string; display_name: string; part_number: string | null; kind: string; is_purchased: boolean; custom_or_cots_override: string | null };
 type Bom = { assembly_item_version_id: string; child_item_version_id: string; is_bought_part: boolean };
+/** One subassembly on the way down to a part: what decides its own type, so a change to it can be replayed on the part. */
+export type ImportedCollectionStep = { itemId: string; override: string | null; imported: boolean };
 export type ImportedCollectionPart = {
   itemId: string;
   name: string;
   partNumber: string | null;
   purchased: boolean;
   partType?: CustomOrCots;
+  /** The part's own stored type and importer guess, and the subassemblies above it, top first. */
+  override?: string | null;
+  imported?: boolean;
+  lineage?: ImportedCollectionStep[];
   preview: CadPreviewAssetRecord | null;
   jobFileId?: string | null;
 };
@@ -81,7 +87,7 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
     if (!root) return [];
     const parts = new Map<string, ImportedCollectionPart>();
     const visited = new Set<string>();
-    const visit = (id: string, inheritedPurchased: boolean) => {
+    const visit = (id: string, inheritedPurchased: boolean, lineage: ImportedCollectionStep[]) => {
       const visitKey = `${id}:${inheritedPurchased}`;
       if (visited.has(visitKey)) return;
       visited.add(visitKey);
@@ -94,15 +100,17 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
           importedPurchased: inheritedPurchased || item.is_purchased || line.is_bought_part,
         });
         const purchased = partType === "cots";
+        const imported = item.is_purchased || line.is_bought_part;
         if (item.kind !== "assembly" && item.id !== root.id) {
           const existing = parts.get(item.id);
           parts.set(item.id, { itemId: item.id, name: item.display_name, partNumber: item.part_number,
+            override: item.custom_or_cots_override, imported, lineage,
             jobFileId: version.job_file_id, ...(partType === "reference" ? { partType } : {}), purchased: Boolean(purchased || existing?.purchased), preview: previewByPart.get(version.source_part_id ?? "") ?? existing?.preview ?? null });
         }
-        visit(version.id, Boolean(purchased));
+        visit(version.id, Boolean(purchased), [...lineage, { itemId: item.id, override: item.custom_or_cots_override, imported }]);
       }
     };
-    visit(row.root_item_version_id, false);
+    visit(row.root_item_version_id, false, []);
     return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: isCots({ override: root.custom_or_cots_override, importedPurchased: root.is_purchased }), jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
   });
 }

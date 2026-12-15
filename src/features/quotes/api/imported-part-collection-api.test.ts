@@ -22,6 +22,9 @@ vi.mock("./shared/rpc", () => ({ untypedSupabase: { from: (table: string) => {
   };
   return query;
 } } }));
+import { QueryClient } from "@tanstack/react-query";
+import { applyPartTypeToCachedReads } from "@/features/quotes/part-sourcing-cache";
+import type { CustomOrCots } from "@/features/quotes/part-sourcing";
 import { fetchImportedPartCollection, fetchImportedRootKinds, fetchVisibleCadImportStatuses } from "./imported-part-collection-api";
 const item = (id: string, kind = "part", purchased = false) => ({ id, display_name: id, kind, part_number: null, is_purchased: purchased });
 const version = (id: string, itemId: string) => ({ id, item_id: itemId, source_part_id: null, job_file_id: null });
@@ -147,4 +150,34 @@ describe("imported collection session reader", () => {
     const result = await fetchImportedPartCollection(["package"]);
     expect(result[0].parts.map((part) => [part.itemId, part.purchased]).sort()).toEqual([["made", false], ["plain", true]]);
   });
+
+  it.each<[string, CustomOrCots]>([["cots", "cots"], ["reference", "reference"], ["custom", "custom"]])(
+    "replaying a subassembly change to %s on cached data matches a fresh read",
+    async (_name, selection) => {
+      const tables = () => ({
+        cad_imports: [imported("package", "root")],
+        item_versions: [version("root", "assembly"), version("sub", "gearbox"), version("inner", "inner-sub"), version("shaft", "shaft"), version("pin", "pin"), version("bolt", "bolt"), version("rod", "rod")],
+        items: [item("assembly", "assembly"), item("gearbox", "assembly", selection === "custom"), item("inner-sub", "assembly"), item("shaft"), { ...item("pin"), custom_or_cots_override: "custom" }, item("bolt"), item("rod")],
+        assembly_bom_lines: [edge("root", "sub"), edge("root", "rod"), edge("sub", "inner"), edge("sub", "shaft"), edge("inner", "pin"), edge("inner", "bolt")],
+      });
+      db.tables = tables();
+      const cached = await fetchImportedPartCollection(["package"]);
+      const client = new QueryClient();
+      client.setQueryData(["imported-part-collection", "package"], cached);
+      client.setQueryData(["imported-part-focus", "package"], cached);
+      await applyPartTypeToCachedReads(client, ["gearbox"], selection);
+
+      const changed = tables();
+      changed.items = changed.items.map((row) => (row.id === "gearbox" ? { ...row, custom_or_cots_override: selection } : row));
+      db.tables = changed;
+      const fresh = await fetchImportedPartCollection(["package"]);
+      const view = (list: typeof fresh) => list[0].parts.map((part) => [part.itemId, part.partType ?? (part.purchased ? "cots" : "custom"), part.purchased]).sort();
+      expect(view(client.getQueryData(["imported-part-collection", "package"]) as typeof fresh)).toEqual(view(fresh));
+      expect(view(client.getQueryData(["imported-part-focus", "package"]) as typeof fresh)).toEqual(view(fresh));
+      const byId = new Map(fresh[0].parts.map((part) => [part.itemId, part]));
+      expect(byId.get("pin")?.purchased).toBe(false);
+      expect(byId.get("rod")?.purchased).toBe(false);
+      expect(byId.get("shaft")?.purchased).toBe(selection === "cots");
+    },
+  );
 });
