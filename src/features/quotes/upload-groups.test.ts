@@ -415,6 +415,84 @@ describe("upload-groups", () => {
 
     expect(buildAutoProjectName("", groups)).toBe("widget-a + 2 parts");
   });
+
+  describe("auto project name for an assembly upload", () => {
+    const ordered = (names: string[]) => orderUploadBatch(groupUploadFiles(names.map((name) => makeFile(name))));
+
+    it("names the project after the assembly alone", () => {
+      const groups = ordered([
+        "bracket.SLDPRT",
+        "ASSEMBLY, PAD MOUNT.SLDASM",
+        "plate.SLDPRT",
+        "spacer.SLDPRT",
+        "washer.SLDPRT",
+      ]);
+
+      expect(buildAutoProjectName("", groups)).toBe("ASSEMBLY, PAD MOUNT");
+    });
+
+    it("uses the assembly group's stem when the assembly has a drawing", () => {
+      const groups = orderUploadBatch(groupUploadFiles([
+        makeFile("bracket.SLDPRT"),
+        makeFile("frame.SLDASM"),
+        makeFile("frame.pdf", "application/pdf"),
+      ]));
+
+      expect(buildAutoProjectName("", groups)).toBe("frame");
+    });
+
+    it("uses the first assembly when several are uploaded", () => {
+      const groups = ordered(["plate.SLDPRT", "zeta-assy.SLDASM", "alpha-assy.asm", "bracket.SLDPRT"]);
+
+      expect(buildAutoProjectName("", groups)).toBe("alpha-assy");
+    });
+
+    it("names the project after a CAD package when it is the only assembly", () => {
+      const parts = ordered(["bracket.step", "plate.step"]);
+      for (const packageName of ["frame-pack.zip", "frame-assembly.step"]) {
+        const packageGroup = groupUploadFiles([makeFile(packageName)])[0]!;
+        const groups = [...parts, packageGroup];
+
+        expect(buildAutoProjectName("", groups, { isCadPackageGroup: (group) => group === packageGroup })).toBe(
+          packageName.replace(/\.[^.]+$/, ""),
+        );
+      }
+    });
+
+    it("prefers a native assembly over a CAD package", () => {
+      const parts = ordered(["bracket.SLDPRT", "frame.SLDASM"]);
+      const packageGroup = groupUploadFiles([makeFile("other-pack.zip")])[0]!;
+
+      expect(
+        buildAutoProjectName("", [...parts, packageGroup], { isCadPackageGroup: (group) => group === packageGroup }),
+      ).toBe("frame");
+    });
+
+    it("caps the assembly name at 120 characters", () => {
+      const longName = "a".repeat(130);
+      const groups = ordered([`${longName}.SLDASM`, "bracket.SLDPRT"]);
+
+      expect(buildAutoProjectName("", groups)).toBe("a".repeat(120));
+    });
+
+    it("keeps the suffix form for a multi-file upload without an assembly", () => {
+      expect(buildAutoProjectName("", ordered(["b.SLDPRT", "a.SLDPRT", "c.step"]))).toBe("a + 2 parts");
+      expect(buildAutoProjectName("", ordered(["b.SLDPRT", "a.SLDPRT"]), { isCadPackageGroup: () => false })).toBe(
+        "a + 1 parts",
+      );
+    });
+
+    it("keeps a single file's name and the empty fallback", () => {
+      expect(buildAutoProjectName("", ordered(["bracket.SLDPRT"]))).toBe("bracket");
+      expect(buildAutoProjectName("", ordered(["frame.SLDASM"]))).toBe("frame");
+      expect(buildAutoProjectName("", [])).toBe("New project");
+    });
+
+    it("is not read as an auto name, so a later refresh leaves it alone", () => {
+      expect(parseAutoProjectName("ASSEMBLY, PAD MOUNT")).toBeNull();
+      expect(buildRefreshedAutoProjectName("ASSEMBLY, PAD MOUNT", "ASSEMBLY, PAD MOUNT", 6)).toBeNull();
+    });
+  });
 });
 
 describe("auto project name refresh", () => {

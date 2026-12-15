@@ -180,7 +180,7 @@ test.describe("assembly upload batch", { tag: "@fixture" }, () => {
       const outcome = page.getByRole("status", { name: "Upload result" });
       await expect(outcome).toContainText("Uploaded 2 of 3. 1 didn't finish: baseline-5mm.SLDPRT");
       await expect(page).toHaveURL(/\/projects\/fixture-project-[^/?#]+/);
-      await expect(page.getByRole("heading", { name: "synthetic-assembly + 1 parts" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "synthetic-assembly", exact: true })).toBeVisible();
       const drafts = await readDrafts(page);
       expect(drafts.map((draft) => draft.title)).toEqual([
         "synthetic-assembly",
