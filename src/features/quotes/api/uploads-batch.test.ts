@@ -490,7 +490,34 @@ describe("createJobsFromUploadFiles batch isolation", () => {
       "bracket.SLDASM and bracket.STEP share a name and were grouped into one part.",
     ]);
     expect(result.jobIds).toEqual(["job-1", "job-2"]);
+    expect(rpcCalls("api_create_project")[0]?.p_name).toBe("bracket");
+    expect(rpcCalls("api_update_project")[0]?.p_name).toBe("bracket");
+  });
+
+  it("falls back to the parts form when the assembly fails and only parts finish", async () => {
+    failPrepareForFileName = "frame.SLDASM";
+
+    const result = await createJobsFromUploadFiles({
+      files: [stepFile("plate.SLDPRT"), stepFile("frame.SLDASM"), stepFile("bracket.SLDPRT")],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+
+    expect(result.failed.map((failure) => failure.fileNames)).toEqual([["frame.SLDASM"]]);
+    expect(rpcCalls("api_create_project")[0]?.p_name).toBe("frame");
     expect(rpcCalls("api_update_project")[0]?.p_name).toBe("bracket + 1 parts");
+  });
+
+  it("names the project after a CAD package that finished alongside parts", async () => {
+    failUploadForJobId = "job-1";
+
+    await createJobsFromUploadFiles({
+      files: [stepFile("bracket.step"), stepFile("plate.step")],
+      cadPackages: [{ file: stepFile("frame-assembly.step"), kind: "step_assembly" }],
+      exportControlAnswer: "not_controlled", exportControlAnsweredAs: "user-1",
+    });
+
+    expect(rpcCalls("api_create_project")[0]?.p_name).toBe("frame-assembly");
+    expect(rpcCalls("api_update_project")[0]?.p_name).toBe("frame-assembly");
   });
 
   it("records a file that landed in a group the next file did not finish", async () => {
