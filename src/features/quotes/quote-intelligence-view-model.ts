@@ -50,6 +50,8 @@ export type QuoteIntelligenceMetadata = {
   threads: string | null;
   tightestToleranceInch: number | null;
   fileNames: string[];
+  /** `job_files.step_structure` per file, parallel to `fileNames`; see `isAssemblyPart`. */
+  stepStructures?: (string | null)[];
 };
 
 export type QuoteIntelligenceFacts = {
@@ -410,7 +412,7 @@ export function buildPartCollection({
         : `${metadata.tightestToleranceInch} in tolerance`;
 
     const imported = importedByJobId.get(job.id);
-    const isAssembly = isAssemblyPart({ importedRootKind: imported?.rootKind, fileNames: metadata?.fileNames });
+    const isAssembly = isAssemblyPart({ importedRootKind: imported?.rootKind, fileNames: metadata?.fileNames, stepStructures: metadata?.stepStructures });
     const title = imported?.name || presentation.title;
 
     return {

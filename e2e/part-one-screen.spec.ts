@@ -1,5 +1,8 @@
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "./test";
+import { createFlagOnServer, FLAG_ON_SERVER_START_TIMEOUT_MS } from "./journeys/flag-on-dev-server";
+
+const cadImportServer = createFlagOnServer(4187, { VITE_ENABLE_CAD_PACKAGE_IMPORT: "1" });
 
 // OVD-1227: part and assembly detail fit one screen. The document never scrolls; panes scroll inside.
 const SCENARIOS = [
@@ -144,43 +147,53 @@ test.describe("one-screen part and assembly detail", { tag: "@fixture" }, () => 
     await attachScreenshot(page, testInfo, "needs-spec-review-1280x800.png");
   });
 
-  for (const [viewportName, viewport] of VIEWPORTS) {
-    test(`assembly page opens on its BOM with an assembly rail at ${viewportName}`, async ({ page }, testInfo) => {
-      test.skip(
-        process.env.VITE_ENABLE_CAD_PACKAGE_IMPORT !== "1",
-        "The imported-assembly fixture renders only with the CAD package import flag on.",
-      );
-      await page.setViewportSize(viewport);
-      await openDetail(page, "/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1&importedFixture=1");
-
-      await expect(page.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true");
-      const bom = page.getByRole("region", { name: "Imported assembly" });
-      await expect(bom.getByText("Test Fixture Assembly")).toBeVisible();
-      await expect(bom.getByRole("table", { name: "Bill of materials" })).toBeVisible();
-      await expect(bom.getByRole("listitem")).toHaveCount(1);
-      // No part request form, no empty "Used in", and no disabled Quote for the assembly (the fixture's quote
-      // access is unverified, so the gate is closed).
-      await expect(page.getByRole("heading", { name: "Part information" })).toHaveCount(0);
-      await expect(page.getByText("Used in", { exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Quote", exact: true })).toHaveCount(0);
-
-      if (viewport.width >= 1024) {
-        const rail = page.getByRole("complementary", { name: "Assembly details" });
-        const summary = rail.getByRole("region", { name: "Assembly summary" });
-        await expect(summary).toContainText("Test Fixture Assembly");
-        await expect(summary).toContainText("18 parts");
-        await expect(summary).toContainText("12 parts");
-      }
-
-      // The request editor stays reachable, one tab away, not as an empty form beside the assembly.
-      await page.getByRole("tab", { name: "Request", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Part information" })).toBeVisible();
-      await page.getByRole("tab", { name: "BOM", exact: true }).click();
-
-      const metrics = await documentMetrics(page);
-      expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight);
-      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
-      await attachScreenshot(page, testInfo, `assembly-bom-${viewportName}.png`);
+  // The imported-assembly fixture renders only with the CAD package import flag on.
+  test.describe("with CAD package import on", () => {
+    test.beforeAll(async () => {
+      test.setTimeout(FLAG_ON_SERVER_START_TIMEOUT_MS + 10_000);
+      await cadImportServer.start();
     });
-  }
+    test.afterAll(async () => {
+      await cadImportServer.stop();
+    });
+
+    for (const [viewportName, viewport] of VIEWPORTS) {
+      test(`assembly page opens on its BOM with an assembly rail at ${viewportName}`, async ({ page }, testInfo) => {
+        await page.setViewportSize(viewport);
+        await openDetail(
+          page,
+          `${cadImportServer.origin}/assemblies/fx-job-quoted-a?fixture=client-quoted&debug=1&importedFixture=1`,
+        );
+
+        await expect(page.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true");
+        const bom = page.getByRole("region", { name: "Imported assembly" });
+        await expect(bom.getByText("Test Fixture Assembly")).toBeVisible();
+        await expect(bom.getByRole("table", { name: "Bill of materials" })).toBeVisible();
+        await expect(bom.getByRole("listitem")).toHaveCount(1);
+        // No part request form, no empty "Used in", and no disabled Quote for the assembly (the fixture's quote
+        // access is unverified, so the gate is closed).
+        await expect(page.getByRole("heading", { name: "Part information" })).toHaveCount(0);
+        await expect(page.getByText("Used in", { exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Quote", exact: true })).toHaveCount(0);
+
+        if (viewport.width >= 1024) {
+          const rail = page.getByRole("complementary", { name: "Assembly details" });
+          const summary = rail.getByRole("region", { name: "Assembly summary" });
+          await expect(summary).toContainText("Test Fixture Assembly");
+          await expect(summary).toContainText("18 parts");
+          await expect(summary).toContainText("12 parts");
+        }
+
+        // The request editor stays reachable, one tab away, not as an empty form beside the assembly.
+        await page.getByRole("tab", { name: "Request", exact: true }).click();
+        await expect(page.getByRole("heading", { name: "Part information" })).toBeVisible();
+        await page.getByRole("tab", { name: "BOM", exact: true }).click();
+
+        const metrics = await documentMetrics(page);
+        expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight);
+        expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+        await attachScreenshot(page, testInfo, `assembly-bom-${viewportName}.png`);
+      });
+    }
+  });
 });

@@ -115,6 +115,7 @@ insert into api_priv_definer_allowlist (sig, grantee, guard_class, issue) values
   -- draft is applied the 20260308113000 body checks org membership only.
   ('public.api_reconcile_job_parts(uuid)', 'authenticated', 'job-editor', 'OVD-769'),
   ('public.api_record_manual_vendor_quote(uuid,uuid,public.vendor_name,public.vendor_status,text,text,text,jsonb,jsonb)', 'authenticated', 'internal-role', 'OVD-602'),
+  ('public.api_record_step_structure(uuid,text)', 'authenticated', 'job-editor', 'OVD-1251'),
   ('public.api_remove_job_from_project(uuid,uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_remove_project_member(uuid)', 'authenticated', 'verified-auth+membership', 'OVD-602'),
   ('public.api_request_debug_extraction(uuid,text)', 'authenticated', 'internal-role', 'OVD-602'),

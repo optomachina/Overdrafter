@@ -64,6 +64,7 @@ export function useQuoteIntelligenceWorkspace(
           approved?.tightest_tolerance_inch ??
           null,
         fileNames: item.files.map((file) => file.original_name),
+        stepStructures: item.files.map((file) => file.step_structure ?? null),
       });
     });
 

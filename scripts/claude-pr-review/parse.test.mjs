@@ -24,10 +24,11 @@ describe("model and QA policy", () => {
   it("uses Opus when any sensitive path matches, Sonnet otherwise", () => {
     expect(modelForSensitive(true)).toBe("opus");
     expect(modelForSensitive(false)).toBe("sonnet");
-    expect(reviewSeats({ sensitive: false, claudeBuilt: false })).toEqual({ model: "sonnet", sonnetSeat: false });
-    expect(reviewSeats({ sensitive: true, claudeBuilt: false })).toEqual({ model: "opus", sonnetSeat: true });
-    expect(reviewSeats({ sensitive: false, claudeBuilt: true })).toEqual({ model: "opus", sonnetSeat: false });
-    expect(reviewSeats({ sensitive: true, claudeBuilt: true })).toEqual({ model: "opus", sonnetSeat: true });
+    expect(reviewSeats({ sensitive: false, claudeBuilt: false })).toEqual({ model: "sonnet", sonnetSeat: false, secondSeat: null });
+    expect(reviewSeats({ sensitive: true, claudeBuilt: false })).toEqual({ model: "opus", sonnetSeat: true, secondSeat: "sonnet" });
+    expect(reviewSeats({ sensitive: false, claudeBuilt: true })).toEqual({ model: "opus", sonnetSeat: false, secondSeat: null });
+    // OVD-1276: a sensitive Claude-built PR runs a second Opus seat in place of Sonnet.
+    expect(reviewSeats({ sensitive: true, claudeBuilt: true })).toEqual({ model: "opus", sonnetSeat: true, secondSeat: "opus" });
     expect(reviewerIdFor("opus")).toBe("opus-reviewer");
     expect(reviewerIdFor("sonnet")).toBe("sonnet-reviewer");
   });

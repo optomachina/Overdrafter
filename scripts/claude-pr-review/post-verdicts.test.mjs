@@ -59,7 +59,7 @@ describe("buildPayloads", () => {
     expect(payloads[0].header).toContain("VERDICT: CHANGES_REQUIRED");
   });
 
-  it("posts a distinct Sonnet reviewer for an Opus run, without the fresh-session context line", () => {
+  it.each(["sonnet", "opus"])("posts a distinct second reviewer (%s) for an Opus run", (secondModel) => {
     const { payloads } = buildPayloads({
       sha: SHA,
       baseSha: BASE,
@@ -69,9 +69,16 @@ describe("buildPayloads", () => {
       qaSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "verifier"),
       reviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer"),
       secondReviewSeat: coerceSeat({ verdict: "PASS_NOTES", notes: ["low: nit"], findings: [] }, "reviewer"),
+      secondModel,
       fresh: true,
       runId: "gha-999888777",
     });
+    if (secondModel === "opus") {
+      // OVD-1276: the second seat is a fresh-session Opus with its own id and run id.
+      expect(payloads.map((item) => item.id)).toEqual([QA_ID, "opus-reviewer", "opus-reviewer-2"]);
+      expect(payloads[2].header).toBe(`Architect review (opus) @ ${SHA}\nVERDICT: PASS_NOTES\nContext: fresh-session; no-build-context\nReviewer-Run: gha-999888777-opus2\n`);
+      return;
+    }
     expect(payloads.map((item) => item.id)).toEqual([QA_ID, "opus-reviewer", "sonnet-reviewer"]);
     expect(payloads[1].header).toContain("Context: fresh-session; no-build-context");
     expect(payloads[2].header).toBe(`Architect review (sonnet) @ ${SHA}\nVERDICT: PASS_NOTES\nReviewer-Run: gha-999888777\n`);

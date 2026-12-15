@@ -32,14 +32,18 @@ export function SingleTrashDialog({ item, jobs, isBusy, onClose, onConfirm }: {
     const file = findNativeAssemblyFile(entry.files);
     return file ? [{ id: entry.job.id, title: entry.job.title, sourceJobFileId: file.id }] : [];
   }), [workspace.data]);
-  const ownFileNames = useMemo(
-    () => workspace.data?.find((entry) => entry.job.id === item.id)?.files.map((file) => file.original_name) ?? [],
+  const ownFiles = useMemo(
+    () => workspace.data?.find((entry) => entry.job.id === item.id)?.files ?? [],
     [workspace.data, item.id],
   );
   const usage = usePartUsage(assemblies, item.kind === "part");
   const uses = usage.assemblyUsesByPartId.get(item.id) ?? [];
   const loading = item.kind === "part" && (workspace.isLoading || usage.isLoading || importedRootKind.isLoading);
-  const kind = item.kind === "part" && isAssemblyPart({ importedRootKind: importedRootKind.data, fileNames: ownFileNames }) ? "assembly" : item.kind;
+  const kind = item.kind === "part" && isAssemblyPart({
+    importedRootKind: importedRootKind.data,
+    fileNames: ownFiles.map((file) => file.original_name),
+    stepStructures: ownFiles.map((file) => file.step_structure),
+  }) ? "assembly" : item.kind;
   const warning = kind === "assembly"
     ? { title: "Parts stay", body: "Deleting an assembly keeps its parts.", lines: [] }
     : item.kind === "project"

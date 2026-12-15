@@ -824,7 +824,8 @@ const reviewModel = (entry) => {
   // The emitter normalizes model_family to claude. Explicit role ids retain
   // the distinction; a generic Claude reviewer never proves both gates.
   const id = entry.verdict.verifier?.id;
-  return ["opus-reviewer", "sonnet-reviewer"].includes(id) && entry.verdict.verifier.model_family === "claude" ? id.split("-")[0] : null;
+  // opus-reviewer-2 is the hosted second Opus seat (OVD-1276).
+  return ["opus-reviewer", "opus-reviewer-2", "sonnet-reviewer"].includes(id) && entry.verdict.verifier.model_family === "claude" ? id.split("-")[0] : null;
 };
 
 const fromVerifierBot = (entry) => inList(APP_TRUSTED_VERIFIERS, lower(entry.author));
@@ -857,16 +858,32 @@ const reviewerId = (entry) => lower(entry.verdict.verifier?.id);
  * (scripts/fixtures/agent-graph/model-routing.v2.yaml), and sameFamilyReasons blocks one that
  * posts anyway. Any other non-sensitive PR takes Sonnet or Opus, so an Opus review run while the
  * Built-by line named Claude still counts after that line is corrected on the same head.
+ * secondOpusSeat (OVD-1276): a sensitive Claude-built PR may fill the Sonnet seat with a second
+ * fresh-session Opus review from another session and run id (secondOpusSeatReasons).
  */
-export function requiredReviewModels({ opusRequired, claudeBuilt }) {
-  if (opusRequired) return [["opus"], ["sonnet"]];
+export function requiredReviewModels({ opusRequired, claudeBuilt, secondOpusSeat = false }) {
+  if (opusRequired) return [["opus"], secondOpusSeat ? ["sonnet", "opus"] : ["sonnet"]];
   return claudeBuilt ? [["opus"]] : [["sonnet", "opus"]];
 }
 
-function reviewGateReasons(exact, opusRequired, claudeBuilt = false) {
+/**
+ * OVD-1276: the Sonnet seat of a sensitive Claude-built PR is met by two distinct fresh-session
+ * Opus passes: each carries the fresh-session Context line and a Reviewer-Run id that is absent
+ * from the build trail, and the two run ids differ. One Opus pass, or two from one run, does not.
+ */
+function secondOpusSeatReasons(exact, input) {
+  const trail = buildTrail(input);
+  const runs = new Set(exact
+    .filter((entry) => entry.verdict.role === "reviewer" && reviewModel(entry) === "opus" && freshClaudeOpus(entry, ["claude"], trail))
+    .map((entry) => entry.header.runId.toLowerCase()));
+  return runs.size >= 2 ? [] : [{ code: "sonnet_not_pass", detail: "no independent Sonnet review PASS, and fewer than two fresh-session Opus review PASSes from distinct reviewer runs, at this exact SHA" }];
+}
+
+function reviewGateReasons(exact, opusRequired, claudeBuilt = false, secondOpus = false, input = {}) {
   const reasons = [];
   const passes = (model) => exact.filter((entry) => entry.verdict.role === "reviewer" && reviewModel(entry) === model);
   for (const seat of requiredReviewModels({ opusRequired, claudeBuilt })) {
+    if (secondOpus && seat[0] === "sonnet") { reasons.push(...secondOpusSeatReasons(exact, input)); continue; }
     if (!seat.some((model) => passes(model).length)) reasons.push({ code: `${seat[0]}_not_pass`, detail: `no independent ${seat.join(" or ")} review PASS at this exact SHA` });
   }
   // Opus and Sonnet need distinct identities: one verifier id cannot satisfy both gates.
@@ -876,6 +893,14 @@ function reviewGateReasons(exact, opusRequired, claudeBuilt = false) {
   }
   if (!exact.some((entry) => entry.verdict.role === "verifier" && entry.verdict.readiness?.checks === "green")) reasons.push({ code: "qa_not_pass", detail: "no QA PASS with green checks at this exact SHA (required at every tier)" });
   return reasons;
+}
+
+/**
+ * OVD-1276: true only when the Built-by line is attributed with no problem and names a Claude
+ * builder. An unknown, missing or unparseable builder fails closed (no second-Opus seat).
+ */
+function claudeBuiltKnown(prBody) {
+  return builderAttribution(prBody).problem === null && builderFamilies(prBody).includes("claude");
 }
 
 /** The Built-by line's builder model families (openai reviews as codex); empty when unparsed. */
@@ -999,6 +1024,19 @@ function architectReasons(comments, headSha) {
 /** A reviewer PASS counts only when it is its model's newest App verdict at the head. */
 const isNewest = (entry, newest) => entry.verdict.role !== "reviewer" || newest.get(entry.header?.model)?.id === entry.comment_id;
 
+/**
+ * OVD-1276: on a sensitive Claude-built PR the older fresh-session Opus passes also count, so two
+ * Opus runs can be seen, but only while the newest Opus verdict is itself a counted PASS. A newer
+ * Opus CHANGES_REQUIRED, or a newest Opus that is not counted, still hides every older Opus PASS.
+ */
+function olderFreshOpus(entries, exact, newest, input) {
+  const latest = newest.get("opus");
+  if (!latest || !exact.some((entry) => entry.comment_id === latest.id)) return [];
+  const trail = buildTrail(input);
+  return entries.filter((entry) => entry.verdict.role === "reviewer" && entry.header?.model === "opus"
+    && entry.comment_id !== latest.id && freshClaudeOpus(entry, ["claude"], trail) && exactPass(entry, input));
+}
+
 /** The newest PASS header per model must itself be a counted verdict; one that does not parse or match blocks. */
 function newestUncounted(newest, exact) {
   return [...newest].filter(([, latest]) => latest.header.verdict !== "CHANGES_REQUIRED" && !exact.some((entry) => entry.comment_id === latest.id))
@@ -1069,10 +1107,12 @@ export function evaluate(given = {}) {
   const { entries } = collectVerdicts(input.comments, input.headSha);
   reasons.push(...findingReasons(entries, input));
   const architect = architectReasons(input.comments, input.headSha);
-  const exact = entries.filter((entry) => exactPass(entry, input) && isNewest(entry, architect.newest));
+  const newestExact = entries.filter((entry) => exactPass(entry, input) && isNewest(entry, architect.newest));
+  const secondOpus = opusRequired && claudeBuiltKnown(input.prBody);
+  const exact = secondOpus ? [...newestExact, ...olderFreshOpus(entries, newestExact, architect.newest, input)] : newestExact;
   // All counted reviews, including ones beyond the minimum, must be independent.
   reasons.push(
-    ...reviewGateReasons(exact, opusRequired, builderFamilies(input.prBody).includes("claude")),
+    ...reviewGateReasons(exact, opusRequired, builderFamilies(input.prBody).includes("claude"), secondOpus, input),
     ...builderReasons(exact, input.prBody),
     ...sameFamilyReasons(exact, input),
     ...architect.reasons,
