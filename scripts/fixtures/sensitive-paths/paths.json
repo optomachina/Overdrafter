@@ -42,6 +42,7 @@
     { "path": ".github/workflows/café.yml", "classes": ["infra_ci"] },
     { "path": ".github/workflows/tab\tname.yml", "classes": ["infra_ci"] },
     { "path": ".github/actions/setup/action.yml", "classes": ["infra_ci"] },
+    { "path": ".github/certs/supabase-prod-ca-2021.crt", "classes": ["infra_ci"] },
     { "path": "infra/main.tf", "classes": ["infra_ci"] },
     { "path": "worker/Dockerfile", "classes": ["infra_ci"] },
     { "path": "DOCKERFILE", "classes": ["infra_ci"] },
