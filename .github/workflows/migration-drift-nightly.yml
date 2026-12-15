@@ -11,10 +11,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: migration-drift-nightly
+  group: migration-drift-nightly-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   drift-report:
+    # Only the default branch is compared with production; a dispatch from any
+    # other ref would report that branch's migrations.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,6 +34,10 @@ jobs:
           LEDGER_URL: ${{ secrets.OVD_PROD_MIGRATION_LEDGER_URL }}
         run: |
           if [ -z "$LEDGER_URL" ]; then echo "::error::ledger secret is not configured"; exit 2; fi
+          case "$LEDGER_URL" in
+            *sslmode=require*|*sslmode=verify-ca*|*sslmode=verify-full*) ;;
+            *) echo "::error::ledger connection must require TLS"; exit 2 ;;
+          esac
           psql "$LEDGER_URL" -v ON_ERROR_STOP=1 -At -c "select version from supabase_migrations.schema_migrations order by version" > ledger.txt
       - name: Compare migrations with the ledger
         run: |
