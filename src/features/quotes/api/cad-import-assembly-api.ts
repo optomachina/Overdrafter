@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { untypedSupabase } from "./shared/rpc";
-import { isCots } from "@/features/quotes/part-sourcing";
+import { effectiveCustomOrCots, type CustomOrCots } from "@/features/quotes/part-sourcing";
 
 /** One row of the imported assembly's bill of materials, merged across placements. */
 export type ImportedAssemblyLine = {
@@ -11,6 +11,7 @@ export type ImportedAssemblyLine = {
   configuration: string | null;
   quantity: number;
   purchased: boolean;
+  partType?: CustomOrCots;
 };
 
 export type ImportedAssembly = {
@@ -55,6 +56,7 @@ export function mergeBomLines(
     configuration: string | null;
     quantity: number;
     purchased: boolean;
+    partType?: CustomOrCots;
   }>,
 ): ImportedAssemblyLine[] {
   const merged = new Map<string, ImportedAssemblyLine>();
@@ -64,6 +66,7 @@ export function mergeBomLines(
     if (existing) {
       existing.quantity += line.quantity;
       existing.purchased = existing.purchased && line.purchased;
+      if (existing.partType !== "reference") existing.partType = existing.purchased ? "cots" : "custom";
     } else {
       merged.set(key, {
         key,
@@ -73,6 +76,7 @@ export function mergeBomLines(
         configuration: line.configuration,
         quantity: line.quantity,
         purchased: line.purchased,
+        ...(line.partType ? { partType: line.partType } : {}),
       });
     }
   }
@@ -198,7 +202,8 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
             partNumber: child.partNumber,
             configuration: line.configuration_name,
             quantity: line.quantity,
-            purchased: isCots({ override: child.override, importedPurchased: child.isPurchased || line.is_bought_part }),
+            purchased: effectiveCustomOrCots({ override: child.override, importedPurchased: child.isPurchased || line.is_bought_part }) === "cots",
+            partType: effectiveCustomOrCots({ override: child.override, importedPurchased: child.isPurchased || line.is_bought_part }),
           }]
         : [];
     }),

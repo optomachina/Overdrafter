@@ -441,6 +441,12 @@ describe("buildQuoteRequestViewModel", () => {
       blockerReason: "This part is marked COTS and is not sent for fabrication quotes.",
     },
     {
+      name: "blocks requests when the job is marked Reference",
+      job: makeJob({ custom_or_cots_override: "reference" }),
+      part: makePart(),
+      blockerReason: "This part is marked Reference and is not sent for fabrication quotes.",
+    },
+    {
       name: "blocks requests when the job is archived",
       job: makeJob({ archived_at: "2026-03-20T00:00:00.000Z" }),
       part: makePart(),
