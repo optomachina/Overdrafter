@@ -13,8 +13,8 @@ export async function setCustomOrCots(input: {
     p_job_id: input.jobId ?? null,
   });
   const result = ensureData(data, error) as { selection?: unknown; itemId?: unknown; jobId?: unknown };
-  if (result.selection !== "custom" && result.selection !== "cots") {
-    throw new Error("Expected a Custom or COTS selection to be returned.");
+  if (result.selection !== "custom" && result.selection !== "cots" && result.selection !== "reference") {
+    throw new Error("Expected a Custom, COTS or Reference selection to be returned.");
   }
   return {
     selection: result.selection,

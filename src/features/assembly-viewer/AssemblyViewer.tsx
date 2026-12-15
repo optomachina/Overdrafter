@@ -17,8 +17,9 @@ type SceneHandle = {
   fit: (indices?: number[]) => void;
   update: () => void;
 };
-export default function AssemblyViewer({ source, className, onClose, references, onBom }: Readonly<{
+export default function AssemblyViewer({ source, className, onClose, references, onBom, excludedBomGroups }: Readonly<{
   source: CadPreviewSource;
+  excludedBomGroups?: ReadonlySet<string>;
   className?: string;
   onClose?: () => void;
   /** Shown above the component tree, e.g. the native assembly's reference check. */
@@ -256,7 +257,7 @@ export default function AssemblyViewer({ source, className, onClose, references,
     </div>
     {result && costedBomOpen && (
       <Suspense fallback={null}>
-        <CostedBomDialog result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />
+        <CostedBomDialog excludedGroups={excludedBomGroups} result={result} open={costedBomOpen} onOpenChange={setCostedBomOpen} />
       </Suspense>
     )}
     <div className="relative min-h-64 flex-1">

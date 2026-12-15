@@ -44,8 +44,9 @@ function BomRow({ line }: Readonly<{ line: CostedBomLine }>) {
   );
 }
 
-export function CostedBomDialog({ result, open, onOpenChange }: Readonly<{
+export function CostedBomDialog({ result, open, onOpenChange, excludedGroups }: Readonly<{
   result: OcctReadResult;
+  excludedGroups?: ReadonlySet<string>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }>) {
@@ -54,7 +55,7 @@ export function CostedBomDialog({ result, open, onOpenChange }: Readonly<{
   const inputId = useId();
   const errorId = useId();
   const valid = /^\d+$/.test(input) && Number.isSafeInteger(Number(input)) && Number(input) >= 1;
-  const bom = useMemo(() => buildCostedBom(result, builds), [result, builds]);
+  const bom = useMemo(() => buildCostedBom(result, builds, excludedGroups), [result, builds, excludedGroups]);
   const assumptions = [...new Set(bom.lines.flatMap((line) => line.shouldCost?.assumptions ?? []))];
 
   return (
