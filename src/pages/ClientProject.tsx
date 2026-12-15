@@ -1,4 +1,5 @@
 import { TrashDeleteDialog } from "@/components/bulk/TrashDeleteDialog";
+import { PartThumbnail } from "@/components/PartThumbnail";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -55,6 +56,7 @@ import {
 import { formatStatusLabel } from "@/features/quotes/utils";
 import type { VendorName } from "@/integrations/supabase/types";
 import { isOrderReviewEnabled } from "@/lib/order-review-flag";
+import { createCadPreviewSourceFromJobFile } from "@/lib/cad-preview";
 import { cn } from "@/lib/utils";
 
 function formatDateLabel(value: string | null | undefined) {
@@ -921,6 +923,15 @@ const ClientProject = () => {
   } = useClientProjectController();
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState("");
+  const cadPreviewSourcesByJobId = useMemo(() => {
+    const sources = new Map<string, ReturnType<typeof createCadPreviewSourceFromJobFile>>();
+    workspaceItemsByJobId.forEach((item, jobId) => {
+      if (item.part?.cadFile) {
+        sources.set(jobId, createCadPreviewSourceFromJobFile(item.part.cadFile));
+      }
+    });
+    return sources;
+  }, [workspaceItemsByJobId]);
 
   // The dialog always starts from, and on close returns to, the saved name.
   const handleRenameDialogOpenChange = (open: boolean) => {
@@ -1550,7 +1561,12 @@ const ClientProject = () => {
                           onDoubleClick={() => navigate(appAwareHref(`/parts/${job.id}`))}
                         >
                           <TableCell className="w-[18%] max-w-[220px] px-5 py-2.5">
-                            <p className="truncate text-[13px] font-medium text-foreground">{partNumber}</p>
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[2px] border border-paper-hairline bg-paper-surface text-paper-muted">
+                                <PartThumbnail asset={workspaceItem?.part?.cadPreview ?? null} source={cadPreviewSourcesByJobId.get(job.id)} />
+                              </span>
+                              <p className="truncate text-[13px] font-medium text-foreground">{partNumber}</p>
+                            </div>
                           </TableCell>
                           <TableCell className="max-w-[420px] px-4 py-2.5">
                             <p className="truncate text-[13px] text-foreground">{description}</p>

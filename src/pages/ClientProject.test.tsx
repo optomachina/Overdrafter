@@ -106,6 +106,11 @@ const {
 }));
 
 vi.mock("@/features/quotes/api", () => api);
+vi.mock("@/components/CadPreviewThumbnail", () => ({
+  CadPreviewThumbnail: ({ asset, fallbackSource }: { asset: { id: string } | null; fallbackSource: { fileName: string } | null }) => (
+    <span role="img" aria-label="Isometric CAD sketch preview" data-asset={asset?.id} data-file={fallbackSource?.fileName} />
+  ),
+}));
 const fetchCadImports = vi.hoisted(() => vi.fn());
 vi.mock("@/features/quotes/api/cad-imports-api", () => ({ fetchJobCadImports: fetchCadImports }));
 vi.mock("@/features/quotes/api/archive-api", () => ({
@@ -938,6 +943,29 @@ describe("ClientProject", () => {
     expect(screen.getByText("1 provider")).toBeInTheDocument();
     expect(screen.getByText("No")).toBeInTheDocument();
     expect(screen.getAllByText("BW").length).toBeGreaterThan(0);
+  });
+
+  it.each(["asset", "file", "neither"] as const)("renders the ledger thumbnail for %s", async (kind) => {
+    const item = createWorkspaceItemFixture();
+    const file = item.part.cadFile;
+    item.part.cadPreview = kind === "asset" ? {
+      id: "preview-1", part_id: "part-1", organization_id: "org-1", source_cad_file_id: "file-1",
+      source_content_sha256: "hash-1", display_style: "sketch", view_orientation: "isometric",
+      renderer_version: "cad-svg-sketch-v1", storage_bucket: "quote-artifacts", storage_path: "preview.svg",
+      mime_type: "image/svg+xml", width: 256, height: 256, generated_at: "2026-08-05T00:00:00Z",
+      created_at: "2026-08-05T00:00:00Z", updated_at: "2026-08-05T00:00:00Z",
+    } : null;
+    item.part.cadFile = kind === "file" ? file : null;
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
+    renderWithClient("/projects/project-1");
+
+    const row = (await screen.findByText("BRKT-001")).closest("tr")!;
+    if (kind === "neither") {
+      expect(within(row).getByText("Part preview unavailable")).toBeInTheDocument();
+    } else {
+      const thumbnail = within(row).getByRole("img", { name: "Isometric CAD sketch preview" });
+      expect(thumbnail).toHaveAttribute(kind === "asset" ? "data-asset" : "data-file", kind === "asset" ? "preview-1" : file!.original_name);
+    }
   });
 
   it("uses the accessible project summary for the project part count when the detailed project query is empty", async () => {

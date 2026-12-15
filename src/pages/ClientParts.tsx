@@ -2,8 +2,8 @@ import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import"
 import { useImportedPartCollection } from "@/features/quotes/use-imported-part-collection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Box, FolderKanban, Search } from "lucide-react";
-import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
+import { FolderKanban, Search } from "lucide-react";
+import { PartThumbnail } from "@/components/PartThumbnail";
 import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
 import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
 import { isAssemblyPart } from "@/features/quotes/part-structure";
@@ -107,16 +107,7 @@ function PartPreview({
     );
   }
 
-  if (source || asset) {
-    return <CadPreviewThumbnail asset={asset} fallbackSource={source ?? null} />;
-  }
-
-  return (
-    <>
-      <Box className="h-7 w-7" aria-hidden="true" />
-      <span className="sr-only">Part preview unavailable</span>
-    </>
-  );
+  return <PartThumbnail asset={asset} source={source} />;
 }
 
 // Matches the sidebar's hover intent, so sweeping the pointer across the list does not
