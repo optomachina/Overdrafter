@@ -25,3 +25,13 @@ export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemI
   queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-focus"] }, updateCollections);
   queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-collection"] }, updateCollections);
 }
+
+type CachedPartDetail = { job?: { id: string; custom_or_cots_override?: string | null } | null };
+
+/** Same immediate update for a plain-upload part, whose type is stored on its job. */
+export async function applyJobPartTypeToCachedReads(queryClient: QueryClient, jobId: string, selection: CustomOrCots): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: ["part-detail", jobId] });
+  queryClient.setQueriesData<CachedPartDetail>({ queryKey: ["part-detail", jobId] }, (old) =>
+    old?.job ? { ...old, job: { ...old.job, custom_or_cots_override: selection } } : old,
+  );
+}
