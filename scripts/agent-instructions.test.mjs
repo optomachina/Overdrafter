@@ -35,10 +35,39 @@ export function missingAgentPaths(text, exists) {
   return [...text.matchAll(/`(\.(?:agents|codex|claude)\/[^`\s]+)`/g)].map((m) => m[1]).filter((p) => !exists(p.replace(/[.,;:]$/, "")));
 }
 
-/** Relative markdown links that do not resolve from the file's directory. */
-export function brokenLinks(text, fromDir, exists) {
-  return [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]).filter((href) => !/^(?:[a-z]+:|#|\/)/i.test(href))
-    .filter((href) => !exists(path.posix.normalize(path.posix.join(fromDir, href.split("#")[0]))));
+function headingSlugs(text) {
+  const slugs = new Set();
+  let fence = null;
+  for (const line of text.split(/\r?\n/)) {
+    const marker = line.match(/^\s*(`{3,}|~{3,})/);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const heading = line.match(/^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/);
+    if (!heading) continue;
+    const base = heading[1].toLowerCase().replace(/[^\p{L}\p{N}\p{M} -]/gu, "").replace(/ /g, "-");
+    let slug = base;
+    for (let n = 1; slugs.has(slug); n++) slug = `${base}-${n}`;
+    slugs.add(slug);
+  }
+  return slugs;
+}
+
+/** Local markdown links whose target file or heading does not exist. */
+export function brokenLinks(text, fromFile, exists, readTarget) {
+  return [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]).filter((href) => !/^(?:[a-z]+:|\/)/i.test(href))
+    .filter((href) => {
+      const [file, fragment] = href.split("#");
+      const target = file ? path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), file)) : fromFile;
+      if (file && !exists(target)) return true;
+      if (!fragment) return false;
+      let anchor;
+      try { anchor = decodeURIComponent(fragment); } catch { return true; }
+      return !headingSlugs(file ? readTarget(target) : text).has(anchor);
+    });
 }
 
 export const personalPaths = (text) => [...text.matchAll(/(?:\/Users\/|\/home\/|\/opt\/homebrew|[A-Z]:\\Users)[^\s"'`]*/g)].map((m) => m[0]);
@@ -64,7 +93,7 @@ describe("agent instruction catalog", () => {
     for (const file of files) expect(missingAgentPaths(read(file), repoExists), file).toEqual([]);
   });
   it("relative links in the entry instruction files resolve", () => {
-    for (const file of INSTRUCTION_FILES) expect(brokenLinks(read(file), path.posix.dirname(file), repoExists), file).toEqual([]);
+    for (const file of INSTRUCTION_FILES) expect(brokenLinks(read(file), file, repoExists, read), file).toEqual([]);
   });
   it("the repository map names every skill root", () => {
     const map = read("REPO_MAP.md");
@@ -85,8 +114,9 @@ describe("agent instruction catalog negative cases", () => {
   it("flags a missing agent path", () => {
     expect(missingAgentPaths("see `.agents/skills/none/SKILL.md`", () => false)).toEqual([".agents/skills/none/SKILL.md"]);
   });
-  it("flags a broken relative link and passes anchors and URLs", () => {
-    expect(brokenLinks("[a](gone.md) [b](#x) [c](https://example.com)", "docs", () => false)).toEqual(["gone.md"]);
+  it("checks local and relative fragments, including duplicate headings", () => {
+    const text = "# Hello, World!\n# Hello, World!\n[a](gone.md) [b](#hello-world-1) [c](#missing) [d](other.md#missing) [e](other.md#hello-world) [f](https://example.com)";
+    expect(brokenLinks(text, "docs/index.md", (file) => file === "docs/other.md", () => "# Hello, World!")).toEqual(["gone.md", "#missing", "other.md#missing"]);
   });
   it("flags machine paths", () => {
     expect(personalPaths('{"cmd":"/Users/someone/repo/vite.js"}')).toEqual(["/Users/someone/repo/vite.js"]);

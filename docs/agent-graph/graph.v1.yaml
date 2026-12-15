@@ -1,6 +1,6 @@
 {
   "schema": "overdrafter.agent-graph/v1",
-  "version": "1.0.0-draft.5",
+  "version": "1.0.0-draft.6",
   "note": "Canonical OverDrafter agent graph. Written in the JSON subset of YAML so it parses with no dependencies. Owns routing, verdicts and the merge gate; AGENTS.md owns approvals, the auto-merge allowlist and sensitive paths. Validate with: node scripts/validate-agent-graph.mjs",
   "root": "grok-bot",
   "nodes": {
