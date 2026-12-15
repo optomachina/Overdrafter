@@ -900,7 +900,7 @@ function checkMigrationStatements(tokens) {
 }
 
 export function isAdditiveMigrationSql(text) {
-  if (typeof text !== "string") return false;
+  if (typeof text !== "string" || text.includes("\r") || text.includes("/*")) return false;
   const tokens = tokenizeMigration(text);
   return tokens !== null && checkMigrationStatements(tokens);
 }
@@ -966,12 +966,12 @@ function classificationHolds(files, classification) {
   return held;
 }
 
-function fileHolds(file) {
+function fileHolds(file, additive = false) {
   const held = heldContent(typeof file?.patch === "string" ? file.patch : "");
   if (file?.status === "removed") held.push("deletion");
   for (const name of changedPaths(file).flatMap(pathCandidates)) {
     const path = name.normalize("NFKC").toLowerCase();
-    for (const [pattern, hold] of PATH_HOLDS) if (pattern.test(path)) held.push(hold);
+    for (const [pattern, hold] of PATH_HOLDS) if (!(additive && hold === "prod_db_migration") && pattern.test(path)) held.push(hold);
   }
   return held;
 }
@@ -979,10 +979,7 @@ function fileHolds(file) {
 /** Held work never qualifies for this lane, even with approval comments. */
 export function heldCategories(files, classification, additiveFiles = []) {
   const classHolds = classificationHolds(files, classification).filter((hold) => hold !== "prod_db_migration" || !additiveFiles.length || list(classification?.held_categories).includes(hold));
-  const fileResults = list(files).flatMap((file) => {
-    if (!additiveFiles.includes(file.filename)) return fileHolds(file);
-    return heldContent(typeof file.patch === "string" ? file.patch : "");
-  });
+  const fileResults = list(files).flatMap((file) => fileHolds(file, additiveFiles.includes(file.filename)));
   return [...new Set([...classHolds, ...fileResults])];
 }
 

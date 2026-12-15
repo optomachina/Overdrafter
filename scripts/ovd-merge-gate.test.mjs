@@ -3150,7 +3150,7 @@ describe("additive schema exemption", () => {
     "CREATE TABLE IF NOT EXISTS items (id integer); ALTER TABLE items ENABLE ROW LEVEL SECURITY;",
     "ALTER TABLE IF EXISTS ONLY public.items ADD COLUMN IF NOT EXISTS name text;",
     "ALTER TABLE items ADD COLUMN a integer, ADD COLUMN b numeric(10, 2);",
-    "-- comment\nCREATE TABLE items (name text DEFAULT 'hello'); ALTER TABLE items ENABLE ROW LEVEL SECURITY; /* comment */",
+    "-- comment\nCREATE TABLE items (name text DEFAULT 'hello'); ALTER TABLE items ENABLE ROW LEVEL SECURITY;",
     "CREATE TABLE Items (id int); ALTER TABLE public.ITEMS ENABLE ROW LEVEL SECURITY;",
     "CREATE TABLE public.items (id int); ALTER TABLE public.items FORCE ROW LEVEL SECURITY; ALTER TABLE items ENABLE ROW LEVEL SECURITY;",
     "CREATE TABLE a (id int); CREATE TABLE b (id int); ALTER TABLE b ENABLE ROW LEVEL SECURITY; ALTER TABLE a ENABLE ROW LEVEL SECURITY;",
@@ -3181,6 +3181,8 @@ describe("additive schema exemption", () => {
     ["truncate", "TRUNCATE items;"], ["copy", "COPY items TO 'x';"],
     ...["PROCEDURE", "TRIGGER", "VIEW", "TYPE", "EXTENSION", "SCHEMA", "ROLE"].map((kind) => [kind, `CREATE ${kind} x;`]),
     ["set role", "SET ROLE admin;"], ["unterminated comment", "CREATE TABLE t (x int); /*"],
+    ["carriage return ending a line comment", "ALTER TABLE items ADD COLUMN x int; -- note\rDROP TABLE users;"],
+    ["nested block comment hiding RLS", "CREATE TABLE items (id int); /* outer /* inner */ ALTER TABLE items ENABLE ROW LEVEL SECURITY; */"],
     ["mixed action", "ALTER TABLE items ADD COLUMN x int, DROP COLUMN y;"],
     ["backslash string", "CREATE TABLE items (x text DEFAULT 'a\\b');"],
     ["duplicate constraint", "CREATE TABLE items (x text NOT NULL NOT NULL);"],
@@ -3189,6 +3191,15 @@ describe("additive schema exemption", () => {
     for (const status of ["modified", "removed", "renamed"]) expect(gate.additiveSchemaExemption([{ ...file, status }], classification(), () => sql)).toEqual([]);
     expect(gate.additiveSchemaExemption([file], classification(), () => undefined)).toEqual([]);
     expect(gate.additiveSchemaExemption([file], { ...classification(), classes: ["schema", "migrations", "auth"] }, () => sql)).toEqual([]);
+  });
+  it("preserves other path and patch holds for an exempt migration", () => {
+    const billing = { filename: "supabase/migrations/20990101000000_add_billing_column.sql", status: "added", patch: "+// NOSONAR" };
+    const classes = { ...okClassification([billing], ["schema", "migrations"]), files: [{ path: billing.filename, classes: ["schema", "migrations"] }] };
+    const exempt = gate.additiveSchemaExemption([billing], classes, () => "ALTER TABLE items ADD COLUMN x int;");
+    expect(exempt).toEqual([billing.filename]);
+    expect(gate.heldCategories([billing], classes, exempt)).toEqual(expect.arrayContaining(["vendor_spend", "sonar_safe_mark"]));
+    expect(gate.heldCategories([billing], classes, exempt)).not.toContain("prod_db_migration");
+    expect(gate.heldCategories([{ ...billing, patch: "+supabase db push" }], classes, exempt)).toContain("prod_db_migration");
   });
   it("uses classified head content through the full gate", async () => {
     for (const content of [sql, "DROP TABLE items;"]) {
