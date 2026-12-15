@@ -5,7 +5,8 @@ const selected = (paths, event) => Object.entries(selectJobs(paths, event)).filt
 const all = () => JOBS;
 describe("CI job selection", () => {
   it.each([
-    [["docs/guide.md"], ["lint", "unit"]],
+    [["docs/guide.md"], ["lint", "test", "unit", "ovd591-qualification"]],
+    [["docs/ci/gate-event-matrix.md"], ["lint", "test", "unit", "ovd591-qualification"]],
     [["src/app.ts"], ["lint", "typecheck", "test", "unit", "browser-test", "build", "ovd591-qualification"]],
     [["worker/src/job.ts"], ["lint", "test", "unit", "verify-worker", "extraction-gate", "ovd591-qualification"]],
     [["supabase/migrations/example.sql"], ["lint", "test", "unit", "browser-test", "rls-deny-coverage", "ovd591-qualification", "ovd591-retention-qualification", "free-quote-sql-qualification", "migration-immutability"]],

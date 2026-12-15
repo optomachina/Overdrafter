@@ -14,14 +14,15 @@ export function selectJobs(paths, event = "pull_request") {
     if (/\.config\.[^/]+$/i.test(name) || /^(package(?:-lock)?\.json|npm-shrinkwrap\.json|tsconfig[^/]*|(?:vite|vitest|playwright|eslint)\.config\.[^/]+|\.eslintrc[^/]*)$/i.test(name) ||
         /^(\.github|shared|scripts)\//.test(path) || /^(docs\/migration-drafts\/|docs\/agent-graph\/|docs\/sensitive-paths\.json$)/.test(path)) return all();
     let jobs;
-    // Agent control-plane files are checked by the test job; edge functions are
+    // Agent control-plane files are checked by the test job, which also runs for
+    // any docs path because its validators read docs; edge functions are
     // type-checked and bundled with the app.
     if (/^(AGENTS|AGENTS\.override|CLAUDE|CLAUDE\.local|GEMINI|WORKFLOW)\.md$/i.test(name) || (path.endsWith(".md") && !path.includes("/")) || path.startsWith("supabase/functions/")) return all();
     if (path.endsWith(".sql") || path.startsWith("supabase/")) jobs = sqlJobs;
     else if (path.startsWith("src/")) jobs = ["lint", "typecheck", "unit", "browser-test", "build", "test", "ovd591-qualification"];
     else if (path.startsWith("worker/")) jobs = ["lint", "unit", "verify-worker", "extraction-gate", "test", "ovd591-qualification"];
     else if (path.startsWith("e2e/")) jobs = ["lint", "unit", "browser-test"];
-    else if (path.startsWith("docs/") || path.endsWith(".md")) jobs = ["lint", "unit"];
+    else if (path.startsWith("docs/") || path.endsWith(".md")) jobs = ["lint", "unit", "test", "ovd591-qualification"];
     else return all();
     for (const job of jobs) selected.add(job);
   }
