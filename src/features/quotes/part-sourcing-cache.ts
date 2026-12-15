@@ -8,9 +8,11 @@ import type { CustomOrCots } from "@/features/quotes/part-sourcing";
  * follows a save can arrive many seconds later on a busy page, so the rows and counts would otherwise
  * keep the old type until then. The refetch still runs and replaces this with the stored value.
  */
-export function applyPartTypeToCachedReads(queryClient: QueryClient, itemIds: Iterable<string>, selection: CustomOrCots): void {
+export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemIds: Iterable<string>, selection: CustomOrCots): Promise<void> {
   const ids = new Set(itemIds);
   if (ids.size === 0) return;
+  // A read that started before the save could otherwise land afterwards and put the old type back.
+  await Promise.all(["job-imported-assembly", "imported-part-focus", "imported-part-collection"].map((key) => queryClient.cancelQueries({ queryKey: [key] })));
   const purchased = selection === "cots";
   queryClient.setQueriesData<ImportedAssembly | null>({ queryKey: ["job-imported-assembly"] }, (old) =>
     old ? { ...old, lines: old.lines.map((line) => (line.itemId && ids.has(line.itemId) ? { ...line, partType: selection, purchased } : line)) } : old,

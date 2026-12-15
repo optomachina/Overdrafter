@@ -33,7 +33,7 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
       }),
     onSuccess: async (result, selection) => {
       const savedItemId = "itemId" in target ? target.itemId : result?.itemId;
-      if (savedItemId) applyPartTypeToCachedReads(queryClient, [savedItemId], selection);
+      if (savedItemId) await applyPartTypeToCachedReads(queryClient, [savedItemId], selection);
       onSuccess?.();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["job-imported-assembly"] }),
