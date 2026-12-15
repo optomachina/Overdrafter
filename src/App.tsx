@@ -58,6 +58,7 @@ const JarvisPwaGate = jarvisPwaEnabled ? lazy(() => import("./pages/JarvisPwaGat
 const JarvisSample = import.meta.env.DEV && !jarvisPwaEnabled ? lazy(() => import("./pages/Jarvis")) : null;
 const JarvisThreadPreview = import.meta.env.DEV ? lazy(() => import("./pages/JarvisThreadPreview")) : null;
 const JarvisArPreview = import.meta.env.DEV ? lazy(() => import("./pages/JarvisArPreview")) : null;
+const CadArPreview = import.meta.env.DEV ? lazy(() => import("./pages/CadArPreview")) : null;
 // The dynamic import is eliminated from production builds, including its native handoff tooling.
 const EngineeringWorkbench = import.meta.env.DEV && import.meta.env.VITE_ENABLE_ENGINEERING_WORKBENCH === "1"
   ? lazy(() => import("./pages/EngineeringWorkbench"))
@@ -188,6 +189,7 @@ const App = () => {
                   ? <Route path="/engineering" element={<Suspense fallback={<p>Opening conversation…</p>}><EngineeringInbox /></Suspense>} />
                   : EngineeringAdminRoute && <Route path="/engineering" element={<Suspense fallback={null}><EngineeringAdminRoute /></Suspense>} />}
                 {JarvisArPreview && <Route path="/dev/jarvis-ar" element={<Suspense fallback={<p>Opening AR preview</p>}><JarvisArPreview /></Suspense>} />}
+                {CadArPreview && <Route path="/dev/cad-ar" element={<Suspense fallback={<p>Opening AR preview</p>}><CadArPreview /></Suspense>} />}
                 {JarvisPwaGate && <Route path="/jarvis" element={<Suspense fallback={null}><JarvisPwaGate /></Suspense>} />}
                 {JarvisPwaGate && <Route path="/jarvis/" element={<Suspense fallback={null}><JarvisPwaGate /></Suspense>} />}
                 {JarvisSample && <Route path="/jarvis" element={<Suspense fallback={<p>Opening Jarvis</p>}><JarvisSample /></Suspense>} />}

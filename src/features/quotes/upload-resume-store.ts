@@ -140,9 +140,18 @@ export function clearUploadResume(): void {
   persist(null);
 }
 
+/** Each finished entry cancels one expected entry, so same-named files are counted separately. */
 export function unfinishedUploadNames(record: UploadResumeRecord): string[] {
-  const done = new Set(record.doneNames);
-  return record.expectedNames.filter((name) => !done.has(name));
+  const doneCounts = new Map<string, number>();
+  for (const name of record.doneNames) {
+    doneCounts.set(name, (doneCounts.get(name) ?? 0) + 1);
+  }
+  return record.expectedNames.filter((name) => {
+    const remaining = doneCounts.get(name) ?? 0;
+    if (remaining === 0) return true;
+    doneCounts.set(name, remaining - 1);
+    return false;
+  });
 }
 
 export function formatUnfinishedUploadMessage(names: readonly string[]): string {

@@ -161,20 +161,20 @@ describe("live-mode adapter guards", () => {
       }
 
       if (vendor === "oshcut") {
-        await expect(
-          adapter.quote(
-            makeInput({
-              stagedCadFile: {
-                originalName: "part.step",
-                localPath: path.resolve(".tmp/part.step"),
-                storageBucket: "job-files",
-                storagePath: "cad/part.step",
-              },
-            }),
-          ),
-        ).rejects.toThrow(
-          "OSH Cut portal automation is disabled until row-bound cart configuration exists (OVD-1022)",
-        );
+        // An eligible package still requires dispatch authorization before session access.
+        await expect(adapter.quote(makeInput({
+          stagedCadFile: {
+            originalName: "part.step", localPath: path.resolve(".tmp/part.step"),
+            storageBucket: "job-files", storagePath: "cad/part.step",
+          },
+          requirement: {
+            ...makeInput().requirement, material: "Aluminum 6061-T6",
+            spec_snapshot: { process: "Laser Cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.25 },
+          },
+        }))).rejects.toMatchObject({ payload: {
+          reason: "dispatch_authorization_missing", terminalState: "unsupported",
+          providerInteractionAttempted: false, providerMutationPossible: false,
+        } });
         continue;
       }
 

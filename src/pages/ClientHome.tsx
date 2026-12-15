@@ -146,11 +146,12 @@ const ClientHome = () => {
           <div className="text-[16px] font-semibold mb-1.5 text-foreground">Drop files here, or click to browse</div>
           <p className="text-[13px] text-muted-foreground leading-[1.55]">
             Upload STEP files and PDF drawings together. OverDrafter matches them by filename automatically.
+            {newJobFilePicker.accept.includes(".zip") ? " Pack and Go ZIPs and assembly STEPs can also be imported (250 MiB limit)." : null}
           </p>
 
           {/* Format chips */}
           <div className="mt-3 flex justify-center flex-wrap gap-1.5">
-            {[".step", ".stp", ".iges", ".sldprt", ".x_t", ".pdf"].map((format) => (
+            {[".step", ".stp", ".iges", ".sldprt", ".x_t", ".pdf", ...(newJobFilePicker.accept.includes(".zip") ? [".zip"] : [])].map((format) => (
               <div
                 key={format}
                 className="font-mono text-[11px] text-muted-foreground bg-accent border border-ws-border-subtle rounded-surface-sm px-2 py-1"

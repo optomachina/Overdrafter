@@ -1,3 +1,4 @@
+import { configureXometryOptionPicker } from "./xometryOptionPicker.js";
 import { captureFreshOperationalRecovery, observeBoundOperationalFailure, type OperationalJevBinding } from "../jev/operationalSession.js";
 import { assertCamoufoxAssetsPresent } from "../camoufoxAssets.js";
 import fs from "node:fs/promises";
@@ -1981,6 +1982,17 @@ async function configureRequiredOption(
   field: XometryOptionField,
   observer?: XometryProviderObserver,
 ) {
+  const modernSelection = await configureXometryOptionPicker(page, field, terms, null, 5_000,
+    async (option, controlSelector) => {
+      const observation = observer && field !== "process"
+        ? await captureCatalogOption(option, field, controlSelector, "role=option", terms[0])
+          .catch(() => unavailableXometryObservation("catalog", "observation_capture_failed"))
+        : null;
+      try { await option.click({ timeout: 5_000 }); } finally {
+        if (observation) notifyXometryObserver(observer, observation);
+      }
+    });
+  if (modernSelection !== null) return modernSelection;
   const control = await findButtonAndOpen(page, controlSelectors, field);
   return chooseOptionByTerms(
     page, terms, optionSelectors, field, control.selector, observer, control.searchInput,
@@ -2013,8 +2025,8 @@ const AUTO_SELECTED_FIELD_CONTROLS = {
 
 /**
  * Overwrites the listed auto-selected fields with the saved requirement. A
- * control or option Xometry does not offer is left in place so the saved
- * summary read-back reports it as saved_requirement_mismatch.
+ * Legacy material/finish misses are checked by saved summary read-back. Process
+ * changes and modern picker failures propagate immediately with selector diagnostics.
  */
 async function overwriteAutoSelectedRequirements(
   page: Page,
@@ -2031,7 +2043,8 @@ async function overwriteAutoSelectedRequirements(
     selections[field] = await configureRequiredOption(
       page, terms[field], controls.buttons, controls.options, field, observer,
     ).catch((error: unknown) => {
-      if (error instanceof VendorAutomationError && error.code === "selector_failure") {
+      if (field !== "process" && error instanceof VendorAutomationError && error.code === "selector_failure"
+        && error.payload.picker !== "OptionSelectPicker") {
         return null;
       }
       throw error;
@@ -2132,6 +2145,19 @@ async function saveConfiguration(
   );
 }
 
+/**
+ * The configurator can render its pricing panel after the quote URL loads, so
+ * the adapter waits (bounded) for the quantity input before setQuantity runs.
+ * setQuantity itself stays a single read so its missing-control observation
+ * semantics are unchanged.
+ */
+async function waitForLineItemQuantityInput(page: Page) {
+  for (let poll = 0; poll < XOMETRY_QUANTITY_APPEAR_POLLS; poll += 1) {
+    if ((await readVisibleLineItemQuantityInputs(page)).entries.length > 0) return;
+    await page.waitForTimeout(XOMETRY_QUANTITY_APPEAR_POLL_MS).catch(() => undefined);
+  }
+}
+
 export async function setQuantity(
   page: Page,
   quantity: number,
@@ -2219,6 +2245,8 @@ export async function setQuantity(
   return { selector: readback.selector, filled: true };
 }
 
+const XOMETRY_QUANTITY_APPEAR_POLLS = 20;
+const XOMETRY_QUANTITY_APPEAR_POLL_MS = 500;
 const XOMETRY_QUANTITY_SETTLE_POLLS = 5;
 const XOMETRY_QUANTITY_SETTLE_POLL_MS = 200;
 
@@ -2439,6 +2467,9 @@ async function setTolerance(page: Page, toleranceInch: number | null) {
   if (selection.selector === null) {
     return selection;
   }
+
+  const modernSelection = await configureXometryOptionPicker(page, "tolerance", [], toleranceInch);
+  if (modernSelection !== null) return { ...selection, selector: "#option-select-tolerances-radio-metal" };
 
   const radio = page.locator(selection.selector).first();
   if ((await radio.count().catch(() => 0)) < 1) {
@@ -2805,6 +2836,15 @@ export function hasVisibleFilename(text: string, filename: string) {
  */
 export function toleranceSummaryMatches(bodyText: string, tier: string | null) {
   const summary = bodyText.replace(/\s+/g, " ");
+  const numeric = /Precision Tolerance:\s*±\s*(\d*\.\d+)\s*[″"]/i.exec(summary);
+  if (numeric && tier !== null) {
+    const value = Number(numeric[1]);
+    if (value > 0) {
+      if (tier === "looser") return value <= 0.01;
+      if (tier === "standard") return value <= 0.005;
+      if (tier === "tighter") return value < 0.005;
+    }
+  }
   switch (tier) {
     case null:
       return true;
@@ -2840,7 +2880,8 @@ function verifySavedRequirements(
   const processSummary = readQuoteSummaryField(bodyText, "Process");
   if (
     processSummary !== null &&
-    !findExactTermMatch(processSummary, expected.processTerms)
+    !findExactTermMatch(processSummary, expected.processTerms) &&
+    !(expected.processTerms.includes("CNC Machining") && /^CNC$/i.test(processSummary.trim()))
   ) {
     mismatches.push("process");
   }
@@ -3712,8 +3753,10 @@ export class XometryAdapter extends VendorAdapter {
         // that Edit Configuration opens exposed no quantity input the adapter
         // could find on 2026-10-24 (production job 8c17931b), so the quantity
         // is set on the row before the view opens.
-        await setQuantity(page, normalizedQuantity(input), this.operationalJev ? { ...this.operationalJev,
-          scope: { ...this.operationalJev.scope, provider: "xometry", organizationId: input.organizationId, quoteRunId: input.quoteRunId } } : undefined,
+        await waitForLineItemQuantityInput(page);
+        const quantityBinding: OperationalJevBinding | undefined = this.operationalJev ? { ...this.operationalJev,
+          scope: { ...this.operationalJev.scope, provider: "xometry" as const, organizationId: input.organizationId, quoteRunId: input.quoteRunId } } : undefined;
+        await setQuantity(page, normalizedQuantity(input), quantityBinding,
         async () => input.providerKillSwitchCheckpoint?.("before_configure"));
         await openPartConfigurationIfNeeded(
           page,
@@ -3722,9 +3765,12 @@ export class XometryAdapter extends VendorAdapter {
 
         // OVD-777: plate-like geometry can auto-select Sheet Cutting, whose
         // catalog has no CNC material options.
+        // Bounded wait: the configurator can render after the quote URL loads.
+        const modernConfigurator = await page.locator('[data-testid="option-select-process"]')
+          .first().waitFor({ state: "visible", timeout: 3_000 }).then(() => true, () => false);
         await overwriteAutoSelectedRequirements(
           page,
-          uploadedAutoSelections.filter((field) => field === "process"),
+          modernConfigurator ? ["process"] : uploadedAutoSelections.filter((field) => field === "process"),
           overwriteTerms,
           configureCheckpoint,
         );
@@ -3749,7 +3795,7 @@ export class XometryAdapter extends VendorAdapter {
             "finish",
             this.providerObserver ?? this.operationalProviderObserver,
           );
-        } else if (uploadedAutoSelections.includes("finish")) {
+        } else if (modernConfigurator || uploadedAutoSelections.includes("finish")) {
           const overwritten = await overwriteAutoSelectedRequirements(
             page,
             ["finish"],
@@ -3767,6 +3813,11 @@ export class XometryAdapter extends VendorAdapter {
         );
         selectedTolerance = toleranceSelection.tier;
         toleranceSelector = toleranceSelection.selector;
+        if (modernConfigurator) {
+          // A process change rebuilds the form, so confirm the quantity survived it.
+          await waitForLineItemQuantityInput(page);
+          await setQuantity(page, normalizedQuantity(input), quantityBinding, configureCheckpoint);
+        }
       }
 
       if (!uploadedSummaryMatches) {

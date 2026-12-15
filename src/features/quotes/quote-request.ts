@@ -1,10 +1,12 @@
 import type {
+  JobFileRecord,
   ClientQuoteRequestStatus,
   PartAggregate,
   QuoteRequestRecord,
   QuoteRunRecord,
 } from "@/features/quotes/types";
 import type { JobRecord } from "@/features/quotes/types";
+import { COTS_QUOTE_BLOCKER, isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 
 export type QuoteRequestActionKind = "request" | "retry" | "cancel" | "none";
 
@@ -59,11 +61,18 @@ function hasQuoteCompatibleServiceKinds(job: JobRecord) {
 function buildBlockerReasons(input: {
   job: JobRecord;
   part: PartAggregate | null;
+  files?: JobFileRecord[];
+  preparing?: boolean;
+  isCotsPart?: boolean;
 }): string[] {
   const { job, part } = input;
   const reasons: string[] = [];
   const requirement = part?.approvedRequirement ?? null;
   const clientRequirement = part?.clientRequirement ?? null;
+
+  if (input.isCotsPart || isCots({ override: readCustomOrCotsOverride(job) })) {
+    reasons.push(COTS_QUOTE_BLOCKER);
+  }
 
   if (job.archived_at) {
     reasons.push("Parts in Trash cannot request quotes.");
@@ -74,7 +83,13 @@ function buildBlockerReasons(input: {
   }
 
   if (!part) {
-    reasons.push("This part is still being prepared.");
+    reasons.push(input.preparing
+      ? "Still preparing this part."
+      : input.files?.length === 0
+      ? "Nothing was uploaded to this part. The upload was interrupted; upload the files again."
+      : input.files?.length === 1 && /\.zip$/i.test(input.files[0].original_name)
+        ? "This zip has not been imported as an assembly. Upload it again to import it."
+        : "This part is still being prepared.");
     return reasons;
   }
 
@@ -177,12 +192,19 @@ function sanitizeClientFailureReason(failureReason: string | null | undefined) {
 export function buildQuoteRequestViewModel(input: {
   job: JobRecord;
   part: PartAggregate | null;
+  files?: JobFileRecord[];
+  /** True while the upload or the part detail is still in flight; blocks the "nothing was uploaded" copy. */
+  preparing?: boolean;
   latestQuoteRequest: QuoteRequestRecord | null;
   latestQuoteRun: QuoteRunRecord | null;
+  isCotsPart?: boolean;
 }): QuoteRequestViewModel {
   const blockerReasons = buildBlockerReasons({
     job: input.job,
     part: input.part,
+    files: input.files,
+    preparing: input.preparing,
+    isCotsPart: input.isCotsPart,
   });
   const latestRequest = input.latestQuoteRequest;
   const status = latestRequest?.status ?? deriveFallbackStatus(input);
@@ -265,7 +287,7 @@ export function buildQuoteRequestViewModel(input: {
             : "Request a quote to start vendor quote collection for this part.",
         action: {
           kind: "request",
-          label: "Request quote",
+          label: "Quote",
           disabled: blockerReasons.length > 0,
         },
         blockerReasons,

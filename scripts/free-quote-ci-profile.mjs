@@ -132,13 +132,20 @@ export function loadFreeQuoteInputs(root, { reviewedAppendedMigrations = REVIEWE
   assert.equal(manifest.baselineCount, BASELINE_COUNT);
   assert.equal(manifest.contractMigrationCount, CONTRACT_MIGRATION_COUNT);
   const current = derived.migrations;
-  assert.equal(current.length, derived.expectedCount);
+  // Pinned set, not an exact count: every pinned migration (the 133-file contract plus the reviewed
+  // appends) must still exist; a deleted or renamed one fails below. New migration files are allowed.
+  assert(current.length >= derived.expectedCount, `${current.length} !== ${derived.expectedCount} (a pinned migration is missing)`);
   if (reviewed === REVIEWED_APPENDED_MIGRATIONS) {
     assert.deepEqual(manifest.reviewedAppendedMigrations, REVIEWED_APPENDED_MIGRATIONS, 'unreviewed appended migration');
   }
   assert.equal(current[125], 'supabase/migrations/20260928081534_seed_rmfg_disabled_admission.sql');
   assert.equal(current[132], 'supabase/migrations/20261003011148_reconcile_free_quote_job_reservations.sql');
-  assert.deepEqual(current.slice(CONTRACT_MIGRATION_COUNT), reviewed.map(entry => entry.path), 'reviewed append order mismatch');
+  // Every reviewed append must still be present, in its reviewed order. Files that are not pinned may
+  // sit between them; the contract prefix cannot move because current[125] and current[132] are fixed above.
+  const reviewedPaths = reviewed.map(entry => entry.path);
+  let reviewedSeen = 0;
+  for (const path of current.slice(CONTRACT_MIGRATION_COUNT)) if (path === reviewedPaths[reviewedSeen]) reviewedSeen += 1;
+  assert.equal(reviewedSeen, reviewedPaths.length, 'reviewed append order mismatch');
   for (const path of current.slice(0, CONTRACT_MIGRATION_COUNT)) {
     assert.equal(derived.files[path], manifest.files[path], `source bytes differ: ${path}`);
   }

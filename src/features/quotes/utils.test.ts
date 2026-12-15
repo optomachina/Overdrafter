@@ -183,6 +183,7 @@ describe("quotes utils", () => {
       },
       geometryProjection: null,
       tightestTolerance: {
+        reviewNeeded: false,
         raw: "+/- .002 in",
         valueInch: null,
         unit: null,

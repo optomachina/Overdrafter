@@ -1,4 +1,4 @@
-import { refuseOshcutPortalAutomation } from "./oshcutPortalDisabled.js";
+import { assertOshcutWorkerGates } from "./oshcutPortalDisabled.js";
 import { authorizeLiveEvaluationInput } from "../liveEvaluationFiles.js";
 import {
   VendorAutomationError,
@@ -15,6 +15,7 @@ import { XometryAdapter } from "./xometry.js";
 import {
   buildQuickpartsProductionPortalDefinition,
 } from "./quickpartsPortal.js";
+import { buildOshcutProductionPortalDefinition } from "./oshcutProductionPortal.js";
 import { buildGeomiqProductionPortalDefinition } from "./geomiqProductionPortal.js";
 import { buildWeergProductionPortalDefinition, createWeergPortalDefinition } from "./weergPortal.js";
 import { PortalQuoteWorkflowAdapter } from "./portalWorkflow.js";
@@ -57,7 +58,7 @@ class LiveEvaluationAdapter extends VendorAdapter {
   }
 
   override async quote(input: VendorQuoteAdapterInput) {
-    if (this.vendor === "oshcut") refuseOshcutPortalAutomation();
+    if (this.vendor === "oshcut") assertOshcutWorkerGates(this.config);
     return this.delegate.quote(await this.authorize(input));
   }
 
@@ -68,7 +69,7 @@ class LiveEvaluationAdapter extends VendorAdapter {
 
   /** Explicit standalone operation; it does not widen the production quote() return contract. */
   async evaluateLocally(input: VendorQuoteAdapterInput): Promise<LocalEvaluationResult> {
-    if (this.vendor === "oshcut") refuseOshcutPortalAutomation();
+    if (this.vendor === "oshcut") assertOshcutWorkerGates(this.config);
     if (input.executionContext !== "live_evaluation") {
       throw new VendorAutomationError("Local evaluation context required.", "unexpected_ui_state", {
         reason: "local_evaluation_context_required", terminalState: "unsupported", providerInteractionAttempted: false,
@@ -141,6 +142,7 @@ function buildRegistry(
   // local run reaches the portal behind the kill switch and daily cap (OVD-1059).
   const localDefinitions: Partial<Record<VendorName, ProviderPortalDefinition>> = liveEvaluation
     ? {
+      oshcut: buildOshcutProductionPortalDefinition(),
       quickparts: buildQuickpartsProductionPortalDefinition(),
       weerg: createWeergPortalDefinition(),
       geomiq: buildGeomiqProductionPortalDefinition(),
@@ -193,7 +195,7 @@ class OperationalAdvisoryAdapter extends VendorAdapter {
   }
 
   override async quote(input: VendorQuoteAdapterInput) {
-    if (this.vendor === "oshcut") refuseOshcutPortalAutomation();
+    if (this.vendor === "oshcut") assertOshcutWorkerGates(this.config);
     const { session, scope } = this.binding;
     // Derive caller identities from the actual adapter invocation, never from admission.
     const actualScope = Object.freeze({ ...scope, provider: this.vendor,

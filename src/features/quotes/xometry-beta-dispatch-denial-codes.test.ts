@@ -34,6 +34,18 @@ function expectBoundedCopy(message: string) {
 }
 
 describe("getXometryBetaScopeDenialCode", () => {
+  it.each(["xometry_beta_approved_requirements_required", "provider_dispatch_approved_requirements_required"] as const)("offers a request save for %s", (code) => {
+    expect(getXometryBetaScopeDenialCode(postgrestError(code))).toBe(code);
+    expect(getQuoteRequestFix(code)).toBe("save_request_details");
+    expect(getXometryBetaScopeFailureMessage(postgrestError(code))).toContain("approve them exactly as shown");
+  });
+  it.each(["xometry_beta_trusted_step_required", "provider_dispatch_trusted_cad_required"] as const)("explains an unverified STEP for %s without offering a fix", (code) => {
+    expect(getXometryBetaScopeDenialCode(postgrestError(code))).toBe(code);
+    expect(getQuoteRequestFix(code)).toBeNull();
+    const message = getXometryBetaScopeFailureMessage(postgrestError(code));
+    expect(message).toContain("isn't a verified STEP yet");
+    expectBoundedCopy(message);
+  });
   it("reads the named destination denial from a plain PostgrestError record", () => {
     expect(getXometryBetaScopeDenialCode(postgrestError("xometry_beta_confirmed_sourcing_address_required")))
       .toBe("xometry_beta_confirmed_sourcing_address_required");
@@ -340,7 +352,7 @@ describe("getXometryBetaScopeFailureMessage", () => {
   });
 
   it("keeps the generic copy for explicit denials without a field mapping", () => {
-    for (const code of ["provider_dispatch_job_busy", "provider_dispatch_scope_mismatch", "xometry_beta_trusted_step_required", "xometry_beta_exact_scope_required"]) {
+    for (const code of ["provider_dispatch_job_busy", "provider_dispatch_scope_mismatch", "xometry_beta_exact_scope_required"]) {
       expect(getXometryBetaScopeFailureMessage(postgrestError(code)))
         .toBe("This part can't be quoted here right now. Review its files and manufacturing requirements.");
     }

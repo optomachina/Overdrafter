@@ -113,6 +113,11 @@ export type XometryBetaDispatchDiagnosticCode =
 
 /** Server denials the customer can resolve directly from the dispatch dialog. */
 export type XometryBetaScopeDenialCode =
+  // A native part's derived STEP has no verified hash yet (the server resolvers read parts.cad_file_id).
+  | "xometry_beta_trusted_step_required"
+  | "provider_dispatch_trusted_cad_required"
+  | "xometry_beta_approved_requirements_required"
+  | "provider_dispatch_approved_requirements_required"
   | "xometry_beta_confirmed_sourcing_address_required"
   | "xometry_beta_standard_tolerance_required"
   // OVD-981: request fields the controlled beta envelope refuses, named in the dialog.
@@ -133,6 +138,10 @@ export type XometryBetaScopeDenialCode =
   | "xometry_beta_compatible_drawing_required";
 
 const ACTIONABLE_SCOPE_DENIAL_CODES: readonly XometryBetaScopeDenialCode[] = [
+  "xometry_beta_trusted_step_required",
+  "provider_dispatch_trusted_cad_required",
+  "xometry_beta_approved_requirements_required",
+  "provider_dispatch_approved_requirements_required",
   "xometry_beta_confirmed_sourcing_address_required",
   "xometry_beta_standard_tolerance_required",
   "xometry_beta_quantity_one_required",
@@ -653,18 +662,22 @@ function describeSetSpecialRequirements(
  *     (public.api_set_client_part_quote_as_machined); the drawing finish is
  *     never changed.
  */
-export type QuoteRequestFix = "use_6061_t6" | "quote_as_machined";
+export type QuoteRequestFix = "use_6061_t6" | "quote_as_machined" | "save_request_details";
 
 /** The Material value the use_6061_t6 fix saves; the resolver accepts it (SQL contract test). */
 export const BETA_6061_T6_MATERIAL = "6061-T6 aluminum";
 
 export const QUOTE_REQUEST_FIX_LABELS: Readonly<Record<QuoteRequestFix, string>> = {
+  save_request_details: "Approve request details as shown",
   use_6061_t6: "Use 6061-T6 aluminum",
   quote_as_machined: "Quote as machined (price won't include the finish)",
 };
 
 export function getQuoteRequestFix(code: XometryBetaScopeDenialCode | null | undefined): QuoteRequestFix | null {
   switch (code) {
+    case "xometry_beta_approved_requirements_required":
+    case "provider_dispatch_approved_requirements_required":
+      return "save_request_details";
     case "xometry_beta_6061_t6_required":
       return "use_6061_t6";
     case "xometry_beta_as_machined_required":
@@ -688,6 +701,12 @@ export function getXometryBetaScopeFailureMessage(
   const genericFields = [context.request ? context.request.requestedByDate && "a Need by date" : "a Need by date", specialFields]
     .filter(Boolean).join(", ");
   switch (getXometryBetaScopeDenialCode(error)) {
+    case "xometry_beta_approved_requirements_required":
+    case "provider_dispatch_approved_requirements_required":
+      return "This part's request details aren't approved yet. Review the Request fields on this page, then approve them exactly as shown, or save changes there first. Then check again.";
+    case "xometry_beta_trusted_step_required":
+    case "provider_dispatch_trusted_cad_required":
+      return "This part's CAD file isn't a verified STEP yet, so it can't be quoted. Upload a STEP file of this part to quote it now.";
     case "xometry_beta_confirmed_sourcing_address_required":
     case "provider_dispatch_confirmed_destination_required":
       return "Confirm your organization's shipping address so suppliers can quote.";

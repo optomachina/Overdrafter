@@ -67,8 +67,10 @@ No new dependency is required. Never put this secret in Vite, git, logs or PRs.
    then deploy: `supabase functions deploy worker-wake --project-ref ozuatdcakezjtevztjlr`.
    Enable the server gate, validate, then set the frontend flag and rebuild it.
    This project ref is deliberately explicit; never rely on a linked default.
-6. Keep the reported Oct 29 min-instances=1 stopgap until cold-start, queue-drain,
-   idle-exit and scheduled safety-net evidence pass. The worker is
+6. The Oct 29 min-instances=1 stopgap ended with the Nov 29 drain deploy, and the
+   deploy script now defaults to drain mode with min=0
+   (see `worker-scale-to-zero.md`). Before relying on this wake path, confirm
+   cold-start, queue-drain, idle-exit and scheduled safety-net evidence. The worker is
    `overdrafter-cad-worker`, project `overdrafter-worker-9133`, region `us-west1`.
    `worker/scripts/deploy-cloud-run.sh` requires min=0 under stable egress; do not
    bypass that guard or use a routine worker deploy to preserve the stopgap.

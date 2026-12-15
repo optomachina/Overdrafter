@@ -10,6 +10,11 @@ import {
   readUploadBatchSeal,
   resetUploadBatchStoreForTests,
 } from "@/features/quotes/upload-batch-store";
+import {
+  beginUploadResume,
+  readUploadResume,
+  resetUploadResumeStoreForTests,
+} from "@/features/quotes/upload-resume-store";
 
 const sessionState = vi.hoisted(() => ({
   user: null as { id: string; email?: string } | null,
@@ -26,12 +31,14 @@ describe("DiagnosticsBootstrap", () => {
     sessionState.activeMembership = null;
     resetDiagnosticsForTests();
     resetUploadBatchStoreForTests();
+    resetUploadResumeStoreForTests();
   });
 
   afterEach(() => {
     cleanup();
     resetDiagnosticsForTests();
     resetUploadBatchStoreForTests();
+    resetUploadResumeStoreForTests();
   });
 
   it("opens diagnostics on direct debug routes outside embed mode", async () => {
@@ -88,7 +95,7 @@ describe("DiagnosticsBootstrap", () => {
     expect(screen.queryByText("Troubleshooting console")).not.toBeInTheDocument();
   });
 
-  it("clears the upload batch when the signed-in user changes", async () => {
+  it("clears the upload batch and resume record when the signed-in user changes", async () => {
     sessionState.user = { id: "user-a" };
     const view = render(
       <MemoryRouter>
@@ -97,8 +104,10 @@ describe("DiagnosticsBootstrap", () => {
     );
     act(() => {
       beginUploadBatch(readUploadBatchSeal(), { totalGroups: 1, warnings: [], projectId: "project-1" });
+      beginUploadResume({ projectId: "project-1", expectedNames: ["a.step"] });
     });
     expect(getUploadBatchSnapshot()?.phase).toBe("running");
+    expect(readUploadResume()?.projectId).toBe("project-1");
 
     sessionState.user = null;
     act(() => {
@@ -112,5 +121,6 @@ describe("DiagnosticsBootstrap", () => {
     await waitFor(() => {
       expect(getUploadBatchSnapshot()).toBeNull();
     });
+    expect(readUploadResume()).toBeNull();
   });
 });

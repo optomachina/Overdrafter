@@ -1,15 +1,18 @@
+import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
+import { useImportedPartCollection } from "@/features/quotes/use-imported-part-collection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Box, FolderKanban, Search } from "lucide-react";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
 import { TrashMatchesLink } from "@/components/bulk/TrashMatchesLink";
 import { useTrashMatchCount } from "@/features/trash/use-trash-match-count";
-import { isAssemblyUploadFile } from "@/features/quotes/upload-groups";
+import { isAssemblyPart } from "@/features/quotes/part-structure";
 import { BulkSelectList } from "@/components/bulk/BulkSelectList";
 import { UnusedBadge, UnusedFilter } from "@/components/bulk/UnusedFilter";
 import { usePartCollectionBulk } from "@/features/trash/use-part-collection-bulk";
 import { ClientWorkspaceListFrame } from "@/components/quote-intelligence/ClientWorkspaceListFrame";
 import {
+  buildAppAwareHref,
   buildPartCollection,
   filterPartCollection,
   parseEngineeringQuery,
@@ -36,7 +39,6 @@ export type PartCollectionScope = "parts" | "assemblies";
 const SCOPE_COPY: Record<
   PartCollectionScope,
   {
-    title: string;
     bootstrapMessage: string;
     searchLabel: string;
     loading: string;
@@ -50,7 +52,6 @@ const SCOPE_COPY: Record<
   }
 > = {
   parts: {
-    title: "Parts",
     bootstrapMessage: "Restoring your parts workspace.",
     searchLabel: "Search parts",
     loading: "Loading accessible parts…",
@@ -63,19 +64,24 @@ const SCOPE_COPY: Record<
     quotedEmpty: "No quoted parts yet.",
   },
   assemblies: {
-    title: "Assemblies",
     bootstrapMessage: "Restoring your assemblies workspace.",
     searchLabel: "Search assemblies",
     loading: "Loading assemblies…",
     loadError: "Assemblies could not be loaded.",
     emptyTitle: "No assemblies yet",
-    emptyDescription: "Upload a SOLIDWORKS assembly (.SLDASM) with its parts to see it here.",
+    emptyDescription: "Upload an assembly with its parts to see it here.",
     noMatchTitle: "No matching assemblies",
-    noMatchDescription: "Change the search or upload a SOLIDWORKS assembly (.SLDASM) with its parts.",
+    noMatchDescription: "Change the search or upload an assembly with its parts.",
     needsQuoteEmpty: "No assemblies need a quote.",
     quotedEmpty: "No quoted assemblies yet.",
   },
 };
+
+// The Library is one destination over every item; Parts and Assemblies are its type filters (OVD-1258).
+const LIBRARY_TYPES: ReadonlyArray<{ scope: PartCollectionScope; href: string; label: string }> = [
+  { scope: "parts", href: "/parts", label: "Parts" },
+  { scope: "assemblies", href: "/assemblies", label: "Assemblies" },
+];
 
 const QUOTE_FILTERS: Array<{ value: PartQuoteFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -167,7 +173,7 @@ function formatUpdatedAt(value: string | null): string {
     : `Updated ${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(date)}`;
 }
 
-/** One list over the part collection: native assemblies on /assemblies, everything else on /parts. */
+/** One list over the part collection: assemblies (see `isAssemblyPart`) on /assemblies, everything else on /parts. */
 export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionScope }>) {
   const copy = SCOPE_COPY[scope];
   const controller = useClientHomeController({ warmWorkspaceNavigation: false });
@@ -175,6 +181,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
     kind === "part" ? controller.prefetchPart(id) : controller.prefetchProject(id),
   );
   const [searchParams, setSearchParams] = useSearchParams();
+  const showPurchased = searchParams.get("purchased") === "show";
   const appMode = searchParams.get("app") === "ios" ? "ios" : null;
   const requestedQuoteFilter = parsePartQuoteFilter(searchParams.get(PART_QUOTE_FILTER_PARAM));
   const setQuoteFilter = (next: PartQuoteFilter) =>
@@ -186,7 +193,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
     }, { replace: true });
   const [query, setQuery] = useState("");
   const archivedJobs = useMemo(() => controller.archivedJobsQuery.data?.filter((entry) =>
-    (entry.fileNames ?? []).some(isAssemblyUploadFile) === (scope === "assemblies"),
+    isAssemblyPart(entry) === (scope === "assemblies"),
   ), [controller.archivedJobsQuery.data, scope]);
   const trashMatchCount = useTrashMatchCount(archivedJobs, undefined, query);
   const parsedQuery = useMemo(() => parseEngineeringQuery(query), [query]);
@@ -226,6 +233,23 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
 
     return assets;
   }, [quoteWorkspace.workspaceQuery.data]);
+  const cadPreviewSourcesByFileId = useMemo(() => {
+    const sources = new Map<string, CadPreviewSource>();
+    for (const item of quoteWorkspace.workspaceQuery.data ?? []) {
+      const nativeIds = new Set(item.files.filter((file) => /\.(sldprt|sldasm)$/i.test(file.original_name)).map((file) => file.id));
+      for (const file of item.files) {
+        if (!isStepPreviewableFile(file.original_name)) continue;
+        const source = createCadPreviewSourceFromJobFile(file);
+        sources.set(file.id, source);
+        // Only native conversions replace their source; split STEP children also point at their package.
+        if (file.derived_from_job_file_id && nativeIds.has(file.derived_from_job_file_id)) {
+          sources.set(file.derived_from_job_file_id, source);
+        }
+      }
+    }
+    return sources;
+  }, [quoteWorkspace.workspaceQuery.data]);
+  const importedCollection = useImportedPartCollection(jobIds, Boolean(controller.user), controller.workspaceAccessScope);
   const projects = useMemo(
     () =>
       controller.sidebarProjects.map((project) => ({
@@ -245,9 +269,11 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         projectIdsByJobId: controller.navigationModel.partToProjectIds,
         metadataByJobId: quoteWorkspace.metadataByJobId,
         appMode,
+        importedAssemblies: importedCollection.data,
       }),
     [
       appMode,
+      importedCollection.data,
       controller.accessibleJobs,
       controller.navigationModel.partToProjectIds,
       controller.summariesByJobId,
@@ -279,14 +305,15 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
   const rows = useMemo(
     () =>
       filterPartsByQuoteState(filterPartCollection(collection, scope, parsedQuery), quoteFilter, quotedJobIds)
+        .filter((row) => scope !== "parts" || showPurchased || !row.purchased)
         .filter((row) => !showUnusedOnly || bulk.unusedIds.has(row.id))
         .map(bulk.toBulkRow),
-    [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly],
+    [bulk.toBulkRow, bulk.unusedIds, collection, scope, parsedQuery, quoteFilter, quotedJobIds, showUnusedOnly, showPurchased],
   );
 
   function renderParts() {
     const isLoading =
-      controller.accessibleJobsQuery.isLoading ||
+      controller.accessibleJobsQuery.isLoading || importedCollection.isPending ||
       (jobIds.length > 0 && quoteWorkspace.workspaceQuery.isLoading);
 
     if (isLoading) {
@@ -354,15 +381,18 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         onAddToProject={bulk.onAddToProject}
         onCreateProject={bulk.onCreateProject}
         renderRow={(row) => {
-          const previewSource = row.kind === "part" ? cadPreviewSourcesByJobId.get(row.id) : null;
-          const previewAsset = row.kind === "part" ? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
+          const previewSource = row.kind === "part" ? row.previewJobFileId
+            ? cadPreviewSourcesByFileId.get(row.previewJobFileId)
+            : cadPreviewSourcesByJobId.get(row.id) : null;
+          const previewAsset = row.kind === "part" ? row.importedPreview ?? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
 
           return (
+            <div>
             <Link
               to={withLocalFixtureContext(row.href)}
-              onMouseEnter={() => rowPrefetch.schedule(row.kind, row.id)}
+              onMouseEnter={() => rowPrefetch.schedule(row.kind, row.sourceJobId ?? row.id)}
               onMouseLeave={rowPrefetch.cancel}
-              onFocus={() => rowPrefetch.schedule(row.kind, row.id)}
+              onFocus={() => rowPrefetch.schedule(row.kind, row.sourceJobId ?? row.id)}
               onBlur={rowPrefetch.cancel}
               className="group grid min-h-[92px] grid-cols-[64px_minmax(0,1fr)] gap-4 py-4 transition-colors hover:bg-paper-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red sm:grid-cols-[72px_minmax(0,1fr)_auto]"
             >
@@ -399,6 +429,10 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
                 {formatUpdatedAt(row.updatedAt)}
               </span>
             </Link>
+            {row.assemblyLinks?.length ? <div className="flex flex-wrap gap-3 pb-3 pl-20 text-xs text-paper-muted" aria-label={`Assemblies using ${row.title}`}>
+              {row.assemblyLinks.map((assembly) => <Link key={assembly.href} to={withLocalFixtureContext(assembly.href)} className="underline underline-offset-2">{assembly.title}</Link>)}
+            </div> : null}
+            </div>
           );
         }}
       />
@@ -406,8 +440,22 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
   }
 
   return (
-    <ClientWorkspaceListFrame controller={controller} title={copy.title} bootstrapMessage={copy.bootstrapMessage}>
+    <ClientWorkspaceListFrame controller={controller} title="Library" bootstrapMessage={copy.bootstrapMessage}>
       <div className="border-b border-paper-hairline pb-5">
+        <nav aria-label="Item type" className="mb-4 inline-flex w-fit rounded-[2px] border border-paper-hairline">
+          {LIBRARY_TYPES.map((type) => (
+            <Link
+              key={type.scope}
+              to={withLocalFixtureContext(buildAppAwareHref(type.href, appMode))}
+              aria-current={scope === type.scope ? "page" : undefined}
+              className={`grid min-h-11 place-items-center border-r border-paper-hairline px-4 font-mono text-[11px] font-medium uppercase tracking-[0.08em] last:border-r-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-paper-red ${
+                scope === type.scope ? "bg-paper-ink text-paper" : "bg-paper-surface text-paper-muted hover:text-paper-ink"
+              }`}
+            >
+              {type.label}
+            </Link>
+          ))}
+        </nav>
         <label className="block">
           <span className="mb-2 block font-mono text-micro uppercase text-paper-muted">{copy.searchLabel}</span>
           <span className="relative block">
@@ -442,6 +490,17 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
             );
           })}
         </div>
+        {scope === "parts" && isCadPackageImportEnabled() ? (
+          <button type="button" aria-pressed={showPurchased}
+            onClick={() => setSearchParams((current) => {
+              const params = new URLSearchParams(current);
+              if (showPurchased) params.delete("purchased"); else params.set("purchased", "show");
+              return params;
+            }, { replace: true })}
+            className="ml-3 min-h-11 rounded-[2px] border border-paper-hairline px-3 text-xs text-paper-muted aria-pressed:bg-paper-ink aria-pressed:text-paper">
+            Show purchased
+          </button>
+        ) : null}
         {scope === "parts" ? <UnusedFilter checked={showUnusedOnly} onChange={setShowUnusedOnly} /> : null}
       </div>
 
@@ -456,6 +515,15 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
         </div>
       ) : null}
 
+      {importedCollection.isError ? (
+        <div className="border-b border-paper-hairline py-12 text-center" role="alert">
+          <p className="text-body-sm">Imported parts and assemblies could not be loaded. Existing jobs are still available.</p>
+          <button type="button" onClick={() => void importedCollection.refetch()}
+            className="mt-4 min-h-11 border border-paper-ink px-4 text-[12px] font-semibold">
+            Try again
+          </button>
+        </div>
+      ) : null}
       {renderParts()}
     </ClientWorkspaceListFrame>
   );

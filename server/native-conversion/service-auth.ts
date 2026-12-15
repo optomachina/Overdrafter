@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { stepFileName, type DroppedReference } from "./contract.js";
-import { missingFunction, resolveReferences } from "./resolve.js";
+import { missingFunction, paged, resolveReferences } from "./resolve.js";
 
 type FileRow = { id: string; original_name: string; storage_bucket: string; storage_path: string; job_id: string };
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -29,9 +29,9 @@ export function createNativeConversionRuntime(environment: Environment, client?:
         const links = unwrap(await db.from("project_jobs").select("job_id").in("project_id", projects.map(p => p.project_id))) as Array<{ job_id: string }>;
         jobIds = [...new Set([source.job_id, ...links.map(link => link.job_id)])];
       }
-      const siblings = unwrap(await db.from("job_files").select("id,original_name,storage_bucket,storage_path,job_id")
-        .in("job_id", jobIds).eq("file_kind", "cad").is("derived_from_job_file_id", null)
-        .neq("id", source.id).filter("original_name", "imatch", "\\.(sldprt|sldasm)$").limit(500)) as FileRow[];
+      const siblings = await paged<FileRow>((from, to) => db.from("job_files").select("id,original_name,storage_bucket,storage_path,job_id")
+        .in("job_id", jobIds).eq("file_kind", "cad")
+        .neq("id", source.id).filter("original_name", "imatch", "\\.(sldprt|sldasm)$").order("id").range(from, to));
       const signed = async (file: FileRow) => unwrap(await db.storage.from(file.storage_bucket).createSignedUrl(file.storage_path, 600)).signedUrl;
       const path = `derived/${conversion.id}/${stepFileName(source.original_name, now().toString(36))}`;
       const [sourceUrl, siblingUrls, upload] = await Promise.all([

@@ -22,5 +22,5 @@ cat > "$temp_dir/ReferencePlanTests.csproj" <<'PROJECT'
   </PropertyGroup>
 </Project>
 PROJECT
-cp "$script_dir/../ReferencePlan.cs" "$script_dir/ReferencePlanTests.cs" "$temp_dir/"
+cp "$script_dir/../ReferencePlan.cs" "$script_dir/../SessionRules.cs" "$script_dir/ReferencePlanTests.cs" "$temp_dir/"
 DOTNET_CLI_HOME="$temp_dir" DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_NOLOGO=1 "$dotnet_bin" run --project "$temp_dir/ReferencePlanTests.csproj"

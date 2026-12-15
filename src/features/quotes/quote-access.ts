@@ -81,6 +81,7 @@ export function useQuoteAccess(identity: QuoteAccessIdentity | null, enabled = t
   return {
     automaticEnabled: available && query.data?.state === "eligible",
     state: available ? query.data?.state ?? "unknown" : "unknown",
+    reasonCode: available ? query.data?.reasonCode ?? null : null,
     isLoading: Boolean(identity) && enabled && query.isFetching,
     refresh: query.refetch,
   };

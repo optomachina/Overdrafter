@@ -28,7 +28,7 @@ const confirm = (page: Page) => dialog(page).getByRole("button", { name: confirm
 
 async function openConfirmation(page: Page) {
   await openPage(page);
-  await page.getByRole("button", { name: "Request quote", exact: true }).click();
+  await page.getByRole("button", { name: "Quote this part", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   await expect(confirm(page)).toBeDisabled();
   await expect(dialog(page).getByRole("button", { name: "Inches", exact: true })).toHaveAttribute("aria-pressed", "false");
@@ -123,11 +123,12 @@ for (const accessMode of ["blocked", "error", "malformed"] as const) {
     await openPage(page);
     await expect.poll(() => backend.calls.filter(call => call.name === "api_get_quote_access").length).toBe(1);
     await expect(page.getByText("Automatic quote access", { exact: true })).toBeVisible();
-    // A confirmed denial says collection is not enabled; an unverifiable lookup says so instead (OVD-1033 P2).
+    // The fixture denial (free_policy_unavailable) is user/job scoped, so the copy is neutral (OVD-1153);
+    // an unverifiable lookup says so instead (OVD-1033 P2).
     await expect(page.locator("p").filter({ hasText: accessMode === "blocked"
-      ? /Automatic quote collection is not enabled for this organization/
+      ? /Automatic quote collection is currently unavailable for this request/
       : /automatic quote access could not be verified/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Request quote", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Quote this part", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Check previous quote request", exact: true })).toHaveCount(0);
     expect(backend.scopes).toHaveLength(0);
     expect(backend.dispatches).toHaveLength(0);
@@ -199,7 +200,7 @@ for (const refreshedAccess of ["eligible", "blocked"] as const) {
     await dialog(page).getByRole("button", { name: "Close", exact: true }).first().click();
     await expect(dialog(page)).toHaveCount(0);
     if (refreshedAccess === "blocked") {
-      await expect(page.getByRole("button", { name: "Request quote", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Quote this part", exact: true })).toHaveCount(0);
     }
     await page.getByRole("button", { name: "Check previous quote request", exact: true }).click();
     await expect(dialog(page).getByRole("alert")).toContainText("it won't be sent twice");
@@ -220,7 +221,7 @@ for (const refreshedAccess of ["eligible", "blocked"] as const) {
     await dialog(page).getByRole("button", { name: "Close", exact: true }).first().click();
     await expect(page.getByRole("button", { name: "Check previous quote request", exact: true })).toHaveCount(0);
     if (refreshedAccess === "blocked") {
-      await expect(page.getByRole("button", { name: "Request quote", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Quote this part", exact: true })).toHaveCount(0);
     }
   });
 }
@@ -262,7 +263,7 @@ test("denied recovery after blocked refresh cannot become a fresh confirmation",
   await dialog(page).getByRole("button", { name: "Check again", exact: true }).click();
   await refreshedScope;
   await dialog(page).getByRole("button", { name: "Close", exact: true }).first().click();
-  await expect(page.getByRole("button", { name: "Request quote", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote this part", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Check previous quote request", exact: true }).click();
   backend.nextReply = "denied";
   backend.denialCode = "free_allowance_unavailable";
@@ -274,7 +275,7 @@ test("denied recovery after blocked refresh cannot become a fresh confirmation",
   expect(backend.dispatches[1].input).toEqual(attempted);
   expect(backend.committed.size).toBe(0);
   await dialog(page).getByRole("button", { name: "Close", exact: true }).first().click();
-  await expect(page.getByRole("button", { name: "Request quote", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote this part", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Check previous quote request", exact: true })).toHaveCount(0);
 });
 
@@ -282,7 +283,7 @@ test("closing an unsubmitted confirmation discards consent and Escape leaves no 
   await openConfirmation(page); await selectScope(page); await affirm(page);
   await dialog(page).getByRole("button", { name: "Close", exact: true }).first().click();
   await expect(dialog(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "Request quote", exact: true }).click();
+  await page.getByRole("button", { name: "Quote this part", exact: true }).click();
   await expect(confirm(page)).toBeDisabled();
   await expect(dialog(page).getByRole("button", { name: "Inches", exact: true })).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Escape");

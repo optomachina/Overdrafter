@@ -16,6 +16,8 @@ test.describe("Launch scope before extraction", { tag: "@fixture" }, () => {
       await page.locator("[data-client-shell]").waitFor();
       await expect(page.locator("html")).toHaveClass(new RegExp(`\\b${theme}\\b`));
 
+      // On a phone the quote guidance sits in the Quote tab (OVD-1227).
+      await page.getByRole("tab", { name: /^Quotes?$/ }).first().click({ timeout: 30_000 });
       const guidance = page.getByRole("region", { name: "Quote information", exact: true });
       const heading = guidance.getByRole("heading", { name: "Confirm the material", exact: true });
       await expect(heading).toBeVisible({ timeout: 30_000 });

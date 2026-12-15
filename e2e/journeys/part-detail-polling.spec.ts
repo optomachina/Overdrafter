@@ -32,6 +32,8 @@ test.describe("settled part detail polling", () => {
     const row = rows.find((candidate: { jobId: string }) => candidate.jobId === JOB_ID);
     expect(row, "seeded FX-100 metadata must be present").toBeTruthy();
     expect(["succeeded", "partial"]).toContain((row.clientExtraction ?? row).lifecycle);
+    // On a phone the request fields sit in the Details tab (OVD-1227).
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
     await expect(page.getByLabel("Part number", { exact: true })).toHaveValue("FX-100");
     await expect(page.getByText("Waiting for drawing metadata", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Drawing extraction in progress", { exact: true })).toHaveCount(0);

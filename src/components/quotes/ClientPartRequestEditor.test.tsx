@@ -60,6 +60,12 @@ function makeDraft(overrides: Partial<ClientPartRequestUpdateInput> = {}): Clien
 const noop = () => {};
 
 describe("ClientPartRequestEditor — reset buttons", () => {
+  it("disables Save when a reset refresh is required", () => {
+    render(<ClientPartRequestEditor draft={makeDraft()} quoteQuantityInput="10" onQuoteQuantityInputChange={noop}
+      onChange={noop} onSave={noop} onUploadRevision={noop} saveDisabled />);
+    expect(screen.getByRole("button", { name: "Save request details" })).toBeDisabled();
+  });
+
   it("does not expose multi-service controls in the quote-only client editor", () => {
     render(
       <ClientPartRequestEditor

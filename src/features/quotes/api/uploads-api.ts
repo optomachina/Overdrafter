@@ -29,6 +29,7 @@ import {
   buildRefreshedAutoProjectName,
   findSameStemCadCollisions,
   groupUploadFiles,
+  isStepUploadFile,
   orderUploadBatch,
   sameStemCadCollisionWarning,
   type UploadFileGroup,
@@ -39,6 +40,13 @@ import { archiveJob } from "./archive-api";
 import { createClientDraft } from "./jobs-api";
 import { createProject, fetchJobsByProject, fetchProject, updateProject } from "./projects-api";
 import { reconcileJobParts, requestExtraction } from "./extraction-api";
+import { findUploadedCadPackage, requestCadPackageImport } from "./cad-imports-api";
+import {
+  assertCadPackagesWithinCap,
+  isMultiProductStep,
+  type CadPackageKind,
+  type CadPackageUpload,
+} from "@/features/quotes/cad-package-import";
 import {
   EXPORT_CONTROL_TERMS_VERSION,
   ExportControlUploadBlockedError,
@@ -67,6 +75,8 @@ const CAD_EXTENSIONS = new Set([
   "asm",
   "x_t",
   "xt",
+  // A SOLIDWORKS Pack and Go. Only the package import path lets a .zip through validation.
+  "zip",
 ]);
 
 const DRAWING_EXTENSIONS = new Set(["pdf"]);
@@ -98,7 +108,23 @@ export function inferFileKind(fileName: string): JobFileKind {
   return "other";
 }
 
-async function computeFileSha256(file: File): Promise<string> {
+// A File's bytes never change, so its digest is computed once per batch even when a package is
+// hashed for deduplication before its upload hashes it again.
+const fileSha256Cache = new WeakMap<File, Promise<string>>();
+
+function computeFileSha256(file: File): Promise<string> {
+  const cached = fileSha256Cache.get(file);
+  if (cached !== undefined) return cached;
+  const digest = readFileSha256(file);
+  fileSha256Cache.set(file, digest);
+  // A failed read is not cached, so the next caller reads the file again.
+  digest.catch(() => {
+    if (fileSha256Cache.get(file) === digest) fileSha256Cache.delete(file);
+  });
+  return digest;
+}
+
+async function readFileSha256(file: File): Promise<string> {
   const fileBuffer =
     typeof file.arrayBuffer === "function"
       ? await file.arrayBuffer()
@@ -190,7 +216,8 @@ export type ExportControlUploadOptions = {
    */
   exportControlAnsweredAs?: string | null;
   /** Fired once a file is stored or reused, so a later failure can tell an empty draft from one that has files. */
-  onFileStored?: (fileName: string) => void;
+  onFileStored?: (fileName: string, jobFileId: string | null) => void;
+  onFileHashed?: (fileName: string, contentSha256: string) => void;
 };
 
 /** A clean answer together with the user it was collected or remembered for. */
@@ -347,12 +374,101 @@ async function refreshAutoProjectName(projectId: string): Promise<void> {
   await updateProject({ projectId, name, description: freshProject.description ?? undefined });
 }
 
+function cadPackageGroup({ file }: CadPackageUpload): UploadFileGroup {
+  const displayStem = file.name.replace(/\.[^.]+$/, "");
+  return { normalizedStem: displayStem.trim().toLowerCase(), displayStem, files: [file], hasCad: true, hasDrawing: false };
+}
+
+/**
+ * OVD-1205 S5: a package is stored like any part file, then imported as one package
+ * instead of being reconciled and extracted as a single part.
+ */
+async function requestUploadedCadPackageImport(jobFileId: string | null, kind: CadPackageKind): Promise<void> {
+  if (!jobFileId) {
+    throw new Error("The package was not stored, so it could not be imported.");
+  }
+  await requestCadPackageImport(jobFileId, kind);
+}
+
+export type CadPackageImportRetry = NonNullable<UploadGroupFailure["retryImport"]>;
+
+/** The finalize that timed out never stored the package, so there is nothing to import yet. */
+export class CadPackageNotStoredError extends Error {
+  constructor(fileName: string) {
+    super(`${fileName} was not stored, so it could not be imported. Upload it again to finish the import.`);
+    this.name = "CadPackageNotStoredError";
+  }
+}
+
+/**
+ * Finishes a package whose import was not confirmed. A stored file is only queued. A file whose
+ * finalize never committed throws CadPackageNotStoredError unless `reupload` is set; then the
+ * retained File goes through the ordinary upload path (export-control answer included) into the
+ * same draft, so no second part is created. If the first finalize committed after all, prepare
+ * reports it as already attached and the stored row is imported instead.
+ */
+export async function retryCadPackageImport(
+  retry: CadPackageImportRetry,
+  options: { reupload?: boolean } = {},
+): Promise<void> {
+  if (!("jobId" in retry)) {
+    await requestCadPackageImport(retry.jobFileId, retry.kind);
+    return;
+  }
+  let jobFileId = await findUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName);
+  if (jobFileId === null) {
+    if (!options.reupload) throw new CadPackageNotStoredError(retry.fileName);
+    const stored: { id: string | null } = { id: null };
+    await uploadFilesToJob(retry.jobId, [retry.file], {
+      onFileStored: (_fileName, id) => { stored.id = id; },
+    });
+    jobFileId = stored.id ?? await findUploadedCadPackage(retry.jobId, retry.contentSha256, retry.fileName);
+    if (jobFileId === null) throw new CadPackageNotStoredError(retry.fileName);
+  }
+  await requestCadPackageImport(jobFileId, retry.kind);
+}
+
+/**
+ * Two selections of the same package (for example, picked twice before the composer finished
+ * checking them) would create two parts and two imports. Packages are hashed one at a time, so at
+ * most one is held in memory, and only the first of each content is kept.
+ */
+async function dedupeCadPackagesByContent(
+  cadPackages: readonly CadPackageUpload[],
+): Promise<{ packages: CadPackageUpload[]; warnings: string[] }> {
+  if (cadPackages.length < 2) return { packages: [...cadPackages], warnings: [] };
+  const keptByHash = new Map<string, CadPackageUpload>();
+  const packages: CadPackageUpload[] = [];
+  const warnings: string[] = [];
+  for (const cadPackage of cadPackages) {
+    const hash = await computeFileSha256(cadPackage.file);
+    const kept = keptByHash.get(hash);
+    if (kept) {
+      warnings.push(`${cadPackage.file.name} has the same contents as ${kept.file.name} and was imported once.`);
+      continue;
+    }
+    keptByHash.set(hash, cadPackage);
+    packages.push(cadPackage);
+  }
+  return { packages, warnings };
+}
+
 export async function createJobsFromUploadFiles(input: {
   files: File[];
+  /** Pack and Go zips and assembly STEPs, each uploaded to its own part and imported as one package. */
+  cadPackages?: readonly CadPackageUpload[];
   prompt?: string;
   projectId?: string | null;
 } & ExportControlUploadOptions): Promise<UploadBatchResult> {
-  const groups = orderUploadBatch(groupUploadFiles(input.files));
+  assertCadPackagesWithinCap(input.cadPackages ?? []);
+  const { packages: cadPackages, warnings: duplicatePackageWarnings } = await dedupeCadPackagesByContent(
+    input.cadPackages ?? [],
+  );
+  const partGroups = orderUploadBatch(groupUploadFiles(input.files));
+  const packageKinds = new Map<UploadFileGroup, CadPackageKind>(
+    cadPackages.map((cadPackage) => [cadPackageGroup(cadPackage), cadPackage.kind]),
+  );
+  const groups = [...partGroups, ...packageKinds.keys()];
   const requestIntake = parseRequestIntake(input.prompt ?? "");
 
   if (groups.length === 0) {
@@ -361,13 +477,16 @@ export async function createJobsFromUploadFiles(input: {
 
   const sealAtStart = readUploadBatchSeal();
   const { answer: exportControlAnswer, userId: exportControlAnsweredAs } = await resolveCleanExportControlAnswer(input, {
-    fileNames: input.files.map((file) => file.name),
+    fileNames: groups.flatMap((group) => group.files.map((file) => file.name)),
     fileSetCount: groups.length,
   });
 
-  const warnings = findSameStemCadCollisions(groups)
-    .map((collision) => sameStemCadCollisionWarning(collision.fileNames))
-    .filter((warning) => warning.length > 0);
+  const warnings = [
+    ...duplicatePackageWarnings,
+    ...findSameStemCadCollisions(partGroups)
+      .map((collision) => sameStemCadCollisionWarning(collision.fileNames))
+      .filter((warning) => warning.length > 0),
+  ];
 
   // A multi-part upload from home gets one project. Its name is corrected
   // after the loop to the groups that actually finished.
@@ -387,23 +506,33 @@ export async function createJobsFromUploadFiles(input: {
   });
 
   const expectedNames = groups.flatMap((group) => group.files.map((file) => file.name));
-  if (targetProjectId) {
+  // A null batch id means the session changed (for example a sign-out) while the
+  // export-control answer or the project was pending. Writing a resume record then
+  // would leave the previous user's file names in this tab.
+  if (targetProjectId && batchId !== null) {
     beginUploadResume({ projectId: targetProjectId, expectedNames });
   }
 
   const jobIds: string[] = [];
   const failed: UploadGroupFailure[] = [];
   const succeededGroups: UploadFileGroup[] = [];
+  // Files that landed inside a group that later failed. One entry per stored file,
+  // so a same-named file in the failed part of the group stays unfinished.
+  const partiallyStoredNames: string[] = [];
 
   try {
-    for (const group of groups) {
+    for (const [groupIndex, group] of groups.entries()) {
       const fileNames = group.files.map((file) => file.name);
+      const packageKind = packageKinds.get(group) ?? null;
       let draftId: string | null = null;
       let storedCount = 0;
+      let storedJobFileId: string | null = null;
+      let packageHash: string | null = null;
+      const groupStoredNames: string[] = [];
 
       try {
         const title = buildDraftTitleFromPrompt("", group.files);
-        const hashedGroupFiles = await hashUploadFiles(group.files);
+        const hashedGroupFiles = packageKind ? [] : await hashUploadFiles(group.files);
         const cadHash = hashedGroupFiles.find(
           ({ file }) => inferFileKind(file.name) === "cad",
         )?.contentSha256 ?? null;
@@ -446,22 +575,29 @@ export async function createJobsFromUploadFiles(input: {
         await uploadFilesToJob(draftId, group.files, {
           exportControlAnswer,
           exportControlAnsweredAs,
-          onFileStored: () => {
+          onFileHashed: (_name, hash) => { packageHash = hash; },
+          onFileStored: (fileName, jobFileId) => {
             storedCount += 1;
+            groupStoredNames.push(fileName);
+            storedJobFileId = jobFileId;
           },
         });
 
-        // The part exists once its files are stored. Reconcile and extraction
-        // can fail without dropping the job or stopping the next group.
-        try {
-          await reconcileJobParts(draftId);
-        } catch {
-          // Kept in jobIds below.
-        }
-        try {
-          await requestExtraction(draftId);
-        } catch {
-          // Kept in jobIds below.
+        if (packageKind) {
+          await requestUploadedCadPackageImport(storedJobFileId, packageKind);
+        } else {
+          // The part exists once its files are stored. Reconcile and extraction
+          // can fail without dropping the job or stopping the next group.
+          try {
+            await reconcileJobParts(draftId);
+          } catch {
+            // Kept in jobIds below.
+          }
+          try {
+            await requestExtraction(draftId);
+          } catch {
+            // Kept in jobIds below.
+          }
         }
 
         jobIds.push(draftId);
@@ -470,19 +606,37 @@ export async function createJobsFromUploadFiles(input: {
         if (draftId && storedCount === 0 && !finalizeMayHaveStoredFile(error)) {
           await discardUnfinishedDraft(draftId);
         }
-        failed.push({ fileNames, reason: groupFailureReason(error) });
+        if (draftId && packageKind && (storedJobFileId || (packageHash && finalizeMayHaveStoredFile(error)))) {
+          jobIds.push(draftId);
+          succeededGroups.push(group);
+          const retryImport = storedJobFileId
+            ? { jobFileId: storedJobFileId, kind: packageKind }
+            : {
+                jobFileId: null, jobId: draftId, contentSha256: packageHash!, fileName: fileNames[0], kind: packageKind,
+                file: group.files[0],
+              };
+          failed.push({ fileNames, reason: groupFailureReason(error), retryImport });
+        } else {
+          failed.push({ fileNames, reason: groupFailureReason(error) });
+          partiallyStoredNames.push(...groupStoredNames);
+        }
       }
 
       if (batchId !== null) {
         publishUploadBatchProgress(batchId, {
-          finishedGroups: jobIds.length + failed.length,
+          finishedGroups: groupIndex + 1,
           projectId: targetProjectId,
           jobIds,
           failed,
         });
       }
       if (targetProjectId) {
-        noteUploadResumeProgress(succeededGroups.flatMap((group) => group.files.map((file) => file.name)));
+        // Keep one entry per finished file: unfinishedUploadNames counts occurrences,
+        // so two files with the same name are tracked separately.
+        noteUploadResumeProgress([
+          ...succeededGroups.flatMap((group) => group.files.map((file) => file.name)),
+          ...partiallyStoredNames,
+        ]);
       }
     }
 
@@ -527,6 +681,21 @@ export async function createJobsFromUploadFiles(input: {
   }
 }
 
+/**
+ * Records whether an uploaded STEP file holds an assembly, so it lists under Assemblies even when no
+ * CAD import ran. The scan reads statements only (no geometry) and the answer is a display hint, so
+ * a failed scan or call never fails the upload.
+ */
+async function recordStepStructure(jobFileId: string | null, file: File): Promise<void> {
+  if (!jobFileId || !isStepUploadFile(file.name)) return;
+  try {
+    const structure = (await isMultiProductStep(file)) ? "assembly" : "part";
+    await callUntypedRpc("api_record_step_structure", { p_job_file_id: jobFileId, p_structure: structure });
+  } catch {
+    // Not scanned stays null; the listing falls back to the file extension.
+  }
+}
+
 export async function uploadFilesToJob(
   jobId: string,
   files: File[],
@@ -549,75 +718,86 @@ export async function uploadFilesToJob(
   const duplicateNames: string[] = [];
   let uploadedCount = 0;
   let reusedCount = 0;
+  const stepScans: Promise<void>[] = [];
 
-  for (const hashedFile of hashedFiles) {
-    const { file, contentSha256 } = hashedFile;
+  try {
+    for (const hashedFile of hashedFiles) {
+      const { file, contentSha256 } = hashedFile;
+      options.onFileHashed?.(file.name, contentSha256);
 
-    if (seenHashes.has(contentSha256)) {
-      duplicateNames.push(file.name);
-      toast.error(`${file.name} is duplicated in this upload batch and was skipped.`);
-      continue;
+      if (seenHashes.has(contentSha256)) {
+        duplicateNames.push(file.name);
+        toast.error(`${file.name} is duplicated in this upload batch and was skipped.`);
+        continue;
+      }
+
+      seenHashes.add(contentSha256);
+
+      const fileKind = inferFileKind(file.name);
+      // p_export_declaration_id is added by the OVD-723 draft and is not in the
+      // generated types yet, so these two calls are untyped.
+      const { data, error } = await callUntypedRpc("api_prepare_job_file_upload", {
+        p_job_id: jobId,
+        p_original_name: file.name,
+        p_file_kind: fileKind,
+        p_mime_type: file.type || null,
+        p_size_bytes: file.size,
+        p_content_sha256: contentSha256,
+        p_export_declaration_id: exportDeclarationId,
+      });
+
+      if (error) {
+        throw toExportControlUploadError(toJobFileUploadError(error, file.name));
+      }
+
+      const prepareResult = ensureJobFileUploadData(data, error, file.name) as PrepareJobFileUploadResult;
+
+      if (prepareResult.status === "duplicate_in_job") {
+        duplicateNames.push(file.name);
+        toast.error(`${file.name} is already attached to this part.`);
+        continue;
+      }
+
+      if (prepareResult.status === "reused") {
+        reusedCount += 1;
+        options.onFileStored?.(file.name, prepareResult.fileId);
+        stepScans.push(recordStepStructure(prepareResult.fileId, file));
+        continue;
+      }
+
+      const { error: storageError } = await supabase.storage
+        .from(prepareResult.storageBucket)
+        .upload(prepareResult.storagePath, file, { upsert: false });
+
+      if (storageError && !isStorageObjectExistsError(storageError)) {
+        throw storageError;
+      }
+
+      const { data: finalizedFileId, error: finalizeError } = await callUntypedRpc("api_finalize_job_file_upload", {
+        p_job_id: jobId,
+        p_storage_bucket: prepareResult.storageBucket,
+        p_storage_path: prepareResult.storagePath,
+        p_original_name: file.name,
+        p_file_kind: fileKind,
+        p_mime_type: file.type || null,
+        p_size_bytes: file.size,
+        p_content_sha256: contentSha256,
+        p_export_declaration_id: exportDeclarationId,
+      });
+
+      if (finalizeError) {
+        throw toExportControlUploadError(toJobFileUploadError(finalizeError, file.name));
+      }
+
+      uploadedCount += 1;
+      const storedFileId = typeof finalizedFileId === "string" ? finalizedFileId : null;
+      options.onFileStored?.(file.name, storedFileId);
+      stepScans.push(recordStepStructure(storedFileId, file));
     }
-
-    seenHashes.add(contentSha256);
-
-    const fileKind = inferFileKind(file.name);
-    // p_export_declaration_id is added by the OVD-723 draft and is not in the
-    // generated types yet, so these two calls are untyped.
-    const { data, error } = await callUntypedRpc("api_prepare_job_file_upload", {
-      p_job_id: jobId,
-      p_original_name: file.name,
-      p_file_kind: fileKind,
-      p_mime_type: file.type || null,
-      p_size_bytes: file.size,
-      p_content_sha256: contentSha256,
-      p_export_declaration_id: exportDeclarationId,
-    });
-
-    if (error) {
-      throw toExportControlUploadError(toJobFileUploadError(error, file.name));
-    }
-
-    const prepareResult = ensureJobFileUploadData(data, error, file.name) as PrepareJobFileUploadResult;
-
-    if (prepareResult.status === "duplicate_in_job") {
-      duplicateNames.push(file.name);
-      toast.error(`${file.name} is already attached to this part.`);
-      continue;
-    }
-
-    if (prepareResult.status === "reused") {
-      reusedCount += 1;
-      options.onFileStored?.(file.name);
-      continue;
-    }
-
-    const { error: storageError } = await supabase.storage
-      .from(prepareResult.storageBucket)
-      .upload(prepareResult.storagePath, file, { upsert: false });
-
-    if (storageError && !isStorageObjectExistsError(storageError)) {
-      throw storageError;
-    }
-
-    const { error: finalizeError } = await callUntypedRpc("api_finalize_job_file_upload", {
-      p_job_id: jobId,
-      p_storage_bucket: prepareResult.storageBucket,
-      p_storage_path: prepareResult.storagePath,
-      p_original_name: file.name,
-      p_file_kind: fileKind,
-      p_mime_type: file.type || null,
-      p_size_bytes: file.size,
-      p_content_sha256: contentSha256,
-      p_export_declaration_id: exportDeclarationId,
-    });
-
-    if (finalizeError) {
-      throw toExportControlUploadError(toJobFileUploadError(finalizeError, file.name));
-    }
-
-    uploadedCount += 1;
-    options.onFileStored?.(file.name);
+  } finally {
+    // Settled before the caller refreshes its lists (or handles a later file's failure), so a stored
+    // STEP assembly lists under Assemblies at once. allSettled never rejects, so the loop's error stands.
+    await Promise.allSettled(stepScans);
   }
 
   if (reusedCount > 0) {

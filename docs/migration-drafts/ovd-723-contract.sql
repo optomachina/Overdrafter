@@ -62,7 +62,7 @@ begin
       ('public.api_prepare_job_file_upload(uuid,text,public.job_file_kind,text,bigint,text)', '686d958f0545bee88af127afa5a88860'),
       ('public.api_finalize_job_file_upload(uuid,text,text,text,public.job_file_kind,text,bigint,text)', 'fcbee1db0a164cf78f2dd356dcb85c55'),
       ('public.api_authorize_xometry_beta_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)', '5d7e026241a0346a6624063e86a088f7'),
-      ('public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)', '254e6ce84f67dae43d9664adf4b85673'),
+      ('public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)', '3ad07612834580a009b8b695f5e57321'),
       ('public.api_request_manual_quote(uuid,boolean)', '8e5f10dabbf9c8c6420e2c14e9b01e79')
     ) as expected(signature, body_md5)
   loop

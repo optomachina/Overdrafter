@@ -101,37 +101,35 @@ describe("QuoteIntelligenceShell", () => {
 
     const sidebar = screen.getByRole("complementary");
     const projectsIcon = document.querySelector('svg[data-navigation-icon="Projects"]');
-    const assembliesIcon = document.querySelector('svg[data-navigation-icon="Assemblies"]');
-    const partsIcon = document.querySelector('svg[data-navigation-icon="Parts"]');
+    const libraryIcon = document.querySelector('svg[data-navigation-icon="Library"]');
 
     expect(sidebar).toHaveAttribute("data-state", "expanded");
     expect(sidebar).toHaveStyle({ width: "224px" });
-    expect(partsIcon).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Parts" })).toHaveAttribute("aria-current", "page");
+    expect(libraryIcon).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
 
     fireEvent.click(screen.getByRole("button", { name: "Close sidebar" }));
 
     expect(sidebar).toHaveAttribute("data-state", "collapsed");
     expect(sidebar).toHaveStyle({ width: "52px" });
     expect(document.querySelector('svg[data-navigation-icon="Projects"]')).toBe(projectsIcon);
-    expect(document.querySelector('svg[data-navigation-icon="Assemblies"]')).toBe(assembliesIcon);
-    expect(document.querySelector('svg[data-navigation-icon="Parts"]')).toBe(partsIcon);
+    expect(document.querySelector('svg[data-navigation-icon="Library"]')).toBe(libraryIcon);
     expect(screen.getByRole("button", { name: "Open sidebar" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: "Open sidebar" })).toHaveClass("translate-y-1");
     expect(screen.getByRole("navigation", { name: "Primary" })).toHaveClass("pt-0");
   });
 
-  it("lists exactly Projects, Assemblies and Parts, without Quotes or Search destinations", () => {
+  it("lists exactly Projects and Library, without Quotes or Search destinations", () => {
     renderShell();
 
     const navigation = screen.getByRole("navigation", { name: "Primary" });
     const links = Array.from(navigation.querySelectorAll("a"));
 
-    expect(links.map((link) => link.textContent)).toEqual(["Projects", "Assemblies", "Parts"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/projects", "/assemblies", "/parts"]);
+    expect(links.map((link) => link.textContent)).toEqual(["Projects", "Library"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/projects", "/parts"]);
     expect(screen.queryByRole("link", { name: "Quotes" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Search" })).not.toBeInTheDocument();
-    for (const label of ["Projects", "Assemblies", "Parts"]) {
+    for (const label of ["Projects", "Library"]) {
       expect(document.querySelector(`svg[data-navigation-icon="${label}"]`)).toHaveAttribute("stroke-width", "1.5");
     }
   });
@@ -139,15 +137,16 @@ describe("QuoteIntelligenceShell", () => {
   it.each([
     ["/projects/project-123", "Projects"],
     ["/projects/project-123/review", "Projects"],
-    ["/assemblies/fx-job-quoted-a", "Assemblies"],
-    ["/parts/fx-job-quoted-a", "Parts"],
-    ["/parts/fx-job-published/review", "Parts"],
+    ["/assemblies", "Library"],
+    ["/assemblies/fx-job-quoted-a", "Library"],
+    ["/parts/fx-job-quoted-a", "Library"],
+    ["/parts/fx-job-published/review", "Library"],
   ] as const)("highlights %s as %s", (path, active) => {
     renderShell({}, path);
 
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: active })).toHaveAttribute("aria-current", "page");
-    for (const label of ["Projects", "Assemblies", "Parts"] as const) {
+    for (const label of ["Projects", "Library"] as const) {
       if (label !== active) {
         expect(screen.getByRole("link", { name: label })).not.toHaveAttribute("aria-current");
       }
@@ -160,10 +159,9 @@ describe("QuoteIntelligenceShell", () => {
       const navigation = screen.getByRole("navigation", { name: "Primary" });
       expect(Array.from(navigation.querySelectorAll("a")).map((link) => link.textContent)).toEqual([
         "Projects",
-        "Assemblies",
-        "Parts",
+        "Library",
       ]);
-      for (const label of ["Projects", "Assemblies", "Parts"]) {
+      for (const label of ["Projects", "Library"]) {
         expect(screen.getByRole("link", { name: label })).not.toHaveAttribute("aria-current");
       }
       unmount();
@@ -270,14 +268,10 @@ describe("QuoteIntelligenceShell", () => {
     const collections = screen.getByRole("navigation", { name: "Collections" });
     const links = within(collections).getAllByRole("link");
 
-    expect(links.map((link) => link.textContent)).toEqual(["Projects", "Assemblies", "Parts"]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/projects?app=ios",
-      "/assemblies?app=ios",
-      "/parts?app=ios",
-    ]);
-    expect(within(collections).getByRole("link", { name: "Assemblies" })).toHaveAttribute("aria-current", "page");
-    expect(within(collections).getByRole("link", { name: "Parts" })).not.toHaveAttribute("aria-current");
+    expect(links.map((link) => link.textContent)).toEqual(["Projects", "Library"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/projects?app=ios", "/parts?app=ios"]);
+    expect(within(collections).getByRole("link", { name: "Library" })).toHaveAttribute("aria-current", "page");
+    expect(within(collections).getByRole("link", { name: "Projects" })).not.toHaveAttribute("aria-current");
     for (const link of links) {
       expect(link).toHaveClass("min-h-11", "rounded-[2px]", "font-mono", "text-[11px]", "uppercase");
     }
@@ -313,9 +307,9 @@ describe("QuoteIntelligenceShell", () => {
     it("carries fixture context through sidebar search and destinations", () => {
       renderShellWithLocation("/parts?fixture=client-quoted&debug=1");
 
-      expect(screen.getByRole("link", { name: "Assemblies" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute(
         "href",
-        "/assemblies?fixture=client-quoted&debug=1",
+        "/parts?fixture=client-quoted&debug=1",
       );
       const input = screen.getByRole("searchbox", { name: "Search" });
       fireEvent.change(input, { target: { value: "bracket" } });

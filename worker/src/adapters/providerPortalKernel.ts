@@ -1,4 +1,6 @@
-import { refuseOshcutPortalAutomation } from "./oshcutPortalDisabled.js";
+import { assertOshcutWorkerGates, refuseOshcutPortalAutomation } from "./oshcutPortalDisabled.js";
+import { resolveOshcutThicknessLabel } from "./oshcut.js";
+import { OshcutRowBinding, oshcutFileName } from "./oshcutRowBinding.js";
 import { constants } from "node:fs";
 import { CleanupRowsUnproven, UploadedPortalRows } from "./providerPortalCleanupRows.js";
 import { CleanupConfirmationUnproven, CleanupRowConfirmation, trackCleanupShadowRoots, verifyCleanupShadowVisibility } from "./providerPortalCleanupConfirmation.js";
@@ -122,6 +124,8 @@ export type ProviderPortalReadCapability = {
   count: (selector: string) => Promise<number>;
   readText: (selector: string) => Promise<string | null>;
   readTexts: (selector: string) => Promise<string[]>;
+  /** Optional atomic snapshot for fields that must come from the same DOM turn. */
+  readTextsTogether?: (selectors: string[]) => Promise<string[][]>;
   readAttribute: (selector: string, attribute: string) => Promise<string | null>;
 };
 
@@ -229,6 +233,8 @@ export type ProviderPortalDefinition = {
     orderProhibited: true;
     isolatedSession: true;
   };
+  /** OSH Cut alone opts into exact uploaded-row configuration and reads. */
+  configurationBinding?: "oshcut_single_upload";
   /**
    * Opt-in production dispatch (OVD-674). Absent, the kernel serves only
    * operator-approved live evaluation. Present, a non-evaluation input
@@ -379,6 +385,9 @@ export function isAllowedProviderWebSocketUrl(
 }
 
 function assertProviderDefinition(definition: ProviderPortalDefinition): void {
+  if (definition.configurationBinding && definition.provider !== "oshcut") {
+    throw new Error("OSH Cut row binding cannot be used for another provider.");
+  }
   if (
     definition.requirements.quoteOnly !== true
     || definition.requirements.orderProhibited !== true
@@ -1834,6 +1843,7 @@ function terminalResult(
 }
 
 type OpenProviderPortalSession = {
+  oshcutRow?: OshcutRowBinding;
   cleanupRows?: UploadedPortalRows;
   browser: Browser;
   context: BrowserContext;
@@ -1925,6 +1935,7 @@ async function uploadAuthorizedPortalFiles(
       definition.selectors.cleanupRowFileName,
       session.page,
       definition.selectors.cleanupRow,
+      definition.configurationBinding === "oshcut_single_upload" ? oshcutFileName : undefined,
     );
   }
   await definition.hooks.beforeUpload?.(
@@ -1976,7 +1987,7 @@ async function uploadAuthorizedDrawing(
 async function configureProviderPortalQuote(interaction: ProviderPortalInteraction): Promise<void> {
   const { definition, config, input, session } = interaction;
   await input.providerKillSwitchCheckpoint?.("before_configure");
-  if (definition.selectors.quantity) {
+  if (definition.selectors.quantity && !session.oshcutRow) {
     const quantityInput = session.page.locator(definition.selectors.quantity).first();
     if (definition.selectors.quantityAwaitMs) {
       await quantityInput.waitFor({ state: "attached", timeout: definition.selectors.quantityAwaitMs })
@@ -1998,9 +2009,10 @@ async function configureProviderPortalQuote(interaction: ProviderPortalInteracti
     }
   }
   await definition.hooks.configure(
-    buildConfigurationCapability(definition, session.page, session.boundary, input.providerKillSwitchCheckpoint),
+    session.oshcutRow?.configuration(definition, () => enterProviderMutation(session.boundary), input.providerKillSwitchCheckpoint)
+      ?? buildConfigurationCapability(definition, session.page, session.boundary, input.providerKillSwitchCheckpoint),
     input,
-    buildReadCapability(definition, session.page, session.boundary),
+    session.oshcutRow?.reader() ?? buildReadCapability(definition, session.page, session.boundary),
   );
   assertPortalBoundary(definition, session.page, session.boundary);
   await session.page.waitForLoadState("networkidle", { timeout: config.browserTimeoutMs }).catch(() => undefined);
@@ -2013,7 +2025,7 @@ async function extractProviderPortalOffers(
   snapshot: ProviderPortalSnapshot,
 ): Promise<ProviderPortalKernelResult> {
   const { definition, config, input, dependencies, session } = interaction;
-  const reader = buildReadCapability(definition, session.page, session.boundary);
+  const reader = session.oshcutRow?.reader() ?? buildReadCapability(definition, session.page, session.boundary);
   const candidates = await definition.hooks.extractOffers(reader, input);
   const options = { expectedQuantity: input.requestedQuantity, allowedHosts: definition.allowedHosts, artifacts: [] };
   const nativeLane = candidates.some((candidate) => "money" in candidate);
@@ -2085,7 +2097,14 @@ async function runProviderPortalInteraction(
   if (uploadTerminal) {
     return uploadTerminal;
   }
+  if (definition.configurationBinding === "oshcut_single_upload") {
+    if (!session.cleanupRows) throw terminalError(definition, "selector_drift", "oshcut_row_snapshot_missing");
+    session.oshcutRow = new OshcutRowBinding(session.page, session.cleanupRows,
+      () => assertPortalBoundary(definition, session.page, session.boundary), resolveOshcutThicknessLabel(input));
+    await session.oshcutRow.adopt(definition.selectors.quantityAwaitMs ?? 15_000);
+  }
   await configureProviderPortalQuote(interaction);
+  await session.oshcutRow?.verify();
   snapshot = await snapshotPortal(session.page);
   state = await definition.hooks.classifyPortalState(snapshot);
   const configuredTerminal = await captureTerminalPortalState(interaction, state, snapshot);
@@ -2197,7 +2216,10 @@ export async function runProviderPortalKernel(
   input: VendorQuoteAdapterInput,
   dependencies: RunProviderPortalKernelDependencies = {},
 ): Promise<ProviderPortalKernelResult> {
-  if (definition.provider === "oshcut") refuseOshcutPortalAutomation();
+  if (definition.provider === "oshcut") {
+    assertOshcutWorkerGates(config);
+    if (definition.configurationBinding !== "oshcut_single_upload") refuseOshcutPortalAutomation();
+  }
   assertProviderDefinition(definition);
   assertEnvelopeFileShape(definition, input);
   let files: LiveEvaluationUploadFiles;

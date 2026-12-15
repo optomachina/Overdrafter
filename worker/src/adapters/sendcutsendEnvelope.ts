@@ -6,6 +6,7 @@ const UNSUPPORTED_STEP_STRUCTURE_PATTERNS = [
   /\b(?:FACETED_BREP|GEOMETRIC_SET|OPEN_SHELL|SHELL_BASED_SURFACE_MODEL)\s*\(/i,
 ] as const;
 const SUPPORTED_STEP_CURVE_SURFACE_ENTITY_TYPES = new Set(["LINE", "PLANE"]);
+const SHEET_STEP_CURVE_SURFACE_ENTITY_TYPES = new Set(["LINE", "PLANE", "CIRCLE", "CYLINDRICAL_SURFACE"]);
 const NON_GEOMETRY_CURVE_ENTITY_TYPES = new Set(["EDGE_CURVE"]);
 const STEP_CALL_TYPE_PATTERN = /\b([A-Z][A-Z0-9_]*)\s*\(/g;
 const STEP_QUOTED_STRING_PATTERN = /'(?:''|[^'])*'/g;
@@ -265,18 +266,19 @@ function isCurveOrSurfaceEntityType(entityType: string) {
     || EXPLICIT_CURVE_SURFACE_ENTITY_TYPES.has(entityType);
 }
 
-function hasOnlySupportedStepCurveAndSurfaceEntities(stepContent: string) {
+function hasOnlySupportedStepCurveAndSurfaceEntities(stepContent: string, sheet = false) {
+  const supported = sheet ? SHEET_STEP_CURVE_SURFACE_ENTITY_TYPES : SUPPORTED_STEP_CURVE_SURFACE_ENTITY_TYPES;
   const unquotedContent = stepContent.replace(STEP_QUOTED_STRING_PATTERN, "''");
   const entityTypes = [...unquotedContent.matchAll(STEP_CALL_TYPE_PATTERN)]
     .map((match) => match[1])
     .filter((entityType): entityType is string => Boolean(entityType));
   return entityTypes.every((entityType) => !isCurveOrSurfaceEntityType(entityType)
-    || SUPPORTED_STEP_CURVE_SURFACE_ENTITY_TYPES.has(entityType));
+    || supported.has(entityType));
 }
 
-function hasUnsupportedStepTopology(stepContent: string) {
+function hasUnsupportedStepTopology(stepContent: string, sheet = false) {
   const unquotedContent = stepContent.replace(STEP_QUOTED_STRING_PATTERN, "''");
-  return !hasOnlySupportedStepCurveAndSurfaceEntities(stepContent)
+  return !hasOnlySupportedStepCurveAndSurfaceEntities(stepContent, sheet)
     || UNSUPPORTED_STEP_STRUCTURE_PATTERNS.some((pattern) => pattern.test(unquotedContent));
 }
 
@@ -405,14 +407,15 @@ function hasClosedBodyShell(
   return shell?.closure === "closed" && hasExactIds(shell.faceIds, body.faceIds);
 }
 
-function hasValidLinearEdges(
+function hasValidEdges(
   edges: SendCutSendStepEdge[],
   vertexIds: Set<string>,
+  sheet = false,
 ) {
-  return edges.every((edge) => edge.curveType === "LINE"
+  return edges.every((edge) => (edge.curveType === "LINE" || (sheet && edge.curveType === "CIRCLE"))
     && edge.startVertexId !== null
     && edge.endVertexId !== null
-    && edge.startVertexId !== edge.endVertexId
+    && (edge.startVertexId !== edge.endVertexId || (sheet && edge.curveType === "CIRCLE"))
     && vertexIds.has(edge.startVertexId)
     && vertexIds.has(edge.endVertexId));
 }
@@ -430,11 +433,12 @@ function hasExactFaceVertices(
   return hasExactIds(face.vertexIds, [...new Set(expectedFaceVertexIds)]);
 }
 
-function isCompletePlanarFace(
+function isCompleteFace(
   face: SendCutSendStepFace,
   edgeById: SendCutSendStepEdgeById,
+  sheet = false,
 ) {
-  if (face.surfaceType !== "PLANE"
+  if ((face.surfaceType !== "PLANE" && !(sheet && face.surfaceType === "CYLINDRICAL_SURFACE"))
     || face.bounds.length === 0
     || face.edgeIds.length === 0
     || face.vertexIds.length === 0) {
@@ -447,7 +451,7 @@ function isCompletePlanarFace(
       edge.orientation !== "unknown" && edgeById.has(edge.edgeId))
     && face.bounds.every((bound) =>
       isClosedOrientedBoundCycle(bound.orientedEdges, edgeById))
-    && hasExactIds(orientedEdges.map((edge) => edge.edgeId), face.edgeIds)
+    && hasExactIds(sheet ? [...new Set(orientedEdges.map((edge) => edge.edgeId))] : orientedEdges.map((edge) => edge.edgeId), face.edgeIds)
     && hasExactFaceVertices(face, edgeById);
 }
 
@@ -503,7 +507,7 @@ function hasConnectedFaces(
   return visitedFaceIds.size === faceIds.length;
 }
 
-function hasCompleteConnectedClosedShell(metadata: SendCutSendStepMetadata) {
+function hasCompleteConnectedClosedShell(metadata: SendCutSendStepMetadata, sheet = false) {
   const body = metadata.bodies[0];
   if (!hasSingleSolidBody(metadata) || body?.kind !== "solid") {
     return false;
@@ -515,17 +519,38 @@ function hasCompleteConnectedClosedShell(metadata: SendCutSendStepMetadata) {
   }
 
   const edgeById = new Map(metadata.edges.map((edge) => [edge.id, edge]));
-  if (!hasValidLinearEdges(metadata.edges, new Set(body.vertexIds))
-    || !metadata.faces.every((face) => isCompletePlanarFace(face, edgeById))) {
+  if (!hasValidEdges(metadata.edges, new Set(body.vertexIds), sheet)
+    || !metadata.faces.every((face) => isCompleteFace(face, edgeById, sheet))) {
     return false;
   }
 
   const edgeFaceIds = buildEdgeFaceIds(body.edgeIds, metadata.faces);
   if (!edgeFaceIds
-    || [...edgeFaceIds.values()].some((faceIds) => faceIds.size !== 2)) {
+    || [...edgeFaceIds.values()].some((faceIds) => faceIds.size !== 2 && !(sheet && faceIds.size === 1))) {
     return false;
   }
+  if (sheet && !hasPairedSheetEdgeUses(metadata)) return false;
   return hasConnectedFaces(body.faceIds, metadata.faces, edgeFaceIds);
+}
+
+function hasPairedSheetEdgeUses(metadata: SendCutSendStepMetadata) {
+  return metadata.edges.every((edge) => {
+    const uses = metadata.faces.flatMap((face) => face.bounds.flatMap((bound) =>
+      bound.orientedEdges.filter((use) => use.edgeId === edge.id).map((use) => ({ face, use }))));
+    if (uses.length !== 2) return false;
+    if (uses[0]!.face.id !== uses[1]!.face.id) return true;
+    // A periodic cylinder may use its seam twice, in opposite directions.
+    return edge.curveType === "LINE" && uses[0]!.face.surfaceType === "CYLINDRICAL_SURFACE"
+      && uses[0]!.use.orientation !== uses[1]!.use.orientation;
+  });
+}
+
+/** Topology only; the sheet inspector must additionally prove every analytic curve and surface. */
+export function inspectSendCutSendSheetTopology(input: { fileName: string; buffer: Buffer }) {
+  const stepContent = input.buffer.toString("utf8");
+  if (hasUnsupportedStepTopology(stepContent, true) || !hasOnlyResolvedStepEntityReferences(stepContent)) return null;
+  const metadata = normalizeStepToCanonicalGeometryMetadata({ stepContent, sourceName: input.fileName });
+  return hasCompleteConnectedClosedShell(metadata, true) ? metadata : null;
 }
 
 /**

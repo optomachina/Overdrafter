@@ -12,12 +12,15 @@ type PartInfoPanelProps = {
   onSave: () => void;
   onUploadRevision: () => void;
   isSaving?: boolean;
+  saveDisabled?: boolean;
   statusContent?: ReactNode;
   onResetField?: (field: ClientPartPropertyOverrideField) => void;
   onResetAllFields?: () => void;
   fieldDefaults?: Partial<Record<ClientPartPropertyOverrideField, string | number | null>>;
   singleQuantity?: SingleQuantityState;
   jobTags?: readonly string[] | null;
+  /** `compact` (OVD-1227): the right-rail form with label/value rows and pinned actions. */
+  density?: "comfortable" | "compact";
 };
 
 export function PartInfoPanel({
@@ -28,20 +31,28 @@ export function PartInfoPanel({
   onSave,
   onUploadRevision,
   isSaving = false,
+  saveDisabled = false,
   statusContent = null,
   onResetField,
   onResetAllFields,
   fieldDefaults,
   singleQuantity,
   jobTags = null,
+  density = "comfortable",
 }: PartInfoPanelProps) {
+  const compact = density === "compact";
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-2">
-        <h2 className="text-sm font-medium text-foreground">Part information</h2>
+        <h2
+          id={compact ? "part-information-heading" : undefined}
+          className={compact ? "font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground" : "text-sm font-medium text-foreground"}
+        >
+          Part information
+        </h2>
         <GeneratedPartBadge tags={jobTags} />
       </div>
-      <section className="mt-3 min-w-0 border-t border-ws-border-subtle pt-4">
+      <section className={compact ? "mt-2 min-w-0" : "mt-3 min-w-0 border-t border-ws-border-subtle pt-4"}>
         {statusContent ? <div className="mb-4 space-y-4">{statusContent}</div> : null}
 
         <div>
@@ -54,10 +65,12 @@ export function PartInfoPanel({
               onSave={onSave}
               onUploadRevision={onUploadRevision}
               isSaving={isSaving}
+              saveDisabled={saveDisabled}
               onResetField={onResetField}
               onResetAllFields={onResetAllFields}
               fieldDefaults={fieldDefaults}
               singleQuantity={singleQuantity}
+              density={density}
             />
           ) : (
             <p className="text-sm text-muted-foreground">Part details are still loading.</p>

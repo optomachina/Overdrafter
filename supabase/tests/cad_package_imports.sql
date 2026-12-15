@@ -368,8 +368,8 @@ select results_eq($$select derived_from_job_file_id, file_kind::text, normalized
 select is(public.cad_import_add_member_file((select id from t where key = 'import'), 1,
   'c1d00000-0000-4000-8000-000000000020/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('7', 64) || '/gusset.SLDPRT',
   'gusset.SLDPRT', repeat('7', 64), 1234), (select id from t where key = 'member'), 'registering the same member again returns the same row');
-select is((select count(*)::int from public.native_cad_conversions where source_job_file_id = (select id from t where key = 'member')), 0,
-  'a member file does not queue a native conversion');
+select is((select count(*)::int from public.native_cad_conversions where source_job_file_id = (select id from t where key = 'member')), 1,
+  'a member file queues a native conversion');
 select throws_ok($$select public.cad_import_add_member_file((select id from t where key = 'import'), 1,
   'c1d00000-0000-4000-8000-000000000021/cad-imports/' || (select id from t where key = 'import') || '/' || repeat('7', 64) || '/gusset.SLDPRT',
   'gusset.SLDPRT', repeat('7', 64), 1234)$$, 'P0001', 'cad_import_member_file', 'a path under another job is refused');

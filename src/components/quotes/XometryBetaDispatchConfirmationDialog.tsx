@@ -15,6 +15,8 @@ import { ProviderFanoutStatus } from "@/components/quotes/ProviderFanoutStatus";
 import { QuoteShippingAddressPanel } from "@/components/quotes/QuoteShippingAddressPanel";
 import { isQuotedAsMachined } from "@/features/quotes/quote-as-machined";
 import type { ProviderFanoutState } from "@/features/quotes/use-provider-fanout";
+import { detectCadUnits } from "@/features/quotes/step-units";
+import type { JobFileRecord } from "@/features/quotes/types";
 import {
   QUOTE_REQUEST_FIX_LABELS,
   getQuoteRequestFix,
@@ -51,6 +53,7 @@ export type XometryBetaDispatchConfirmationResult = {
 
 type XometryBetaDispatchConfirmationDialogProps = {
   declaredModelUnits: XometryBetaDeclaredModelUnits | null;
+  stepFile?: JobFileRecord | null;
   /** Multi provider fan out (flag on only): every provider this confirmation reaches. */
   fanout?: ProviderFanoutState | null;
   isScopeLoading?: boolean;
@@ -235,6 +238,7 @@ function SubmissionState({
 
 export function XometryBetaDispatchConfirmationDialog({
   declaredModelUnits,
+  stepFile = null,
   fanout = null,
   isScopeLoading = false,
   isSubmitting = false,
@@ -267,6 +271,14 @@ export function XometryBetaDispatchConfirmationDialog({
   const [isFixing, setIsFixing] = useState(false);
   const [fixError, setFixError] = useState(false);
   const wasOpenRef = useRef(false);
+  const unitsEditedRef = useRef(false);
+  const stepFileRef = useRef(stepFile);
+  stepFileRef.current = stepFile;
+  const onDeclaredModelUnitsChangeRef = useRef(onDeclaredModelUnitsChange);
+  onDeclaredModelUnitsChangeRef.current = onDeclaredModelUnitsChange;
+  const uncertainAttemptRef = useRef(uncertainAttempt);
+  uncertainAttemptRef.current = uncertainAttempt;
+  const [detectedUnits, setDetectedUnits] = useState(false);
   const displayedScope = uncertainAttempt?.scope ?? scope;
   const displayedUnits = uncertainAttempt?.input.declaredModelUnits ?? declaredModelUnits;
   const scopeIdentity = useMemo(
@@ -319,8 +331,26 @@ export function XometryBetaDispatchConfirmationDialog({
     setSubmissionError(null);
     setIsQueued(false);
     setFixError(false);
+    unitsEditedRef.current = false;
+    setDetectedUnits(false);
     onDeclaredModelUnitsChange(null);
   }, [onDeclaredModelUnitsChange, open, uncertainAttempt]);
+
+  // Detection is keyed on `open` and the STEP file identity, with callbacks read from refs, so a
+  // parent re-render never cancels a pending run and a StrictMode remount simply restarts it. A
+  // part detail that arrives after the dialog opens re-runs it; a user's choice is never overwritten.
+  const stepFileKey = stepFile ? `${stepFile.id}:${stepFile.storage_path}` : null;
+  useEffect(() => {
+    if (!open || uncertainAttemptRef.current) return;
+    let active = true;
+    void detectCadUnits(stepFileRef.current).then((units) => {
+      if (active && !unitsEditedRef.current && units) {
+        setDetectedUnits(true);
+        onDeclaredModelUnitsChangeRef.current(units);
+      }
+    });
+    return () => { active = false; };
+  }, [open, stepFileKey]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     onOpenChange(nextOpen);
@@ -328,6 +358,8 @@ export function XometryBetaDispatchConfirmationDialog({
 
   const handleModelUnitsChange = (units: XometryBetaDeclaredModelUnits) => {
     if (confirmationInFlight.current || confirmationControlsLocked) return;
+    unitsEditedRef.current = true;
+    setDetectedUnits(false);
     setConsented(false);
     setApprovalReference(null);
     setSubmissionError(null);
@@ -436,7 +468,7 @@ export function XometryBetaDispatchConfirmationDialog({
       <DialogContent className="max-h-[calc(100svh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto border-paper-hairline bg-paper-surface p-0 text-paper-ink sm:rounded-[4px]">
         <DialogHeader className="px-5 pb-0 pt-5 text-left">
           <DialogTitle className="font-display text-xl font-bold tracking-[-0.02em]">Request a quote</DialogTitle>
-          <DialogDescription className="text-sm text-paper-ink">What units is this CAD model in?</DialogDescription>
+          <DialogDescription className="text-sm text-paper-ink">What units is this CAD model in? {detectedUnits ? "Detected from the CAD file." : null}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 px-5 py-4">

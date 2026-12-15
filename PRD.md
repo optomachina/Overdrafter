@@ -31,8 +31,14 @@ boundary.
 
 ## Active 1.0 controlled-beta product contract
 
-**Target customer:** a hands-on buyer—individual tinkerer, student, freelance
-engineer, or very small company—who needs a price for a manufacturable part.
+**Target customer (December 4, 2026):** the first beta customer is a
+multidisciplinary engineering contracting firm with limited mechanical-design
+capability and no SolidWorks (it may use Onshape). It needs to prototype and
+then produce a physical product; the current case is an enclosure for a wireless
+power product. It is a free beta participant, and its name is withheld from this
+public repository on purpose. The broader wedge is unchanged: a hands-on
+buyer—individual tinkerer, student, freelance engineer, or very small
+company—who needs a price for a manufacturable part.
 
 **Release channel:** 1.0 is an invitation-only, controlled design-partner beta,
 not general availability. Public signup does not itself grant automatic quote
@@ -43,15 +49,25 @@ non-ITAR CNC-milled aluminum 6061-T6 package envelope in
 `docs/1-0-beta-runbook.md`, review the requirements, request a quote, and reach
 a truthful decision state with a safe vendor handoff.
 
-**1.0 provider portfolio:** the 1.0 launch set (Blaine, October 20, 2026) is
-four automatic quote providers, each independently admitted and
-production-certified for its own envelope: Xometry, Fictiv and Quickparts for
-the CNC validation package and RMFG for the sheet-metal validation package.
-Weerg, Geomiq and OSH Cut are 1.1. The CNC-milled 6061-T6 package is the first
-validation milestone; only providers certified for that exact envelope may
-quote it. RMFG also requires its own evidence-backed process envelope and
-truthful results for eligible packages before the four-provider 1.0 launch set
-is complete; it is never counted as a CNC quote.
+**Design lifecycle scope (Blaine, December 4, 2026):** CAD package import and
+PDM are in 1.0. The 1.0 outcome to be delivered and verified is that a signed-in,
+enrolled customer can bring a part or assembly in without SolidWorks (STEP;
+Onshape export is a roadmap item to verify, not a claim), have it stored as
+items, versions and BOM lines, and move a version through work in progress,
+pending approval and release. The upload screen for import is not built yet. Details, exit criteria
+and the sequence are in `docs/MISSION.md` and `PLAN.md`. This adds gates to
+`ACCEPTANCE_CRITERIA.md`; it does not change the provider rules below.
+
+**1.0 provider portfolio:** the 1.0 launch set (Blaine, October 20, 2026, widened
+December 4, 2026 to add SendCutSend and OSH Cut) is six automatic quote
+providers, each independently admitted and production-certified for its own
+envelope: Xometry, Fictiv and Quickparts for the CNC validation package and
+RMFG, SendCutSend and OSH Cut for the sheet-metal validation package. Weerg and
+Geomiq are 1.1. The CNC-milled 6061-T6 package is the first validation
+milestone; only providers certified for that exact envelope may quote it. RMFG,
+SendCutSend and OSH Cut also require their own evidence-backed process
+envelopes and truthful results for eligible packages before the six-provider
+1.0 launch set is complete; none is ever counted as a CNC quote.
 Every automatic route requires independent admission and production
 certification under the common controlled-dispatch contract. An existing
 account, source connector, or standalone evaluation is not live-quote evidence
@@ -65,10 +81,11 @@ activate self-service billing and does not settle the eventual Free-versus-paid
 packaging decision. It also does not open vendor automation to every signed-in
 organization without a reviewed authorization and spend boundary.
 
-**Completion:** all four named providers have integrated, qualified routes for
+**Completion:** all six named providers have integrated, qualified routes for
 their applicable processes. The initial CNC comparison proves Xometry, Fictiv
 and Quickparts with current live offers for the same disclosed package, and the
-sheet-metal validation package proves RMFG inside its own envelope; an
+sheet-metal validation package proves RMFG, SendCutSend and OSH Cut each inside
+its own envelope; an
 inapplicable fabrication provider is never counted as a CNC quote.
 Each automatic customer route must separately pass production admission and
 certification, while a provider that only supports manual review remains
@@ -80,8 +97,10 @@ not a 1.0 gate.
 
 **Not 1.0:** anonymous quote claim, subscription activation, manufacturing
 checkout or ordering, unadmitted provider automation, native apps, CAD
-plug-ins, supplier discovery, geometry/cost intelligence, DFM/DFA, design-file
-automation, PDM, inspection, warehousing, and fulfillment.
+plug-ins, supplier discovery, geometry/cost intelligence, DFM/DFA services
+(beyond the stage checklist described in `docs/MISSION.md`), CAD authoring or
+design-file generation, inspection, warehousing, and fulfillment. CAD package
+import and PDM are in 1.0 as of December 4, 2026.
 
 `OVD-407` defines a development and evaluation exception to that product
 boundary. An operator may invoke the standalone live-provider evaluation
@@ -230,8 +249,8 @@ Quote freshness rules:
 - Quote scope fingerprints are versioned, internal-only, and derived from the exact outbound files and manufacturing fields disclosed to one vendor for one quantity.
 
 Planned 1.1 provider-expansion decisions:
-- immediately begin certifying Weerg, Geomiq, OSH Cut and other providers beyond
-  the four-provider 1.0 launch set
+- immediately begin certifying Weerg, Geomiq and other providers beyond
+  the six-provider 1.0 launch set
   when they fit an existing qualified 1.0 envelope and the same per-provider admission,
   authorization, isolation, provenance, rollback, and no-order contract
 

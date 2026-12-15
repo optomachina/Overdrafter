@@ -9,6 +9,13 @@
 begin;
 select plan(127);
 
+-- The native-derived STEP migrations (20261207100000, then 20261207110000) restate functions these
+-- suites pin. Its rollback (a byte copy of
+-- supabase/rollbacks/*native_derived_step*.rollback.sql, newest first)
+-- restore their previous bodies inside this rolled-back transaction.
+\ir fixtures/native_derived_step_scan_queue_rollback.inc
+\ir fixtures/native_derived_step_quote_rollback.inc
+
 -- OVD-1007 restates S1, S3 and S4 on top of OVD-987. Its rollback (a byte copy
 -- of docs/migration-drafts/ovd-1007.rollback.sql) restores the OVD-987 bodies
 -- inside this rolled-back transaction, so this suite tests the OVD-987 layer.

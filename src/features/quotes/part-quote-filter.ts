@@ -15,11 +15,11 @@ export function parsePartQuoteFilter(value: string | null): PartQuoteFilter {
  * Needs quote and Quoted and appear only under All: a project's part count can include parts outside the viewer's
  * loaded jobs, so its quote state cannot be told from the rows this list has.
  */
-export function filterPartsByQuoteState<T extends Pick<PartCollectionItem, "id" | "kind">>(
+export function filterPartsByQuoteState<T extends Pick<PartCollectionItem, "id" | "kind" | "importedItemId">>(
   items: readonly T[],
   filter: PartQuoteFilter,
   quotedJobIds: ReadonlySet<string> | ReadonlyMap<string, unknown>,
 ): T[] {
   if (filter === "all") return [...items];
-  return items.filter((item) => item.kind === "part" && quotedJobIds.has(item.id) === (filter === "quoted"));
+  return items.filter((item) => item.kind === "part" && !item.importedItemId && quotedJobIds.has(item.id) === (filter === "quoted"));
 }

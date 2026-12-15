@@ -44,7 +44,7 @@ const openPage = (page: Page) => page.goto("/e2e/quote-confirmation/index.html")
 
 async function openConfirmation(page: Page) {
   await openPage(page);
-  await page.getByRole("button", { name: "Request quote", exact: true }).click();
+  await page.getByRole("button", { name: "Quote this part", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 }
 
@@ -127,12 +127,12 @@ test("quote-access lookup error fails closed with bounded copy without leaking t
   await expect(page.locator("p").filter({ hasText: /automatic quote access could not be verified/ })).toBeVisible();
   await expect(page.getByText(/Automatic quote collection is not enabled for this organization/)).toHaveCount(0);
   await expectNoSentinel(page);
-  await expect(page.getByRole("button", { name: "Request quote", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Quote this part", exact: true })).toHaveCount(0);
   // This lookup has no in-page retry control; reloading the page is the existing recovery path.
   backend.accessMode = "eligible";
   backend.failureReply = null;
   await page.reload();
-  await expect(page.getByRole("button", { name: "Request quote", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Quote this part", exact: true })).toBeEnabled();
   expect(backend.scopes).toHaveLength(0);
   expect(backend.dispatches).toHaveLength(0);
 });

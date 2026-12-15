@@ -12,6 +12,11 @@ const storageMock = vi.hoisted(() => ({
 }));
 
 const rpcMock = vi.hoisted(() => vi.fn());
+const scanStep = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/cad-package-import", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/features/quotes/cad-package-import")>(),
+  isMultiProductStep: scanStep,
+}));
 const authMock = vi.hoisted(() => ({
   getSession: vi.fn(),
   getUser: vi.fn(),
@@ -148,6 +153,63 @@ describe("job file empty-upload rejection", () => {
     await expect(
       uploadFilesToJob("job-1", [createUploadFile("bracket", "bracket.step")], cleanUploadOptions),
     ).rejects.toBe(pathMismatchError);
+  });
+});
+
+describe("STEP structure recording", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authMock.getSession.mockResolvedValue({ data: { session: { user: { id: "user-1" } } } });
+    authMock.getUser.mockResolvedValue({ data: { user: { id: "user-1", user_metadata: {} } }, error: null });
+    storageMock.from.mockReturnValue({ upload: storageMock.upload });
+    storageMock.upload.mockResolvedValue({ error: null });
+    rpcMock.mockResolvedValueOnce(cleanDeclarationResponse)
+      .mockResolvedValueOnce({ data: { status: "upload_required", storageBucket: "job-files", storagePath: "synthetic" }, error: null })
+      .mockResolvedValueOnce({ data: "file-1", error: null });
+  });
+
+  it.each([true, false])("records the scan result %s and tolerates an RPC error", async (assembly) => {
+    scanStep.mockResolvedValueOnce(assembly);
+    rpcMock.mockResolvedValueOnce({ data: null, error: { message: "unavailable" } });
+    await expect(uploadFilesToJob("job-1", [createUploadFile("synthetic", "part.step")], cleanUploadOptions)).resolves.toMatchObject({ uploadedCount: 1 });
+    expect(rpcMock).toHaveBeenCalledWith("api_record_step_structure", { p_job_file_id: "file-1", p_structure: assembly ? "assembly" : "part" });
+  });
+
+  it("tolerates a scan failure", async () => {
+    scanStep.mockRejectedValueOnce(new Error("scan failed"));
+    await expect(uploadFilesToJob("job-1", [createUploadFile("synthetic", "part.step")], cleanUploadOptions)).resolves.toMatchObject({ uploadedCount: 1 });
+    expect(rpcMock).not.toHaveBeenCalledWith("api_record_step_structure", expect.anything());
+  });
+
+  it("records an earlier file's scan before a later file's upload failure reaches the caller", async () => {
+    const storageFailure = new Error("storage unavailable");
+    storageMock.upload.mockReset()
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: storageFailure });
+    rpcMock.mockReset().mockImplementation(async (name: string, args: { p_original_name?: string }) => {
+      if (name === "api_declare_job_export_status") return cleanDeclarationResponse;
+      if (name === "api_prepare_job_file_upload") {
+        return { data: { status: "upload_required", storageBucket: "job-files", storagePath: args.p_original_name }, error: null };
+      }
+      if (name === "api_finalize_job_file_upload") return { data: "file-1", error: null };
+      return { data: "assembly", error: null };
+    });
+    let releaseScan: (assembly: boolean) => void = () => {};
+    scanStep.mockReturnValueOnce(new Promise<boolean>((resolve) => { releaseScan = resolve; }));
+    const settled = vi.fn();
+
+    const upload = uploadFilesToJob(
+      "job-1",
+      [createUploadFile("first", "first.step"), createUploadFile("second", "second.step")],
+      cleanUploadOptions,
+    ).then(() => null, (error: unknown) => { settled(); return error; });
+    await vi.waitFor(() => expect(storageMock.upload).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+
+    releaseScan(true);
+    await expect(upload).resolves.toBe(storageFailure);
+    expect(rpcMock).toHaveBeenCalledWith("api_record_step_structure", { p_job_file_id: "file-1", p_structure: "assembly" });
   });
 });
 

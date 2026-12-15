@@ -15,7 +15,7 @@ function fixture(options: { empty?: boolean; missing?: boolean; configured?: boo
   const from = (table: string) => {
     let single = false;
     const query = {
-      select: () => query, eq: () => query, in: () => query, is: () => query, neq: () => query, filter: () => query, limit: () => query,
+      select: () => query, eq: () => query, in: () => query, is: () => query, neq: () => query, filter: () => query, limit: () => query, order: () => query, range: () => query,
       single: () => { single = true; return query; },
       then: (resolve: (value: unknown) => void) => resolve({ data: table === "native_cad_conversions" ? { source_job_file_id: "source" } : table === "project_jobs" ? [] : single ? source : [sibling], error: null }),
     };

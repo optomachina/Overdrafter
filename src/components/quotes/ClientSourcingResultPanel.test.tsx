@@ -13,6 +13,26 @@ const unresolvedProcessResult: ClientSourcingResult = {
 };
 
 describe("ClientSourcingResultPanel", () => {
+  it("renders STEP conversion as an informational status with no action", () => {
+    render(
+      <ClientSourcingResultPanel
+        result={{
+          outcome: "unsupported_package",
+          reason: "step_converting",
+          title: "Generating STEP from SolidWorks\u2026",
+          explanation: "The converted STEP model is being generated from the SolidWorks file.",
+          nextAction: "No action needed; this updates when conversion finishes.",
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Generating STEP from SolidWorks");
+    expect(screen.getByText("In progress")).toBeInTheDocument();
+    expect(screen.queryByText("Action needed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/attach a step/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("offers direct process selectors when provider matching needs a process", () => {
     const onProcessSelect = vi.fn();
 

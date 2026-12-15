@@ -280,6 +280,22 @@ class ReferencePlanTests
         List<ReferencePlan.Dropped> capped = ReferencePlan.DroppedReferences(many, "Top.SLDASM");
         Check(capped.Count == ReferencePlan.MaxDroppedReferences && capped[0].Name == "part000.sldprt" && capped[499].Name == "part499.sldprt", "capped at 500 after sorting");
     }
+    static void SessionRuleChecks()
+    {
+        int parsed;
+        Check(SessionRules.TryParseMonikerPid("!SolidWorks_PID_1234", out parsed) && parsed == 1234 && SessionRules.TryParseMonikerPid("solidworks_pid_77", out parsed) && parsed == 77, "moniker pid parsed with or without bang");
+        Check(!SessionRules.TryParseMonikerPid("!SldWorks.Application", out parsed) && !SessionRules.TryParseMonikerPid(null, out parsed) && !SessionRules.TryParseMonikerPid("!SolidWorks_PID_", out parsed) && !SessionRules.TryParseMonikerPid("!SolidWorks_PID_x1", out parsed) && !SessionRules.TryParseMonikerPid("!SolidWorks_PID_0", out parsed), "other ROT names never parse");
+        Check(!SessionRules.ShouldRecycle(false, true, 3, 40), "healthy instance kept");
+        Check(SessionRules.ShouldRecycle(true, true, 3, 40) && SessionRules.ShouldRecycle(false, false, 3, 40), "dead or unreachable instance recycled");
+        Check(SessionRules.ShouldRecycle(false, true, 40, 40) && !SessionRules.ShouldRecycle(false, true, 400, 0), "recycle after N jobs; 0 disables");
+        int pid; long ticks;
+        Check(SessionRules.ParsePidFile(SessionRules.FormatPidFile(4321, 639000000000000000L), out pid, out ticks) && pid == 4321 && ticks == 639000000000000000L, "pid file round trip");
+        Check(!SessionRules.ParsePidFile("", out pid, out ticks) && !SessionRules.ParsePidFile("abc;1", out pid, out ticks) && !SessionRules.ParsePidFile("0;5", out pid, out ticks) && !SessionRules.ParsePidFile("12", out pid, out ticks), "bad pid files rejected");
+        Check(SessionRules.SameProcessStart(100, 100 + TimeSpan.FromSeconds(2).Ticks) && !SessionRules.SameProcessStart(100, 100 + TimeSpan.FromMinutes(1).Ticks), "start time must match");
+        Dictionary<string, object> config = new Dictionary<string, object>();
+        config["a"] = 300; config["b"] = "x"; config["c"] = 5;
+        Check(SessionRules.ConfigSeconds(config, "a", 1, 30, 900) == 300 && SessionRules.ConfigSeconds(config, "b", 7, 30, 900) == 7 && SessionRules.ConfigSeconds(config, "c", 9, 30, 900) == 9 && SessionRules.ConfigSeconds(config, "missing", 11, 30, 900) == 11, "config seconds with defaults and bounds");
+    }
     static int Main()
     {
         try {
@@ -292,6 +308,7 @@ class ReferencePlanTests
             DroppedDolly();
             DroppedAsSavedPath();
             DroppedRules();
+            SessionRuleChecks();
             Console.WriteLine("ReferencePlan tests passed"); return 0;
         } catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
     }

@@ -12,6 +12,7 @@ import {
   type LocalPortalObserved,
 } from "../../test-support/localPortalBrowserFixture";
 import { authorizeLiveEvaluationInput, sha256File } from "../liveEvaluationFiles";
+import { sendCutSendSyntheticPlate } from "./fixtures/sendcutsendSyntheticPlate";
 import type { VendorQuoteAdapterInput, WorkerConfig } from "../types";
 import { buildExpectedProviderPortalApproval, runProviderPortalKernel } from "./providerPortalKernel";
 import { buildSendCutSendSheetPortalDefinition, filterSendCutSendStorageState } from "./sendcutsendPortal";
@@ -49,7 +50,7 @@ type WizardPageOptions = {
 function wizardPage(options: WizardPageOptions = {}): string {
   const config = JSON.stringify({
     start: options.start ?? "format",
-    thicknesses: options.thicknesses ?? [".063", ".100", ".125", ".187"],
+    thicknesses: options.thicknesses ?? [".063", ".100", ".125", ".187", ".250"],
     disabled: options.disabled ?? [],
     unitPrice: options.unitPrice ?? "31.40",
   });
@@ -123,19 +124,19 @@ function wizardPage(options: WizardPageOptions = {}): string {
     </script></body></html>`;
 }
 
-async function approvedInput(): Promise<VendorQuoteAdapterInput> {
+async function approvedInput(thicknessInch = 0.125, quantity = 1): Promise<VendorQuoteAdapterInput> {
   const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "sendcutsend-browser-")));
   tempDirs.push(dir);
   const cadPath = path.join(dir, "plate.step");
-  await fs.copyFile(new URL("./fixtures/sendcutsend-sheet-plate-0125.step", import.meta.url), cadPath);
+  await fs.writeFile(cadPath, sendCutSendSyntheticPlate(thicknessInch));
   const cadSha256 = await sha256File(cadPath);
   const input = {
     executionContext: "live_evaluation",
     liveEvaluationAuthorization: { nonExportControlled: true, cadFileSha256: cadSha256, drawingFileSha256: null },
-    providerPortalExecutionScope: { cadPath, drawingPath: null, requestedQuantities: [1] },
+    providerPortalExecutionScope: { cadPath, drawingPath: null, requestedQuantities: [quantity] },
     organizationId: "org-sendcutsend-browser",
     quoteRunId: "run-sendcutsend-browser",
-    requestedQuantity: 1,
+    requestedQuantity: quantity,
     cadFile: null,
     drawingFile: null,
     stagedCadFile: {
@@ -145,7 +146,7 @@ async function approvedInput(): Promise<VendorQuoteAdapterInput> {
     stagedDrawingFile: null,
     requirement: {
       material: "6061-T6 aluminum",
-      spec_snapshot: { process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: 0.125 },
+      spec_snapshot: { process: "sheet_laser_cutting", geometryFamily: "flat_sheet", sheetThicknessInch: thicknessInch },
     },
   } as unknown as VendorQuoteAdapterInput;
   input.providerPortalApproval = buildExpectedProviderPortalApproval(buildSendCutSendSheetPortalDefinition(), input) ?? undefined;
@@ -174,6 +175,8 @@ function config(storageState: unknown = SYNTHETIC_SESSION): WorkerConfig {
 }
 
 type QuoteOptions = {
+  thicknessInch?: number;
+  quantity?: number;
   /** The /users/current body; null serves no such endpoint (a 404). */
   currentUser?: string | null;
   storageState?: unknown;
@@ -189,7 +192,7 @@ async function quoteAgainst(page: string, options: QuoteOptions = {}) {
     processingWaitMs: 8_000, controlWaitMs: 3_000, priceWaitMs: 5_000, pollIntervalMs: 100,
     reclickAfterMs: 1_000, priceStableMs: 600, sessionSettleMs: 300, sessionWaitMs: 3_000,
   });
-  const input = await approvedInput();
+  const input = await approvedInput(options.thicknessInch, options.quantity);
   const outcome = await runProviderPortalKernel(definition, config(options.storageState), input).then(
     (result) => ({ result, error: null }),
     (error: unknown) => ({ result: null, error: error as { payload: Record<string, unknown> } }),
@@ -200,16 +203,23 @@ async function quoteAgainst(page: string, options: QuoteOptions = {}) {
 const timeout = PRODUCTION_PORTAL_BROWSER_TIMEOUT_MS;
 
 describe("SendCutSend sheet definition in a browser fixture (OVD-1056)", () => {
-  it("walks the wizard to 6061-T6 at .125 and reads the summary price without touching the cart", async () => {
-    const { result, error, observed, cad } = await quoteAgainst(wizardPage());
+  it.each([0.125, 0.250].flatMap((thicknessInch) => [1, 10, 100].map((quantity) => ({ thicknessInch, quantity }))))(
+    "gates 6061-T6 at $thicknessInch and quantity $quantity without touching the cart", async ({ thicknessInch, quantity }) => {
+    const { result, error, observed, cad } = await quoteAgainst(wizardPage(), { thicknessInch, quantity });
     expect(error).toBeNull();
+    if (thicknessInch === 0.250) {
+      expect(result).toMatchObject({ state: "unsupported", reason: "sendcutsend_stock_tile_unverified", providerMutationPossible: false, offers: [] });
+      expect(observed.uploads).toEqual([]);
+      expect(observed.requests).toEqual([]);
+      return;
+    }
     expect(result).toMatchObject({
       state: "offers_extracted",
       offers: [{
         providerOptionId: "ALU6061-125",
-        quantity: 1,
+        quantity,
         unitPriceUsd: 31.4,
-        totalPriceUsd: 31.4,
+        totalPriceUsd: 31.4 * quantity,
         leadTimeBusinessDays: null,
         shipReceiveBy: "Oct 28",
         provenance: { priceSource: "selector", containerSelector: ".post-processing-summary-container" },

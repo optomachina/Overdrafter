@@ -1,4 +1,3 @@
-import { OSHCUT_PORTAL_DISABLED_MESSAGE } from "./oshcutPortalDisabled";
 // @vitest-environment node
 
 import fs from "node:fs/promises";
@@ -2487,7 +2486,7 @@ describe("provider portal post-capture cleanup", () => {
 
   it.each([
     [0, false], [1, false], [2, false], [0, true],
-  ])("OSH Cut checks %i initial rows (late row: %s) before any mutation", async (rowCount, lateRow) => {
+  ])("OSH Cut without live-adapter listing refuses %i initial rows (late row: %s) before any mutation", async (rowCount, lateRow) => {
     const fake = fakeBrowser({ bodyText: rowCount ? "Select material" : "Upload parts" });
     const cart = cartFixture(Array.from({ length: rowCount }, () => "existing.step"));
     const quantity = cart.cart.ownerDocument.createElement("input");
@@ -2518,7 +2517,7 @@ describe("provider portal post-capture cleanup", () => {
     const run = runProviderPortalKernel(def, {
       ...config(), vendorStorageStateJson: { oshcut: JSON.stringify({ cookies: [], origins: [] }) },
     }, quoteInput, { launchBrowser: async () => fake.browser, captureEvidence: async () => [] });
-    await expect(run).rejects.toThrow(OSHCUT_PORTAL_DISABLED_MESSAGE);
+    await expect(run).rejects.toMatchObject({ payload: { reason: "oshcut_live_adapter_required" } });
     expect(fake.page.goto).not.toHaveBeenCalled();
     expect(fake.setInputFiles).not.toHaveBeenCalled();
     expect(fake.fill).not.toHaveBeenCalled();

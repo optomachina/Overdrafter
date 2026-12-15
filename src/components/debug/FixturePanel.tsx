@@ -7,6 +7,8 @@ import {
   isFixtureModeAvailable,
 } from "@/features/quotes/client-workspace-fixtures";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 
 function appendDebugQuery(target: string, currentSearch: string): string {
   const params = new URLSearchParams(currentSearch);
@@ -26,7 +28,8 @@ export function openFixturePanel() {
   _openFixturePanel?.();
 }
 
-export function FixturePanel() {
+/** `chip` (OVD-1227) folds the controls behind one header chip so one-screen detail pages keep their height. */
+export function FixturePanel({ variant = "row" }: { readonly variant?: "row" | "chip" } = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const activeScenarioId = getFixtureScenarioIdFromSearch(location.search);
@@ -34,6 +37,7 @@ export function FixturePanel() {
     (scenario) => scenario.id === activeScenarioId,
   );
   const [open, setOpen] = useState(Boolean(activeScenario));
+  const [chipOpen, setChipOpen] = useState(false);
 
   useEffect(() => {
     _openFixturePanel = () => setOpen(true);
@@ -70,14 +74,23 @@ export function FixturePanel() {
     navigate(exitHref, { replace: true });
   };
 
-  return (
+  const chip = variant === "chip";
+  const controls = (
     <section
       aria-label="Fixture controls"
-      className="shrink-0 border-b border-paper-hairline bg-paper-surface text-paper-ink"
+      className={cn(
+        "text-paper-ink",
+        chip ? "" : "shrink-0 border-b border-paper-hairline bg-paper-surface",
+      )}
       data-fixture-panel
     >
-      <div className="mx-auto flex min-h-11 w-full max-w-[1440px] flex-wrap items-center gap-2 px-4 py-2 sm:px-6">
-        <div className="mr-auto flex min-w-0 items-center gap-2">
+      <div
+        className={cn(
+          "flex w-full flex-wrap items-center gap-2",
+          chip ? "" : "mx-auto min-h-11 max-w-[1440px] px-4 py-2 sm:px-6",
+        )}
+      >
+        <div className={cn("flex min-w-0 items-center gap-2", chip ? "w-full" : "mr-auto")}>
           <FlaskConical className="h-4 w-4 shrink-0 text-paper-muted" aria-hidden="true" />
           <span className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-paper-muted">
             Fixture
@@ -135,5 +148,27 @@ export function FixturePanel() {
         </Button>
       </div>
     </section>
+  );
+
+  if (!chip) {
+    return controls;
+  }
+
+  return (
+    <Popover open={chipOpen} onOpenChange={setChipOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={activeScenario ? `Fixture: ${activeScenario.label}` : "Fixture controls"}
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[2px] border border-dashed border-paper-hairline px-2 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-paper-muted hover:bg-paper-inset hover:text-paper-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red md:h-8"
+        >
+          <FlaskConical className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          <span className="hidden xl:inline">Fixture</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[min(92vw,360px)] rounded-[2px] border-paper-hairline bg-paper-surface p-3 shadow-none">
+        {controls}
+      </PopoverContent>
+    </Popover>
   );
 }

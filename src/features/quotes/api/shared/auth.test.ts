@@ -97,6 +97,23 @@ describe("requireCurrentUser", () => {
     expect(authGetUserMock).toHaveBeenCalledTimes(1);
   });
 
+  it("verifies over the network again after a token refresh for the same user", async () => {
+    const originalToken = makeToken("user-1");
+    const refreshedToken = makeToken("user-1", 7200);
+    storeToken(originalToken);
+    rememberVerifiedUser(originalToken, userOne as never);
+    await expect(requireCurrentUser()).resolves.toEqual(userOne);
+    expect(authGetUserMock).not.toHaveBeenCalled();
+
+    storeToken(refreshedToken);
+    authGetUserMock.mockResolvedValue({ data: { user: userOne }, error: null });
+    await expect(requireCurrentUser()).resolves.toEqual(userOne);
+    expect(authGetUserMock).toHaveBeenCalledTimes(1);
+
+    await expect(requireCurrentUser()).resolves.toEqual(userOne);
+    expect(authGetUserMock).toHaveBeenCalledTimes(1);
+  });
+
   it("verifies over the network after sign-out and rejects without a user", async () => {
     const token = makeToken("user-1");
     storeToken(token);

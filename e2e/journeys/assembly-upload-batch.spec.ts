@@ -284,6 +284,7 @@ test.describe("assembly upload batch", { tag: "@fixture" }, () => {
       await expect.poll(async () => (await readDrafts(page)).length).toBe(2);
       const added = await readDrafts(page);
       expect(added.map((draft) => draft.projectId)).toEqual(["fx-project-quoted", "fx-project-quoted"]);
+      await expect(banner).toHaveCount(0);
       await expect(page).toHaveURL(/\/projects\/fx-project-quoted(?:[?#]|$)/);
     } finally {
       await browser.close();

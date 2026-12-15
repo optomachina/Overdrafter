@@ -27,7 +27,7 @@ export function useFoundingBetaAccess(input: {
   const acceptNoticeMutation = useMutation({
     mutationFn: async () => {
       if (!organizationId || !accessQuery.data) {
-        throw new Error("Founding Beta access could not be verified.");
+        throw new Error("Access could not be verified.");
       }
 
       return acceptFoundingBetaNotice({

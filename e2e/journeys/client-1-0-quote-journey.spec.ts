@@ -27,7 +27,7 @@ test.describe("1.0 client journey", () => {
         await page.locator("#auth-password").fill("Overdrafter123!");
         await page.locator("form").getByRole("button", { name: /^Log in$/ }).click();
         await expect(page.getByRole("button", { name: /open account menu/i })).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByRole("heading", { name: "Parts", exact: true })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
         await shot("1-signed-in");
       });
 

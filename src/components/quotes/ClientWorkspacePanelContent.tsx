@@ -28,6 +28,10 @@ type ClientQuoteRequestStatusCardProps = {
   onAction?: (() => void) | null;
   className?: string;
   heading?: string;
+  /** `compact` (OVD-1227): the right-rail summary with the state as a plain mono word. */
+  density?: "comfortable" | "compact";
+  /** Compact only: hide the state word when the page header already shows it. */
+  showLabel?: boolean;
 };
 
 type MetadataValue = {
@@ -68,9 +72,9 @@ function formatMaybeNumber(value: number | null | undefined, fallback = "Not ava
   return value === null || value === undefined || Number.isNaN(value) ? fallback : String(value);
 }
 
+// Every tone shares one neutral surface (DESIGN.md: state is a plain word, not a color), so `tone` is unused here.
 export function ClientQuoteRequestStatusCard({
   status,
-  tone,
   label,
   detail,
   actionLabel,
@@ -80,28 +84,40 @@ export function ClientQuoteRequestStatusCard({
   onAction,
   className,
   heading = "Automatic quote status",
+  density = "comfortable",
+  showLabel = true,
 }: ClientQuoteRequestStatusCardProps) {
   const isActionUnavailable = isBusy || actionDisabled;
+  const compact = density === "compact";
 
   return (
     <section
+      aria-label={compact ? heading : undefined}
       className={cn(
-        "rounded-surface-lg border p-4",
-        tone === "ready"
-          ? "border-border bg-accent"
-          : tone === "warning"
-            ? "border-border bg-accent"
-            : "border-border bg-accent",
+        compact ? "rounded-[2px] border border-border p-3" : "rounded-surface-lg border border-border bg-accent p-4",
         className,
       )}
     >
-      <div className="flex flex-col gap-3">
-        <div aria-live="polite" aria-atomic="true" className="flex flex-col gap-3">
+      <div className={cn("flex flex-col", compact ? "gap-2" : "gap-3")}>
+        <div aria-live="polite" aria-atomic="true" className={cn("flex flex-col", compact ? "gap-1.5" : "gap-3")}>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge className={cn(getQuoteRequestStatusBadgeClassName(status), "tracking-normal normal-case")}>
-              Quote {label}
-            </Badge>
-            <p className="text-sm font-medium text-foreground">{heading}</p>
+            {compact ? (
+              <>
+                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">{heading}</p>
+                {showLabel ? (
+                  <span className="ml-auto rounded-[2px] border border-border px-1.5 py-0.5 font-mono text-[11px] uppercase tracking-[0.08em] text-foreground">
+                    <span className="sr-only">Quote </span>{label}
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <Badge className={cn(getQuoteRequestStatusBadgeClassName(status), "tracking-normal normal-case")}>
+                  Quote {label}
+                </Badge>
+                <p className="text-sm font-medium text-foreground">{heading}</p>
+              </>
+            )}
           </div>
           {isBusy ? (
             <div aria-label="Submitting…" className="flex flex-col gap-2">
@@ -111,16 +127,18 @@ export function ClientQuoteRequestStatusCard({
           ) : status === "failed" ? (
             <p role="alert" className="text-sm text-foreground">{detail}</p>
           ) : (
-            <p className="text-sm text-foreground">{detail}</p>
+            <p className={cn("text-foreground", compact ? "text-[13px] leading-5" : "text-sm")}>{detail}</p>
           )}
         </div>
         {onAction && actionLabel ? (
           <div>
             <Button
               type="button"
-              className="rounded-full"
+              variant={compact ? "outline" : "default"}
+              className={compact ? "h-11 rounded-[2px] border-border bg-transparent px-3 font-mono text-[11px] uppercase tracking-[0.08em] md:h-8" : "rounded-full"}
               disabled={isActionUnavailable}
               aria-disabled={isActionUnavailable ? "true" : undefined}
+              aria-label={actionLabel === "Quote" ? "Quote this part" : undefined}
               onClick={onAction}
             >
               {actionLabel}
@@ -129,9 +147,9 @@ export function ClientQuoteRequestStatusCard({
         ) : null}
       </div>
       {blockerReasons.length > 0 ? (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className={cn("flex flex-wrap gap-2", compact ? "mt-2" : "mt-4")}>
           {blockerReasons.map((reason) => (
-            <Badge key={reason} className="border border-border bg-muted text-foreground">
+            <Badge key={reason} className={cn("border border-border bg-muted text-foreground", compact && "rounded-[2px] font-normal")}>
               {reason}
             </Badge>
           ))}

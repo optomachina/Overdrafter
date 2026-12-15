@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { assertReviewDispatch, loadRouting, parseBuiltBy, reviewFamilies } from './built-by.mjs';
+import { assertReviewDispatch, builderFamiliesFromBody, builderLines, loadRouting, parseBuiltBy, reviewFamilies } from './built-by.mjs';
 
 const fixture = new URL('../fixtures/agent-graph/model-routing.v2.yaml', import.meta.url);
 const routing = loadRouting(fixture);
@@ -491,5 +491,24 @@ describe('free-text Built-by form', () => {
     expect(reviewers(parse(`Built-by: Engineer / claude ${'xgpt '.repeat(50_000)}gpt`))).toEqual(failSafe);
     expect(reviewers(parse(`Built-by: Engineer / claude${'-x'.repeat(50_000)}gpt`))).toEqual(failSafe);
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('Built-by lines from a PR body', () => {
+  const routing = loadRouting(new URL('../fixtures/agent-graph/model-routing.v2.yaml', import.meta.url));
+
+  it('keeps only Built-by and legacy Model-builder lines, lowercased', () => {
+    expect(builderLines('Summary\n  Built-by: bot=Architect model=model:claude-opus\nModel-builder: bot=engineer model=model:codex\nnot built-by: x')).toEqual([
+      'built-by: bot=architect model=model:claude-opus',
+      'built-by: bot=engineer model=model:codex',
+    ]);
+    expect(builderLines(undefined)).toEqual([]);
+  });
+
+  it('names the builder families, or none when unparsed or without routing', () => {
+    expect(builderFamiliesFromBody('Built-by: bot=architect model=model:claude-opus', routing)).toEqual(['claude']);
+    expect(builderFamiliesFromBody('Built-by: bot=engineer model=model:codex', routing)).toEqual(['openai']);
+    expect(builderFamiliesFromBody('no builder line', routing)).toEqual([]);
+    expect(builderFamiliesFromBody('Built-by: bot=architect model=model:claude-opus', null)).toEqual([]);
   });
 });

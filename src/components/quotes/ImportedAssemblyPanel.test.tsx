@@ -1,0 +1,169 @@
+const fileLookup = vi.hoisted(() => vi.fn(async (): Promise<JobFileRecord | null> => null));
+vi.mock("@/features/quotes/api/imported-job-file-api", () => ({ fetchImportedJobFile: fileLookup }));
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { JobFileRecord } from "@/features/quotes/types";
+import { ImportedAssemblyPanel } from "./ImportedAssemblyPanel";
+import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
+
+const conversion = vi.hoisted(() => vi.fn(() => ({ data: null, isLoading: false })));
+vi.mock("@/features/native-conversion/use-native-conversion", () => ({ useNativeConversion: conversion }));
+vi.mock("@/components/CadModelThumbnail", () => ({ CadModelThumbnail: ({ source }: { source: { fileName: string } }) => <div data-testid="cad-model">{source.fileName}</div> }));
+
+const fetchParts = vi.hoisted(() => vi.fn());
+vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: fetchParts }));
+vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({ VersionHistoryPanel: ({ jobFileId }: { jobFileId: string }) => <section aria-label="Version history">{jobFileId}</section> }));
+
+const fetchAssembly = vi.hoisted(() => vi.fn());
+const flag = vi.hoisted(() => ({ enabled: true }));
+vi.mock("@/features/quotes/api/cad-import-assembly-api", () => ({ fetchImportedAssembly: fetchAssembly }));
+vi.mock("@/features/quotes/cad-package-import", () => ({ isCadPackageImportEnabled: () => flag.enabled }));
+vi.mock("@/features/quotes/api/part-sourcing-api", () => ({ setCustomOrCots: vi.fn() }));
+vi.mock("@/features/quotes/use-client-workspace-data", () => ({ invalidateClientWorkspaceQueries: vi.fn(async () => undefined) }));
+afterEach(() => { cleanup(); vi.clearAllMocks(); flag.enabled = true; conversion.mockReturnValue({ data: null, isLoading: false }); });
+
+const assembly = (count: number, overrides: Partial<ImportedAssembly> = {}): ImportedAssembly => ({
+  name: "Synthetic Assembly",
+  configurationName: "Default",
+  status: "succeeded",
+  placements: count * 2,
+  warnings: [],
+  lines: Array.from({ length: count }, (_, index) => ({
+    key: `k${index}`,
+    name: `PART ${String(index).padStart(3, "0")}`,
+    partNumber: index === 0 ? "PN-0" : null,
+    configuration: null,
+    quantity: 2,
+    purchased: index % 2 === 1,
+    itemId: `item-${index}`,
+  })),
+  ...overrides,
+});
+
+function renderPanel(path = "/assemblies/package", files: JobFileRecord[] = []) {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
+  return { client, ...render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[path]}><ImportedAssemblyPanel jobId="job-1" files={files} /></MemoryRouter></QueryClientProvider>) };
+}
+
+describe("ImportedAssemblyPanel", () => {
+  it("shows the assembly, its configuration, counts and the bill of materials", async () => {
+    fetchAssembly.mockResolvedValue(assembly(3));
+    renderPanel();
+    expect(await screen.findByText("Synthetic Assembly")).toBeTruthy();
+    expect(screen.getByText(/Configuration Default · 3 parts · 6 placements/)).toBeTruthy();
+    expect(screen.getByText("PART 000")).toBeTruthy();
+    expect(screen.getByText("PN-0")).toBeTruthy();
+    expect(screen.getAllByRole("group", { name: "Custom or COTS" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "COTS" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Custom" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(2);
+  });
+
+  it("caps a long bill of materials and expands on request", async () => {
+    fetchAssembly.mockResolvedValue(assembly(40));
+    renderPanel();
+    await screen.findByText("Synthetic Assembly");
+    expect(screen.getAllByRole("row")).toHaveLength(26);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 40 parts" }));
+    expect(screen.getAllByRole("row")).toHaveLength(41);
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(screen.getAllByRole("row")).toHaveLength(26);
+  });
+
+  it("says when the import was partial and lists the importer's warnings", async () => {
+    fetchAssembly.mockResolvedValue(assembly(1, { status: "partial", warnings: ["A part is not used by any assembly; it was imported on its own."] }));
+    renderPanel();
+    expect(await screen.findByText(/some files were missing or unreadable/)).toBeTruthy();
+    expect(screen.getByText(/imported on its own/)).toBeTruthy();
+  });
+
+  it("explains an empty bill of materials", async () => {
+    fetchAssembly.mockResolvedValue(assembly(0));
+    renderPanel();
+    expect(await screen.findByText("No bill of materials was recorded.")).toBeTruthy();
+  });
+
+  it("renders nothing without an import, on a read error, or with the flag off", async () => {
+    fetchAssembly.mockResolvedValue(null);
+    const first = renderPanel();
+    await vi.waitFor(() => expect(fetchAssembly).toHaveBeenCalled());
+    expect(first.container.textContent).toBe("");
+    cleanup();
+    fetchAssembly.mockRejectedValue(new Error("offline"));
+    const second = renderPanel();
+    await vi.waitFor(() => expect(fetchAssembly).toHaveBeenCalledTimes(2));
+    expect(second.container.textContent).toBe("");
+    cleanup();
+    flag.enabled = false;
+    fetchAssembly.mockClear();
+    const third = renderPanel();
+    expect(third.container.textContent).toBe("");
+    expect(fetchAssembly).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("focused imported part detail", () => {
+  it("opens a part beyond the initial BOM slice, highlights its line and reuses available version history", async () => {
+    const data = assembly(40);
+    data.lines[30].itemId = "selected-part";
+    fetchAssembly.mockResolvedValue(data);
+    fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", name: data.name, parts: [{ itemId: "selected-part", name: "PART 030", partNumber: "BR-30", purchased: false, preview: null, jobFileId: "synthetic-cad-file" }] }]);
+    renderPanel("/assemblies/package?item=selected-part");
+    const detail = await screen.findByRole("region", { name: "Imported part detail" });
+    await vi.waitFor(() => expect(detail.textContent).toContain("BR-30"));
+    expect(screen.getByRole("heading", { name: "PART 030" })).toBeTruthy();
+    expect(screen.getByRole("row", { selected: true }).textContent).toContain("PART 030");
+    expect(screen.getByRole("region", { name: "Version history" }).textContent).toContain("synthetic-cad-file");
+    expect(document.activeElement).toBe(detail);
+  });
+
+  it.each(["succeeded", "queued", "failed", "missing", "failed with prior STEP", "reused"])("uses the child's conversion for focused detail: %s", async (status) => {
+    const child = { id: "synthetic-child-file", original_name: "bracket.sldprt", storage_bucket: "job-files", storage_path: "synthetic/bracket.sldprt" } as JobFileRecord;
+    const step = { ...child, id: "synthetic-child-step", original_name: "bracket-derived.step" };
+    fetchAssembly.mockResolvedValue(assembly(1));
+    fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", parts: [{ itemId: "child", name: "Synthetic child", jobFileId: child.id, preview: { id: "stored-thumbnail" } }] }]);
+    conversion.mockReturnValue({ data: { conversion: status === "missing" ? null : { status: status.startsWith("failed") ? "failed" : status === "reused" ? "succeeded" : status }, derivedFile: ["succeeded", "failed with prior STEP", "reused"].includes(status) ? step : null }, isLoading: false } as never);
+    fileLookup.mockResolvedValue(child);
+    renderPanel("/assemblies/package?item=child", status === "reused" ? [] : [child]);
+    const detail = await screen.findByRole("region", { name: "Imported part detail" });
+    await vi.waitFor(() => expect(detail.textContent).toContain("Synthetic child"));
+    expect(conversion).toHaveBeenCalledWith(child.id, true);
+    if (status === "reused") expect(fileLookup).toHaveBeenCalledWith(child.id);
+    if (["succeeded", "failed with prior STEP", "reused"].includes(status)) {
+      expect(screen.getByTestId("cad-model").textContent).toBe("bracket-derived.step");
+      expect(screen.getByRole("button", { name: "Open 3D viewer" })).toBeTruthy();
+    } else {
+      expect(detail.textContent).toContain(status === "queued" ? "Converting to 3D…" : "Couldn't convert this file.");
+      expect(screen.queryByTestId("cad-model")).toBeNull();
+    }
+    expect(screen.queryByText(/Interactive preview currently supports/)).toBeNull();
+  });
+
+  it("focuses when assembly data arrives after the part, without refocusing on assembly refetch", async () => {
+    let resolveAssembly!: (value: ImportedAssembly) => void;
+    fetchAssembly.mockReturnValue(new Promise<ImportedAssembly>((resolve) => { resolveAssembly = resolve; }));
+    fetchParts.mockResolvedValue([{ jobId: "job-1", rootKind: "assembly", parts: [{ itemId: "child", name: "Synthetic child", preview: null }] }]);
+    const { client } = renderPanel("/assemblies/package?item=child");
+    await vi.waitFor(() => expect(client.getQueryData(["imported-part-focus", "job-1"])).toBeDefined());
+    expect(screen.queryByRole("region", { name: "Imported part detail" })).toBeNull();
+    await act(async () => { resolveAssembly(assembly(1)); });
+    const detail = await screen.findByRole("region", { name: "Imported part detail" });
+    expect(document.activeElement).toBe(detail);
+    const scroll = vi.fn();
+    detail.scrollIntoView = scroll;
+    const focus = vi.spyOn(detail, "focus");
+    await act(async () => { client.setQueryData(["job-imported-assembly", "job-1"], assembly(2)); });
+    expect(focus).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it("keeps the assembly usable if the selected part cannot be read", async () => {
+    fetchAssembly.mockResolvedValue(assembly(1));
+    fetchParts.mockRejectedValue(new Error("Read unavailable"));
+    renderPanel("/assemblies/package?item=missing");
+    expect(await screen.findByText(/This imported part could not be loaded/)).toBeTruthy();
+    expect(screen.getByText("Synthetic Assembly")).toBeTruthy();
+  });
+});

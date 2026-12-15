@@ -74,3 +74,6 @@
 - The project workspace remains the umbrella route even when assemblies are introduced.
 - Future assembly trees should appear as project-scoped context rather than replacing the project table with an assembly-only top-level container.
 - Standalone parts and project-level documents must remain valid siblings to assembly-grouped content in the same workspace.
+
+## Proposed direction (December 8, 2026)
+- `docs/project-model.md` proposes the next project model: a project is an engineering program with item roles, concepts on parts and assemblies, a process matrix on an Overview tab, and decision cards. It is not adopted yet; this document stays the contract for the current route until a slice is promoted (epic OVD-1256).

@@ -12,11 +12,12 @@ import {
   type ProviderPortalSnapshot,
   type ProviderPortalState,
 } from "./providerPortalKernel.js";
-import { normalizeStepToCanonicalGeometryMetadata, type Vector3 } from "../extraction/stepGeometryMetadata.js";
-import { inspectSendCutSendStepGeometry, SENDCUTSEND_CNC_ENVELOPE } from "./sendcutsendEnvelope.js";
+import { SENDCUTSEND_CNC_ENVELOPE } from "./sendcutsendEnvelope.js";
+import { inspectSendCutSendFlatPlate } from "./sendcutsendFlatPlate.js";
+export { inspectSendCutSendFlatPlate } from "./sendcutsendFlatPlate.js";
 
-export const SENDCUTSEND_SHEET_ADAPTER_REVISION = "sendcutsend-sheet-portal.v1";
-export const SENDCUTSEND_SHEET_ENVELOPE_REVISION = "sendcutsend-sheet-envelope.v1";
+export const SENDCUTSEND_SHEET_ADAPTER_REVISION = "sendcutsend-sheet-portal.v2";
+export const SENDCUTSEND_SHEET_ENVELOPE_REVISION = "sendcutsend-sheet-envelope.v2";
 
 const SENDCUTSEND_APP_HOST = "app.sendcutsend.com";
 
@@ -42,40 +43,50 @@ export const SENDCUTSEND_OFF_HOST_ALLOWLIST = ["cdn.sendcutsend.com"] as const;
 export const SENDCUTSEND_QUOTE_URL = "https://app.sendcutsend.com/customer#/quote";
 
 /**
- * OVD-1056 quote-only sheet envelope: one flat STEP plate, laser cut from
- * 6061-T6 aluminum at 0.125 in, no drawing. Anything else is refused before
- * the browser launches. The quantity cap is the evaluated range, not a
- * SendCutSend limit.
+ * Frozen 6061-T6 sheet stocks (OVD-1177). Only captured wizard tile labels
+ * may be used at runtime; ".250" is provisional pending live DOM evidence.
+ * Material is proved separately by breadcrumbs.
+ * This frozen table grants no production admission or live certification.
  */
+const SHEET_MATERIAL_PROOF = Object.freeze({
+  productionMethod: "Sheet Cutting",
+  group: "Metals",
+  category: "Aluminum",
+  type: "6061 T6 Aluminum",
+});
+export const SENDCUTSEND_SHEET_STOCKS = Object.freeze([
+  Object.freeze({ ...SHEET_MATERIAL_PROOF, sku: "ALU6061-125", thicknessInch: 0.125, thickness: ".125", tileEvidence: "captured" }),
+  Object.freeze({ ...SHEET_MATERIAL_PROOF, sku: "ALU6061-250", thicknessInch: 0.250, thickness: ".250", tileEvidence: "pending_live_evaluation" }),
+]);
+type SheetStock = typeof SENDCUTSEND_SHEET_STOCKS[number];
+
+/** Quote-only flat STEP sheet envelope. The quantity cap is the evaluated range. */
 export const SENDCUTSEND_SHEET_ENVELOPE = Object.freeze({
   revision: SENDCUTSEND_SHEET_ENVELOPE_REVISION,
   process: "sheet_laser_cutting",
   geometryFamily: "flat_sheet",
   material: SENDCUTSEND_CNC_ENVELOPE.material,
   materialAliases: SENDCUTSEND_CNC_ENVELOPE.materialAliases,
-  thicknessInch: 0.125,
-  /** The model's thinnest bounding dimension may differ from the stock by at most this much. */
+  stocks: SENDCUTSEND_SHEET_STOCKS,
   thicknessToleranceInch: 0.001,
   fileExtensions: ["step", "stp"],
   quantity: Object.freeze({ minimum: 1, maximum: 100 }),
   drawingUpload: false,
 });
 
-/**
- * The only stock the envelope quotes, as SendCutSend's public material
- * catalog names it (GET /materials and /material_groups, 2026-10-22). Only
- * the sheet SKU renders a bare thickness headline (".125"); tube tiles show
- * a width with an inch mark and billet tiles a name. The radio's value is a
- * Vue DOM property, not an attribute, so the tile title is the anchor.
- */
-export const SENDCUTSEND_SHEET_STOCK = Object.freeze({
-  sku: "ALU6061-125",
-  productionMethod: "Sheet Cutting",
-  group: "Metals",
-  category: "Aluminum",
-  type: "6061 T6 Aluminum",
-  thickness: ".125",
-});
+function declaredSheetStock(input: Pick<VendorQuoteAdapterInput, "requirement">): SheetStock | null {
+  const spec = isRecord(input.requirement.spec_snapshot) ? input.requirement.spec_snapshot : {};
+  const thickness = spec.sheetThicknessInch;
+  return typeof thickness === "number" && Number.isFinite(thickness)
+    ? SENDCUTSEND_SHEET_STOCKS.find((stock) => matchesSheetThickness(thickness, stock)) ?? null
+    : null;
+}
+
+function matchesSheetThickness(thickness: number, stock: SheetStock) {
+  // Preserve the inclusive tolerance at decimal boundaries despite binary floating point.
+  return Number.isFinite(thickness) && Math.abs(thickness - stock.thicknessInch)
+    <= SENDCUTSEND_SHEET_ENVELOPE.thicknessToleranceInch + Number.EPSILON;
+}
 
 /**
  * Read locators for the quote wizard's thickness step and side summary,
@@ -165,7 +176,7 @@ const SENDCUTSEND_USD = /^\$(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})$/;
 const SENDCUTSEND_SHIP_DATE = /^(Ships|Arrives) as soon as:\s*([A-Z][a-z]{2} \d{1,2})$/;
 
 function terminal(
-  terminalState: "selector_drift" | "configuration_required" | "manual_review" | "login_required",
+  terminalState: "unsupported" | "selector_drift" | "configuration_required" | "manual_review" | "login_required",
   reason: string,
   message: string,
   providerMutationPossible = true,
@@ -225,80 +236,7 @@ function extensionOf(fileName: string) {
 }
 
 /**
- * Proves the model is a straight extrusion through its thinnest axis: one
- * planar, straight-edged solid (the shared inspector's topology gate), every
- * vertex on one of the two cap planes, every edge between the caps parallel
- * to the thin axis (no taper or slope), and identical cap profiles (no
- * pocket, step or wedge). Returns the thickness in inches, or null.
- */
-export function inspectSendCutSendFlatPlate(input: { fileName: string; buffer: Buffer }): number | null {
-  const geometry = inspectSendCutSendStepGeometry(input);
-  if (!geometry?.dimensions || geometry.units === "unsupported" || geometry.solidBodyCount !== 1) return null;
-  try {
-    const metadata = normalizeStepToCanonicalGeometryMetadata({
-      stepContent: input.buffer.toString("utf8"),
-      sourceName: input.fileName,
-    });
-    const body = metadata.bodies[0];
-    const box = body?.boundingBox;
-    if (!body || !box || body.vertexIds.length > MAX_FLAT_PLATE_VERTICES) return null;
-    const inchesPerUnit = geometry.units === "millimeter" ? 1 / 25.4 : 1;
-    // Scale-relative, but never looser than a ten-thousandth of an inch.
-    const tolerance = Math.min(Math.max(box.size.x, box.size.y, box.size.z) * 1e-6, 0.0001 / inchesPerUnit);
-    const positions = new Map<string, Vector3>(metadata.vertices.map((vertex) => [vertex.id, vertex.position]));
-    const vertices = body.vertexIds.map((id) => positions.get(id));
-    const edges = metadata.edges.filter((edge) => body.edgeIds.includes(edge.id))
-      .map((edge) => [edge.startVertexId ? positions.get(edge.startVertexId) : undefined,
-        edge.endVertexId ? positions.get(edge.endVertexId) : undefined] as const);
-    if (vertices.some((position) => !position) || edges.some(([start, end]) => !start || !end)) return null;
-    const thinnest = Math.min(box.size.x, box.size.y, box.size.z);
-    // Every axis tied for thinnest is a candidate extrusion direction.
-    const candidates = (["x", "y", "z"] as const).filter((axis) => box.size[axis] - thinnest <= tolerance);
-    const extruded = candidates.some((thin) => isStraightExtrusion(
-      thin, box, vertices as Vector3[], edges as ReadonlyArray<readonly [Vector3, Vector3]>, tolerance,
-    ));
-    return extruded ? thinnest * inchesPerUnit : null;
-  } catch {
-    return null;
-  }
-}
-
-const MAX_FLAT_PLATE_VERTICES = 5_000;
-
-function isStraightExtrusion(
-  thin: "x" | "y" | "z",
-  box: { min: Vector3; max: Vector3 },
-  vertices: readonly Vector3[],
-  edges: ReadonlyArray<readonly [Vector3, Vector3]>,
-  tolerance: number,
-): boolean {
-  const [u, v] = (["x", "y", "z"] as const).filter((axis) => axis !== thin);
-  const near = (a: number, b: number) => Math.abs(a - b) <= tolerance;
-  const cap = (position: Vector3): "low" | "high" | null => {
-    if (near(position[thin], box.min[thin])) return "low";
-    if (near(position[thin], box.max[thin])) return "high";
-    return null;
-  };
-  if (vertices.some((position) => cap(position) === null)) return false;
-  // Edges between the caps must run straight through the thickness (no taper or slope).
-  if (edges.some(([start, end]) => cap(start) !== cap(end) && !(near(start[u], end[u]) && near(start[v], end[v])))) {
-    return false;
-  }
-  // The cap profiles must match one-to-one within tolerance (no pocket, step or wedge).
-  const low = vertices.filter((position) => cap(position) === "low");
-  const high = vertices.filter((position) => cap(position) === "high");
-  if (low.length < 3 || low.length !== high.length) return false;
-  const unmatched = [...high];
-  for (const point of low) {
-    const match = unmatched.findIndex((other) => near(point[u], other[u]) && near(point[v], other[v]));
-    if (match < 0) return false;
-    unmatched.splice(match, 1);
-  }
-  return true;
-}
-
-/**
- * Admits only the reviewed sheet envelope, and binds the declared 0.125 in
+ * Admits only the reviewed sheet envelope, and binds the declared sheet
  * thickness to the authorized CAD bytes: the STEP must be a straight
  * extrusion (see `inspectSendCutSendFlatPlate`) whose thickness is the stock
  * thickness. A bent, tapered, pocketed or stepped part is refused here
@@ -313,7 +251,8 @@ export function assessSendCutSendSheetEligibility(input: VendorQuoteAdapterInput
   if (!(envelope.materialAliases as readonly string[]).includes(input.requirement.material)) {
     return { state: "unsupported", reason: "sendcutsend_material_outside_sheet_envelope" };
   }
-  if (spec.sheetThicknessInch !== envelope.thicknessInch) {
+  const stock = declaredSheetStock(input);
+  if (!stock) {
     return { state: "unsupported", reason: "sendcutsend_thickness_outside_sheet_envelope" };
   }
   const quantity = input.requestedQuantity;
@@ -331,8 +270,11 @@ export function assessSendCutSendSheetEligibility(input: VendorQuoteAdapterInput
   if (thickness === null) {
     return { state: "unsupported", reason: "sendcutsend_sheet_geometry_unverified" };
   }
-  if (!Number.isFinite(thickness) || Math.abs(thickness - envelope.thicknessInch) > envelope.thicknessToleranceInch) {
+  if (!matchesSheetThickness(thickness, stock)) {
     return { state: "unsupported", reason: "sendcutsend_geometry_thickness_mismatch" };
+  }
+  if (stock.tileEvidence !== "captured") {
+    return { state: "unsupported", reason: "sendcutsend_stock_tile_unverified" };
   }
   return { state: "eligible", reason: "sendcutsend_sheet_envelope_match" };
 }
@@ -346,12 +288,13 @@ export function assessSendCutSendSheetEligibility(input: VendorQuoteAdapterInput
 export type SendCutSendWizardWalk = {
   typeSelected: boolean;
   thicknessSelected: boolean;
+  stock: SheetStock | null;
   /** Set only by the pre-upload guard once the app confirmed a signed-in, non-guest user. */
   sessionConfirmed: boolean;
 };
 
 export function newSendCutSendWizardWalk(): SendCutSendWizardWalk {
-  return { typeSelected: false, thicknessSelected: false, sessionConfirmed: false };
+  return { typeSelected: false, thicknessSelected: false, stock: null, sessionConfirmed: false };
 }
 
 /**
@@ -364,11 +307,18 @@ export function newSendCutSendWizardWalk(): SendCutSendWizardWalk {
  */
 export async function configureSendCutSendSheet(
   configuration: ProviderPortalConfigurationCapability,
-  input: Pick<VendorQuoteAdapterInput, "requestedQuantity">,
+  input: Pick<VendorQuoteAdapterInput, "requestedQuantity" | "requirement">,
   walk: SendCutSendWizardWalk,
   waits: SendCutSendWaits = {},
 ): Promise<void> {
-  const stock = SENDCUTSEND_SHEET_STOCK;
+  const stock = declaredSheetStock(input);
+  walk.stock = stock;
+  walk.typeSelected = false;
+  walk.thicknessSelected = false;
+  if (!stock) throw terminal("configuration_required", "sendcutsend_thickness_outside_sheet_envelope", "the declared thickness has no reviewed stock", false);
+  if (stock.tileEvidence !== "captured") {
+    throw terminal("unsupported", "sendcutsend_stock_tile_unverified", "the stock tile has no captured DOM evidence", false);
+  }
   const steps: Array<[field: string, text: string]> = [
     ["thickness", stock.thickness],
     ["materialType", stock.type],
@@ -423,7 +373,7 @@ async function assertSignedIn(reader: ProviderPortalReadCapability, providerMuta
 
 /** The breadcrumbs must end in the reviewed group, category and type. */
 async function hasReviewedMaterialCrumbs(reader: ProviderPortalReadCapability): Promise<boolean> {
-  const stock = SENDCUTSEND_SHEET_STOCK;
+  const stock = SHEET_MATERIAL_PROOF;
   const crumbs = trimmedTexts(await reader.readTexts(SENDCUTSEND_SHEET_LOCATORS.materialCrumbs));
   return JSON.stringify(crumbs.slice(-3)) === JSON.stringify([stock.group, stock.category, stock.type]);
 }
@@ -433,7 +383,11 @@ async function assertExactStockSelected(
   walk: SendCutSendWizardWalk,
 ): Promise<void> {
   const locators = SENDCUTSEND_SHEET_LOCATORS;
-  const thickness = SENDCUTSEND_SHEET_STOCK.thickness;
+  const stock = walk.stock;
+  if (!stock || !SENDCUTSEND_SHEET_STOCKS.includes(stock)) {
+    throw terminal("selector_drift", "sendcutsend_material_path_incomplete", "no reviewed stock was configured this run");
+  }
+  const thickness = stock.thickness;
   await assertSignedIn(reader, true);
   const crumbsMatch = await hasReviewedMaterialCrumbs(reader);
   const selected = trimmedTexts(await reader.readTexts(locators.selectedSkuTitles));
@@ -442,16 +396,16 @@ async function assertExactStockSelected(
     throw terminal("selector_drift", "sendcutsend_material_unverified", "the page does not show 6061 T6 Aluminum as the material");
   }
   if (!walk.typeSelected || !crumbsMatch) {
-    throw terminal("selector_drift", "sendcutsend_material_path_incomplete", "the 6061-T6 0.125 in stock was not reached");
+    throw terminal("selector_drift", "sendcutsend_material_path_incomplete", `the 6061-T6 ${stock.thickness} in stock was not reached`);
   }
   if (trimmedTexts(await reader.readTexts(locators.disabledSkuTitles)).includes(thickness)) {
-    throw terminal("configuration_required", "sendcutsend_thickness_unavailable", "6061-T6 at 0.125 in is not selectable for this part");
+    throw terminal("configuration_required", "sendcutsend_thickness_unavailable", `6061-T6 at ${stock.thickness} in is not selectable for this part`);
   }
   const offered = trimmedTexts(await reader.readTexts(locators.skuTitles));
   if (walk.typeSelected && offered.length > 0 && !offered.includes(thickness)) {
-    throw terminal("configuration_required", "sendcutsend_thickness_not_offered", "6061-T6 at 0.125 in is not offered for this part");
+    throw terminal("configuration_required", "sendcutsend_thickness_not_offered", `6061-T6 at ${stock.thickness} in is not offered for this part`);
   }
-  throw terminal("selector_drift", "sendcutsend_material_path_incomplete", "the 6061-T6 0.125 in stock was not reached");
+  throw terminal("selector_drift", "sendcutsend_material_path_incomplete", `the 6061-T6 ${stock.thickness} in stock was not reached`);
 }
 
 type SummaryRead =
@@ -555,8 +509,8 @@ export async function extractSendCutSendSheetOffers(
   }
   const shipDate = parseShipDate(await reader.readText(locators.shipDate));
   return [{
-    providerOptionId: SENDCUTSEND_SHEET_STOCK.sku,
-    providerLabel: `SendCutSend ${SENDCUTSEND_SHEET_STOCK.type} ${SENDCUTSEND_SHEET_STOCK.thickness} in sheet`,
+    providerOptionId: walk.stock!.sku,
+    providerLabel: `SendCutSend ${walk.stock!.type} ${walk.stock!.thickness} in sheet`,
     quoteRef: null,
     quoteUrl: null,
     quantity: expectedQuantity,

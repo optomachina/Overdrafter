@@ -31,9 +31,14 @@ describe("Founding Beta access contract", () => {
   it("uses beta-neutral blocked copy and the configured support address", () => {
     expect(getFoundingBetaUploadMessage("not_enrolled")).toContain("blaineswilson@gmail.com");
     expect(getFoundingBetaUploadMessage("revoked")).toContain("Existing parts and quotes remain available");
-    expect(getFoundingBetaUploadMessage("notice_required")).toContain("accept the current Founding Beta notice");
+    expect(getFoundingBetaUploadMessage("notice_required")).toContain("accept the current notice");
     expect(getFoundingBetaUploadMessage("unavailable")).not.toMatch(/pro|required plan|upgrade/i);
   });
+
+  it.each(["eligible", "not_enrolled", "revoked", "notice_required", "loading", "unavailable"] as const)(
+    "uses neutral access copy for %s",
+    (status) => expect(getFoundingBetaUploadMessage(status)).not.toMatch(/founding beta/i),
+  );
 
   it("maps server enforcement errors back to the safe client state", () => {
     expect(getFoundingBetaStatusFromError(new Error("founding_beta_revoked"))).toBe("revoked");

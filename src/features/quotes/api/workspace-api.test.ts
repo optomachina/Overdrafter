@@ -235,6 +235,43 @@ describe("client workspace request fan-out (OVD-1033 P2-11)", () => {
     expect(countRpc("api_list_client_quote_workspace")).toBe(1);
   });
 
+  it("excludes accessible jobs from other organizations from revision siblings", async () => {
+    recorder.state.respond = (request) => {
+      if (request.kind === "from" && request.table === "jobs" && !idsFrom(request, "id")) {
+        return { data: [...JOB_IDS.map(makeJob), { ...makeJob("other-job"), organization_id: "org-2" }], error: null };
+      }
+      if (request.kind === "rpc" && request.fn === "api_list_client_part_metadata") {
+        const result = respond(request);
+        const ids = (request.args as { p_job_ids: string[] }).p_job_ids;
+        return {
+          ...result,
+          data: [
+            ...(result.data as ReturnType<typeof makeMetadata>[]),
+            ...(ids.includes("other-job")
+              ? [{ ...makeMetadata("other-job"), organizationId: "org-2", partNumber: "1234-56789", revision: "C" }]
+              : []),
+          ],
+        };
+      }
+      return respond(request);
+    };
+
+    const detail = await fetchPartDetailByJobId("job-1");
+
+    expect(detail.revisionSiblings).toEqual([{ jobId: "job-2", revision: "B", title: "1234-56789 rev B" }]);
+  });
+
+  it("preserves workspace project memberships in part detail", async () => {
+    recorder.state.respond = (request) =>
+      request.kind === "from" && request.table === "project_jobs"
+        ? { data: [{ job_id: "job-1", project_id: "project-1" }, { job_id: "job-1", project_id: "project-2" }], error: null }
+        : respond(request);
+
+    const detail = await fetchPartDetailByJobId("job-1");
+
+    expect(detail.projectIds).toEqual(["project-1", "project-2"]);
+  });
+
   it("skips the revision sibling lookup for a part without a part number", async () => {
     recorder.state.respond = (request) =>
       request.kind === "rpc" && request.fn === "api_list_client_part_metadata"

@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { withLocalFixtureContext } from "@/features/quotes/fixture-navigation";
+import { buildAppAwareHref } from "@/features/quotes/quote-intelligence-view-model";
 import { useUploadBatchSnapshot } from "@/features/quotes/upload-batch-store";
 import {
   clearUploadResume,
@@ -13,7 +14,13 @@ import {
  * Shown on the project that owns an upload the tab did not finish.
  * The action reuses the project page's add-parts picker and does not open a new project.
  */
-export function UploadResumeBanner({ projectId }: { projectId: string }) {
+export function UploadResumeBanner({
+  projectId,
+  appMode = null,
+}: Readonly<{
+  projectId: string;
+  appMode?: "ios" | null;
+}>) {
   const record = useUploadResumeRecord();
   const batch = useUploadBatchSnapshot();
   const navigate = useNavigate();
@@ -43,7 +50,7 @@ export function UploadResumeBanner({ projectId }: { projectId: string }) {
           size="sm"
           variant="outline"
           onClick={() => {
-            navigate(withLocalFixtureContext(`/projects/${projectId}?addParts=1`));
+            navigate(withLocalFixtureContext(buildAppAwareHref(`/projects/${projectId}?addParts=1`, appMode)));
           }}
         >
           Add them to this project

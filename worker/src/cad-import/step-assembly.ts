@@ -80,7 +80,7 @@ export type StepUnsupportedReason =
   | "assembly_cycle"
   | "limits_exceeded"
   | "corrupt"
-  /** The sandboxed reader ran out of memory or time, or crashed (see step-sandbox.ts). */
+  /** The sandboxed reader ran out of memory or time, or was killed (see step-sandbox.ts). A reader that fails on its own is `corrupt`. */
   | "resource_limit";
 
 export type StepBodyInfo = {

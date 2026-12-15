@@ -72,16 +72,16 @@ plus all seven" bar, and the October 11 five-provider plan.
 | Package                                                                           | Automatic providers                   | Provider runs per package |
 | --------------------------------------------------------------------------------- | ------------------------------------- | ------------------------- |
 | CNC validation package ([envelope](#exact-cnc-first-validation-package-envelope)) | Xometry, Fictiv and Quickparts        | 3                         |
-| Sheet-metal validation package                                                    | RMFG, through its published quote API | 1                         |
+| Sheet-metal validation package                                                    | RMFG (published quote API), SendCutSend and OSH Cut | 3                         |
 
-- 1.0 ships only when all four providers are independently admitted and
+- 1.0 ships only when all six providers are independently admitted and
   production-certified, each for its own envelope. The beta-enablement
-  preflight fails unless all four qualify. A provider that fails is never
-  dropped or replaced silently. `TODO(Blaine)` B1: if one of the four cannot
+  preflight fails unless all six qualify. A provider that fails is never
+  dropped or replaced silently. `TODO(Blaine)` B1: if one of the six cannot
   certify on the release candidate, choose between slipping, substituting a
   provider that passes the same gates, and shipping a narrower set.
-- Weerg, Geomiq and OSH Cut are 1.1, as are SendCutSend and the other
-  providers 6+. A quote-only owner clearance, a merged adapter, or a local live
+- Weerg and Geomiq are 1.1, as are the other providers beyond the six.
+  SendCutSend and OSH Cut moved into 1.0 on December 4, 2026 (Blaine). A quote-only owner clearance, a merged adapter, or a local live
   evaluation does not add any of them to the launch set or count toward it.
 - Send-to-all-applicable stays behind a default-off flag. It never sends a
   sheet-metal package to a CNC-only provider or a CNC package to RMFG.
@@ -96,11 +96,12 @@ plus all seven" bar, and the October 11 five-provider plan.
   and merged PR #913 records quote-only owner clearance for Weerg, Geomiq, OSH
   Cut and SendCutSend. `OVD-1004` narrowed the provider permissions matrix
   `in_1_0` flags and the registry `oneDotZero` list to the four-provider launch
-  set (Xometry, Fictiv, Quickparts and RMFG); the owner clearances stay
-  recorded and the 1.1 providers' `enabled_for_paid_automation` is derived
-  false. Confirm that the directive means merged adapters and local live
-  evaluations in the 1.1 project and does not widen the four-provider launch
-  set.
+  set (Xometry, Fictiv, Quickparts and RMFG). On December 4, 2026 Blaine moved
+  SendCutSend and OSH Cut into 1.0, so both lists now name six providers (the
+  two additions derive `enabled_for_paid_automation` true from their recorded
+  owner clearances). Weerg and Geomiq stay in 1.1 and their derived flag stays
+  false. Runtime admission, live adapters, session secrets and egress remain
+  separate gates and are unchanged.
 
 ### Session rules
 
@@ -228,16 +229,17 @@ owning issue's rolling comment, as in [Evidence record](#evidence-record).
    recorded, and Blaine makes the explicit release decision.
 
 `TODO(Blaine)` B13: the October 23 checkpoint no longer decides the provider
-count (October 20). Record its outcome, and confirm or move the October 31
-release candidate, the November 6 Xometry certification, and the November 13
-beta target. On October 23, `OVD-206` had not started: the `OVD-419` retry
+count (October 20). Its dated checkpoints (October 31 release candidate,
+November 6 Xometry certification, November 13 beta target) have passed and are
+no longer targets: on December 4, 2026 Blaine set the 1.0 date to the soonest
+available, because a live customer is waiting. On October 23, `OVD-206` had not started: the `OVD-419` retry
 stopped at its first no-upload probe on October 21 and rolled back.
 
 ### Decision register
 
 | ID  | Decision for Blaine                                                                              |
 | --- | ------------------------------------------------------------------------------------------------ |
-| B1  | What to do if one of the four providers cannot certify                                           |
+| B1  | What to do if one of the six providers cannot certify                                            |
 | B2  | Sheet-metal validation package and envelope; whether participants bring sheet-metal parts        |
 | B3  | Whether the October 22 "every adapter ships" directive widens the launch set; the `in_1_0` flags |
 | B4  | Form of the second-session proof                                                                 |
@@ -279,10 +281,10 @@ unsupported state. The system never drops a drawing requirement merely to make
 the package appear eligible.
 
 The 1.0 launch set is Xometry, Fictiv and Quickparts for this CNC package and
-RMFG for the sheet-metal validation package (see
-[Provider scope](#provider-scope)). RMFG has a separately qualified
-process-specific envelope and is never a CNC quote source. Weerg, Geomiq and
-OSH Cut are 1.1. Until a route is qualified and admitted, it remains
+RMFG, SendCutSend and OSH Cut for the sheet-metal validation package (see
+[Provider scope](#provider-scope)). RMFG, SendCutSend and OSH Cut each have a
+separately qualified process-specific envelope and are never CNC quote
+sources. Weerg and Geomiq are 1.1. Until a route is qualified and admitted, it remains
 unsupported or provider guidance rather than a live automatic offer.
 
 This CNC package envelope is not a universal provider capability claim.
@@ -311,7 +313,7 @@ quantity `1`; a different quantity changes the scope and restarts the series.
 
 This switch does not widen any other provider's versioned admitted envelope.
 Every provider still needs independent admission and certification for its
-exact quantity and process-specific scope; the four-provider release gate is
+exact quantity and process-specific scope; the six-provider release gate is
 unchanged. All other disclosure, export-control, entitlement, rollout, kill
 switch and exact-scope checks remain in force.
 

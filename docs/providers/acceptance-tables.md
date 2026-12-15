@@ -1,9 +1,9 @@
 # Provider acceptance tables — permissions matrix links
 
 Each provider in the matrix links to the permissions matrix required by
-OVD-724: the four 1.0 providers (Xometry, Fictiv, Quickparts and RMFG; Blaine,
-2026-10-20), the 1.1 providers (Weerg, Geomiq, OSH Cut and SendCutSend) and
-Protolabs (not in 1.0). The matrix is the clearance record for paid automated
+OVD-724: the six 1.0 providers (Xometry, Fictiv, Quickparts and RMFG; Blaine,
+2026-10-20, plus OSH Cut and SendCutSend added 2026-12-04), the 1.1 providers
+(Weerg and Geomiq) and Protolabs (not in 1.0). The matrix is the clearance record for paid automated
 quoting. Live readiness, admission, and the OVD-722 kill switch remain separate
 gates.
 
@@ -18,8 +18,8 @@ Canonical matrix: [permissions-matrix.md](permissions-matrix.md) and
 | weerg | OVD-397 (1.1) | false | owner override 2026-10-22; quote-only on owner accounts (`silent`) | [ovd675-weerg-live-readiness.md](../workflows/ovd675-weerg-live-readiness.md) |
 | geomiq | OVD-398 (1.1) | false | owner override 2026-10-22; quote-only on owner accounts (`silent`) | `provider-integrations/geomiq/offline-evaluation.md` |
 | rmfg | OVD-678 / OVD-580 | true | cleared on published agent/API only | [rmfg-public-capability-recon.md](../rmfg-public-capability-recon.md) |
-| oshcut | 1.1 (Oct 20 decision) | false | owner override 2026-10-22; quote-only on owner accounts (`silent`) | `provider-integrations/oshcut/manifest.v1.json` |
-| sendcutsend | named in OVD-724 (1.1) | false | owner override 2026-10-22; quote-only on owner accounts (`silent`) | `provider-integrations/sendcutsend/manifest.v1.json` |
+| oshcut | 1.0 (Dec 4 decision; was 1.1) | true | owner override 2026-10-22; quote-only on owner accounts (`silent`) | `provider-integrations/oshcut/manifest.v1.json` |
+| sendcutsend | named in OVD-724; 1.0 (Dec 4 decision; was 1.1) | true | owner override 2026-10-22; quote-only on owner accounts (`silent`) | `provider-integrations/sendcutsend/manifest.v1.json` |
 | protolabs | not in 1.0 | false | never cleared | `provider-integrations/protolabs/manifest.v1.json` |
 
 Kill-switch certification for every 1.0 provider is an OVD-722 / OVD-319
@@ -117,8 +117,9 @@ Permissions: [permissions-matrix.md](permissions-matrix.md#oshcut). Cleared by
 Blaine Wilson's owner override on 2026-10-22: quote-only automated quoting on
 his own provider accounts, ToS risk accepted until a cease-and-desist, no
 orders. ToS stance remains `silent`. No vendor was contacted; agents never
-contact vendors. Runtime gates are unchanged. Not in 1.0: 1.1 provider since
-Blaine's 2026-10-20 four-provider decision. The OVD-677 admission basis
+contact vendors. Runtime gates are unchanged. Was a 1.1 provider since
+Blaine's 2026-10-20 four-provider decision, then moved into 1.0 by Blaine on
+2026-12-04 (sheet-metal and plate parts). The OVD-677 admission basis
 remains `owner_approved` (OVD-641).
 
 ### sendcutsend
@@ -127,8 +128,9 @@ Permissions: [permissions-matrix.md](permissions-matrix.md#sendcutsend). Cleared
 Blaine Wilson's owner override on 2026-10-22: quote-only automated quoting on
 his own provider accounts, ToS risk accepted until a cease-and-desist, no
 orders. ToS stance remains `silent`. No vendor was contacted; agents never
-contact vendors. Runtime gates are unchanged. Not in 1.0: 1.1 provider since
-Blaine's 2026-10-20 four-provider decision. Named in OVD-724. No outreach
+contact vendors. Runtime gates are unchanged. Was a 1.1 provider since
+Blaine's 2026-10-20 four-provider decision, then moved into 1.0 by Blaine on
+2026-12-04 (sheet-metal and plate parts). Named in OVD-724. No outreach
 draft until Blaine adds it to the ask list.
 
 ### protolabs

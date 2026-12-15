@@ -16,7 +16,7 @@
     {
       "signature": "public.api_authorize_provider_worker_dispatch(uuid,uuid,jsonb,text,timestamptz)",
       "file": "docs/migration-drafts/ovd-723-contract.sql",
-      "supersedesSha256": "59b32c6e5c96859299c5c02496f5aa04c0b18360f88959aa94477caccf8574e0",
+      "supersedesSha256": "d1c65d26c4b6e870d1af212399ea16f02f8b1e6d808b0eb251d7ff1de152b1cb",
       "reason": "OVD-723 contract draft (window 2): written against the body deployed today. Recorded as the baseline when this check was added; if a newer migration changes this function before the draft is promoted, this entry stops matching and the draft must be rebased onto it."
     },
     {
