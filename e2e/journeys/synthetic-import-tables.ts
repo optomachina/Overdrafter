@@ -25,20 +25,26 @@ export const tables: Tables = {
 
 export type Tables = Record<string, Record<string, unknown>[]>;
 
+export const REST_HEADERS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
+
+/** Apply PostgREST eq. and in.() filters from a request's query string. */
+export function filterRows<T extends Record<string, unknown>>(rows: readonly T[], params: URLSearchParams): T[] {
+  let result = [...rows];
+  for (const [column, value] of params) {
+    if (value.startsWith("eq.")) result = result.filter((row) => String(row[column]) === value.slice(3));
+    if (value.startsWith("in.(")) {
+      const ids = value.slice(4, -1).split(",");
+      result = result.filter((row) => ids.includes(String(row[column])));
+    }
+  }
+  return result;
+}
+
 export async function serveTables(page: Page, current: () => Tables) {
   await page.route("**/rest/v1/**", async (route) => {
-    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "content-type": "application/json" };
-    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: REST_HEADERS });
     const url = new URL(route.request().url());
     const table = url.pathname.split("/").pop()!;
-    let rows = [...(current()[table] ?? [])];
-    for (const [column, value] of url.searchParams) {
-      if (value.startsWith("eq.")) rows = rows.filter((row) => String(row[column]) === value.slice(3));
-      if (value.startsWith("in.(")) {
-        const ids = value.slice(4, -1).split(",");
-        rows = rows.filter((row) => ids.includes(String(row[column])));
-      }
-    }
-    await route.fulfill({ status: 200, headers, body: JSON.stringify(rows) });
+    await route.fulfill({ status: 200, headers: REST_HEADERS, body: JSON.stringify(filterRows(current()[table] ?? [], url.searchParams)) });
   });
 }
