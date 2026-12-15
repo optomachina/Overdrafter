@@ -27,6 +27,8 @@ export type ImportedCollectionPart = {
   override?: string | null;
   imported?: boolean;
   lineage?: ImportedCollectionStep[];
+  /** Reachable by more than one route, so its type cannot be worked out from a single lineage. */
+  shared?: boolean;
   preview: CadPreviewAssetRecord | null;
   jobFileId?: string | null;
 };
@@ -87,6 +89,7 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
     if (!root) return [];
     const parts = new Map<string, ImportedCollectionPart>();
     const visited = new Set<string>();
+    const parentsOf = new Map<string, Set<string>>();
     const visit = (id: string, inheritedPurchased: boolean, lineage: ImportedCollectionStep[]) => {
       const visitKey = `${id}:${inheritedPurchased}`;
       if (visited.has(visitKey)) return;
@@ -100,6 +103,8 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
           importedPurchased: inheritedPurchased || item.is_purchased || line.is_bought_part,
         });
         const purchased = partType === "cots";
+        const parentItem = versions.get(id)?.item_id;
+        if (parentItem) parentsOf.set(item.id, (parentsOf.get(item.id) ?? new Set<string>()).add(parentItem));
         const imported = item.is_purchased || line.is_bought_part;
         if (item.kind !== "assembly" && item.id !== root.id) {
           const existing = parts.get(item.id);
@@ -111,6 +116,8 @@ export async function fetchImportedPartCollection(jobIds: readonly string[]): Pr
       }
     };
     visit(row.root_item_version_id, false, []);
+    const multiple = (itemId: string) => (parentsOf.get(itemId)?.size ?? 0) > 1;
+    for (const part of parts.values()) if (multiple(part.itemId) || part.lineage?.some((step) => multiple(step.itemId))) part.shared = true;
     return [{ jobId: row.job_id, name: root.display_name, rootKind: root.kind, purchased: isCots({ override: root.custom_or_cots_override, importedPurchased: root.is_purchased }), jobFileId: versions.get(row.root_item_version_id)?.job_file_id ?? null, parts: [...parts.values()] }];
   });
 }

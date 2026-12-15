@@ -56,6 +56,9 @@ function replayPartType(part: ImportedCollectionPart, ids: ReadonlySet<string>, 
   const underChanged = Boolean(lineage?.some((step) => ids.has(step.itemId)));
   if (!ids.has(part.itemId) && !underChanged) return part;
   if (!lineage) return { ...part, partType: selection, purchased: selection === "cots" };
+  // Its own saved type wins on every route. Under a changed subassembly it may sit on several routes with
+  // different answers, so it is left for the refetch rather than guessed.
+  if (part.shared && !ids.has(part.itemId)) return part;
   let inheritedPurchased = false;
   for (const step of lineage) {
     inheritedPurchased = effectiveCustomOrCots({ override: ids.has(step.itemId) ? selection : step.override, importedPurchased: inheritedPurchased || step.imported }) === "cots";

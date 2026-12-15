@@ -180,4 +180,22 @@ describe("imported collection session reader", () => {
       expect(byId.get("shaft")?.purchased).toBe(selection === "cots");
     },
   );
+
+  it("marks parts reachable by more than one route, and leaves them alone on a subassembly change", async () => {
+    db.tables = {
+      cad_imports: [imported("package", "root")],
+      item_versions: [version("root", "assembly"), version("a", "sub-a"), version("b", "sub-b"), version("shared", "shared"), version("solo", "solo")],
+      items: [item("assembly", "assembly"), item("sub-a", "assembly"), item("sub-b", "assembly", true), item("shared"), item("solo")],
+      assembly_bom_lines: [edge("root", "a"), edge("root", "b"), edge("a", "shared"), edge("b", "shared"), edge("a", "solo")],
+    };
+    const cached = await fetchImportedPartCollection(["package"]);
+    const flags = Object.fromEntries(cached[0].parts.map((part) => [part.itemId, Boolean(part.shared)]));
+    expect(flags).toEqual({ shared: true, solo: false });
+    const client = new QueryClient();
+    client.setQueryData(["imported-part-collection"], cached);
+    await applyPartTypeToCachedReads(client, ["sub-a"], "cots");
+    const after = (client.getQueryData(["imported-part-collection"]) as typeof cached)[0].parts;
+    expect(after.find((part) => part.itemId === "solo")?.purchased).toBe(true);
+    expect(after.find((part) => part.itemId === "shared")).toEqual(cached[0].parts.find((part) => part.itemId === "shared"));
+  });
 });
