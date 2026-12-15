@@ -1,4 +1,5 @@
 import { TrashDeleteDialog } from "@/components/bulk/TrashDeleteDialog";
+import { PartThumbnail } from "@/components/PartThumbnail";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -55,6 +56,7 @@ import {
 import { formatStatusLabel } from "@/features/quotes/utils";
 import type { VendorName } from "@/integrations/supabase/types";
 import { isOrderReviewEnabled } from "@/lib/order-review-flag";
+import { createCadPreviewSourceFromJobFile } from "@/lib/cad-preview";
 import { cn } from "@/lib/utils";
 
 function formatDateLabel(value: string | null | undefined) {
@@ -921,6 +923,15 @@ const ClientProject = () => {
   } = useClientProjectController();
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState("");
+  const cadPreviewSourcesByJobId = useMemo(() => {
+    const sources = new Map<string, ReturnType<typeof createCadPreviewSourceFromJobFile>>();
+    workspaceItemsByJobId.forEach((item, jobId) => {
+      if (item.part?.cadFile) {
+        sources.set(jobId, createCadPreviewSourceFromJobFile(item.part.cadFile));
+      }
+    });
+    return sources;
+  }, [workspaceItemsByJobId]);
 
   // The dialog always starts from, and on close returns to, the saved name.
   const handleRenameDialogOpenChange = (open: boolean) => {
@@ -1485,9 +1496,12 @@ const ClientProject = () => {
                 ) : visibleJobs.length === 0 ? (
                   <div className="px-6 py-12 text-center text-muted-foreground">No parts match the current project filter.</div>
                 ) : (
-                  <Table className="w-full min-w-[760px] text-foreground">
+                  <Table className="w-full min-w-[832px] text-foreground">
                   <TableHeader>
                     <TableRow className="border-border hover:bg-transparent">
+                      <TableHead className="h-10 w-[72px] px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+                        Preview
+                      </TableHead>
                       <TableHead className="h-10 px-5 py-2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
                         Part Number
                       </TableHead>
@@ -1549,6 +1563,11 @@ const ClientProject = () => {
                           onClick={() => handleOpenJobDrawer(job.id)}
                           onDoubleClick={() => navigate(appAwareHref(`/parts/${job.id}`))}
                         >
+                          <TableCell className="w-[72px] px-4 py-2.5">
+                            <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-[2px] border border-ws-border-subtle bg-ws-card text-muted-foreground">
+                              <PartThumbnail asset={workspaceItem?.part?.cadPreview ?? null} source={cadPreviewSourcesByJobId.get(job.id)} />
+                            </span>
+                          </TableCell>
                           <TableCell className="w-[18%] max-w-[220px] px-5 py-2.5">
                             <p className="truncate text-[13px] font-medium text-foreground">{partNumber}</p>
                           </TableCell>
