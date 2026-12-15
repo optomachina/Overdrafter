@@ -137,7 +137,7 @@ export function takeApiKey(env, { readFd = (fd) => readFileSync(fd, "utf8") } = 
   return String(key).trim();
 }
 
-const SK_TOKEN = /(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/;
+const SK_TOKEN = /(?:^|[^A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/;
 
 /** Encoded forms of the key worth checking, each long enough not to match by chance. */
 export function secretForms(key) {

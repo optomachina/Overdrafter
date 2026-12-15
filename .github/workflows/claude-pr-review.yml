@@ -101,18 +101,6 @@ jobs:
           DISPATCH_PR: ${{ inputs.pr }}
         run: node "$TRUSTED_ROOT/scripts/claude-pr-review/prepare.mjs"
 
-      - name: Mint verifier App token
-        id: app
-        if: ${{ steps.prep.outputs.skip != 'true' }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.OVERDRAFTER_VERIFIER_APP_ID }}
-          private-key: ${{ secrets.OVERDRAFTER_VERIFIER_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-issues: write
-          permission-pull-requests: write
-
       - name: Checkout PR head (read-only)
         if: ${{ steps.prep.outputs.skip != 'true' }}
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -318,6 +306,18 @@ jobs:
           OUT: ${{ format('{0}/review-codex.json', runner.temp) }}
           TRUSTED_ROOT: ${{ env.TRUSTED_ROOT }}
         run: bash "$TRUSTED_ROOT/scripts/claude-pr-review/codex-review.sh"
+
+      - name: Mint verifier App token
+        id: app
+        if: ${{ steps.prep.outputs.skip != 'true' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.OVERDRAFTER_VERIFIER_APP_ID }}
+          private-key: ${{ secrets.OVERDRAFTER_VERIFIER_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
+          permission-pull-requests: write
 
       - name: Post verdicts as overdrafter-verifier[bot]
         if: ${{ steps.prep.outputs.skip != 'true' }}

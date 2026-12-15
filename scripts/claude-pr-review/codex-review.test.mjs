@@ -166,6 +166,8 @@ describe("runCodexReview", () => {
     ["the key in a finding message", JSON.stringify({ ...SEAT, findings: [{ severity: "low", file: "a.mjs", line: 1, message: `key=${KEY}` }] })],
     ["the key in a finding file", JSON.stringify({ ...SEAT, findings: [{ severity: "low", file: KEY, line: 1, message: "m" }] })],
     ["an sk-style token", leaked("token sk-proj-abcdefghijklmnop0123")],
+    ["a GitHub token shape", leaked("token ghs_abcdefghijklmnopqrstuvwx0123")],
+    ["a fine-grained GitHub token shape", leaked("token github_pat_abcdefghijklmnopqrstuvwx0123")],
   ])("discards the whole output and writes {} when it holds %s", (_name, last) => {
     const { env, out } = setup();
     const result = runCodexReview({ env, ...fakeSpawn({ last }) });
