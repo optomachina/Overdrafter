@@ -635,6 +635,11 @@ describe("createJobsFromUploadFiles batch isolation", () => {
       expect(rpcCalls("api_update_project")).toEqual([]);
     });
 
+    function stageFiles(files: Record<string, string>, partJobIds: string[] = []) {
+      tableRows.job_files = Object.entries(files).map(([job_id, original_name]) => ({ job_id, original_name }));
+      tableRows.parts = partJobIds.map((job_id) => ({ job_id }));
+    }
+
     it("does not recount a package-named project whose package label reads like the auto form", async () => {
       await createJobsFromUploadFiles({
         files: [stepFile("frame.step")],
@@ -644,9 +649,21 @@ describe("createJobsFromUploadFiles batch isolation", () => {
       expect(rpcCalls("api_create_project")[0]?.p_name).toBe("frame + 2 parts");
 
       stageProject("frame + 2 parts", ["frame", "frame + 2 parts", "c", "d", "e"]);
-      tableRows.job_files = [{ original_name: "frame.step" }, { original_name: "frame + 2 parts.step" }];
-      tableRows.cad_imports = [{ id: "import-1" }];
+      stageFiles({ "job-0": "frame.step", "job-1": "frame + 2 parts.step" }, ["job-0", "job-1"]);
+      tableRows.cad_imports = [{ job_id: "job-1" }];
       rpcMock.mockClear();
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("does not recount a package STEP name when its import request failed before an import row", async () => {
+      stageProject("frame + 2 parts", ["frame", "c", "d", "e", "frame + 2 parts"]);
+      stageFiles(
+        { "job-0": "frame.step", "job-1": "c.step", "job-4": "frame + 2 parts.step" },
+        ["job-0", "job-1", "job-2", "job-3"],
+      );
 
       await addThreeParts();
 
@@ -655,22 +672,35 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     it("still recounts a genuine auto name when a later part's title reads like the auto form", async () => {
       stageProject("a + 2 parts", ["a", "b", "a + 2 parts", "d", "e"]);
-      tableRows.job_files = [{ original_name: "a.step" }, { original_name: "a + 2 parts.step" }];
+      stageFiles({ "job-0": "a.step", "job-2": "a + 2 parts.step" }, ["job-0", "job-1", "job-2", "job-3", "job-4"]);
 
       await addThreeParts();
 
       expect(filters).toEqual(expect.arrayContaining([
         ["job_files", "derived_from_job_file_id", null],
-        ["cad_imports", "job_id", ["job-4", "job-3", "job-2", "job-1", "job-0"]],
+        ["cad_imports", "job_id", ["job-0", "job-2"]],
+        ["parts", "job_id", ["job-0", "job-2"]],
       ]));
       expect(rpcCalls("api_update_project")).toEqual([
         { p_project_id: "project-existing", p_name: "a + 4 parts", p_description: "Rev C build" },
       ]);
     });
 
-    it("does not recount an old-form name on a project holding a native assembly", async () => {
+    it("still recounts a parts-named project that later received an assembly", async () => {
+      stageProject("a + 1 parts", ["a", "b", "frame"]);
+      stageFiles({ "job-0": "a.step", "job-1": "b.step", "job-2": "frame.SLDASM" }, ["job-0", "job-1", "job-2"]);
+      tableRows.cad_imports = [{ job_id: "job-2" }];
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([
+        { p_project_id: "project-existing", p_name: "a + 2 parts", p_description: "Rev C build" },
+      ]);
+    });
+
+    it("does not recount an old-form name whose lead is a native assembly", async () => {
       stageProject("frame + 2 parts", ["frame", "b", "c", "d", "e"]);
-      tableRows.job_files = [{ original_name: "frame.SLDASM" }, { original_name: "b.SLDPRT" }];
+      stageFiles({ "job-0": "frame.SLDASM", "job-1": "b.SLDPRT" }, ["job-0", "job-1"]);
 
       await addThreeParts();
 
@@ -679,7 +709,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
     it("leaves the name alone and keeps the parts when the assembly lookup fails", async () => {
       stageProject("a + 2 parts", ["a", "b", "c", "d", "e"]);
-      tableErrors.cad_imports = { message: "permission denied", code: "42501" };
+      tableErrors.parts = { message: "permission denied", code: "42501" };
 
       const result = await addThreeParts();
 
@@ -692,7 +722,7 @@ describe("createJobsFromUploadFiles batch isolation", () => {
 
       await addThreeParts();
 
-      expect(filters.some(([table]) => table === "job_files" || table === "cad_imports")).toBe(false);
+      expect(filters.some(([table]) => ["job_files", "cad_imports", "parts"].includes(table))).toBe(false);
     });
 
     it("does not overwrite a rename that lands between the two reads", async () => {
