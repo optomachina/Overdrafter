@@ -1000,6 +1000,39 @@ describe("ClientProject", () => {
     expect(inspector).toBeInTheDocument();
   });
 
+  it("shows an empty project without quote or selection claims", async () => {
+    api.fetchJobsByProject.mockResolvedValueOnce([]);
+
+    renderWithClient("/projects/project-1");
+
+    const emptyTableMessage = "No active parts in this project. Parts moved to Trash do not appear here.";
+    expect(await screen.findByText(emptyTableMessage)).toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: "Project summary" });
+    expect(within(summary).getByText("No active parts in this project. Add parts to start quoting.")).toBeInTheDocument();
+    expect(within(summary).getByText("No parts")).toBeInTheDocument();
+    expect(within(summary).getByText("No selections")).toBeInTheDocument();
+    expect(within(summary).queryByText("Every part in this project has at least one quote.")).not.toBeInTheDocument();
+    expect(within(summary).queryByText("A selection has been made for every quoted part.")).not.toBeInTheDocument();
+    expect(within(summary).queryByText(/establish the current project critical path/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Published" }));
+    expect(screen.getByText(emptyTableMessage)).toBeInTheDocument();
+    expect(screen.queryByText("No parts match the current search or filter.")).not.toBeInTheDocument();
+  });
+
+  it("shows neutral selection coverage when parts have no quotes", async () => {
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValueOnce([]);
+    renderWithClient("/projects/project-1");
+
+    const summary = screen.getByRole("region", { name: "Project summary" });
+    expect(await within(summary).findByText("No quotes to select")).toBeInTheDocument();
+    expect(within(summary).getByText("No parts are quoted yet, so there is nothing to select.")).toBeInTheDocument();
+    expect(within(summary).queryByText("All selections made")).not.toBeInTheDocument();
+    expect(within(summary).queryByText("A selection has been made for every quoted part.")).not.toBeInTheDocument();
+    expect(within(summary).queryByText("All parts quoted")).not.toBeInTheDocument();
+    expect(within(summary).queryByText("Every part in this project has at least one quote.")).not.toBeInTheDocument();
+  });
+
   it("renders a project summary with spend, critical path, coverage, and spend distribution", async () => {
     const projectJobs = [
       createProjectJobFixture({
@@ -1297,6 +1330,10 @@ describe("ClientProject", () => {
     }
     renderWithClient("/projects/project-1");
     const button = await screen.findByRole("button", { name: "Review order" });
+    const summary = screen.getByRole("region", { name: "Project summary" });
+    expect(within(summary).getByRole("status")).toHaveTextContent("Loading project parts…");
+    expect(within(summary).queryByText(/No active parts|No parts|No selections/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Parts moved to Trash do not appear here/)).not.toBeInTheDocument();
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription("Loading quote options…");
     expect(screen.queryByText("Choose a quote to continue")).not.toBeInTheDocument();
@@ -1311,6 +1348,10 @@ describe("ClientProject", () => {
     renderWithClient("/projects/project-1");
     const button = await screen.findByRole("button", { name: "Review order" });
     await waitFor(() => expect(button).toHaveAccessibleDescription("Unable to load quote options. Please try again."));
+    expect(screen.getAllByText("Unable to load project parts. Please try again.")).toHaveLength(2);
+    expect(screen.getAllByRole("alert").filter((alert) => alert.textContent?.includes("Unable to load project parts."))).toHaveLength(2);
+    expect(screen.queryByText(/No active parts in this project/)).not.toBeInTheDocument();
+    expect(screen.queryByText("No parts")).not.toBeInTheDocument();
     expect(button).toBeDisabled();
     expect(screen.queryByText("Choose a quote to continue")).not.toBeInTheDocument();
     expect(screen.queryByText("Choose a package option to continue")).not.toBeInTheDocument();
@@ -1360,7 +1401,7 @@ describe("ClientProject", () => {
     renderWithClient("/projects/project-1");
     const summary = await screen.findByRole("region", { name: "Project summary" });
     if (published) {
-      expect(within(summary).getByText("No selections yet")).toBeInTheDocument();
+      expect(await within(summary).findByText("No selections yet")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Review order" })).toBeDisabled();
       await waitFor(() => expect(screen.getByRole("button", { name: "Review order" })).toHaveAccessibleDescription("Choose a package option to continue"));
     } else {
@@ -1898,7 +1939,7 @@ describe("ClientProject", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Published" }));
 
     await waitFor(() => {
-      expect(screen.getByText("No parts match the current project filter.")).toBeInTheDocument();
+      expect(screen.getByText("No parts match the current search or filter.")).toBeInTheDocument();
     });
 
     expect(screen.getByRole("button", { name: "Filter: Published" })).toBeInTheDocument();
@@ -2152,7 +2193,7 @@ describe("ClientProject", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search project parts" }), {
       target: { value: "no-such-part" },
     });
-    expect(screen.getByText("No parts match the current project filter.")).toBeInTheDocument();
+    expect(screen.getByText("No parts match the current search or filter.")).toBeInTheDocument();
     expect(screen.queryByText("BRKT-001")).not.toBeInTheDocument();
   });
 
@@ -2339,6 +2380,16 @@ describe("offline quote options", () => {
     api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
     const client = createOfflineQuoteOptionsClient(scenario, api);
     render(buildProjectTree("/projects/project-1", client));
+    const queryKey = scenario === "cold open" ? "project-jobs" : "client-quote-workspace";
+    await waitFor(() => expect(client.getQueryCache().getAll().some(
+      (query) => query.queryKey[0] === queryKey && query.state.status === "pending" && query.state.fetchStatus === "paused",
+    )).toBe(true));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await waitFor(() => {
+      expect(within(screen.getByRole("region", { name: "Project summary" })).getByRole("status"))
+        .toHaveTextContent("Loading project parts…");
+      expect(screen.queryByText(/No active parts in this project/)).not.toBeInTheDocument();
+    });
     await expectOfflineQuoteOptionsRecovery(client, scenario, api);
   });
 

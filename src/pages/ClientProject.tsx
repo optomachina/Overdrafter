@@ -183,6 +183,7 @@ type ProjectSummaryModel = {
 type ProjectSummaryPanelProps = {
   summary: ProjectSummaryModel;
   isLoading: boolean;
+  loadFailed: boolean;
 };
 
 function formatPartCountLabel(count: number, suffix = "part") {
@@ -258,7 +259,12 @@ function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: 
             label: "All parts quoted",
           },
     selectionCoverage:
-      summary.pendingSelectionCount > 0
+      summary.quotedCount === 0
+        ? {
+            className: "border border-border bg-muted text-muted-foreground",
+            label: "No quotes to select",
+          }
+        : summary.pendingSelectionCount > 0
         ? {
             className: STATUS_TONE.state,
             label: `${formatPartCountLabel(summary.pendingSelectionCount, "pending selection")}`,
@@ -271,12 +277,18 @@ function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: 
 }
 
 function buildProjectSummaryCallouts(summary: ProjectSummaryModel) {
+  if (summary.totalCount === 0) {
+    return ["No active parts in this project. Add parts to start quoting."];
+  }
+
   const quoteCallout =
     summary.unquotedCount > 0
       ? `${formatPartCountLabel(summary.unquotedCount)}${summary.unquotedCount === 1 ? " has" : " have"} not been quoted yet.`
       : "Every part in this project has at least one quote.";
   const selectionCallout =
-    summary.pendingSelectionCount > 0
+    summary.quotedCount === 0
+      ? "No parts are quoted yet, so there is nothing to select."
+      : summary.pendingSelectionCount > 0
       ? `${formatPartCountLabel(summary.pendingSelectionCount, "quoted part")}${summary.pendingSelectionCount === 1 ? " still needs" : " still need"} a selected option.`
       : "A selection has been made for every quoted part.";
 
@@ -375,7 +387,7 @@ function ProjectSummaryCallouts({ callouts }: Readonly<{ callouts: string[] }>) 
   );
 }
 
-function ProjectSummaryPanel({ summary, isLoading }: Readonly<ProjectSummaryPanelProps>) {
+function ProjectSummaryPanel({ summary, isLoading, loadFailed }: Readonly<ProjectSummaryPanelProps>) {
   const statCards = buildProjectSummaryStatCards(summary);
   const badges = buildProjectSummaryBadgeModel(summary, isLoading);
   const callouts = buildProjectSummaryCallouts(summary);
@@ -389,18 +401,25 @@ function ProjectSummaryPanel({ summary, isLoading }: Readonly<ProjectSummaryPane
             Budget, coverage, and schedule at a glance
           </h2>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {!isLoading && !loadFailed && <div className="flex flex-wrap items-center gap-2">
           <Badge className={badges.quoteCoverage.className}>{badges.quoteCoverage.label}</Badge>
           <Badge className={badges.selectionCoverage.className}>{badges.selectionCoverage.label}</Badge>
-        </div>
+        </div>}
       </div>
 
-      <ProjectSummaryStatCards statCards={statCards} />
-
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]">
-        <ProjectSummarySpendDistribution summary={summary} />
-        <ProjectSummaryCallouts callouts={callouts} />
-      </div>
+      {loadFailed || isLoading ? (
+        <p role={loadFailed ? "alert" : "status"} className="mt-4 text-sm text-muted-foreground">
+          {loadFailed ? "Unable to load project parts. Please try again." : "Loading project parts…"}
+        </p>
+      ) : (
+        <>
+          <ProjectSummaryStatCards statCards={statCards} />
+          <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]">
+            <ProjectSummarySpendDistribution summary={summary} />
+            <ProjectSummaryCallouts callouts={callouts} />
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -1483,18 +1502,27 @@ const ClientProject = () => {
 
           <ProjectSummaryPanel
             summary={projectSummaryPanel}
-            isLoading={projectJobsQuery.isLoading || projectWorkspaceItemsQuery.isLoading}
+            isLoading={areQuoteOptionsLoading(projectJobsQuery, projectWorkspaceItemsQuery)}
+            loadFailed={projectJobsQuery.isLoadingError || projectWorkspaceItemsQuery.isLoadingError}
           />
 
           <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
             <div className="min-w-0 flex-1 space-y-5">
               <div className="overflow-x-auto rounded-lg border border-ws-border-subtle bg-ws-card">
-                {projectJobsQuery.isLoading || projectWorkspaceItemsQuery.isLoading ? (
+                {projectJobsQuery.isLoadingError || projectWorkspaceItemsQuery.isLoadingError ? (
+                  <div role="alert" className="px-6 py-12 text-center text-muted-foreground">
+                    Unable to load project parts. Please try again.
+                  </div>
+                ) : areQuoteOptionsLoading(projectJobsQuery, projectWorkspaceItemsQuery) ? (
                   <div className="flex min-h-[240px] items-center justify-center">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
                 ) : visibleJobs.length === 0 ? (
-                  <div className="px-6 py-12 text-center text-muted-foreground">No parts match the current project filter.</div>
+                  <div className="px-6 py-12 text-center text-muted-foreground">
+                    {projectJobs.length === 0
+                      ? "No active parts in this project. Parts moved to Trash do not appear here."
+                      : "No parts match the current search or filter."}
+                  </div>
                 ) : (
                   <Table className="w-full min-w-[832px] text-foreground">
                   <TableHeader>
