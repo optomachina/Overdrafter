@@ -381,7 +381,7 @@ export function PartCollectionPage({ scope }: Readonly<{ scope: PartCollectionSc
           const previewAsset = row.kind === "part" ? row.importedPreview ?? cadPreviewAssetsByJobId.get(row.id) ?? null : null;
 
           const files = (quoteWorkspace.workspaceQuery.data ?? []).flatMap((item) => item.files);
-          const resolution = resolvePartPreviewSource({ fileId: row.kind === "part" ? row.previewJobFileId ?? (quoteWorkspace.workspaceQuery.data ?? []).find((item) => item.job.id === row.id)?.part?.cadFile?.id : null, files, asset: previewAsset, fallbackSource: previewSource });
+          const resolution = resolvePartPreviewSource({ fileId: row.kind === "part" ? row.previewJobFileId ?? (quoteWorkspace.workspaceQuery.data ?? []).find((item) => item.job.id === row.id)?.part?.cadFile?.id : null, files, asset: previewAsset, fallbackSource: previewSource, sourcesByFileId: cadPreviewSourcesByFileId });
 
           return (
             <div>
