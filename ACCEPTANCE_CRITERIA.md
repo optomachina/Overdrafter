@@ -165,7 +165,7 @@ go/no-go gates, and every open `TODO(Blaine)` decision are in the
 
 ## Design lifecycle gates (CAD import and PDM)
 
-Added December 4, 2026 (Blaine: CAD import and PDM are in 1.0). Same rule as the
+Added December 4, 2026 (decision: CAD import and PDM are in 1.0). Same rule as the
 rest of this file: each box needs an artifact, test, production observation or
 human decision.
 

@@ -2,7 +2,7 @@
 
 Last updated: December 8, 2026
 
-Status: proposed direction from Blaine's December 8, 2026 working session. It
+Status: proposed direction from the December 8, 2026 working session. It
 does not change a 1.0 gate. `PRD.md`, `PLAN.md`, `ROADMAP.md`,
 `ACCEPTANCE_CRITERIA.md` and `docs/DESIGN.md` keep their precedence until a
 slice of this document is promoted through the gate in `ROADMAP.md` and its
