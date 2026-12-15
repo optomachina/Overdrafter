@@ -821,18 +821,18 @@ jobs:
           BROWSER_TEST_NEEDED: ${{ needs.changes.outputs.browser-test }}
           BUILD_RESULT: ${{ needs.build.result }}
           BUILD_NEEDED: ${{ needs.changes.outputs.build }}
-          VERIFY_WORKER_RESULT: ${{ needs.verify-worker.result }}
-          VERIFY_WORKER_NEEDED: ${{ needs.changes.outputs.verify-worker }}
+          WORKER_RESULT: ${{ needs.verify-worker.result }}
+          WORKER_NEEDED: ${{ needs.changes.outputs.verify-worker }}
           EXTRACTION_GATE_RESULT: ${{ needs.extraction-gate.result }}
           EXTRACTION_GATE_NEEDED: ${{ needs.changes.outputs.extraction-gate }}
-          OVD420_RECOVERY_EGRESS_NETWORK_RESULT: ${{ needs.ovd420-recovery-egress-network.result }}
-          OVD420_RECOVERY_EGRESS_NETWORK_NEEDED: ${{ needs.changes.outputs.ovd420-recovery-egress-network }}
-          OVD591_QUALIFICATION_RESULT: ${{ needs.ovd591-qualification.result }}
-          OVD591_QUALIFICATION_NEEDED: ${{ needs.changes.outputs.ovd591-qualification }}
-          OVD591_RETENTION_QUALIFICATION_RESULT: ${{ needs.ovd591-retention-qualification.result }}
-          OVD591_RETENTION_QUALIFICATION_NEEDED: ${{ needs.changes.outputs.ovd591-retention-qualification }}
-          FREE_QUOTE_SQL_QUALIFICATION_RESULT: ${{ needs.free-quote-sql-qualification.result }}
-          FREE_QUOTE_SQL_QUALIFICATION_NEEDED: ${{ needs.changes.outputs.free-quote-sql-qualification }}
+          OVD420_NETWORK_RESULT: ${{ needs.ovd420-recovery-egress-network.result }}
+          OVD420_NETWORK_NEEDED: ${{ needs.changes.outputs.ovd420-recovery-egress-network }}
+          OVD591_SQL_RESULT: ${{ needs.ovd591-qualification.result }}
+          OVD591_SQL_NEEDED: ${{ needs.changes.outputs.ovd591-qualification }}
+          OVD591_RETENTION_SQL_RESULT: ${{ needs.ovd591-retention-qualification.result }}
+          OVD591_RETENTION_SQL_NEEDED: ${{ needs.changes.outputs.ovd591-retention-qualification }}
+          FREE_QUOTE_SQL_RESULT: ${{ needs.free-quote-sql-qualification.result }}
+          FREE_QUOTE_SQL_NEEDED: ${{ needs.changes.outputs.free-quote-sql-qualification }}
         run: |
           set -euo pipefail
           [ "$CHANGES_RESULT" = success ] || exit 1
@@ -850,12 +850,12 @@ jobs:
           check unit "$UNIT_NEEDED" "$UNIT_RESULT"
           check browser-test "$BROWSER_TEST_NEEDED" "$BROWSER_TEST_RESULT"
           check build "$BUILD_NEEDED" "$BUILD_RESULT"
-          check verify-worker "$VERIFY_WORKER_NEEDED" "$VERIFY_WORKER_RESULT"
+          check verify-worker "$WORKER_NEEDED" "$WORKER_RESULT"
           check extraction-gate "$EXTRACTION_GATE_NEEDED" "$EXTRACTION_GATE_RESULT"
-          check ovd420-recovery-egress-network "$OVD420_RECOVERY_EGRESS_NETWORK_NEEDED" "$OVD420_RECOVERY_EGRESS_NETWORK_RESULT"
-          check ovd591-qualification "$OVD591_QUALIFICATION_NEEDED" "$OVD591_QUALIFICATION_RESULT"
-          check ovd591-retention-qualification "$OVD591_RETENTION_QUALIFICATION_NEEDED" "$OVD591_RETENTION_QUALIFICATION_RESULT"
-          check free-quote-sql-qualification "$FREE_QUOTE_SQL_QUALIFICATION_NEEDED" "$FREE_QUOTE_SQL_QUALIFICATION_RESULT"
+          check ovd420-recovery-egress-network "$OVD420_NETWORK_NEEDED" "$OVD420_NETWORK_RESULT"
+          check ovd591-qualification "$OVD591_SQL_NEEDED" "$OVD591_SQL_RESULT"
+          check ovd591-retention-qualification "$OVD591_RETENTION_SQL_NEEDED" "$OVD591_RETENTION_SQL_RESULT"
+          check free-quote-sql-qualification "$FREE_QUOTE_SQL_NEEDED" "$FREE_QUOTE_SQL_RESULT"
 
       - name: Checkout extraction gate decision script
         if: ${{ always() && needs.changes.outputs.extraction-gate != 'false' }}
