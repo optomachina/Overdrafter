@@ -115,7 +115,8 @@ test.describe("assembly part panel", { tag: "@fixture" }, () => {
     await expect(bulk).toContainText("2 selected");
     await page.screenshot({ path: test.info().outputPath("03-multi-select.png") });
 
-    await bulk.getByRole("button", { name: /placeholder parts to Reference/ }).click();
+    await expect(bulk.getByRole("button", { name: /placeholder parts to Reference/ })).toContainText("2 placeholder");
+    await bulk.getByRole("button", { name: "Reference", exact: true }).click();
     await expect.poll(() => writes.length).toBe(2);
     expect(writes.every((write) => write.selection === "reference")).toBe(true);
     expect(writes.map((write) => write.itemId).sort()).toEqual(["synthetic-battery", "synthetic-motor"]);

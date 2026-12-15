@@ -1,6 +1,6 @@
 const fileLookup = vi.hoisted(() => vi.fn(async (): Promise<JobFileRecord | null> => null));
 vi.mock("@/features/quotes/api/imported-job-file-api", () => ({ fetchImportedJobFile: fileLookup }));
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,7 @@ vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({ VersionHistoryPan
 
 const fetchAssembly = vi.hoisted(() => vi.fn());
 const flag = vi.hoisted(() => ({ enabled: true }));
-vi.mock("@/features/quotes/api/cad-import-assembly-api", () => ({ fetchImportedAssembly: fetchAssembly }));
+vi.mock("@/features/quotes/api/cad-import-assembly-api", async (importOriginal) => ({ ...await importOriginal<typeof import("@/features/quotes/api/cad-import-assembly-api")>(), fetchImportedAssembly: fetchAssembly }));
 vi.mock("@/features/quotes/cad-package-import", () => ({ isCadPackageImportEnabled: () => flag.enabled }));
 vi.mock("@/features/quotes/api/part-sourcing-api", () => ({ setCustomOrCots: vi.fn() }));
 vi.mock("@/features/quotes/use-client-workspace-data", () => ({ invalidateClientWorkspaceQueries: vi.fn(async () => undefined) }));
@@ -56,7 +56,7 @@ describe("ImportedAssemblyPanel", () => {
     expect(screen.getByText(/Configuration Default · 3 parts · 6 pcs/)).toBeTruthy();
     expect(screen.getByText("PART 000")).toBeTruthy();
     expect(screen.getByText("PN-0")).toBeTruthy();
-    expect(screen.getAllByRole("group", { name: "Custom or COTS" })).toHaveLength(3);
+    expect(screen.getAllByRole("group", { name: "Part type" })).toHaveLength(3);
     expect(screen.getAllByRole("button", { name: "COTS" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Custom" }).filter((button) => button.getAttribute("aria-pressed") === "true")).toHaveLength(2);
   });
@@ -75,6 +75,38 @@ describe("ImportedAssemblyPanel", () => {
     fireEvent.keyDown(panel, { key: "Escape" });
     expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
     expect(document.activeElement?.textContent).toContain("PART 001");
+  });
+
+  it("closes on Escape from the row and preserves app mode on Back to assembly", async () => {
+    fetchAssembly.mockResolvedValue(assembly(2));
+    fetchParts.mockResolvedValue([]);
+    renderPanel("/assemblies/job-1?app=ios");
+    const row = (await screen.findByText("PART 000")).closest("tr")!;
+    fireEvent.click(row);
+    const link = screen.getByRole("link", { name: "Back to assembly" });
+    expect(link.getAttribute("href")).toBe("/assemblies/job-1?app=ios");
+    row.focus();
+    fireEvent.keyDown(row, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
+    expect(document.activeElement).toBe(row);
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole("link", { name: "Back to assembly" }));
+    expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
+  });
+
+  it("drops selection and closes the panel when refetched lines disappear", async () => {
+    fetchAssembly.mockResolvedValue(assembly(3));
+    fetchParts.mockResolvedValue([]);
+    const { client } = renderPanel();
+    fireEvent.click((await screen.findByText("PART 000")).closest("tr")!);
+    fireEvent.click(screen.getByText("PART 001").closest("tr")!, { ctrlKey: true });
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    const next = assembly(1);
+    next.lines[0] = assembly(3).lines[2];
+    await act(async () => { client.setQueryData(["job-imported-assembly", "job-1"], next); });
+    await waitFor(() => expect(screen.queryByLabelText("Bulk actions")).toBeNull());
+    expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
+    expect((screen.getByRole("checkbox", { name: "Select all parts" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("opens the first unreviewed Custom part on a review request", async () => {
@@ -113,7 +145,7 @@ describe("ImportedAssemblyPanel", () => {
     expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
     fireEvent.click(screen.getByText("PART 001").closest("tr")!, { metaKey: true });
     expect(screen.queryByRole("complementary", { name: "Part panel" })).toBeNull();
-    fireEvent.change(screen.getByRole("combobox", { name: "Set part type" }), { target: { value: "reference" } });
+    fireEvent.click(within(screen.getByLabelText("Bulk actions")).getByRole("button", { name: "Reference" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("1 update(s) failed"));
     expect(first.getAttribute("aria-selected")).toBe("true");
   });

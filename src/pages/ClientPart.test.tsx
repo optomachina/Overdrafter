@@ -1293,7 +1293,7 @@ describe("ClientPart", () => {
       warnings: [], placements: 1,
     });
     renderWithClient("/assemblies/job-1?item=synthetic-item");
-    const sourcingControls = await screen.findAllByRole("group", { name: "Custom or COTS" });
+    const sourcingControls = await screen.findAllByRole("group", { name: "Part type" });
     for (const sourcing of sourcingControls) {
       expect(within(sourcing).getByRole("button", { name: purchased ? "COTS" : "Custom" })).toHaveAttribute("aria-pressed", "true");
     }

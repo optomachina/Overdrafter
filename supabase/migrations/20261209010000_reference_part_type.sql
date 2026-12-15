@@ -4,6 +4,12 @@ alter table public.items add constraint items_custom_or_cots_override_check chec
 alter table public.jobs drop constraint if exists jobs_custom_or_cots_override_check;
 alter table public.jobs add constraint jobs_custom_or_cots_override_check check (custom_or_cots_override is null or custom_or_cots_override in ('custom', 'cots', 'reference'));
 
+
+comment on column public.items.custom_or_cots_override is
+  'User-selected Custom, COTS or Reference. When set, wins over is_purchased and survives re-imports.';
+comment on column public.jobs.custom_or_cots_override is
+  'User-selected Custom, COTS or Reference for a plain-upload part. Null means Custom. COTS and Reference jobs are not sent for fabrication quotes.';
+
 create or replace function private.job_is_marked_reference(p_job_id uuid)
 returns boolean language sql stable security definer set search_path = pg_catalog
 as $$ select exists (select 1 from public.jobs where id = p_job_id and custom_or_cots_override = 'reference'); $$;

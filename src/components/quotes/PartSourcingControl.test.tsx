@@ -27,7 +27,7 @@ describe("PartSourcingControl", () => {
   it("shows a compact Custom / COTS control and saves a change", async () => {
     setCustomOrCots.mockResolvedValue({ selection: "cots", itemId: "item-1" });
     renderControl("custom");
-    expect(screen.getByRole("group", { name: "Custom or COTS" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Part type" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Custom" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "COTS" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "COTS" }) as HTMLButtonElement).disabled).toBe(false));

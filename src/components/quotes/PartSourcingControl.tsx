@@ -47,7 +47,7 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
   return (
     <div
       role="group"
-      aria-label="Custom or COTS"
+      aria-label="Part type"
       title={title}
       className={cn("inline-flex rounded-[2px] border border-border text-[11px] leading-none", className)}
     >

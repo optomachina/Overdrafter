@@ -472,6 +472,7 @@ const ClientPart = () => {
     retry: false,
   });
   // Preview provenance follows the imported root; quoting and downloads keep the official CAD.
+  const excludedBomGroups = useMemo(() => referenceBomGroups(importPreviewEnabled ? importedAssembly.data?.lines ?? [] : []), [importPreviewEnabled, importedAssembly.data]);
   const importedRootFile = useImportedJobFile(importedAssembly.data?.jobFileId, partDetail?.files ?? [],
     importPreviewEnabled && Boolean(partDetail) && !importedAssembly.isError);
   const previewCadFile = importedRootFile ?? cadFile;
@@ -1037,7 +1038,7 @@ const ClientPart = () => {
           : assemblyReferences.status ? "Converting" : "—")}
         {madeLines ? summaryRow("Made", `${madeLines.length} parts · ${sumQuantity(madeLines)} pcs`) : null}
         {purchasedLines ? summaryRow("Purchased", `${purchasedLines.length} parts · ${sumQuantity(purchasedLines)} pcs`) : null}
-        {assemblyData ? summaryRow("Placements", String(assemblyData.placements)) : null}
+        {assemblyData ? summaryRow("Placements", String(assemblyData.placements - assemblyData.lines.filter((line) => line.partType === "reference").reduce((sum, line) => sum + line.quantity, 0))) : null}
         {assemblyReferences.show
           ? summaryRow("Files", `${assemblyReferences.report.found.length} found · ${assemblyReferences.unresolved} missing`)
           : null}
@@ -1060,7 +1061,7 @@ const ClientPart = () => {
       isLoading={isDrawingPreviewLoading}
       onOpenDialog={drawingFile ? () => setShowDrawingPreview(true) : undefined}
       referenceActions={assemblyReferenceActions}
-      excludedBomGroups={referenceBomGroups(assemblyData?.lines ?? [])}
+      excludedBomGroups={excludedBomGroups}
       onAssemblyBom={(bom, outputJobFileId) => setAssemblyBom({ outputJobFileId, bom })}
     />
   );

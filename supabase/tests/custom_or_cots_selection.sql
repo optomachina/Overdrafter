@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(43);
+select plan(47);
 
 insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
 values
@@ -54,6 +54,9 @@ select ok(not has_function_privilege('service_role', 'private.job_is_marked_cots
   'the COTS helper is not callable by service_role');
 select ok(to_regprocedure('public.job_is_marked_cots(uuid)') is null,
   'the COTS helper is not exposed in the public schema');
+select ok(not has_function_privilege('authenticated', 'private.job_is_marked_reference(uuid)', 'execute'), 'the Reference helper is not callable by authenticated');
+select ok(not has_function_privilege('service_role', 'private.job_is_marked_reference(uuid)', 'execute'), 'the Reference helper is not callable by service_role');
+select ok(to_regprocedure('public.job_is_marked_reference(uuid)') is null, 'the Reference helper is not exposed in the public schema');
 select ok(not has_function_privilege('authenticated', 'private.refuse_cots_fabrication_quote()', 'execute'),
   'the quote trigger function is not callable by authenticated');
 
@@ -223,6 +226,11 @@ select throws_ok($$select public.api_get_xometry_beta_dispatch_scope('c0750000-0
 select is(public.api_request_quotes(array['c0750000-0000-4000-8000-000000000020']::uuid[])->0->>'reasonCode', 'reference_parts_are_not_quoted', 'Reference batch result');
 reset role;
 select throws_ok($$insert into private.xometry_beta_dispatch_permits (job_id) values ('c0750000-0000-4000-8000-000000000020')$$, 'P0001', 'reference_parts_are_not_quoted', 'Reference permit refused');
+
+select throws_ok(
+  $$insert into public.quote_requests (job_id, organization_id, requested_by, status, request_mode)
+    values ('c0750000-0000-4000-8000-000000000020', 'c0750000-0000-4000-8000-000000000010', 'c0750000-0000-4000-8000-000000000001', 'queued', 'automatic')$$,
+  'P0001', 'reference_parts_are_not_quoted', 'inserting a quote request for a Reference job is refused');
 
 select * from finish();
 rollback;

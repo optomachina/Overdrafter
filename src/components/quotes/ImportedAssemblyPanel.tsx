@@ -13,7 +13,8 @@ import { ClientCadPreviewPanel } from "@/components/quotes/ClientQuoteAssetPanel
 import type { JobFileRecord } from "@/features/quotes/types";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { fetchImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
+import { BOM_LOOKUP_CONCURRENCY, fetchImportedAssembly, mapWithConcurrency } from "@/features/quotes/api/cad-import-assembly-api";
+import { buildAppAwareHref } from "@/features/quotes/quote-intelligence-view-model";
 import { isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { cn } from "@/lib/utils";
@@ -107,6 +108,28 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
   useEffect(() => {
     if (selectAllRef.current && data) selectAllRef.current.indeterminate = selected.size > 0 && selected.size < data.lines.length;
   }, [selected, data]);
+  useEffect(() => {
+    if (!data) return;
+    const keys = new Set(data.lines.map((line) => line.key));
+    setSelected((old) => {
+      const next = new Set([...old].filter((key) => keys.has(key)));
+      return next.size === old.size ? old : next;
+    });
+    setOpenKey((key) => key && !keys.has(key) ? null : key);
+    anchor.current = null;
+  }, [data]);
+  useEffect(() => {
+    if (!openKey) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpenKey(null);
+        rows.current.get(openKey)?.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [openKey]);
   if (!enabled || !data) return null;
 
   const openLine = (key: string) => {
@@ -145,16 +168,24 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
     const targets = [...new Set(data.lines.filter((line) => keys.has(line.key) && line.itemId).map((line) => line.itemId!))];
     setBulkPending(true);
     setBulkError("");
-    const results = await Promise.allSettled(targets.map((itemId) => setCustomOrCots({ itemId, selection })));
-    const failed = results.filter((result) => result.status === "rejected").length;
-    const missing = data.lines.filter((line) => keys.has(line.key) && !line.itemId).length;
-    if (failed || missing) setBulkError(`${failed} update(s) failed; ${missing} selected row(s) have no editable part.`);
-    markReviewed(targets.filter((_, index) => results[index].status === "fulfilled"));
-    await Promise.all([
-      ...["job-imported-assembly", "imported-part-focus", "imported-part-collection", "part-detail"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-      invalidateClientWorkspaceQueries(queryClient),
-    ]);
-    setBulkPending(false);
+    try {
+      const results = await mapWithConcurrency(targets, BOM_LOOKUP_CONCURRENCY, async (itemId) => {
+        try { await setCustomOrCots({ itemId, selection }); return true; }
+        catch { return false; }
+      });
+      const failed = results.filter((success) => !success).length;
+      const missing = data.lines.filter((line) => keys.has(line.key) && !line.itemId).length;
+      if (failed || missing) setBulkError(`${failed} update(s) failed; ${missing} selected row(s) have no editable part.`);
+      markReviewed(targets.filter((_, index) => results[index]));
+      await Promise.all([
+        ...["job-imported-assembly", "imported-part-focus", "imported-part-collection", "part-detail"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
+        invalidateClientWorkspaceQueries(queryClient),
+      ]);
+    } catch {
+      setBulkError("Could not refresh parts after the update.");
+    } finally {
+      setBulkPending(false);
+    }
   };
   const currentIndex = data.lines.findIndex((line) => line.key === openKey);
   const current = data.lines[currentIndex];
@@ -164,6 +195,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
   const bomQuantity = bomLines.reduce((sum, line) => sum + line.quantity, 0);
   const shown = expanded || focusedItemId ? data.lines : data.lines.slice(0, INITIAL_ROWS);
   const hidden = data.lines.length - shown.length;
+  const placeholderKeys = data.lines.filter((line) => selected.has(line.key) && line.itemId && /placeholder/i.test(line.name) && line.partType !== "reference").map((line) => line.key);
 
   return (
     <section aria-label="Imported assembly" className={cn(STATUS_TONE.callout, "px-3 py-3", className)}>
@@ -188,9 +220,10 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
       </p>
       {selected.size >= 2 ? <div className="mt-3 flex flex-wrap items-center gap-2 text-xs" aria-label="Bulk actions">
         <span>{selected.size} selected</span>
-        <label>Set part type <select aria-label="Set part type" disabled={bulkPending} defaultValue="" onChange={(event) => { const value = event.target.value as CustomOrCots; if (value) void updateSelected(value); event.target.value = ""; }}><option value="">Choose…</option><option value="custom">Custom</option><option value="cots">COTS</option><option value="reference">Reference</option></select></label>
+        <span>Set part type</span>
+        {([ ["custom", "Custom"], ["cots", "COTS"], ["reference", "Reference"] ] as const).map(([value, label]) => <Button key={value} type="button" variant="outline" size="sm" disabled={bulkPending} onClick={() => void updateSelected(value)}>{label}</Button>)}
         <Button type="button" variant="outline" size="sm" onClick={() => setSelected(new Set())}>Clear selection</Button>
-        {data.lines.some((line) => selected.has(line.key) && /placeholder/i.test(line.name) && line.partType !== "reference") ? <button type="button" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set(data.lines.filter((line) => selected.has(line.key) && /placeholder/i.test(line.name) && line.partType !== "reference").map((line) => line.key)))}>Set {data.lines.filter((line) => selected.has(line.key) && /placeholder/i.test(line.name) && line.partType !== "reference").length} placeholder parts to Reference</button> : null}
+        {placeholderKeys.length ? <button type="button" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set(placeholderKeys))}>Set {placeholderKeys.length} placeholder parts to Reference</button> : null}
         {bulkError ? <span role="alert">{bulkError}</span> : null}
       </div> : null}
       {data.lines.length > 0 ? (
@@ -232,7 +265,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
           {expanded ? "Show fewer" : `Show all ${data.lines.length} parts`}
         </button>
       ) : null}
-      {current ? <aside ref={panelRef} tabIndex={-1} aria-label="Part panel" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closePanel(); } }} className="fixed inset-y-0 right-0 z-50 w-full max-w-sm overflow-auto border-l border-border bg-background p-4 shadow-lg">
+      {current ? <aside ref={panelRef} tabIndex={-1} aria-label="Part panel" className="fixed inset-y-0 right-0 z-50 w-full max-w-sm overflow-auto border-l border-border bg-background p-4 shadow-lg">
         <div className="flex justify-end"><Button type="button" variant="outline" size="sm" onClick={closePanel}>Close</Button></div>
         <h2 className="mt-3 text-base font-semibold">{current.name}</h2>
         {currentPart?.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={currentPart.preview} fallbackSource={null} /></div> : null}
@@ -240,7 +273,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
         {current.itemId ? <PartSourcingControl target={{ itemId: current.itemId }} value={current.partType ?? (current.purchased ? "cots" : "custom")} onSuccess={() => markReviewed([current.itemId!])} className="mt-3" /> : null}
         {/placeholder/i.test(current.name) && current.partType !== "reference" && current.itemId ? <Button type="button" variant="outline" size="sm" className="mt-2" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set([current.key]))}>Suggested: Reference · Accept</Button> : null}
         <p className="mt-2 text-xs text-muted-foreground">{current.partType === "reference" ? "Reference: for fit only; excluded from BOM and quotes." : current.purchased ? "COTS: purchased and included on the BOM; excluded from machining quotes." : "Custom: made to drawing, included on the BOM and quoted."}</p>
-        <p className="mt-3 text-xs"><Link className="underline underline-offset-2" to={`/assemblies/${encodeURIComponent(jobId)}`}>Back to assembly</Link></p>
+        <p className="mt-3 text-xs"><Link className="underline underline-offset-2" to={buildAppAwareHref(`/assemblies/${encodeURIComponent(jobId)}`, new URLSearchParams(location.search).get("app") === "ios" ? "ios" : null)} onClick={closePanel}>Back to assembly</Link></p>
         <div className="mt-4 flex items-center gap-3 text-sm"><Button type="button" variant="outline" size="sm" disabled={currentIndex === 0} onClick={() => openLine(data.lines[currentIndex - 1].key)}>Previous part</Button><span>{currentIndex + 1} of {data.lines.length}</span><Button type="button" variant="outline" size="sm" disabled={currentIndex === data.lines.length - 1} onClick={() => openLine(data.lines[currentIndex + 1].key)}>Next part</Button></div>
       </aside> : null}
       {data.warnings.length > 0 ? (

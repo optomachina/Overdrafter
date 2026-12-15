@@ -6,6 +6,12 @@ alter table public.items add constraint items_custom_or_cots_override_check chec
 alter table public.jobs drop constraint jobs_custom_or_cots_override_check;
 alter table public.jobs add constraint jobs_custom_or_cots_override_check check (custom_or_cots_override is null or custom_or_cots_override in ('custom', 'cots'));
 
+
+comment on column public.items.custom_or_cots_override is
+  'User-selected Custom or COTS. When set, wins over is_purchased and survives re-imports.';
+comment on column public.jobs.custom_or_cots_override is
+  'User-selected Custom or COTS for a plain-upload part. Null means Custom. COTS jobs are not sent for fabrication quotes.';
+
 create or replace function public.api_set_custom_or_cots(
   p_selection text,
   p_item_id uuid default null,
