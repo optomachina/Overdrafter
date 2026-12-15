@@ -20,8 +20,8 @@ Instead the job mints an installation token from the existing repo secret
 `OVERDRAFTER_VERIFIER_APP_KEY` and variable `OVERDRAFTER_VERIFIER_APP_ID`,
 then posts `overdrafter.verdict/v1` comments through
 `scripts/emit-verdict.mjs`. Reviewer comments start with the Architect header
-the gate requires; verifier ids are `cloud-qa`, `opus-reviewer` and
-`sonnet-reviewer`.
+the gate requires; verifier ids are `cloud-qa`, `opus-reviewer`,
+`sonnet-reviewer`, `opus-reviewer-2` and `codex-reviewer`.
 
 The verifier App token is minted only in this job and is never passed to
 `anthropics/claude-code-action`.
@@ -63,9 +63,37 @@ merge.
 A PR that matches a sensitive path gets an Opus review, and `ovd-merge-gate` also needs a
 distinct Sonnet review (`opus_not_pass`, `sonnet_not_pass`), so the job runs both seats on
 the same prompt and posts `opus-reviewer` and `sonnet-reviewer` verdicts. Other PRs get
-Sonnet only. A sensitive PR whose Built-by line names a Claude builder runs the second seat as a separate fresh-session Opus review instead of Sonnet (OVD-1276); it posts as `opus-reviewer-2` with its own `Reviewer-Run` id (`gha-<run id>-opus2`), and the gate accepts the two distinct fresh Opus passes in place of Opus plus Sonnet. The gate blocks on any entry in `findings` whatever its severity, so the
-reviewer prompt asks for high and medium problems as findings and for low and info
-observations as notes. A seat that returns nothing is logged; the other verdicts still post.
+Sonnet only. A sensitive PR whose Built-by line names a Claude builder runs the second seat as a separate fresh-session Opus review instead of Sonnet (OVD-1276); it posts as `opus-reviewer-2` with its own `Reviewer-Run` id (`gha-<run id>-opus2`), and the gate accepts the two distinct fresh Opus passes in place of Opus plus Sonnet. The gate counts a PASS_NOTES
+that carries only low or medium findings and notes as a pass, and blocks on a high finding or
+high note, a FAIL or `CHANGES_REQUIRED`, or a plain PASS that carries findings. So the reviewer
+prompt asks for problems that must change before merge as high findings with
+`CHANGES_REQUIRED`, and lets PASS_NOTES carry non-blocking low and medium findings and notes.
+`parse.mjs` promotes a passing seat to `CHANGES_REQUIRED` only when a finding is high. A seat
+that returns nothing is logged; the other verdicts still post.
+
+## Codex seat (cross-family review of Claude-built PRs)
+
+When every Built-by family is `claude` (`prepare.mjs` output `codex_seat`), the job also runs a
+Codex review after the Claude seats: `codex-review.sh` installs the pinned `@openai/codex`
+(0.162.1) and `codex-review.mjs` runs `codex exec` read-only (sandbox `read-only`, web search off, ephemeral, no
+user config or rules) in the PR head checkout, with the same review prompt plus the base...head
+diff from the emit repo, and the seat schema (`seat.schema.json`, made strict for the OpenAI
+API). It writes `$RUNNER_TEMP/review-codex.json` (`{}` when unavailable), and the post step
+posts it as `Architect review (codex) @ <sha>` with verifier id `codex-reviewer` and model
+family `codex`, deduped per head like the other seats. A Codex-built or mixed build keeps its
+Claude review only.
+
+The seat is dormant until a repository secret named `OPENAI_API_KEY` exists: without it the
+script writes `{}` and exits 0, and nothing is posted. The secret is passed only to that step
+(and only to the `codex` process, as `CODEX_API_KEY`); the Claude steps never see it and the
+Codex step gets no GitHub or verifier App token. The step has `continue-on-error`, so a Codex
+failure never blocks the Claude verdicts.
+
+In `ovd-merge-gate` a counted Codex PASS or PASS_NOTES at the exact head, on a Claude-only build,
+excuses only `reviewer_same_family` for the Claude reviewers; the Opus and Sonnet seat rules
+are unchanged. A Codex `CHANGES_REQUIRED` blocks like any reviewer FAIL. A Codex review run on
+a box (outside this workflow) is advisory only: only `overdrafter-verifier[bot]` verdicts count,
+and that App's key exists only in GitHub secrets.
 
 ## One verdict per seat and head
 
@@ -92,6 +120,8 @@ Add one new repository secret (do not replace the verifier App key):
 The token can expire; generate a fresh one with `claude setup-token` and
 update the secret.
 
+Optional: add `OPENAI_API_KEY` (an OpenAI API key) to turn on the Codex seat.
+
 Already present, not changed by this PR:
 
 - `OVERDRAFTER_VERIFIER_APP_KEY` (secret)
@@ -99,11 +129,12 @@ Already present, not changed by this PR:
 
 ## What this does not do
 
-- It does not loosen or edit `ovd-merge-gate`.
+- It does not change the `ovd-merge-gate` seat rules (see the Codex seat above for the one
+  same-family exception).
 - It does not skip QA for `tier:low`. The mini runner did; the gate requires a
   QA PASS with green checks at every tier, so a skip would leave those PRs
   unmergeable.
-- There is no Codex fallback. No OpenAI/Codex Actions secret exists in this
-  repository, so a clean hosted path was not available.
+- The Codex seat is no fallback for a Claude seat: it fills no seat, and it stays dormant
+  until the `OPENAI_API_KEY` secret is added.
 - It never merges, never approves, never prints secret or env values, and
   never touches prod.

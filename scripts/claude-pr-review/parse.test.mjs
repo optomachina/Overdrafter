@@ -207,6 +207,12 @@ describe("coerceSeat", () => {
     expect(seat.infra).toBe(true);
     expect(seat.verdict).toBeNull();
   });
+
+  it("turns a PASS with findings into PASS_NOTES and tags findings with the seat's family", () => {
+    const raw = { verdict: "PASS", notes: [], findings: [{ severity: "medium", file: "a.mjs", line: 1, message: "m" }] };
+    expect(coerceSeat(raw, "reviewer")).toMatchObject({ verdict: "PASS_NOTES", findings: [{ model: "claude" }] });
+    expect(coerceSeat(raw, "reviewer", "codex")).toMatchObject({ verdict: "PASS_NOTES", findings: [{ model: "codex" }] });
+  });
 });
 
 describe("emptyPayloadsResult", () => {

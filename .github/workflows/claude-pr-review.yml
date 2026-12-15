@@ -56,7 +56,7 @@ jobs:
     name: Claude QA and review
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout trusted scripts
@@ -181,7 +181,7 @@ jobs:
           This PR's sensitive classes (from docs/sensitive-paths.json on the default branch): ${CLASSES:-none}.
           Check correctness, security (secrets, permissions, injection, RLS, token scope), workflow safety, tests that prove the behavior, and scope creep. If this is provider_dispatch / vendor code, confirm default-off, no live spend, and no unverified UI actions.
 
-          Severity decides the verdict, because the merge gate blocks on any entry in findings, whatever its severity. List in findings only problems that must change before merge (severity high or medium) with repo-relative file and line, and use CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED). Put low and info observations in notes with a low: or info: prefix, leave findings empty, and use PASS_NOTES when that is all you have. Do not list a nit as a finding.
+          Severity decides the verdict. A problem that must change before merge is a high finding with repo-relative file and line, and the verdict is CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED); the merge gate blocks on it. PASS_NOTES may carry non-blocking low or medium findings and notes (notes with a low:, medium: or info: prefix); the gate counts it as a pass. Do not list a nit as a finding.
 
           Return only the structured output. Use verdict PASS, PASS_NOTES, or CHANGES_REQUIRED (or FAIL, which is posted as CHANGES_REQUIRED).
           PROMPT
@@ -300,6 +300,25 @@ jobs:
           DEST: ${{ format('{0}/emit', runner.temp) }}
         run: bash "$TRUSTED_ROOT/scripts/claude-pr-review/fetch-emit-repo.sh"
 
+      # Cross-family seat for a Claude-only build (prepare.mjs codex_seat): a read-only Codex
+      # review with the same prompt and seat schema, diffed from the temp repo above. Dormant
+      # until the OPENAI_API_KEY repo secret exists (writes {} and exits 0). The OpenAI key goes
+      # to this step only; no GitHub or verifier App token does.
+      - name: Codex review (cross-family seat for Claude-built PRs)
+        if: ${{ steps.prep.outputs.skip != 'true' && steps.prep.outputs.codex_seat == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          SHA: ${{ steps.prep.outputs.sha }}
+          BASE_SHA: ${{ steps.prep.outputs.base_sha }}
+          GIT_CWD: ${{ format('{0}/emit', runner.temp) }}
+          HEAD_DIR: ${{ format('{0}/head', github.workspace) }}
+          REVIEW_PROMPT: ${{ format('{0}/review-prompt.txt', runner.temp) }}
+          OUT: ${{ format('{0}/review-codex.json', runner.temp) }}
+          TRUSTED_ROOT: ${{ env.TRUSTED_ROOT }}
+        run: bash "$TRUSTED_ROOT/scripts/claude-pr-review/codex-review.sh"
+
       - name: Post verdicts as overdrafter-verifier[bot]
         if: ${{ steps.prep.outputs.skip != 'true' }}
         env:
@@ -321,5 +340,7 @@ jobs:
           FRESH: ${{ steps.prep.outputs.model == 'opus' && 'true' || 'false' }}
           SONNET_SEAT: ${{ steps.prep.outputs.sonnet_seat }}
           SECOND_SEAT: ${{ steps.prep.outputs.second_seat }}
+          CODEX_SEAT: ${{ steps.prep.outputs.codex_seat }}
+          CODEX_JSON: ${{ format('{0}/review-codex.json', runner.temp) }}
           REVIEWER_RUN: gha-${{ github.run_id }}
         run: node "$TRUSTED_ROOT/scripts/claude-pr-review/post-verdicts.mjs"

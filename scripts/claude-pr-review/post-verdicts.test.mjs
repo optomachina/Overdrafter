@@ -36,7 +36,7 @@ describe("buildPayloads", () => {
     expect(payloads[1].header).toBe(`Architect review (sonnet) @ ${SHA}\nVERDICT: PASS_NOTES\n`);
   });
 
-  it("promotes a review PASS with findings to a CHANGES_REQUIRED header over a FAIL block", () => {
+  it("promotes a review PASS with a high finding to a CHANGES_REQUIRED header over a FAIL block", () => {
     const { payloads } = buildPayloads({
       sha: SHA,
       baseSha: BASE,
@@ -111,6 +111,51 @@ describe("buildPayloads", () => {
     expect(payloads).toEqual([]);
   });
 
+  it.each(["PASS", "PASS_NOTES"])("keeps a %s seat with only low/medium findings as PASS_NOTES", (seatVerdict) => {
+    const { payloads } = buildPayloads({
+      sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
+      reviewSeat: coerceSeat({
+        verdict: seatVerdict,
+        notes: [],
+        findings: [
+          { severity: "medium", file: "scripts/x.mjs", line: 2, message: "later" },
+          { severity: "low", file: "scripts/y.mjs", line: 3, message: "nit" },
+        ],
+      }, "reviewer"),
+    });
+    expect(payloads[0]).toMatchObject({ verdict: "PASS_NOTES", headerVerdict: "PASS_NOTES" });
+    expect(payloads[0].findings.map((finding) => finding.severity)).toEqual(["medium", "low"]);
+    expect(payloads[0].notes).toEqual(["info: review notes from hosted Claude review"]);
+  });
+
+  it("never posts a plain PASS that carries findings", () => {
+    const seat = { verdict: "PASS", infra: false, notes: [], findings: [{ severity: "low", file: "a.mjs", line: 1, model: "claude", message: "" }] };
+    const { payloads } = buildPayloads({ sha: SHA, baseSha: BASE, model: "sonnet", checks: "green", reviewSeat: seat });
+    expect(payloads[0]).toMatchObject({ verdict: "PASS_NOTES", headerVerdict: "PASS_NOTES" });
+  });
+
+  it("posts a codex seat as its own reviewer with model family codex", () => {
+    const { payloads } = buildPayloads({
+      sha: SHA, baseSha: BASE, model: "opus", checks: "green", fresh: true, runId: "gha-999888777",
+      reviewSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer"),
+      codexSeat: coerceSeat({ verdict: "PASS", notes: ["low: nit"], findings: [{ severity: "medium", file: "a.mjs", line: 1, message: "m" }] }, "reviewer", "codex"),
+    });
+    expect(payloads.map((item) => item.id)).toEqual(["opus-reviewer", "codex-reviewer"]);
+    expect(payloads[1]).toMatchObject({ role: "reviewer", verdict: "PASS_NOTES", modelFamily: "codex" });
+    expect(payloads[1].findings[0].model).toBe("codex");
+    expect(payloads[1].header).toBe(`Architect review (codex) @ ${SHA}\nVERDICT: PASS_NOTES\nReviewer-Run: gha-999888777-codex\n`);
+
+    const failed = buildPayloads({
+      sha: SHA, baseSha: BASE, model: "sonnet", checks: "green",
+      codexSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [{ severity: "high", file: "a.mjs", line: 1, message: "bug" }] }, "reviewer", "codex"),
+    });
+    expect(failed.payloads[0]).toMatchObject({ id: "codex-reviewer", verdict: "FAIL", headerVerdict: "CHANGES_REQUIRED" });
+    expect(failed.payloads[0].notes).toEqual(["high: hosted Codex review requested changes; see findings"]);
+
+    // A dormant seat (OUT holds {}) posts nothing.
+    expect(buildPayloads({ sha: SHA, baseSha: BASE, model: "sonnet", checks: "green", codexSeat: coerceSeat({}, "reviewer", "codex") }).payloads).toEqual([]);
+  });
+
   it("maps a reviewer FAIL or CHANGES_REQUIRED seat to a FAIL block", () => {
     for (const seatVerdict of ["FAIL", "CHANGES_REQUIRED"]) {
       const { payloads } = buildPayloads({
@@ -139,7 +184,19 @@ describe("emitBodies", () => {
     return { dir, base, head: git("rev-parse", "HEAD") };
   }
 
-  it("emits a valid FAIL block for a review with findings instead of throwing (PR #1084 run 46582866937)", () => {
+  const emitIn = (dir, payload) => {
+    // As on the runner: findings files are written under $RUNNER_TEMP, which emit-verdict allows.
+    const previous = process.env.RUNNER_TEMP;
+    process.env.RUNNER_TEMP = mkdtempSync(join(tmpdir(), "ovd-runner-temp-"));
+    try {
+      return emitBodies({ trustedRoot: TRUSTED_ROOT, gitCwd: dir, pr: 1084, payload });
+    } finally {
+      if (previous === undefined) delete process.env.RUNNER_TEMP;
+      else process.env.RUNNER_TEMP = previous;
+    }
+  };
+
+  it("emits a valid FAIL block for a review with a high finding instead of throwing (PR #1084 run 46582866937)", () => {
     const { dir, base, head } = tempRepo();
     const payload = buildPayloads({
       sha: head, baseSha: base, model: "opus", checks: "green", fresh: true, runId: "gha-46582866937",
@@ -149,21 +206,12 @@ describe("emitBodies", () => {
         verdict: "PASS_NOTES",
         notes: ["The fix is correct."],
         findings: [
-          { severity: "medium", file: ".github/workflows/jev-pr-screen.yml", line: 53, message: "dispatch bypass" },
+          { severity: "high", file: ".github/workflows/jev-pr-screen.yml", line: 53, message: "dispatch bypass" },
           { severity: "info", file: ".github/workflows/jev-pr-screen.yml", line: 1, message: "no live proof" },
         ],
       }, "reviewer"),
     });
-    // As on the runner: findings files are written under $RUNNER_TEMP, which emit-verdict allows.
-    const previous = process.env.RUNNER_TEMP;
-    process.env.RUNNER_TEMP = mkdtempSync(join(tmpdir(), "ovd-runner-temp-"));
-    let bodies;
-    try {
-      bodies = emitBodies({ trustedRoot: TRUSTED_ROOT, gitCwd: dir, pr: 1084, payload });
-    } finally {
-      if (previous === undefined) delete process.env.RUNNER_TEMP;
-      else process.env.RUNNER_TEMP = previous;
-    }
+    const bodies = emitIn(dir, payload);
     expect(bodies.map((b) => [b.role, b.verdict])).toEqual([["verifier", "PASS_NOTES"], ["reviewer", "FAIL"]]);
     const review = bodies[1].body;
     expect(review.startsWith(`Architect review (opus) @ ${head}\nVERDICT: CHANGES_REQUIRED\n`)).toBe(true);
@@ -173,6 +221,43 @@ describe("emitBodies", () => {
     expect(validateVerdict(parsed).ok).toBe(true);
     expect(parsed.verdict).toBe("FAIL");
     expect(parsed.findings).toHaveLength(2);
+  });
+
+  it("emits a valid PASS_NOTES block for a review with only medium/info findings", () => {
+    const { dir, base, head } = tempRepo();
+    const payload = buildPayloads({
+      sha: head, baseSha: base, model: "opus", checks: "green", fresh: true, runId: "gha-46582866937",
+      ciRunUrl: "https://github.com/optomachina/Overdrafter/actions/runs/46581320428",
+      reviewSeat: coerceSeat({
+        verdict: "PASS",
+        notes: [],
+        findings: [
+          { severity: "medium", file: ".github/workflows/jev-pr-screen.yml", line: 53, message: "tighten later" },
+          { severity: "info", file: ".github/workflows/jev-pr-screen.yml", line: 1, message: "no live proof" },
+        ],
+      }, "reviewer"),
+    });
+    const [review] = emitIn(dir, payload);
+    expect(review.body.startsWith(`Architect review (opus) @ ${head}\nVERDICT: PASS_NOTES\n`)).toBe(true);
+    const parsed = JSON.parse(extractVerdictBlocks(review.body)[0]);
+    expect(validateVerdict(parsed).ok).toBe(true);
+    expect(parsed.verdict).toBe("PASS_NOTES");
+    expect(parsed.findings.map((finding) => finding.severity)).toEqual(["medium", "info"]);
+  });
+
+  it("emits a valid codex reviewer block with model family codex", () => {
+    const { dir, base, head } = tempRepo();
+    const payload = buildPayloads({
+      sha: head, baseSha: base, model: "opus", checks: "green", fresh: true, runId: "gha-46582866937",
+      ciRunUrl: "https://github.com/optomachina/Overdrafter/actions/runs/46581320428",
+      codexSeat: coerceSeat({ verdict: "PASS", notes: [], findings: [] }, "reviewer", "codex"),
+    });
+    const [review] = emitIn(dir, payload);
+    expect(review).toMatchObject({ role: "reviewer", id: "codex-reviewer", verdict: "PASS" });
+    expect(review.body.startsWith(`Architect review (codex) @ ${head}\nVERDICT: PASS\nReviewer-Run: gha-46582866937-codex\n`)).toBe(true);
+    const parsed = JSON.parse(extractVerdictBlocks(review.body)[0]);
+    expect(validateVerdict(parsed).ok).toBe(true);
+    expect(parsed.verifier).toMatchObject({ id: "codex-reviewer", model_family: "codex" });
   });
 });
 
