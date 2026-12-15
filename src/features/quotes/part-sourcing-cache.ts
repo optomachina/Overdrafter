@@ -1,0 +1,25 @@
+import type { QueryClient } from "@tanstack/react-query";
+import type { ImportedAssembly } from "@/features/quotes/api/cad-import-assembly-api";
+import type { ImportedCollectionAssembly } from "@/features/quotes/api/imported-part-collection-api";
+import type { CustomOrCots } from "@/features/quotes/part-sourcing";
+
+/**
+ * Shows a saved part type straight away in the cached assembly and imported-part reads. The refetch that
+ * follows a save can arrive many seconds later on a busy page, so the rows and counts would otherwise
+ * keep the old type until then. The refetch still runs and replaces this with the stored value.
+ */
+export function applyPartTypeToCachedReads(queryClient: QueryClient, itemIds: Iterable<string>, selection: CustomOrCots): void {
+  const ids = new Set(itemIds);
+  if (ids.size === 0) return;
+  const purchased = selection === "cots";
+  queryClient.setQueriesData<ImportedAssembly | null>({ queryKey: ["job-imported-assembly"] }, (old) =>
+    old ? { ...old, lines: old.lines.map((line) => (line.itemId && ids.has(line.itemId) ? { ...line, partType: selection, purchased } : line)) } : old,
+  );
+  const updateCollections = (old: ImportedCollectionAssembly[] | undefined) =>
+    old?.map((assembly) => ({
+      ...assembly,
+      parts: assembly.parts.map((part) => (ids.has(part.itemId) ? { ...part, partType: selection, purchased } : part)),
+    }));
+  queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-focus"] }, updateCollections);
+  queryClient.setQueriesData<ImportedCollectionAssembly[]>({ queryKey: ["imported-part-collection"] }, updateCollections);
+}

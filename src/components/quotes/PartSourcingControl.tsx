@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
+import { applyPartTypeToCachedReads } from "@/features/quotes/part-sourcing-cache";
 import type { CustomOrCots } from "@/features/quotes/part-sourcing";
 import { cn } from "@/lib/utils";
 
@@ -30,7 +31,9 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
         itemId: "itemId" in target ? target.itemId : null,
         jobId: "jobId" in target ? target.jobId : null,
       }),
-    onSuccess: async () => {
+    onSuccess: async (result, selection) => {
+      const savedItemId = "itemId" in target ? target.itemId : result?.itemId;
+      if (savedItemId) applyPartTypeToCachedReads(queryClient, [savedItemId], selection);
       onSuccess?.();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["job-imported-assembly"] }),

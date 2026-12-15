@@ -291,4 +291,36 @@ describe("focused imported part detail", () => {
     expect(await screen.findByText(/This imported part could not be loaded/)).toBeTruthy();
     expect(screen.getByText("Synthetic Assembly")).toBeTruthy();
   });
+
+  it("shows a saved part type at once, before the slow refetch returns", async () => {
+    const before = assembly(3);
+    const after = assembly(3);
+    after.lines[0] = { ...after.lines[0], partType: "reference" };
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(after); }));
+    vi.mocked(setCustomOrCots).mockResolvedValue({ selection: "reference", itemId: "item-0" });
+    renderPanel();
+    const first = (await screen.findByText("PART 000")).closest("tr")!;
+    expect(screen.getByText(/3 parts · 6 pcs/)).toBeTruthy();
+    fireEvent.click(within(first).getByRole("button", { name: "Reference" }));
+    await waitFor(() => expect(within(first).getByRole("button", { name: "Reference" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.getByText(/2 parts · 4 pcs/)).toBeTruthy();
+    expect(within(first).getByText(/excluded from BOM and quotes/)).toBeTruthy();
+    release?.();
+  });
+
+  it("shows a bulk part type change at once, before the slow refetch returns", async () => {
+    const before = assembly(3);
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(before); }));
+    vi.mocked(setCustomOrCots).mockResolvedValue({ selection: "reference" });
+    renderPanel();
+    await screen.findByText("PART 000");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 000" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 002" }));
+    fireEvent.click(within(screen.getByLabelText("Bulk actions")).getByRole("button", { name: "Reference" }));
+    await waitFor(() => expect(screen.getAllByText(/excluded from BOM and quotes/)).toHaveLength(2));
+    expect(screen.getByText(/1 part · 2 pcs/)).toBeTruthy();
+    release?.();
+  });
 });

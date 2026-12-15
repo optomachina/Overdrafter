@@ -1,6 +1,7 @@
 import { useFocusedImportedPart } from "@/features/quotes/use-focused-imported-part";
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { applyPartTypeToCachedReads } from "@/features/quotes/part-sourcing-cache";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
 import type { CustomOrCots } from "@/features/quotes/part-sourcing";
@@ -178,6 +179,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
       const missing = data.lines.filter((line) => keys.has(line.key) && !line.itemId).length;
       if (failed || missing) setBulkError(`${failed} update(s) failed; ${missing} selected row(s) have no editable part.`);
       markReviewed(targets.filter((_, index) => results[index]));
+      applyPartTypeToCachedReads(queryClient, targets.filter((_, index) => results[index]), selection);
       await Promise.all([
         ...["job-imported-assembly", "imported-part-focus", "imported-part-collection", "part-detail"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
         invalidateClientWorkspaceQueries(queryClient),
