@@ -67,10 +67,8 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
   needs wiring up. Rollout: (1) on the founder's own machine for friends and beta users;
   (2) bring your own machine, with a Windows installer that connects to the
   user's OverDrafter account. Decided December 7, 2026: OverDrafter pays for
-  the model calls by default with a per-user usage cap, and
-  "Connect your ChatGPT" is an optional path for power users who hit the cap.
-  Decision: the cap is $20 per user per month; OverDrafter pays up to that
-  amount, and after that users can connect their own ChatGPT (OVD-1237);
+  the model calls by default, and "Connect your ChatGPT" is an optional path
+  for power users who want to run on their own subscription;
   (3) virtual machines with short-term CAD
   licenses, offered as a service. This revises the December 4 statement that
   OverDrafter is not a CAD authoring tool. Linear: epic `OVD-1235` with stages
@@ -92,7 +90,7 @@ scope, and none changes a 1.0 gate or the 1.0 provider set. Detail is in
   `docs/chatgpt-plugin-foundation.md`) that is intended to let ChatGPT read
   authorized job and quote summaries once connected, a different direction.
   Linear: `OVD-1253` (Backlog, CAD &
-  Design Lifecycle incubator), linked to `OVD-1235` and `OVD-1237`. Other ideas
+  Design Lifecycle incubator), linked to `OVD-1235`. Other ideas
   (an OverDrafter app or connector inside ChatGPT, using the user's ChatGPT for
   reviews) are open questions, not commitments.
 - **Native CAD conversion off the Workstation (December 7, 2026, 7:21 PM).**

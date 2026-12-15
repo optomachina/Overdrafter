@@ -364,11 +364,8 @@ Rollout order:
    and beta users, once it is wired up.
 2. **Bring your own machine.** A Windows installer connects to the user's
    OverDrafter account. Decided December 7, 2026 (7:19 PM): OverDrafter pays
-   for the model calls by default, with a per-user usage cap; "Connect your
-   ChatGPT" is an optional path for power users who hit the cap and want to keep
-   going on their own subscription. Decision: the cap is $20 per user per month.
-   OverDrafter pays up to that amount; after that, users can connect their own
-   ChatGPT (OVD-1237).
+   for the model calls by default; "Connect your ChatGPT" is an optional path
+   for power users who want to run on their own subscription.
 3. **Hosted machines as a service.** Virtual machines with short-term CAD
    licenses, offered as a service.
 
@@ -438,9 +435,9 @@ plugin notes say own-site plan-funded inference needs partner approval and a
 registered client, and that identity sign-in alone grants no inference budget.
 
 It ties to the text-to-CAD rollout above: for bring-your-own-machine
-(OVD-1237), "Connect your ChatGPT" is the optional path for power users who hit
-the usage cap. Linear: OVD-1253 (Backlog, CAD & Design Lifecycle incubator),
-linked to OVD-1235 and OVD-1237.
+"Connect your ChatGPT" is the optional path for power users who want to run on
+their own subscription. Linear: OVD-1253 (Backlog, CAD & Design Lifecycle incubator),
+linked to OVD-1235.
 
 Open questions, not commitments: an OverDrafter app or connector inside
 ChatGPT; using the user's ChatGPT for reviews (design review, DFM, DFA); which

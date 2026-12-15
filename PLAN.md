@@ -495,17 +495,13 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 
 ### December 7, 2026 (7:19 PM) — Text-to-CAD model costs and ChatGPT integration
 
-- Decision: for bring-your-own-machine text-to-CAD
-  (`OVD-1237`), OverDrafter pays for model calls by default with a per-user
-  usage cap. "Connect your ChatGPT" is an optional path for power users who hit
-  the cap and want to keep going on their own subscription. Decision: the cap is
-  $20 per user per month. OverDrafter pays up to that amount; after that, users
-  can connect their own ChatGPT. The earlier open question on the cap amount and
-  period is answered.
+- Decision: for bring-your-own-machine text-to-CAD, OverDrafter pays for model
+  calls by default. "Connect your ChatGPT" is an optional path for power users
+  who want to run on their own subscription.
 - ChatGPT integration is added to the roadmap as direction, not 1.0 scope.
   Scope: signing in with ChatGPT to power the OverDrafter agent. Linear
-  `OVD-1253` (Backlog, CAD & Design Lifecycle incubator), linked to `OVD-1235`
-  and `OVD-1237`. The existing disabled ChatGPT plugin prototype
+  `OVD-1253` (Backlog, CAD & Design Lifecycle incubator), linked to `OVD-1235`.
+  The existing disabled ChatGPT plugin prototype
   (`docs/chatgpt-plugin-foundation.md`) is a different direction: ChatGPT
   reading authorized OverDrafter records once connected.
 - Open questions, not commitments: an OverDrafter app or connector inside
@@ -537,7 +533,7 @@ CAD import and PDM now in 1.0 scope and SendCutSend and OSH Cut now 1.0 gates):
 - Text-to-CAD is already prototyped and in daily use; it needs wiring
   up. Rollout: founder's own machine for friends and beta users; bring your own
   machine with a Windows installer connected to the user's OverDrafter account
-  (model calls paid by OverDrafter by default with a $20 per user per month cap, with "Connect
+  (model calls paid by OverDrafter by default, with "Connect
   your ChatGPT" optional, decided December 7, 2026; see above); virtual machines with
   short-term CAD licenses as a service. Linear epic `OVD-1235`, stages
   `OVD-1236` to `OVD-1238`. This revises the December 4 statement that
