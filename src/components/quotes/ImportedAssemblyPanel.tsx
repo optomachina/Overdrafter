@@ -4,7 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
 import type { CustomOrCots } from "@/features/quotes/part-sourcing";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { Button } from "@/components/ui/button";
 import { fetchImportedPartCollection } from "@/features/quotes/api/imported-part-collection-api";
 import { VersionHistoryPanel } from "@/features/pdm-history/VersionHistoryPanel";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
@@ -188,7 +189,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
       {selected.size >= 2 ? <div className="mt-3 flex flex-wrap items-center gap-2 text-xs" aria-label="Bulk actions">
         <span>{selected.size} selected</span>
         <label>Set part type <select aria-label="Set part type" disabled={bulkPending} defaultValue="" onChange={(event) => { const value = event.target.value as CustomOrCots; if (value) void updateSelected(value); event.target.value = ""; }}><option value="">Choose…</option><option value="custom">Custom</option><option value="cots">COTS</option><option value="reference">Reference</option></select></label>
-        <button type="button" onClick={() => setSelected(new Set())}>Clear selection</button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setSelected(new Set())}>Clear selection</Button>
         {data.lines.some((line) => selected.has(line.key) && /placeholder/i.test(line.name) && line.partType !== "reference") ? <button type="button" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set(data.lines.filter((line) => selected.has(line.key) && /placeholder/i.test(line.name) && line.partType !== "reference").map((line) => line.key)))}>Set {data.lines.filter((line) => selected.has(line.key) && /placeholder/i.test(line.name) && line.partType !== "reference").length} placeholder parts to Reference</button> : null}
         {bulkError ? <span role="alert">{bulkError}</span> : null}
       </div> : null}
@@ -206,7 +207,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
           </thead>
           <tbody>
             {shown.map((line, index) => (
-              <tr key={line.key} ref={(node) => { if (node) rows.current.set(line.key, node); else rows.current.delete(line.key); }} tabIndex={0} onClick={(event) => toggleRow(index, event.shiftKey, event.ctrlKey || event.metaKey)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleRow(index, event.shiftKey, event.ctrlKey || event.metaKey); } }} aria-selected={selected.has(line.key) || line.itemId === focusedItemId || undefined} className={cn("cursor-pointer border-b border-border/50 last:border-0", line.partType === "reference" && "text-muted-foreground opacity-60", (selected.has(line.key) || line.itemId === focusedItemId) && "bg-muted ring-1 ring-border")}>
+              <tr key={line.key} ref={(node) => { if (node) rows.current.set(line.key, node); else rows.current.delete(line.key); }} tabIndex={0} onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }} onClick={(event) => toggleRow(index, event.shiftKey, event.ctrlKey || event.metaKey)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleRow(index, event.shiftKey, event.ctrlKey || event.metaKey); } }} aria-selected={selected.has(line.key) || line.itemId === focusedItemId || undefined} className={cn("cursor-pointer border-b border-border/50 last:border-0", line.partType === "reference" && "text-muted-foreground opacity-60", (selected.has(line.key) || line.itemId === focusedItemId) && "bg-muted ring-1 ring-border")}>
                 <td onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Select ${line.name}`} checked={selected.has(line.key)} onChange={() => toggleRow(index, false, true)} /></td>
                 <td className="py-1 pr-2">
                   {line.name} {line.partType === "reference" ? <span>Reference · excluded from BOM and quotes</span> : null}
@@ -232,15 +233,15 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, reviewRequ
         </button>
       ) : null}
       {current ? <aside ref={panelRef} tabIndex={-1} aria-label="Part panel" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closePanel(); } }} className="fixed inset-y-0 right-0 z-50 w-full max-w-sm overflow-auto border-l border-border bg-background p-4 shadow-lg">
-        <button type="button" onClick={closePanel}>Close</button>
+        <div className="flex justify-end"><Button type="button" variant="outline" size="sm" onClick={closePanel}>Close</Button></div>
         <h2 className="mt-3 text-base font-semibold">{current.name}</h2>
         {currentPart?.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={currentPart.preview} fallbackSource={null} /></div> : null}
         <dl className="mt-2 space-y-1 text-sm"><div>Part number: {current.partNumber ?? "—"}</div><div>Configuration: {current.configuration ?? "—"}</div><div>Quantity: {current.quantity}</div></dl>
         {current.itemId ? <PartSourcingControl target={{ itemId: current.itemId }} value={current.partType ?? (current.purchased ? "cots" : "custom")} onSuccess={() => markReviewed([current.itemId!])} className="mt-3" /> : null}
-        {/placeholder/i.test(current.name) && current.partType !== "reference" && current.itemId ? <button type="button" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set([current.key]))}>Suggested: Reference · Accept</button> : null}
+        {/placeholder/i.test(current.name) && current.partType !== "reference" && current.itemId ? <Button type="button" variant="outline" size="sm" className="mt-2" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set([current.key]))}>Suggested: Reference · Accept</Button> : null}
         <p className="mt-2 text-xs text-muted-foreground">{current.partType === "reference" ? "Reference: for fit only; excluded from BOM and quotes." : current.purchased ? "COTS: purchased and included on the BOM; excluded from machining quotes." : "Custom: made to drawing, included on the BOM and quoted."}</p>
-        <p className="mt-3 text-xs"><a className="underline" href={`/assemblies/${encodeURIComponent(jobId)}`}>Back to assembly</a></p>
-        <div className="mt-4 flex items-center gap-3 text-sm"><button type="button" disabled={currentIndex === 0} onClick={() => openLine(data.lines[currentIndex - 1].key)}>Previous part</button><span>{currentIndex + 1} of {data.lines.length}</span><button type="button" disabled={currentIndex === data.lines.length - 1} onClick={() => openLine(data.lines[currentIndex + 1].key)}>Next part</button></div>
+        <p className="mt-3 text-xs"><Link className="underline underline-offset-2" to={`/assemblies/${encodeURIComponent(jobId)}`}>Back to assembly</Link></p>
+        <div className="mt-4 flex items-center gap-3 text-sm"><Button type="button" variant="outline" size="sm" disabled={currentIndex === 0} onClick={() => openLine(data.lines[currentIndex - 1].key)}>Previous part</Button><span>{currentIndex + 1} of {data.lines.length}</span><Button type="button" variant="outline" size="sm" disabled={currentIndex === data.lines.length - 1} onClick={() => openLine(data.lines[currentIndex + 1].key)}>Next part</Button></div>
       </aside> : null}
       {data.warnings.length > 0 ? (
         <ul className="mt-3 list-disc pl-4 text-xs text-muted-foreground">
