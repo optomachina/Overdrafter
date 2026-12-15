@@ -2078,6 +2078,53 @@ describe("enforced automerge gates", () => {
     expect(errors({commitStatuses:{sha:HEAD,statuses:[jevStatus(),jevStatus(HEAD,"risky","risky")]}})).toContain("jev_not_pass");
   });
 
+  const lowConfidence = (tier, jevTier, confidence = 0.3) => ({...jevStatus(HEAD,tier,jevTier), description:buildMarkerDescription({tier,jevTier,confidence,model:"jev-1.13.0",questionHash:"1234abcd",stateHash:"x".repeat(43)})});
+
+  it("an uncertain Jev screen recorded as normal at low confidence passes", () => {
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("normal","normal")]}})).toEqual([]);
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("normal","normal",0)]}})).toEqual([]);
+    expect(decision({commitStatuses:{sha:HEAD,statuses:[lowConfidence("normal","normal")]}}).tier).toBe("normal");
+  });
+
+  it("a low-confidence risky Jev tier, or no marker (failed call, deterministic risky), still blocks", () => {
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("risky","risky")]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[lowConfidence("normal","normal"),lowConfidence("risky","risky")]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[{...lowConfidence("normal","normal"),creator:{login:"optomachina"}}]}})).toContain("jev_not_pass");
+    expect(errors({commitStatuses:{sha:HEAD,statuses:[{...lowConfidence("normal","normal"),description:"v3 tier=low jev=normal c=0.3"}]}})).toContain("jev_not_pass");
+  });
+
+  describe("PASS_NOTES findings", () => {
+    const finding = (severity) => ({severity,file:"src/a.ts",line:3,summary:`${severity} item`});
+    const withReviewer = (value) => [posted(verdict()), posted(value), posted(verdict({role:"reviewer",family:"opus"}))];
+
+    it.each([["low"],["medium"],["low","medium"]])("a reviewer PASS_NOTES with %s findings passes", (...severities) => {
+      const comments = withReviewer(verdict({role:"reviewer",result:"PASS_NOTES",findings:severities.map(finding)}));
+      expect(errors({comments})).toEqual([]);
+      expect(decision({comments}).automerge).toBe("eligible");
+    });
+
+    it("a QA PASS_NOTES with a medium finding and low notes passes", () => {
+      const comments = [posted(verdict({result:"PASS_NOTES",findings:[finding("medium")],notes:["low: fine"]})), ...passingComments().slice(1)];
+      expect(errors({comments})).toEqual([]);
+    });
+
+    it("a high finding or a high note on PASS_NOTES still blocks", () => {
+      const high = withReviewer(verdict({role:"reviewer",result:"PASS_NOTES",findings:[finding("medium"),finding("high")]}));
+      expect(errors({comments:high})).toContain("actionable_findings");
+      const highNote = withReviewer(verdict({role:"reviewer",result:"PASS_NOTES",notes:["high: must fix"],findings:[finding("low")]}));
+      expect(errors({comments:highNote})).toEqual(expect.arrayContaining(["no_review_on_head","actionable_findings"]));
+      const qaHigh = [posted(verdict({result:"PASS_NOTES",findings:[finding("high")]})), ...passingComments().slice(1)];
+      expect(errors({comments:qaHigh})).toContain("actionable_findings");
+    });
+
+    it("a plain PASS carrying findings, or a FAIL, still blocks", () => {
+      expect(errors({comments:withReviewer(verdict({role:"reviewer",result:"PASS",findings:[finding("low")]}))})).toContain("actionable_findings");
+      const fail = errors({comments:withReviewer(verdict({role:"reviewer",result:"FAIL",notes:["medium: x"],findings:[finding("low")]}))});
+      expect(fail).toEqual(expect.arrayContaining(["actionable_findings","architect_changes_required"]));
+    });
+  });
+
   it.each(["model=other-model", "screener=other-writer"])("rejects a marker with %s", (replacement) => {
     const status=jevStatus();
     const key=replacement.split("=")[0];
@@ -2475,6 +2522,43 @@ describe("Architect verdict header (ruling on checklist item 6, PR #993 comment 
       expect(errors({prBody:CLAUDE_BUILT,comments})).toContain("reviewer_same_family");
       const codex = posted(verdict({role:"reviewer",family:"codex"}),{header:architectHeader(verdict({role:"reviewer",family:"codex"}),FRESH)});
       expect(errors({comments:[...sensitive().comments,codex]})).toContain("reviewer_same_family");
+    });
+
+    describe("cross-family Codex review", () => {
+      const codexVerdict = (options = {}) => {
+        const value = verdict({role:"reviewer",family:"codex",...options});
+        value.verifier.id = "codex-reviewer";
+        return value;
+      };
+      const codex = (options = {}, postOptions = {}) => posted(codexVerdict(options), postOptions);
+      /** Same-family codes with a non-fresh Opus (blocked as same family) plus the given extra comments. */
+      const sameFamily = (prBody, extra) => errors({prBody,comments:[...withOpus().comments,...extra]});
+
+      it("a trusted Codex PASS or PASS_NOTES at the head excuses Claude same-family review of a Claude-only build", () => {
+        expect(sameFamily(CLAUDE_BUILT,[])).toContain("reviewer_same_family");
+        expect(sameFamily(CLAUDE_BUILT,[codex()])).not.toContain("reviewer_same_family");
+        expect(sameFamily(CLAUDE_BUILT,[codex({result:"PASS_NOTES",findings:[{severity:"medium",file:"src/a.ts",summary:"later"}]})])).not.toContain("reviewer_same_family");
+        expect(sameFamily("Built-by: bot=architect model=model:claude-opus; bot=designer model=model:claude-sonnet",[codex()])).not.toContain("reviewer_same_family");
+      });
+
+      it("a failing, high, stale, untrusted or edited Codex review excuses nothing", () => {
+        const high = codex({result:"PASS_NOTES",findings:[{severity:"high",file:"src/a.ts",summary:"bug"}]});
+        const stale = codex({sha:OLD});
+        const other = codex({login:"mallory"});
+        const edited = codex({}, {edited:true});
+        for (const extra of [[codex({result:"FAIL",notes:["high: no"]})],[high],[stale],[other],[edited]]) {
+          expect(sameFamily(CLAUDE_BUILT,extra)).toContain("reviewer_same_family");
+        }
+        // A newer Codex CHANGES_REQUIRED hides an older Codex PASS.
+        expect(sameFamily(CLAUDE_BUILT,[codex(),codex({result:"FAIL",notes:["high: no"]})])).toContain("reviewer_same_family");
+      });
+
+      it("never applies when a Codex or unattributed builder is involved, and never fills a seat", () => {
+        expect(sameFamily("Built-by: bot=engineer model=model:codex; bot=architect model=model:claude-opus",[codex()])).toContain("reviewer_same_family");
+        expect(sameFamily("Built-by: bot=engineer model=model:codex",[codex()])).toContain("reviewer_same_family");
+        // Seats stay: a Codex PASS replaces neither the Opus nor the Sonnet seat.
+        expect(errors({prBody:CLAUDE_BUILT,comments:[posted(verdict()),codex(),approvalComment()]})).toEqual(expect.arrayContaining(["opus_not_pass","sonnet_not_pass"]));
+      });
     });
 
     it("is never the only independent review on a sensitive PR", () => {

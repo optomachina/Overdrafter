@@ -768,9 +768,11 @@ export function jevGate(snapshot, sha, { writers = ALLOWED_AUTHORS, excluded = [
   const markers = statuses.map((status) => status.state === "success"
     && typeof status.url === "string" && status.url.endsWith(`/statuses/${sha}`)
     ? parseMarkerDescription(status.description) : null);
-  // A rejected/risky marker cannot be hidden by an older or weaker success.
+  // A rejected/risky marker cannot be hidden by an older or weaker success. A low confidence
+  // is no rejection: jev-pr-screen writes an uncertain answer only as jevTier normal, and only
+  // when neither Jev's choice nor the final tier is risky (markerFields).
   if (!markers.length || markers.some((marker) => marker?.model !== JEV_MODEL || marker.screener !== SCREENER_ID
-      || marker.jevTier === "risky" || marker.confidence < 0.5)) return { ok: false, tier: null };
+      || marker.jevTier === "risky")) return { ok: false, tier: null };
   const tiers = ["low", "normal", "risky"];
   return { ok: true, tier: tiers[Math.max(...markers.map((marker) => tiers.indexOf(marker.tier)))] };
 }
@@ -830,19 +832,25 @@ const reviewModel = (entry) => {
 
 const fromVerifierBot = (entry) => inList(APP_TRUSTED_VERIFIERS, lower(entry.author));
 
-/** Trusted verdicts with findings at the head (or an equal diff_id) need disposition at a new head. */
+/**
+ * PASS_NOTES with no high finding or high note: its low/medium findings and notes are
+ * non-blocking. A plain PASS carrying findings, a FAIL and any high item still block.
+ */
+const nonBlockingNotes = (verdict) => verdict.verdict === "PASS_NOTES" && !isHigh(verdict);
+
+/** Trusted verdicts with blocking findings at the head (or an equal diff_id) need disposition at a new head. */
 function findingReasons(entries, input) {
   return entries
     .filter((entry) => fromVerifierBot(entry) && (entry.verdict.sha === input.headSha || entry.verdict.diff_id === input.headDiffId))
-    .filter((entry) => list(entry.verdict.findings).length)
+    .filter((entry) => list(entry.verdict.findings).length && !nonBlockingNotes(entry.verdict))
     .map((entry) => ({ code: "actionable_findings", detail: `trusted comment ${entry.comment_id} has findings that require disposition at a new head` }));
 }
 
-/** A clean, verified, thread-free trusted PASS at exactly this SHA. */
+/** A clean (no findings, or PASS_NOTES without a high item), verified, thread-free trusted PASS at exactly this SHA. */
 const exactPass = (entry, input) => fromVerifierBot(entry)
   && entry.verdict.sha === input.headSha && PASSING.has(entry.verdict.verdict)
   && (entry.verdict.role !== "reviewer" || architectHeaderMatches(entry))
-  && !isHigh(entry.verdict) && list(entry.verdict.findings).length === 0
+  && !isHigh(entry.verdict) && (list(entry.verdict.findings).length === 0 || nonBlockingNotes(entry.verdict))
   && entry.verdict.readiness?.open_threads === 0
   && entry.verdict.readiness?.conflicts === 0
   && evidenceVerified(entry.verdict, input.verifiedEvidence);
@@ -911,14 +919,31 @@ function builderFamilies(prBody) {
 }
 
 /**
+ * A counted cross-family review of a Claude-only build: a trusted Codex reviewer PASS or
+ * PASS_NOTES at this exact head (exact holds only exactPass entries that are their model's
+ * newest App verdict), on a PR whose attributed Built-by families are all claude. A Codex
+ * FAIL/CHANGES_REQUIRED, a stale or other-author Codex verdict, or any Codex builder never qualifies.
+ */
+function codexCrossFamilyPass(exact, input) {
+  const families = builderFamilies(input.prBody);
+  if (builderAttribution(input.prBody).problem !== null || families.length === 0 || families.some((family) => family !== "claude")) return false;
+  return exact.some((entry) => entry.verdict.role === "reviewer" && entry.verdict.verifier?.model_family === "codex"
+    && entry.header?.model === "codex" && exactPass(entry, input));
+}
+
+/**
  * The builder's model family never reviews its own work. The gate cannot see
- * fresh-session evidence, so a same-family reviewer PASS blocks (fail closed).
+ * fresh-session evidence, so a same-family reviewer PASS blocks (fail closed),
+ * unless a counted Codex review covers a Claude-only build (codexCrossFamilyPass):
+ * that excuses only this reason for Claude reviewers; the seat rules stay.
  */
 function sameFamilyReasons(exact, input) {
   const families = builderFamilies(input.prBody);
+  const codexCovers = codexCrossFamilyPass(exact, input);
   return exact
     .filter((entry) => entry.verdict.role === "reviewer" && families.includes(entry.verdict.verifier?.model_family))
     .filter((entry) => !freshClaudeOpus(entry, families, buildTrail(input)))
+    .filter((entry) => !(codexCovers && entry.verdict.verifier?.model_family === "claude"))
     .map((entry) => ({ code: "reviewer_same_family", detail: `reviewer comment ${entry.comment_id} is from the builder's model family ${entry.verdict.verifier.model_family}` }));
 }
 
@@ -1096,7 +1121,7 @@ export function evaluate(given = {}) {
   const reasons = [];
   const builders = [input.prAuthor, ...list(input.commits).flatMap((commit) => [commit?.author?.login, commit?.committer?.login])];
   const jev = jevGate(input.commitStatuses, input.headSha, { writers: input.jevWriters ?? ALLOWED_AUTHORS, excluded: builders });
-  if (!jev.ok) reasons.push({ code: "jev_not_pass", detail: "missing, no_verdict, stale, uncertain, risky or non-independent jev-pr-screen marker (a marker from the PR author, a committer or the merger never counts)" });
+  if (!jev.ok) reasons.push({ code: "jev_not_pass", detail: "missing, malformed, stale, risky or non-independent jev-pr-screen marker (no marker is written for a failed Jev call or a risky uncertain one; a marker from the PR author, a committer or the merger never counts)" });
   const held = heldCategories(input.changedFiles, input.classification);
   for (const category of held) reasons.push({ code: `held:${category}`, detail: `held category ${category} requires Blaine's separate operation` });
   // Opus is required only on sensitive (high-risk) PRs: those whose changed paths match
