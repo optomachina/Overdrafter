@@ -29,24 +29,30 @@ jobs:
           node-version: 20
       - name: Install psql
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
-      - name: Export migration ledger
+      - name: Export migration ledger and compare
         env:
           LEDGER_URL: ${{ secrets.OVD_PROD_MIGRATION_LEDGER_URL }}
         run: |
-          if [ -z "$LEDGER_URL" ]; then echo "::error::ledger secret is not configured"; exit 2; fi
+          unavailable() {
+            printf '{\n  "status": "ledger-unavailable",\n  "error": "%s"\n}\n' "$1" > migration-drift.json
+            cat migration-drift.json
+            echo "::error::migration ledger was unavailable or invalid: $1"
+            exit 2
+          }
+          [ -n "$LEDGER_URL" ] || unavailable "ledger secret is not configured"
+          # libpq uses the last sslmode it sees, so appending one forces TLS
+          # whatever the secret contains.
           case "$LEDGER_URL" in
-            *sslmode=require*|*sslmode=verify-ca*|*sslmode=verify-full*) ;;
-            *) echo "::error::ledger connection must require TLS"; exit 2 ;;
+            *\?*) url="$LEDGER_URL&sslmode=require" ;;
+            *) url="$LEDGER_URL?sslmode=require" ;;
           esac
-          psql "$LEDGER_URL" -v ON_ERROR_STOP=1 -At -c "select version from supabase_migrations.schema_migrations order by version" > ledger.txt
-      - name: Compare migrations with the ledger
-        run: |
+          psql "$url" -v ON_ERROR_STOP=1 -At -c "select version from supabase_migrations.schema_migrations order by version" > ledger.txt 2> psql-error.txt || { head -n 1 psql-error.txt >&2; unavailable "ledger export failed"; }
           set +e
           node scripts/migration-drift.mjs supabase/migrations --ledger ledger.txt > migration-drift.json
           status=$?
           set -e
           cat migration-drift.json
-          if [ "$status" -eq 1 ]; then echo "::error::committed migrations are missing from the production ledger"; fi
+          if [ "$status" -eq 1 ]; then echo "::error::committed migrations and the production ledger disagree (see missing and extra in the report)"; fi
           if [ "$status" -eq 2 ]; then echo "::error::migration ledger was unavailable or invalid"; fi
           exit "$status"
       - name: Upload drift report
