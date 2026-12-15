@@ -1508,6 +1508,7 @@ describe("ClientPart", () => {
     fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
     expect(await screen.findByRole("complementary", { name: "Part panel" })).toHaveTextContent("Bracket");
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Comments" }), { button: 0 });
+    expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "false");
     fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true"));
   });
