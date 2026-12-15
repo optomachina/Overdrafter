@@ -14,15 +14,34 @@ function check(entries: Entry[], sources: Record<string, string>): string[] {
   const assertions = new Map<string, Set<string>>();
   for (const [file, text] of Object.entries(sources)) {
     const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    function visit(node: ts.Node, skipped = false) {
+    const containsSkip = (node: ts.Node): boolean =>
+      (ts.isCallExpression(node) && /^(?:test|it)\.(?:skip|fixme)$/.test(node.expression.getText(tree))) ||
+      ts.forEachChild(node, containsSkip) === true;
+    const hasFixture = (node: ts.CallExpression): boolean => node.arguments.some((arg) => {
+      if (ts.isStringLiteral(arg)) return /(?:^|\s)@fixture(?:\s|$)/.test(arg.text);
+      if (!ts.isObjectLiteralExpression(arg)) return false;
+      return arg.properties.some((property) => ts.isPropertyAssignment(property) && property.name.getText(tree) === "tag" &&
+        (ts.isStringLiteral(property.initializer) ? property.initializer.text === "@fixture" :
+          ts.isArrayLiteralExpression(property.initializer) && property.initializer.elements.some((element) => ts.isStringLiteral(element) && element.text === "@fixture")));
+    });
+      const scopeSkip = (n: ts.Node): boolean => {
+        if (ts.isCallExpression(n)) {
+          const call = n.expression.getText(tree);
+          if (/^(?:test|it)\.(?:skip|fixme)$/.test(call)) return true;
+          if (/^(?:test|it)(?:\.(?:skip|fixme|only))?$/.test(call) || /describe/.test(call)) return false;
+        }
+        return ts.forEachChild(n, scopeSkip) === true;
+      };
+    function visit(node: ts.Node, skipped = false, fixture = false) {
       if (ts.isCallExpression(node)) {
         const name = node.expression.getText(tree);
-        const isSkip = /^(?:test|it|describe)(?:\.describe)?\.(?:skip|fixme)$/.test(name);
-        skipped ||= isSkip;
-        const containsSkip = (n: ts.Node): boolean =>
-          (ts.isCallExpression(n) && /^(?:test|it)\.(?:skip|fixme)$/.test(n.expression.getText(tree))) ||
-          ts.forEachChild(n, containsSkip) === true;
-        if (!skipped && /^(?:test|it)$/.test(name) && !node.arguments.slice(1).some(containsSkip) && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
+        const isDescribe = /^(?:(?:test|it)\.)?describe(?:\.(?:skip|fixme|only))?$/.test(name);
+        if (isDescribe) {
+          const body = node.arguments.find((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
+          skipped ||= /\.(?:skip|fixme|only)$/.test(name) || (!!body && scopeSkip(body.body));
+          fixture ||= hasFixture(node);
+        }
+        if (!skipped && /^(?:test|it)$/.test(name) && (fixture || hasFixture(node)) && !node.arguments.slice(1).some(containsSkip) && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
           if (!assertions.has(file)) assertions.set(file, new Set());
           assertions.get(file)!.add(node.arguments[0].text);
         }
@@ -36,9 +55,9 @@ function check(entries: Entry[], sources: Record<string, string>): string[] {
         }
         literals(node.initializer);
       }
-      ts.forEachChild(node, (child) => visit(child, skipped));
+      ts.forEachChild(node, (child) => visit(child, skipped, fixture));
     }
-    visit(tree);
+    visit(tree, scopeSkip(tree));
   }
   for (const entry of entries) {
     if (!entry.id || !/^[a-z0-9-]+$/.test(entry.id) || ids.has(entry.id)) errors.push(`invalid or duplicate id: ${entry.id}`);
@@ -65,9 +84,24 @@ describe("control map", () => {
   const control = '<button data-control-id="example" />';
   it("rejects unmapped controls", () => expect(check([], { "src/a.tsx": control })).toContain("unmapped control: example"));
   it("rejects missing assertions", () => expect(check([entry], { "src/a.tsx": control })).toContain("missing assertion: example"));
-  it("rejects skipped assertions", () => {
-    for (const skipped of ['test.skip("works", () => {})', 'it.skip("works", () => {})', 'test.fixme("works", () => {})', 'test.describe.skip("group", () => { test("works", () => {}) })', 'test("works", () => { test.skip(); })']) {
+  it("rejects skipped or focused assertions and enclosing skips", () => {
+    for (const skipped of [
+      'test.skip("works", { tag: "@fixture" }, () => {})', 'it.fixme("works", { tag: "@fixture" }, () => {})',
+      'test.only("works", { tag: "@fixture" }, () => {})',
+      'test.describe.skip("group", { tag: "@fixture" }, () => { test("works", () => {}) })',
+      'test.describe("group", { tag: "@fixture" }, () => { test.skip(); test("works", () => {}) })',
+      ...["beforeEach", "beforeAll"].flatMap((hook) => ["skip", "fixme"].map((modifier) =>
+        `test.describe("group", { tag: "@fixture" }, () => { test.${hook}(() => { test.${modifier}(); }); test("works", () => {}) })`)),
+      'test("works", { tag: "@fixture" }, () => { test.skip(); })',
+      'test.beforeEach(() => { test.fixme(); }); test("works", { tag: "@fixture" }, () => {})',
+    ]) {
       expect(check([entry], { "src/a.tsx": control, "journey.ts": skipped })).toContain("missing assertion: example");
+    }
+  });
+  it("requires the fixture lane", () => {
+    expect(check([entry], { "src/a.tsx": control, "journey.ts": 'test("works", () => {})' })).toContain("missing assertion: example");
+    for (const source of ['test("works", { tag: "@fixture" }, () => {})', 'test.describe("group", { tag: ["@fixture"] }, () => { test("works", () => {}) })']) {
+      expect(check([entry], { "src/a.tsx": control, "journey.ts": source })).toEqual([]);
     }
   });
 });
