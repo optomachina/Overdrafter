@@ -31,7 +31,11 @@ export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemI
   }));
   if (ids.size === 0) return;
   // A read that started before the save could otherwise land afterwards and put the old type back.
-  await Promise.all(["job-imported-assembly", "imported-part-focus", "imported-part-collection"].map((key) => queryClient.cancelQueries({ queryKey: [key], predicate: (query) => query.state.data !== undefined })));
+  const keys = ["job-imported-assembly", "imported-part-focus", "imported-part-collection"];
+  // A first read with nothing cached yet is restarted after it is cancelled, so its view does not stay empty.
+  const firstReads = queryClient.getQueryCache().findAll({ predicate: (query) => keys.includes(String(query.queryKey[0])) && query.state.data === undefined && query.state.fetchStatus === "fetching" });
+  await Promise.all(keys.map((key) => queryClient.cancelQueries({ queryKey: [key] })));
+  for (const query of firstReads) void query.fetch().catch(() => undefined);
   const purchased = selection === "cots";
   queryClient.setQueriesData<ImportedAssembly | null>({ queryKey: ["job-imported-assembly"] }, (old) =>
     old ? { ...old, lines: old.lines.map((line) => (line.itemId && ids.has(line.itemId) ? { ...line, partType: selection, purchased } : line)) } : old,
