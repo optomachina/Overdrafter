@@ -1286,8 +1286,8 @@ export function evaluate(given = {}) {
     ...requiredCheckReasons(input.requiredChecks, input.headSha),
   );
   if (!threadsResolved(input.reviewThreads, input.headSha)) reasons.push({ code: "threads_unresolved", detail: "review threads are unresolved, unknown or stale" });
-  // Sensitive-list work keeps its approval_missing reasons: Blaine's per-head
-  // approval record is never waived (council 6538642259, Opus 6534928475 finding 1).
+  // Sensitive-list work keeps its approval_missing reasons: the per-head approval
+  // record is waived only for additive column migrations (AGENTS.md held categories).
   summary.reasons = dedupeReasons([...summary.reasons.filter((reason) => !(additiveFiles.length && ["approval_missing:schema", "approval_missing:migrations"].includes(reason.code))), ...reasons]);
   summary.gate = summary.reasons.length ? "fail" : "pass";
   summary.automerge = summary.gate === "pass" ? "eligible" : "blocked";
