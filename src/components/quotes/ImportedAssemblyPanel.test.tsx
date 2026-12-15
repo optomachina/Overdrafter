@@ -323,4 +323,30 @@ describe("focused imported part detail", () => {
     expect(screen.getByText(/1 part · 2 pcs/)).toBeTruthy();
     release?.();
   });
+
+  it("keeps a newer row change when an overlapping bulk save finishes later", async () => {
+    const before = assembly(3);
+    let release: (() => void) | undefined;
+    fetchAssembly.mockResolvedValueOnce(before).mockImplementation(() => new Promise((resolve) => { release = () => resolve(before); }));
+    let releaseBulk: (() => void) | undefined;
+    vi.mocked(setCustomOrCots).mockImplementation(async ({ itemId, selection }) => {
+      if (itemId === "item-2") await new Promise<void>((resolve) => { releaseBulk = resolve; });
+      return { selection, itemId: itemId ?? undefined };
+    });
+    renderPanel();
+    await screen.findByText("PART 000");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 000" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select PART 002" }));
+    fireEvent.click(within(screen.getByLabelText("Bulk actions")).getByRole("button", { name: "Reference" }));
+    const first = screen.getByText("PART 000").closest("tr")!;
+    await waitFor(() => expect(within(first).getByText(/excluded from BOM and quotes/)).toBeTruthy());
+    fireEvent.click(within(first).getByRole("button", { name: "COTS" }));
+    await waitFor(() => expect(within(first).getByRole("button", { name: "COTS" }).getAttribute("aria-pressed")).toBe("true"));
+    releaseBulk?.();
+    const third = screen.getByText("PART 002").closest("tr")!;
+    await waitFor(() => expect(within(third).getByText(/excluded from BOM and quotes/)).toBeTruthy());
+    expect(within(first).getByRole("button", { name: "COTS" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(first).queryByText(/excluded from BOM and quotes/)).toBeNull();
+    release?.();
+  });
 });

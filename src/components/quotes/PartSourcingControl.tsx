@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
-import { applyJobPartTypeToCachedReads, applyPartTypeToCachedReads } from "@/features/quotes/part-sourcing-cache";
+import { applyJobPartTypeToCachedReads, applyPartTypeToCachedReads, beginPartTypeSave } from "@/features/quotes/part-sourcing-cache";
 import type { CustomOrCots } from "@/features/quotes/part-sourcing";
 import { cn } from "@/lib/utils";
 
@@ -31,9 +31,10 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
         itemId: "itemId" in target ? target.itemId : null,
         jobId: "jobId" in target ? target.jobId : null,
       }),
-    onSuccess: async (result, selection) => {
+    onMutate: () => beginPartTypeSave("itemId" in target ? [target.itemId] : []),
+    onSuccess: async (result, selection, tokens) => {
       const savedItemId = "itemId" in target ? target.itemId : result?.itemId;
-      if (savedItemId) await applyPartTypeToCachedReads(queryClient, [savedItemId], selection);
+      if (savedItemId) await applyPartTypeToCachedReads(queryClient, [savedItemId], selection, tokens);
       else if ("jobId" in target) await applyJobPartTypeToCachedReads(queryClient, target.jobId, selection);
       onSuccess?.();
       await Promise.all([
