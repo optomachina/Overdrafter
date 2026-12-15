@@ -139,7 +139,8 @@ Environment checks (Blaine runs, read only):
       worker check accepts one of two capacity settings. The strict always-on
       settings are concurrency 1 with CPU throttling off. The drain-mode
       settings are concurrency 4 with CPU throttling on, and they pass only when
-      the service container sets `WORKER_DRAIN_ON_REQUEST=on` exactly. Every
+      the service container sets `WORKER_DRAIN_ON_REQUEST=on` exactly, as a
+      literal value and not from a secret. Every
       other egress check is the same in both modes.
 - [ ] Service and Job image digests match each other and the OVD-419 promoted digest.
 - [ ] Profile snapshot object generation and age recorded. Name the session

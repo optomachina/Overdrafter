@@ -51,6 +51,7 @@ function compliantEvidence() {
             annotations: {
               ...networkAnnotations(),
               "autoscaling.knative.dev/maxScale": "1",
+              "run.googleapis.com/cpu-throttling": "false",
             },
           },
           spec: {
@@ -543,7 +544,9 @@ describe("stable egress evidence evaluation", () => {
       const evidence = compliantEvidence();
       const { spec, metadata } = evidence.service.spec.template;
       if (drain !== undefined) spec.containers[0].env.push({ name: "WORKER_DRAIN_ON_REQUEST", value: drain });
-      if (cpuThrottling !== undefined) {
+      if (cpuThrottling === undefined) {
+        delete metadata.annotations["run.googleapis.com/cpu-throttling"];
+      } else {
         metadata.annotations["run.googleapis.com/cpu-throttling"] = cpuThrottling;
       }
       spec.containerConcurrency = concurrency;
@@ -570,20 +573,40 @@ describe("stable egress evidence evaluation", () => {
       ).toBe(true);
     });
 
-    it.each([
+    const strictFailures = ["service_concurrency_not_one", "service_cpu_throttling_not_disabled"];
+    const nonDrainFlags = [
       ["absent", undefined],
       ["off", "off"],
       ["true", "true"],
       ["ON", "ON"],
       ["padded", " on"],
       ["empty", ""],
-    ])("rejects concurrency four when the drain flag is %s, as before", (_, drain) => {
+    ];
+
+    it.each(nonDrainFlags)("rejects the drain-mode pairing when the drain flag is %s", (_, drain) => {
       const { ok, failures } = evaluateStableEgressEvidence(
         capacityEvidence({ drain, cpuThrottling: "true", concurrency: 4 }),
         EXPECTED,
       );
       expect(ok).toBe(false);
-      expect(capacityFailures(failures)).toEqual(["service_concurrency_not_one"]);
+      expect(capacityFailures(failures)).toEqual(strictFailures);
+    });
+
+    it.each(
+      nonDrainFlags.flatMap(([label, drain]) =>
+        [
+          ["request-based CPU", "true"],
+          ["a missing CPU throttling annotation", undefined],
+          ["a non-canonical CPU throttling value", "False"],
+        ].map(([cpuLabel, cpuThrottling]) => [label, cpuLabel, drain, cpuThrottling]),
+      ),
+    )("rejects concurrency one when the drain flag is %s with %s", (_, __, drain, cpuThrottling) => {
+      const { ok, failures } = evaluateStableEgressEvidence(
+        capacityEvidence({ drain, cpuThrottling, concurrency: 1 }),
+        EXPECTED,
+      );
+      expect(ok).toBe(false);
+      expect(capacityFailures(failures)).toEqual(["service_cpu_throttling_not_disabled"]);
     });
 
     it("does not treat a duplicated or secret-sourced drain flag as drain mode", () => {
@@ -592,9 +615,9 @@ describe("stable egress evidence evaluation", () => {
         name: "WORKER_DRAIN_ON_REQUEST",
         value: "on",
       });
-      expect(capacityFailures(evaluateStableEgressEvidence(duplicated, EXPECTED).failures)).toEqual([
-        "service_concurrency_not_one",
-      ]);
+      expect(capacityFailures(evaluateStableEgressEvidence(duplicated, EXPECTED).failures)).toEqual(
+        strictFailures,
+      );
 
       const secretSourced = capacityEvidence({ cpuThrottling: "true", concurrency: 4 });
       secretSourced.service.spec.template.spec.containers[0].env.push({
@@ -603,7 +626,19 @@ describe("stable egress evidence evaluation", () => {
       });
       expect(
         capacityFailures(evaluateStableEgressEvidence(secretSourced, EXPECTED).failures),
-      ).toEqual(["service_concurrency_not_one"]);
+      ).toEqual(strictFailures);
+    });
+
+    it("does not treat a literal drain flag with a secret source as drain mode", () => {
+      const mixed = capacityEvidence({ cpuThrottling: "true", concurrency: 4 });
+      mixed.service.spec.template.spec.containers[0].env.push({
+        name: "WORKER_DRAIN_ON_REQUEST",
+        value: "on",
+        valueFrom: { secretKeyRef: { name: "synthetic", key: "latest" } },
+      });
+      expect(capacityFailures(evaluateStableEgressEvidence(mixed, EXPECTED).failures)).toEqual(
+        strictFailures,
+      );
     });
 
     it.each([

@@ -207,6 +207,20 @@ describe("configuration-only worker egress manifest", () => {
     });
 
     it.each([
+      ["a secret-sourced drain flag", { valueFrom: { secretKeyRef: { name: "synthetic", key: "latest" } } }],
+      ["a literal drain flag with a secret source", {
+        value: "on",
+        valueFrom: { secretKeyRef: { name: "synthetic", key: "latest" } },
+      }],
+    ])("does not treat %s as drain mode", (_, entry) => {
+      const drainPairing = serviceWithCapacity({ cpuThrottling: "true", concurrency: 4 });
+      drainPairing.spec.template.spec.containers[0].env.push({ name: "WORKER_DRAIN_ON_REQUEST", ...entry });
+      expect(() => buildWorkerEgressManifest(drainPairing, EXPECTED)).toThrow(
+        "current service safety contract is invalid",
+      );
+    });
+
+    it.each([
       ["a different service account", (service) => {
         service.spec.template.spec.serviceAccountName = "other@synthetic.iam.gserviceaccount.com";
       }],

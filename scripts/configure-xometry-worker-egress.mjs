@@ -27,6 +27,13 @@ function environmentValue(container, name) {
   return matches[0].value;
 }
 
+/** Drain mode requires one literal flag entry; a secret-sourced entry never counts. */
+function drainModeEnabled(container) {
+  if (!Array.isArray(container.env)) return false;
+  const matches = container.env.filter((entry) => entry?.name === "WORKER_DRAIN_ON_REQUEST");
+  return matches.length === 1 && matches[0]?.value === "on" && matches[0]?.valueFrom === undefined;
+}
+
 function sanitizeMetadata(metadata) {
   const result = structuredClone(metadata ?? {});
   for (const key of [
@@ -88,7 +95,7 @@ export function buildWorkerEgressManifest(service, expectations, { clearNetwork 
   // copies the current spec, so the live mode is preserved, never switched.
   const cpuThrottling = currentAnnotations?.["run.googleapis.com/cpu-throttling"];
   const capacityMode =
-    environmentValue(currentContainer, "WORKER_DRAIN_ON_REQUEST") === "on"
+    drainModeEnabled(currentContainer)
       ? { concurrency: 4, cpuThrottling: "true" }
       : { concurrency: 1, cpuThrottling: "false" };
   if (
