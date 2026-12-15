@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import occtImportJsFactory from "occt-import-js";
+import { buildCostedBom, referenceBomGroups, rollupAssembly } from "@/features/assembly-bom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Result = { data: unknown; error: unknown };
@@ -53,6 +57,27 @@ describe("mergeBomLines", () => {
 });
 
 describe("fetchImportedAssembly", () => {
+  it("matches imported names to a real STEP rollup and leaves mismatches untouched", async () => {
+    const occt = await occtImportJsFactory({ locateFile: (file: string) => path.resolve("node_modules/occt-import-js/dist", file) });
+    const geometry = occt.ReadStepFile(new Uint8Array(readFileSync("worker/src/cad-import/fixtures/frame-assembly.step")));
+    expect(geometry.success).toBe(true);
+    const rollup = rollupAssembly(geometry);
+    expect(rollup.some((line) => line.name === "PLATE, BASE" && line.configuration === null)).toBe(true);
+    tables.imports = { data: [{ status: "succeeded", root_item_version_id: "rv" }], error: null };
+    tables.rows = {
+      item_versions: { data: [{ id: "v", item_id: "i" }], error: null },
+      items: { data: [{ id: "i", display_name: "PLATE, BASE", custom_or_cots_override: "reference" }], error: null },
+      assembly_bom_lines: { data: [{ child_item_version_id: "v", quantity: 1, configuration_name: null }], error: null },
+    };
+    const imported = await fetchImportedAssembly("fixture-job");
+    expect(imported?.lines[0]).toMatchObject({ name: "PLATE, BASE", configuration: null, partType: "reference" });
+    const excluded = buildCostedBom(geometry, 1, referenceBomGroups(imported!.lines));
+    expect(excluded.lines).toHaveLength(rollup.length - 1);
+    expect(excluded.lines.some((line) => line.name === "PLATE, BASE")).toBe(false);
+    const mismatch = imported!.lines.map((line) => ({ ...line, name: "PLATE, BASE (renamed)" }));
+    expect(buildCostedBom(geometry, 1, referenceBomGroups(mismatch)).lines).toHaveLength(rollup.length);
+  });
+
   it("returns null when the job has no finished import with a top-level assembly", async () => {
     expect(await fetchImportedAssembly("job-1")).toBeNull();
   });
