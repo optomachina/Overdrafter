@@ -90,6 +90,26 @@ describe("applyPartTypeToCachedReads", () => {
   });
 });
 
+describe("applyPartTypeToCachedReads ordering and roots", () => {
+  it("does not let an older save that resumes after a newer one write its type", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["imported-part-collection"], [{ jobId: "job-9", name: "Z", rootKind: "assembly", parts: [part("z")] }]);
+    const older = applyPartTypeToCachedReads(client, ["z"], "cots", 1);
+    const newer = applyPartTypeToCachedReads(client, ["z"], "reference", 2);
+    await Promise.all([newer, older]);
+    const [assembly] = client.getQueryData(["imported-part-collection"]) as ImportedCollectionAssembly[];
+    expect(assembly.parts[0].partType).toBe("reference");
+  });
+
+  it("updates the root's own purchased state when the saved item is the root of a cached import", async () => {
+    const client = new QueryClient();
+    const typeGraph = { root: "v-root", rootItemId: "bracket", nodes: { "v-root": { itemId: "bracket", kind: "part", override: null, purchased: false } }, children: {} };
+    client.setQueryData(["imported-part-collection"], [{ jobId: "j", name: "Bracket", rootKind: "part", purchased: false, parts: [], typeGraph }]);
+    await applyPartTypeToCachedReads(client, ["bracket"], "cots");
+    expect((client.getQueryData(["imported-part-collection"]) as ImportedCollectionAssembly[])[0].purchased).toBe(true);
+  });
+});
+
 describe("applyJobPartTypeToCachedReads", () => {
   it("shows a job-level type in the cached part detail for that job only", async () => {
     const client = new QueryClient();

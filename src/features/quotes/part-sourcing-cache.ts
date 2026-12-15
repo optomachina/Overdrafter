@@ -12,18 +12,21 @@ const latestAppliedSequence = new Map<string, number>();
  * the save's send order from setCustomOrCots; an older save finishing late is not shown over a newer one.
  */
 export async function applyPartTypeToCachedReads(queryClient: QueryClient, itemIds: Iterable<string>, selection: CustomOrCots, sequence?: number): Promise<void> {
-  const ids = new Set([...itemIds].filter((id) => {
+  const requested = [...new Set(itemIds)];
+  if (requested.length === 0) return;
+  // A read that started before the save could otherwise land afterwards and put the old type back.
+  const keys = ["job-imported-assembly", "imported-part-focus", "imported-part-collection"];
+  const inFlight = queryClient.getQueryCache().findAll({ predicate: (query) => keys.includes(String(query.queryKey[0])) && query.state.fetchStatus === "fetching" });
+  await Promise.all(keys.map((key) => queryClient.cancelQueries({ queryKey: [key] })));
+  restartReads(queryClient, inFlight);
+  // Checked only now, right before writing: another save may have been shown while the reads were cancelling.
+  const ids = new Set(requested.filter((id) => {
     if (sequence === undefined) return true;
     if (sequence < (latestAppliedSequence.get(id) ?? 0)) return false;
     latestAppliedSequence.set(id, sequence);
     return true;
   }));
   if (ids.size === 0) return;
-  // A read that started before the save could otherwise land afterwards and put the old type back.
-  const keys = ["job-imported-assembly", "imported-part-focus", "imported-part-collection"];
-  const inFlight = queryClient.getQueryCache().findAll({ predicate: (query) => keys.includes(String(query.queryKey[0])) && query.state.fetchStatus === "fetching" });
-  await Promise.all(keys.map((key) => queryClient.cancelQueries({ queryKey: [key] })));
-  restartReads(queryClient, inFlight);
   const purchased = selection === "cots";
   queryClient.setQueriesData<ImportedAssembly | null>({ queryKey: ["job-imported-assembly"] }, (old) =>
     old ? { ...old, lines: old.lines.map((line) => (line.itemId && ids.has(line.itemId) ? { ...line, partType: selection, purchased } : line)) } : old,
@@ -72,6 +75,7 @@ function replayCollection(assemblies: ImportedCollectionAssembly[] | undefined, 
     const resolved = resolveImportedPartTypes(typeGraph);
     return {
       ...assembly,
+      ...(ids.has(graph.rootItemId) ? { purchased: selection === "cots" } : {}),
       typeGraph,
       parts: assembly.parts.map((part) => {
         const type = resolved.get(part.itemId);
