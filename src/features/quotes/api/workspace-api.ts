@@ -1,3 +1,4 @@
+import { withSchemaFallback } from "@/features/quotes/api/schema-fallback";
 import { supabase } from "@/integrations/supabase/client";
 import type {
   ArchivedJobSummary,
@@ -571,9 +572,15 @@ type ArchivedJobFileRow = { job_id: string; original_name: string; step_structur
  * `step_structure` yet answers the first read with an error, so read the names alone then.
  */
 async function selectArchivedJobFiles(jobIds: string[]) {
-  const withStructure = await supabase.from("job_files").select("job_id, original_name, step_structure").in("job_id", jobIds);
-  if (!withStructure.error) return withStructure;
-  return supabase.from("job_files").select("job_id, original_name").in("job_id", jobIds);
+  return withSchemaFallback(async () => {
+    const result = await supabase.from("job_files").select("job_id, original_name, step_structure").in("job_id", jobIds);
+    if (result.error) throw result.error;
+    return result;
+  }, async () => {
+    const result = await supabase.from("job_files").select("job_id, original_name").in("job_id", jobIds);
+    if (result.error) throw result.error;
+    return result;
+  });
 }
 
 export async function fetchArchivedJobs(): Promise<ArchivedJobSummary[]> {
