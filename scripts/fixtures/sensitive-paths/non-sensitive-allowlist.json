@@ -4,6 +4,7 @@
   "paths": [
     "scripts/agent-bootstrap-health.mjs",
     "scripts/cad-import-concurrency.sh",
+    "scripts/capture-ui-evidence.mjs",
     "scripts/chatgpt-local-demo.ts",
     "scripts/check-compiled-worker-scope.mjs",
     "scripts/check-compiled-worker-scope.node-test.mjs",

@@ -1295,7 +1295,7 @@ describe("ClientPart", () => {
       warnings: [], placements: 1,
     });
     renderWithClient("/assemblies/job-1?item=synthetic-item");
-    const sourcingControls = await screen.findAllByRole("group", { name: "Custom or COTS" });
+    const sourcingControls = await screen.findAllByRole("group", { name: "Part type" });
     for (const sourcing of sourcingControls) {
       expect(within(sourcing).getByRole("button", { name: purchased ? "COTS" : "Custom" })).toHaveAttribute("aria-pressed", "true");
     }
@@ -1501,7 +1501,14 @@ describe("ClientPart", () => {
 
     const next = within(rail).getByRole("region", { name: "Next step" });
     expect(next).toHaveTextContent("Review the 2 made parts before quoting.");
+    fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
+    const panel = await screen.findByRole("complementary", { name: "Part panel" });
+    expect(panel).toHaveTextContent("Plate");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
+    expect(await screen.findByRole("complementary", { name: "Part panel" })).toHaveTextContent("Bracket");
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Comments" }), { button: 0 });
+    expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "false");
     fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true"));
   });

@@ -1,0 +1,6 @@
+[
+  {"id":"made-part-row","route":"/parts?fixture=client-quoted","fixture":"client-quoted","selector":"[data-control-id=made-part-row]","action":"click","outcome":"URL /parts/fx-job-quoted-a","assertion":"control made-part-row","file":"e2e/journeys/control-map.spec.ts"},
+  {"id":"imported-part-row","route":"/parts?fixture=client-quoted","fixture":"client-quoted with synthetic import tables","selector":"[data-control-id=imported-part-row]","action":"click","outcome":"URL with item=synthetic-child and imported detail heading","assertion":"control imported-part-row","file":"e2e/journeys/control-map.spec.ts"},
+  {"id":"assembly-row","route":"/assemblies?fixture=client-quoted","fixture":"client-quoted with synthetic import tables","selector":"[data-control-id=assembly-row]","action":"click","outcome":"URL /assemblies/fx-job-quoted-a","assertion":"control assembly-row","file":"e2e/journeys/control-map.spec.ts"},
+  {"id":"review-parts","route":"/assemblies/fx-job-needs-attention?fixture=client-needs-attention&importedFixture=1","fixture":"client-needs-attention imported assembly","selector":"[data-control-id=review-parts]","action":"click","outcome":"BOM tab selected","assertion":"control review-parts","file":"e2e/journeys/control-map.spec.ts"}
+]
