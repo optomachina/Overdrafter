@@ -1,0 +1,52 @@
+# Nightly read-only check that every committed migration is recorded in the
+# production migration ledger. It uses a login role that can only read the
+# version column of supabase_migrations.schema_migrations, and the session is
+# read-only. Exit 1 (drift) or 2 (ledger unavailable) fails the run on purpose
+# so unapplied migrations show up as a red scheduled run.
+name: Migration drift nightly
+on:
+  schedule:
+    - cron: '23 12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: migration-drift-nightly
+  cancel-in-progress: true
+jobs:
+  drift-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install psql
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Export migration ledger
+        env:
+          LEDGER_URL: ${{ secrets.OVD_PROD_MIGRATION_LEDGER_URL }}
+        run: |
+          if [ -z "$LEDGER_URL" ]; then echo "::error::ledger secret is not configured"; exit 2; fi
+          psql "$LEDGER_URL" -v ON_ERROR_STOP=1 -At -c "select version from supabase_migrations.schema_migrations order by version" > ledger.txt
+      - name: Compare migrations with the ledger
+        run: |
+          set +e
+          node scripts/migration-drift.mjs supabase/migrations --ledger ledger.txt > migration-drift.json
+          status=$?
+          set -e
+          cat migration-drift.json
+          if [ "$status" -eq 1 ]; then echo "::error::committed migrations are missing from the production ledger"; fi
+          if [ "$status" -eq 2 ]; then echo "::error::migration ledger was unavailable or invalid"; fi
+          exit "$status"
+      - name: Upload drift report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-drift
+          path: migration-drift.json
+          if-no-files-found: ignore
+          retention-days: 30
