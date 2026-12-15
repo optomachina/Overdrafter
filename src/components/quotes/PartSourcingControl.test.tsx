@@ -48,4 +48,21 @@ describe("PartSourcingControl", () => {
     await waitFor(() => expect(setCustomOrCots).toHaveBeenCalledWith({ selection: "reference", itemId: null, jobId: "job-1" }));
     await waitFor(() => expect((client.getQueryData(["part-detail", "job-1"]) as { job: { custom_or_cots_override: string } }).job.custom_or_cots_override).toBe("reference"));
   });
+
+  it("follows the page value once the save has landed, even while the refetch after it is still running", async () => {
+    setCustomOrCots.mockResolvedValue({ selection: "reference", itemId: "item-1" });
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { retry: false } } });
+    const view = (value: "custom" | "cots" | "reference") => (
+      <QueryClientProvider client={client}><PartSourcingControl target={{ itemId: "item-1" }} value={value} /></QueryClientProvider>
+    );
+    client.setQueryData(["part-detail", "x"], {});
+    const slow = vi.fn(() => new Promise(() => undefined));
+    client.invalidateQueries = slow as never;
+    const { rerender } = render(view("custom"));
+    fireEvent.click(screen.getByRole("button", { name: "Reference" }));
+    await waitFor(() => expect(slow).toHaveBeenCalled());
+    rerender(view("cots"));
+    expect(screen.getByRole("button", { name: "COTS" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Reference" }).getAttribute("aria-pressed")).toBe("false");
+  });
 });
