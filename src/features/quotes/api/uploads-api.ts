@@ -469,6 +469,7 @@ export async function createJobsFromUploadFiles(input: {
     cadPackages.map((cadPackage) => [cadPackageGroup(cadPackage), cadPackage.kind]),
   );
   const groups = [...partGroups, ...packageKinds.keys()];
+  const isCadPackageGroup = (group: UploadFileGroup) => packageKinds.has(group);
   const requestIntake = parseRequestIntake(input.prompt ?? "");
 
   if (groups.length === 0) {
@@ -495,7 +496,7 @@ export async function createJobsFromUploadFiles(input: {
 
   if (ownsProject) {
     targetProjectId = await createProject({
-      name: buildAutoProjectName(input.prompt ?? "", groups),
+      name: buildAutoProjectName(input.prompt ?? "", groups, { isCadPackageGroup }),
     });
   }
 
@@ -644,7 +645,7 @@ export async function createJobsFromUploadFiles(input: {
       try {
         await updateProject({
           projectId: targetProjectId,
-          name: buildAutoProjectName(input.prompt ?? "", succeededGroups),
+          name: buildAutoProjectName(input.prompt ?? "", succeededGroups, { isCadPackageGroup }),
         });
       } catch {
         // The parts are already in the project. A rename failure is not a group failure.
