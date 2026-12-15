@@ -1496,9 +1496,12 @@ const ClientProject = () => {
                 ) : visibleJobs.length === 0 ? (
                   <div className="px-6 py-12 text-center text-muted-foreground">No parts match the current project filter.</div>
                 ) : (
-                  <Table className="w-full min-w-[760px] text-foreground">
+                  <Table className="w-full min-w-[832px] text-foreground">
                   <TableHeader>
                     <TableRow className="border-border hover:bg-transparent">
+                      <TableHead className="h-10 w-[72px] px-4 py-2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+                        Preview
+                      </TableHead>
                       <TableHead className="h-10 px-5 py-2 text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
                         Part Number
                       </TableHead>
@@ -1560,13 +1563,13 @@ const ClientProject = () => {
                           onClick={() => handleOpenJobDrawer(job.id)}
                           onDoubleClick={() => navigate(appAwareHref(`/parts/${job.id}`))}
                         >
+                          <TableCell className="w-[72px] px-4 py-2.5">
+                            <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-[2px] border border-ws-border-subtle bg-ws-card text-muted-foreground">
+                              <PartThumbnail asset={workspaceItem?.part?.cadPreview ?? null} source={cadPreviewSourcesByJobId.get(job.id)} />
+                            </span>
+                          </TableCell>
                           <TableCell className="w-[18%] max-w-[220px] px-5 py-2.5">
-                            <div className="flex min-w-0 items-center gap-3">
-                              <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[2px] border border-paper-hairline bg-paper-surface text-paper-muted">
-                                <PartThumbnail asset={workspaceItem?.part?.cadPreview ?? null} source={cadPreviewSourcesByJobId.get(job.id)} />
-                              </span>
-                              <p className="truncate text-[13px] font-medium text-foreground">{partNumber}</p>
-                            </div>
+                            <p className="truncate text-[13px] font-medium text-foreground">{partNumber}</p>
                           </TableCell>
                           <TableCell className="max-w-[420px] px-4 py-2.5">
                             <p className="truncate text-[13px] text-foreground">{description}</p>

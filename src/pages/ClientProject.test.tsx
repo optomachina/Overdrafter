@@ -930,6 +930,7 @@ describe("ClientProject", () => {
     expect(screen.getByText("Properties")).toBeInTheDocument();
     expect(screen.getByText("Project")).toBeInTheDocument();
     expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Preview" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Part Number" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Description" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "CAD" })).toBeInTheDocument();
@@ -960,10 +961,13 @@ describe("ClientProject", () => {
     renderWithClient("/projects/project-1");
 
     const row = (await screen.findByText("BRKT-001")).closest("tr")!;
+    expect(row).toHaveAccessibleName(expect.not.stringContaining("Part preview unavailable"));
+    expect(within(row).queryByRole("img", { name: "Isometric CAD sketch preview" })).not.toBeInTheDocument();
     if (kind === "neither") {
-      expect(within(row).getByText("Part preview unavailable")).toBeInTheDocument();
+      expect(within(row).getByText("Part preview unavailable").closest('[aria-hidden="true"]')).toBeInTheDocument();
     } else {
-      const thumbnail = within(row).getByRole("img", { name: "Isometric CAD sketch preview" });
+      const thumbnail = row.querySelector('[role="img"]');
+      expect(thumbnail?.closest('[aria-hidden="true"]')).toBeInTheDocument();
       expect(thumbnail).toHaveAttribute(kind === "asset" ? "data-asset" : "data-file", kind === "asset" ? "preview-1" : file!.original_name);
     }
   });
