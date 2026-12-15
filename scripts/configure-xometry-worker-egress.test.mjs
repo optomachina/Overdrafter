@@ -143,6 +143,127 @@ describe("configuration-only worker egress manifest", () => {
     });
   }
 
+  describe("drain-mode worker capacity", () => {
+    function serviceWithCapacity({ drain, cpuThrottling, concurrency }) {
+      const service = currentService();
+      const { spec, metadata } = service.spec.template;
+      if (drain !== undefined) spec.containers[0].env.push({ name: "WORKER_DRAIN_ON_REQUEST", value: drain });
+      if (cpuThrottling === undefined) delete metadata.annotations["run.googleapis.com/cpu-throttling"];
+      else metadata.annotations["run.googleapis.com/cpu-throttling"] = cpuThrottling;
+      spec.containerConcurrency = concurrency;
+      return service;
+    }
+
+    it("accepts and preserves the drain-mode pairing when drain mode is on", () => {
+      const manifest = buildWorkerEgressManifest(
+        serviceWithCapacity({ drain: "on", cpuThrottling: "true", concurrency: 4 }),
+        EXPECTED,
+      );
+      const annotations = manifest.spec.template.metadata.annotations;
+      expect(manifest.spec.template.spec.containerConcurrency).toBe(4);
+      expect(annotations["run.googleapis.com/cpu-throttling"]).toBe("true");
+      expect(annotations["autoscaling.knative.dev/maxScale"]).toBe("1");
+      expect(annotations["run.googleapis.com/vpc-access-egress"]).toBe("all-traffic");
+      expect(envValue(manifest, "WORKER_DRAIN_ON_REQUEST")).toBe("on");
+    });
+
+    it("accepts and preserves the always-on pairing when drain mode is off", () => {
+      const manifest = buildWorkerEgressManifest(
+        serviceWithCapacity({ drain: "off", cpuThrottling: "false", concurrency: 1 }),
+        EXPECTED,
+      );
+      expect(manifest.spec.template.spec.containerConcurrency).toBe(1);
+      expect(manifest.spec.template.metadata.annotations["run.googleapis.com/cpu-throttling"]).toBe(
+        "false",
+      );
+    });
+
+    it.each([
+      ["drain absent with the drain-mode pairing", undefined, "true", 4],
+      ["drain off with the drain-mode pairing", "off", "true", 4],
+      ["drain absent with concurrency four", undefined, "false", 4],
+      ["drain absent with request-based CPU", undefined, "true", 1],
+      ["a non-canonical drain value", "true", "true", 4],
+      ["an upper-case drain value", "ON", "true", 4],
+      ["drain on with always-on CPU", "on", "false", 4],
+      ["drain on with concurrency one", "on", "true", 1],
+      ["drain on with concurrency two", "on", "true", 2],
+      ["drain on with concurrency eight", "on", "true", 8],
+      ["drain on with the always-on pairing", "on", "false", 1],
+      ["drain on with a missing CPU throttling annotation", "on", undefined, 4],
+      ["drain off with a missing CPU throttling annotation", "off", undefined, 1],
+    ])("rejects %s", (_, drain, cpuThrottling, concurrency) => {
+      expect(() =>
+        buildWorkerEgressManifest(serviceWithCapacity({ drain, cpuThrottling, concurrency }), EXPECTED),
+      ).toThrow("current service safety contract is invalid");
+    });
+
+    it("rejects a duplicated drain flag", () => {
+      const service = serviceWithCapacity({ drain: "on", cpuThrottling: "true", concurrency: 4 });
+      service.spec.template.spec.containers[0].env.push({ name: "WORKER_DRAIN_ON_REQUEST", value: "on" });
+      expect(() => buildWorkerEgressManifest(service, EXPECTED)).toThrow(
+        "current service safety contract is invalid",
+      );
+    });
+
+    it.each([
+      ["a different service account", (service) => {
+        service.spec.template.spec.serviceAccountName = "other@synthetic.iam.gserviceaccount.com";
+      }],
+      ["maxScale two", (service) => {
+        service.spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"] = "2";
+      }],
+      ["minScale one", (service) => {
+        service.spec.template.metadata.annotations["autoscaling.knative.dev/minScale"] = "1";
+      }],
+      ["a gen1 execution environment", (service) => {
+        service.spec.template.metadata.annotations["run.googleapis.com/execution-environment"] = "gen1";
+      }],
+      ["unsupported live adapters", (service) => {
+        service.spec.template.spec.containers[0].env.find(
+          (entry) => entry.name === "WORKER_LIVE_ADAPTERS",
+        ).value = "fictiv";
+      }],
+      ["trace capture enabled", (service) => {
+        service.spec.template.spec.containers[0].env.find(
+          (entry) => entry.name === "PLAYWRIGHT_CAPTURE_TRACE",
+        ).value = "true";
+      }],
+      ["disabled invoker IAM", (service) => {
+        service.metadata.annotations["run.googleapis.com/invoker-iam-disabled"] = "true";
+      }],
+    ])("keeps rejecting %s in drain mode", (_, mutate) => {
+      const service = serviceWithCapacity({ drain: "on", cpuThrottling: "true", concurrency: 4 });
+      mutate(service);
+      expect(() => buildWorkerEgressManifest(service, EXPECTED)).toThrow(
+        "current service safety contract is invalid",
+      );
+    });
+
+    it("refuses invalid drain expectations in the CLI before replacing", async () => {
+      const replaced = [];
+      const output = { text: "", write(value) { this.text += value; } };
+      const exitCode = await runCli({
+        args: [],
+        env: {
+          GOOGLE_CLOUD_PROJECT: EXPECTED.project,
+          CLOUD_RUN_REGION: EXPECTED.region,
+          CLOUD_RUN_SERVICE_ACCOUNT: EXPECTED.serviceAccount,
+          CLOUD_RUN_NETWORK: EXPECTED.network,
+          CLOUD_RUN_SUBNET: EXPECTED.subnet,
+          CLOUD_RUN_VPC_EGRESS: "all-traffic",
+        },
+        output,
+        describeService: async () =>
+          serviceWithCapacity({ drain: "on", cpuThrottling: "false", concurrency: 4 }),
+        replaceService: async (manifest) => { replaced.push(manifest); },
+      });
+      expect(exitCode).toBe(1);
+      expect(replaced).toEqual([]);
+      expect(output.text).toContain("provider execution remains blocked");
+    });
+  });
+
   it("accepts an omitted minScale annotation and preserves the omission", () => {
     const service = currentService();
     delete service.spec.template.metadata.annotations[

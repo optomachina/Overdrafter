@@ -252,7 +252,14 @@ function evaluateServiceIdentity(service, expectations, failures) {
     prefix: "service",
     failures,
   });
-  if (service.spec?.template?.spec?.containerConcurrency !== 1) {
+  const concurrency = service.spec?.template?.spec?.containerConcurrency;
+  if (serviceEnvironmentValue(service, "WORKER_DRAIN_ON_REQUEST") === "on") {
+    // Drain mode is admitted only with its exact deploy pairing.
+    if (concurrency !== 4) failures.push("service_drain_mode_concurrency_not_four");
+    const cpuThrottling =
+      service.spec?.template?.metadata?.annotations?.["run.googleapis.com/cpu-throttling"];
+    if (cpuThrottling !== "true") failures.push("service_drain_mode_cpu_throttling_not_enabled");
+  } else if (concurrency !== 1) {
     failures.push("service_concurrency_not_one");
   }
   if (service.spec?.template?.spec?.serviceAccountName !== expectations.serviceAccount) {
