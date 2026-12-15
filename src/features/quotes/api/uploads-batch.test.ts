@@ -15,25 +15,28 @@ import {
   unfinishedUploadNames,
 } from "@/features/quotes/upload-resume-store";
 
-const { rpcMock, storageUpload, tableRows, fromMock, filters } = vi.hoisted(() => {
+const { rpcMock, storageUpload, tableRows, tableErrors, fromMock, filters } = vi.hoisted(() => {
   const tableRows: Record<string, unknown[]> = {};
+  const tableErrors: Record<string, unknown> = {};
   const filters: Array<[string, string, unknown]> = [];
-  // A chainable read that resolves to the rows staged for the table.
+  // A chainable read that resolves to the rows staged for the table, or to its staged error.
   const fromMock = (table: string) => {
     const rows = () => tableRows[table] ?? [];
+    const result = () => (tableErrors[table] ? { data: null, error: tableErrors[table] } : { data: rows(), error: null });
     const query = {
       select: () => query,
       eq: (column: string, value: unknown) => { filters.push([table, column, value]); return query; },
-      in: () => query,
-      is: () => query,
+      in: (column: string, values: unknown) => { filters.push([table, column, values]); return query; },
+      is: (column: string, value: unknown) => { filters.push([table, column, value]); return query; },
       order: () => query,
+      limit: () => query,
       maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
       then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
-        Promise.resolve({ data: rows(), error: null }).then(resolve, reject),
+        Promise.resolve(result()).then(resolve, reject),
     };
     return query;
   };
-  return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, fromMock, filters };
+  return { rpcMock: vi.fn(), storageUpload: vi.fn(), tableRows, tableErrors, fromMock, filters };
 });
 
 const authMock = vi.hoisted(() => ({
@@ -98,6 +101,9 @@ describe("createJobsFromUploadFiles batch isolation", () => {
     filters.length = 0;
     for (const table of Object.keys(tableRows)) {
       delete tableRows[table];
+    }
+    for (const table of Object.keys(tableErrors)) {
+      delete tableErrors[table];
     }
     failUpdateProject = false;
     failUploadForJobId = null;
@@ -638,11 +644,55 @@ describe("createJobsFromUploadFiles batch isolation", () => {
       expect(rpcCalls("api_create_project")[0]?.p_name).toBe("frame + 2 parts");
 
       stageProject("frame + 2 parts", ["frame", "frame + 2 parts", "c", "d", "e"]);
+      tableRows.job_files = [{ original_name: "frame.step" }, { original_name: "frame + 2 parts.step" }];
+      tableRows.cad_imports = [{ id: "import-1" }];
       rpcMock.mockClear();
 
       await addThreeParts();
 
       expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("still recounts a genuine auto name when a later part's title reads like the auto form", async () => {
+      stageProject("a + 2 parts", ["a", "b", "a + 2 parts", "d", "e"]);
+      tableRows.job_files = [{ original_name: "a.step" }, { original_name: "a + 2 parts.step" }];
+
+      await addThreeParts();
+
+      expect(filters).toEqual(expect.arrayContaining([
+        ["job_files", "derived_from_job_file_id", null],
+        ["cad_imports", "job_id", ["job-4", "job-3", "job-2", "job-1", "job-0"]],
+      ]));
+      expect(rpcCalls("api_update_project")).toEqual([
+        { p_project_id: "project-existing", p_name: "a + 4 parts", p_description: "Rev C build" },
+      ]);
+    });
+
+    it("does not recount an old-form name on a project holding a native assembly", async () => {
+      stageProject("frame + 2 parts", ["frame", "b", "c", "d", "e"]);
+      tableRows.job_files = [{ original_name: "frame.SLDASM" }, { original_name: "b.SLDPRT" }];
+
+      await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([]);
+    });
+
+    it("leaves the name alone and keeps the parts when the assembly lookup fails", async () => {
+      stageProject("a + 2 parts", ["a", "b", "c", "d", "e"]);
+      tableErrors.cad_imports = { message: "permission denied", code: "42501" };
+
+      const result = await addThreeParts();
+
+      expect(rpcCalls("api_update_project")).toEqual([]);
+      expect(result).toMatchObject({ jobIds: ["job-1", "job-2", "job-3"], failed: [] });
+    });
+
+    it("skips the assembly lookup when the name needs no recount", async () => {
+      stageProject("Frame build", ["a", "b", "c", "d", "e"]);
+
+      await addThreeParts();
+
+      expect(filters.some(([table]) => table === "job_files" || table === "cad_imports")).toBe(false);
     });
 
     it("does not overwrite a rename that lands between the two reads", async () => {

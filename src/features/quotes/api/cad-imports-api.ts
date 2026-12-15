@@ -1,6 +1,7 @@
 import type { CadPackageKind } from "@/features/quotes/cad-package-import";
 import { callUntypedRpc, untypedSupabase } from "./shared/rpc";
 import { supabase } from "@/integrations/supabase/client";
+import { getActiveClientWorkspaceGateway } from "@/features/quotes/client-workspace-fixtures";
 
 export type CadImportStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
 
@@ -79,6 +80,35 @@ type CadImportsQuery = {
     };
   };
 };
+
+const ASSEMBLY_FILE_NAME_PATTERN = /\.(sldasm|asm|zip)$/i;
+
+type CadImportJobsQuery = {
+  select: (columns: string) => {
+    in: (column: string, values: string[]) => {
+      limit: (count: number) => Promise<{ data: unknown; error: unknown }>;
+    };
+  };
+};
+
+/**
+ * Whether any of the jobs holds an assembly: an uploaded (not derived) native assembly or Pack and
+ * Go zip, or a package import. An assembly STEP is only known as an assembly through its import
+ * row. Throws when a lookup fails, since that answers neither way.
+ */
+export async function jobsHaveAssembly(jobIds: readonly string[]): Promise<boolean> {
+  // Fixture jobs carry no stored files or imports.
+  if (getActiveClientWorkspaceGateway() || jobIds.length === 0) return false;
+  const ids = [...jobIds];
+  const [files, imports] = await Promise.all([
+    supabase.from("job_files").select("original_name").in("job_id", ids).is("derived_from_job_file_id", null),
+    (untypedSupabase.from("cad_imports") as CadImportJobsQuery).select("id").in("job_id", ids).limit(1),
+  ]);
+  if (files.error) throw files.error;
+  if (imports.error) throw imports.error;
+  if (Array.isArray(imports.data) && imports.data.length > 0) return true;
+  return (files.data ?? []).some((file) => ASSEMBLY_FILE_NAME_PATTERN.test(file.original_name));
+}
 
 /** The job's imports, newest first. RLS returns only imports of jobs the user can access. */
 export async function fetchJobCadImports(jobId: string): Promise<CadImport[]> {

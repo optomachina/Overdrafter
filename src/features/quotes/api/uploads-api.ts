@@ -40,7 +40,7 @@ import { archiveJob } from "./archive-api";
 import { createClientDraft } from "./jobs-api";
 import { createProject, fetchJobsByProject, fetchProject, updateProject } from "./projects-api";
 import { reconcileJobParts, requestExtraction } from "./extraction-api";
-import { findUploadedCadPackage, requestCadPackageImport } from "./cad-imports-api";
+import { findUploadedCadPackage, jobsHaveAssembly, requestCadPackageImport } from "./cad-imports-api";
 import {
   assertCadPackagesWithinCap,
   isMultiProductStep,
@@ -362,13 +362,14 @@ async function refreshAutoProjectName(projectId: string): Promise<void> {
   const earliestJob = [...jobs].sort(
     (left, right) => left.created_at.localeCompare(right.created_at) || left.id.localeCompare(right.id),
   )[0];
-  const name = buildRefreshedAutoProjectName(
-    project.name,
-    earliestJob?.title ?? null,
-    jobs.length,
-    jobs.map((job) => job.title),
-  );
+  const name = buildRefreshedAutoProjectName(project.name, earliestJob?.title ?? null, jobs.length);
   if (name === null) {
+    return;
+  }
+  // An assembly-named project carries its assembly's title, which may itself read like the auto
+  // form. A failed lookup leaves the name alone too.
+  const holdsAssembly = await jobsHaveAssembly(jobs.map((job) => job.id)).catch(() => true);
+  if (holdsAssembly) {
     return;
   }
   // Re-read right before writing so a rename that landed in the meantime is not overwritten.
