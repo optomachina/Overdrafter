@@ -3,7 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import { createFlagOnServer, FLAG_ON_SERVER_START_TIMEOUT_MS } from "./flag-on-dev-server";
 import { serveTables, tables } from "./synthetic-import-tables";
 
-const server = createFlagOnServer(4187, { VITE_ENABLE_CAD_PACKAGE_IMPORT: "1" });
+const server = createFlagOnServer(4188, { VITE_ENABLE_CAD_PACKAGE_IMPORT: "1" });
 
 /** Screenshot before, act, assert the outcome, screenshot after (also on failure). */
 async function clickAndCapture(page: Page, control: Locator, assertOutcome: () => Promise<void>) {
@@ -39,8 +39,12 @@ test.describe("control map", { tag: "@fixture" }, () => {
   test("control imported-part-row", async ({ page }) => {
     await serveTables(page, () => tables);
     await page.goto(`${server.origin}/parts?fixture=client-quoted`);
-    await clickRow(page, page.locator('[data-control-id="imported-part-row"]').filter({ hasText: "Synthetic made bracket" }), /item=synthetic-child/);
-    await expect(page.getByRole("region", { name: "Imported part detail" }).getByRole("heading", { name: "Synthetic made bracket" })).toBeVisible();
+    const before = page.url();
+    await clickAndCapture(page, page.locator('[data-control-id="imported-part-row"]').filter({ hasText: "Synthetic made bracket" }), async () => {
+      await expect(page).toHaveURL(/item=synthetic-child/);
+      expect(page.url()).not.toBe(before);
+      await expect(page.getByRole("region", { name: "Imported part detail" }).getByRole("heading", { name: "Synthetic made bracket" })).toBeVisible();
+    });
   });
 
   test("control assembly-row", async ({ page }) => {

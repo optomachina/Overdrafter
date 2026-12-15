@@ -27,7 +27,11 @@ function check(entries: Entry[], sources: Record<string, string>): string[] {
       const scopeSkip = (n: ts.Node): boolean => {
         if (ts.isCallExpression(n)) {
           const call = n.expression.getText(tree);
-          if (/^(?:test|it)\.(?:skip|fixme)$/.test(call)) return true;
+          if (/^(?:test|it)\.(?:skip|fixme)$/.test(call)) {
+            // A title and callback declare a separate skipped test, not a scope modifier.
+            return !(n.arguments[0] && ts.isStringLiteral(n.arguments[0]) &&
+              n.arguments.some((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)));
+          }
           if (/^(?:test|it)(?:\.(?:skip|fixme|only))?$/.test(call) || /describe/.test(call)) return false;
         }
         return ts.forEachChild(n, scopeSkip) === true;
@@ -84,8 +88,24 @@ describe("control map", () => {
   const control = '<button data-control-id="example" />';
   it("rejects unmapped controls", () => expect(check([], { "src/a.tsx": control })).toContain("unmapped control: example"));
   it("rejects missing assertions", () => expect(check([entry], { "src/a.tsx": control })).toContain("missing assertion: example"));
+  it("allows titled skipped siblings without skipping the mapped assertion", () => {
+    for (const api of ["test", "it"]) for (const modifier of ["skip", "fixme"]) {
+      for (const sibling of [`${api}.${modifier}("other", () => {})`, `${api}.${modifier}("other", { tag: "@fixture" }, () => {})`]) {
+        for (const source of [
+          `${sibling}; ${api}("works", { tag: "@fixture" }, () => {})`,
+          `${api}.describe("group", { tag: "@fixture" }, () => { ${sibling}; ${api}("works", () => {}) })`,
+        ]) {
+          expect(check([entry], { "src/a.tsx": control, "journey.ts": source })).toEqual([]);
+        }
+      }
+    }
+  });
   it("rejects skipped or focused assertions and enclosing skips", () => {
     for (const skipped of [
+      ...["test", "it"].flatMap((api) => ["skip", "fixme"].flatMap((modifier) => [
+        `${api}.${modifier}("works", { tag: "@fixture" }, () => {})`,
+        `${api}.describe("group", { tag: "@fixture" }, () => { ${api}.${modifier}(); ${api}("works", () => {}) })`,
+      ])),
       'test.skip("works", { tag: "@fixture" }, () => {})', 'it.fixme("works", { tag: "@fixture" }, () => {})',
       'test.only("works", { tag: "@fixture" }, () => {})',
       'test.describe.skip("group", { tag: "@fixture" }, () => { test("works", () => {}) })',

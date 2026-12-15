@@ -13,7 +13,7 @@ const map = JSON.parse(readFileSync(new URL("../e2e/journeys/control-map.json", 
 const [arg, target] = process.argv.slice(2);
 
 if (arg === "--help") {
-  console.log("Usage: node scripts/capture-ui-evidence.mjs <control-id|--all> [directory under output/]");
+  console.log("Usage: node scripts/capture-ui-evidence.mjs <control-id|--all> [directory under output/playwright/]");
   process.exit(0);
 }
 const selected = arg === "--all" ? map : map.filter((entry) => entry.id === arg);
@@ -21,11 +21,11 @@ if (!selected.length || process.argv.length > 4) {
   console.error("Unknown control. Use --help for usage.");
   process.exit(2);
 }
-// Evidence stays inside the git-ignored output directory.
+// Evidence stays inside the git-ignored output/playwright directory.
 const parent = resolve(outputRoot, target ?? "playwright/ui-control-map");
-const inside = relative(outputRoot, parent);
+const inside = relative(resolve(outputRoot, "playwright"), parent);
 if (inside.startsWith("..") || isAbsolute(inside)) {
-  console.error("The evidence directory must be under output/.");
+  console.error("The evidence directory must be under output/playwright/.");
   process.exit(2);
 }
 const git = BIN_DIRS.map((dir) => join(dir, "git")).find((candidate) => existsSync(candidate));
