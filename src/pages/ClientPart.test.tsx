@@ -1502,6 +1502,7 @@ describe("ClientPart", () => {
     const next = within(rail).getByRole("region", { name: "Next step" });
     expect(next).toHaveTextContent("Review the 2 made parts before quoting.");
     fireEvent.mouseDown(await screen.findByRole("tab", { name: "Comments" }), { button: 0 });
+    expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "false");
     fireEvent.click(within(next).getByRole("button", { name: "Review parts" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "BOM" })).toHaveAttribute("aria-selected", "true"));
   });

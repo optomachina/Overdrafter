@@ -6,7 +6,7 @@ import { isFixtureModeEnabled } from "@/features/quotes/client-workspace-fixture
  * OVD-1227: a synthetic imported assembly so the part and assembly pages render a bill of materials
  * in fixture mode. Fixture mode exists only in dev and test builds, so production never reaches it.
  */
-const FIXTURE_ASSEMBLY_JOB_IDS = new Set(["fx-job-quoted-a"]);
+const FIXTURE_ASSEMBLY_JOB_IDS = new Set(["fx-job-quoted-a", "fx-job-needs-attention"]);
 
 const MADE: ReadonlyArray<readonly [string, string, string | null, number]> = [
   ["Base Plate", "TFA-100", null, 1],
