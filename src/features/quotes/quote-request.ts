@@ -6,7 +6,7 @@ import type {
   QuoteRunRecord,
 } from "@/features/quotes/types";
 import type { JobRecord } from "@/features/quotes/types";
-import { COTS_QUOTE_BLOCKER, isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
+import { COTS_QUOTE_BLOCKER, REFERENCE_QUOTE_BLOCKER, isReference, isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 
 export type QuoteRequestActionKind = "request" | "retry" | "cancel" | "none";
 
@@ -69,6 +69,8 @@ function buildBlockerReasons(input: {
   const reasons: string[] = [];
   const requirement = part?.approvedRequirement ?? null;
   const clientRequirement = part?.clientRequirement ?? null;
+
+  if (isReference({ override: readCustomOrCotsOverride(job) })) reasons.push(REFERENCE_QUOTE_BLOCKER);
 
   if (input.isCotsPart || isCots({ override: readCustomOrCotsOverride(job) })) {
     reasons.push(COTS_QUOTE_BLOCKER);

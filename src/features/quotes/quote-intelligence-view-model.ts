@@ -2,7 +2,7 @@ import type { ImportedCollectionAssembly } from "./api/imported-part-collection-
 import { getClientItemPresentation } from "@/features/quotes/client-presentation";
 import type { JobPartSummary, JobRecord } from "@/features/quotes/types";
 import { isAssemblyPart } from "@/features/quotes/part-structure";
-import { isCots, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
+import { isCots, isReference, readCustomOrCotsOverride } from "@/features/quotes/part-sourcing";
 
 const DISPLAY_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const DISPLAY_CODE_LENGTH = 6;
@@ -426,7 +426,7 @@ export function buildPartCollection({
       description,
       // The same part page answers both paths; an assembly opens under Assemblies.
       href: buildAppAwareHref(`/${isAssembly ? "assemblies" : "parts"}/${job.id}`, appMode),
-      statusLabel: isCots({ override: readCustomOrCotsOverride(job) }) ? "Purchased" : jobStateLabel(job.status),
+      statusLabel: isReference({ override: readCustomOrCotsOverride(job) }) ? "Reference" : isCots({ override: readCustomOrCotsOverride(job) }) ? "Purchased" : jobStateLabel(job.status),
       reference,
       revision: summary?.revision ?? null,
       quantity: summary?.quantity ?? null,
@@ -493,7 +493,7 @@ export function buildPartCollection({
         description: "Imported assembly part",
         reference: part.partNumber,
         href: `${source.href}${separator}item=${encodeURIComponent(part.itemId)}`,
-        statusLabel: part.purchased ? "Purchased" : "Imported",
+        statusLabel: part.partType === "reference" ? "Reference" : part.purchased ? "Purchased" : "Imported",
         revision: null,
         quantity: null,
         tags: [],

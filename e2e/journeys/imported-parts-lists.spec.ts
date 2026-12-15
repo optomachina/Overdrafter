@@ -41,7 +41,7 @@ test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
     await expect(detail.getByRole("heading", { name: "Synthetic made bracket" })).toBeVisible();
     await expect(detail).toContainText("BR-1");
     await expect(detail).toContainText("Used in Synthetic fixture assembly");
-    await expect(detail.getByRole("group", { name: "Custom or COTS" })).toBeVisible();
+    await expect(detail.getByRole("group", { name: "Part type" })).toBeVisible();
     await expect(detail.getByRole("button", { name: "Custom" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("row", { selected: true })).toContainText("Synthetic made bracket");
     await expect(page.getByRole("row", { selected: true }).getByRole("button", { name: "Custom" })).toHaveAttribute("aria-pressed", "true");
