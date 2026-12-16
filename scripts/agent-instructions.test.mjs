@@ -18,6 +18,7 @@ function walk(dir) {
   if (!existsSync(abs)) return [];
   return readdirSync(abs).flatMap((name) => {
     const rel = path.posix.join(dir, name);
+    if (rel === '.claude/worktrees') return [];
     return statSync(path.join(root, rel)).isDirectory() ? walk(rel) : [rel];
   });
 }
