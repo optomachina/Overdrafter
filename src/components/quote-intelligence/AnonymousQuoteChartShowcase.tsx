@@ -1,10 +1,9 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ErrorInfo, ReactNode } from "react";
-import { ArrowDownLeft, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   anonymousHomeDefaultQuote,
-  anonymousHomeDefaultQuoteKey,
   anonymousHomeExamplePart,
   anonymousHomeExampleQuotes,
   anonymousHomeFastestQuote,
@@ -20,6 +19,8 @@ const ClientQuoteComparisonChart = lazy(() =>
 );
 
 type AnonymousQuoteChartShowcaseProps = {
+  readonly selection: typeof anonymousHomeDefaultQuote;
+  readonly onSelect: (quote: typeof anonymousHomeDefaultQuote) => void;
   readonly onGetStarted: () => void;
 };
 
@@ -58,20 +59,16 @@ class QuoteChartErrorBoundary extends Component<QuoteChartErrorBoundaryProps, Qu
   }
 }
 
-function getQuoteByKey(key: string | null) {
-  return anonymousHomeExampleQuotes.find((quote) => quote.key === key) ?? anonymousHomeDefaultQuote;
-}
-
-export function AnonymousQuoteChartShowcase({ onGetStarted }: AnonymousQuoteChartShowcaseProps) {
-  const [selectedKey, setSelectedKey] = useState(anonymousHomeDefaultQuoteKey);
+export function AnonymousQuoteChartShowcase({ onGetStarted, selection, onSelect }: AnonymousQuoteChartShowcaseProps) {
+  const selectedKey = selection.key;
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [shouldLoadChart, setShouldLoadChart] = useState(false);
   const chartHostRef = useRef<HTMLDivElement>(null);
-  const activeQuote = getQuoteByKey(hoveredKey ?? selectedKey);
+  const activeQuote = anonymousHomeExampleQuotes.find((quote) => quote.key === hoveredKey) ?? selection;
   const isPreviewing = hoveredKey !== null && hoveredKey !== selectedKey;
-  const savingsVersusFastest = anonymousHomeFastestQuote.totalPriceUsd - anonymousHomeDefaultQuote.totalPriceUsd;
+  const savingsVersusFastest = anonymousHomeFastestQuote.totalPriceUsd - activeQuote.totalPriceUsd;
   const daysFasterThanLowest =
-    anonymousHomeLowestPriceQuote.leadTimeBusinessDays - anonymousHomeDefaultQuote.leadTimeBusinessDays;
+    anonymousHomeLowestPriceQuote.leadTimeBusinessDays - activeQuote.leadTimeBusinessDays;
 
   useEffect(() => {
     const chartHost = chartHostRef.current;
@@ -99,45 +96,24 @@ export function AnonymousQuoteChartShowcase({ onGetStarted }: AnonymousQuoteChar
   }, []);
 
   return (
-    <section className="mt-20" aria-labelledby="quote-chart-showcase-heading">
-      <div className="max-w-[720px]">
-        <p className="ws-section-label">Quote comparison</p>
-        <h2
-          id="quote-chart-showcase-heading"
-          className="mt-4 font-display text-[30px] font-bold leading-[1.08] tracking-[-0.035em] text-foreground sm:text-[42px]"
-        >
-          Multiple quotes. One obvious tradeoff.
-        </h2>
-        <p className="mt-4 max-w-[650px] text-[15px] leading-[1.65] text-muted-foreground sm:text-[16px]">
-          Price runs vertically. Lead time runs horizontally. The strongest options move toward the lower-left, so
-          the field makes sense before you choose.
-        </p>
+    <section id="comparison" className="border-t border-border pt-8" aria-labelledby="quote-chart-showcase-heading">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="ws-section-label">Illustrative beta comparison · sample data</p>
+          <h2 id="quote-chart-showcase-heading" className="mt-3 font-display text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+            Multiple quotes. One obvious tradeoff.
+          </h2>
+        </div>
+        <p className="text-sm text-muted-foreground">Select a point or supplier to compare.</p>
       </div>
 
-      <div className="mt-8 overflow-hidden rounded-surface-lg border border-ws-border-subtle bg-ws-card">
-        <div className="flex flex-col gap-3 border-b border-ws-border-subtle px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div>
-            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-paper-red">
-              Illustrative beta comparison · sample data
-            </p>
-            <p className="mt-1 font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-              {anonymousHomeExamplePart.partNumber} · {anonymousHomeExamplePart.requestedQuantity} pcs
-            </p>
-            <p className="mt-1 text-[13px] font-medium text-foreground">
-              {anonymousHomeExampleQuotes.length} illustrative CNC milling offers
-            </p>
-          </div>
-          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-paper-red">
-            Sample prices · not live quotes
-          </p>
+      <div className="mt-6 border border-border bg-card">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 font-mono text-xs sm:px-6">
+          <span>{anonymousHomeExamplePart.partNumber} · {anonymousHomeExamplePart.revision} · {anonymousHomeExamplePart.requestedQuantity} pcs</span>
+          <span className="text-muted-foreground">Sample prices · not live quotes</span>
         </div>
-
-        <div className="grid lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="min-w-0 px-2 pb-3 pt-4 sm:px-5 sm:pb-5">
-            <div className="mb-1 flex items-center gap-2 px-2 text-[11px] font-medium text-muted-foreground">
-              <ArrowDownLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Lower-left means faster and less expensive
-            </div>
+        <div className="grid lg:grid-cols-[1.25fr_1fr]">
+          <div className="min-w-0 py-2 sm:p-4">
             <div ref={chartHostRef}>
               {shouldLoadChart ? (
                 <QuoteChartErrorBoundary>
@@ -149,7 +125,7 @@ export function AnonymousQuoteChartShowcase({ onGetStarted }: AnonymousQuoteChar
                       partId="homepage-example"
                       diagnosticsEnabled={false}
                       colorMode="monochrome"
-                      onSelect={(quote) => setSelectedKey(quote.key)}
+                      onSelect={onSelect}
                       onHover={setHoveredKey}
                     />
                   </Suspense>
@@ -160,95 +136,59 @@ export function AnonymousQuoteChartShowcase({ onGetStarted }: AnonymousQuoteChar
             </div>
           </div>
 
-          <aside
-            className="border-t border-ws-border-subtle bg-ws-inset p-5 lg:border-l lg:border-t-0 lg:p-6"
-            aria-live="polite"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-                {isPreviewing ? "Previewing example" : "Selected example"}
-              </p>
-              {!isPreviewing ? (
-                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-paper-red">
-                  <Check className="h-3 w-3" aria-hidden="true" /> Selected
-                </span>
-              ) : null}
+          <div className="flex flex-col border-t border-border lg:border-l lg:border-t-0">
+            <div className="grid grid-cols-[1fr_56px_80px] gap-1 border-b border-border px-3 py-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground sm:px-6">
+              <span>Supplier</span>
+              <span className="text-right">Days</span>
+              <span className="text-right">Total</span>
             </div>
-
-            <h3 className="mt-5 font-display text-[20px] font-semibold tracking-[-0.02em] text-foreground">
-              {activeQuote.supplier}
-            </h3>
-            <p className="mt-1 text-[12px] text-muted-foreground">
-              {activeQuote.tier} · {activeQuote.sourcing}
-            </p>
-
-            <div className="mt-6 border-y border-ws-border-subtle py-4">
-              <div className="flex items-end justify-between gap-3">
-                <span className="text-[11px] text-muted-foreground">Sample total</span>
-                <span className="font-mono text-[24px] font-semibold tracking-[-0.04em] text-foreground">
-                  {formatCurrency(activeQuote.totalPriceUsd)}
-                </span>
-              </div>
-              <div className="mt-3 flex items-end justify-between gap-3">
-                <span className="text-[11px] text-muted-foreground">Sample lead time</span>
-                <span className="font-mono text-[16px] font-semibold text-foreground">
-                  {activeQuote.leadTimeBusinessDays} working days
-                </span>
-              </div>
-            </div>
-
-            {activeQuote.key === anonymousHomeDefaultQuoteKey ? (
-              <div className="mt-5 space-y-3 text-[12px] leading-[1.5]">
-                <p className="flex gap-2 text-foreground">
-                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-paper-red" aria-hidden="true" />
-                  {formatCurrency(savingsVersusFastest)} less than the fastest example
-                </p>
-                <p className="flex gap-2 text-foreground">
-                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-paper-red" aria-hidden="true" />
-                  {daysFasterThanLowest} days faster than the lowest example
-                </p>
-              </div>
-            ) : (
-              <p className="mt-5 text-[12px] leading-[1.6] text-muted-foreground">
-                Select this option to hold it in place and compare its price-to-speed tradeoff.
-              </p>
-            )}
-
-            <p className="mt-6 text-[10px] leading-[1.5] text-muted-foreground">
-              Illustrative quote data. These are not live offers.
-            </p>
-            <Button type="button" className="mt-5 min-h-11 w-full" onClick={onGetStarted}>
-              Compare your quotes
-            </Button>
-          </aside>
+            {anonymousHomeExampleQuotes.map((quote) => {
+              const isSelected = quote.key === selectedKey;
+              return (
+                <button
+                  key={quote.key}
+                  type="button"
+                  aria-label={`Select ${quote.supplier} example`}
+                  aria-describedby={`offer-${quote.key}`}
+                  aria-pressed={isSelected}
+                  className={cn(
+                    "grid min-h-14 flex-1 grid-cols-[1fr_56px_80px] items-center gap-1 border-b border-border px-3 text-left text-xs last:border-b-0 hover:bg-accent focus-visible:outline-offset-[-3px] sm:px-6 sm:text-sm",
+                    isSelected && "bg-accent font-semibold",
+                  )}
+                  onClick={() => onSelect(quote)}
+                  onFocus={() => setHoveredKey(quote.key)}
+                  onBlur={() => setHoveredKey((key) => key === quote.key ? null : key)}
+                  onMouseEnter={() => setHoveredKey(quote.key)}
+                  onMouseLeave={() => setHoveredKey((key) => key === quote.key ? null : key)}
+                >
+                  <span className="flex items-center gap-2">
+                    {isSelected && <Check aria-hidden="true" className="size-4 shrink-0 text-paper-red" />}
+                    {quote.supplier}
+                  </span>
+                  <span id={`offer-${quote.key}`} className="contents font-mono">
+                    <span className="text-right">{quote.leadTimeBusinessDays}<span className="sr-only"> working days, </span></span>
+                    <span className="text-right">{formatCurrency(quote.totalPriceUsd)}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-
-        <div className="grid border-t border-ws-border-subtle sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-          {anonymousHomeExampleQuotes.map((quote) => {
-            const isSelected = quote.key === selectedKey;
-            return (
-              <button
-                key={quote.key}
-                type="button"
-                aria-label={`Select ${quote.supplier} example`}
-                aria-pressed={isSelected}
-                className={cn(
-                  "min-h-16 border-b border-ws-border-subtle px-4 py-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-paper-red focus-visible:ring-inset sm:border-r",
-                  isSelected ? "border-l-2 border-l-paper-red bg-ws-inset" : "hover:bg-ws-inset",
-                )}
-                onClick={() => setSelectedKey(quote.key)}
-                onFocus={() => setHoveredKey(quote.key)}
-                onBlur={() => setHoveredKey(null)}
-                onMouseEnter={() => setHoveredKey(quote.key)}
-                onMouseLeave={() => setHoveredKey(null)}
-              >
-                <span className="block text-[11px] font-semibold text-foreground">{quote.supplier}</span>
-                <span className="mt-1 block font-mono text-[10px] text-muted-foreground">
-                  {formatCurrency(quote.totalPriceUsd)} · {quote.leadTimeBusinessDays}d
-                </span>
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-5 border-t border-border p-4 sm:p-6">
+          <div aria-live="polite" aria-atomic="true" className="flex flex-wrap items-center gap-x-12 gap-y-3">
+            <div>
+              <p className="ws-section-label">{isPreviewing ? "Previewing example" : "Selected example"}</p>
+              <h3 className="mt-2 text-lg font-semibold">{activeQuote.supplier}</h3>
+              <p className="mt-1 font-mono text-sm">
+                {formatCurrency(activeQuote.totalPriceUsd)} · <span>{activeQuote.leadTimeBusinessDays} working days</span>
+              </p>
+            </div>
+            <div className="space-y-1 text-sm text-muted-foreground">
+              <p>{savingsVersusFastest ? `${formatCurrency(savingsVersusFastest)} less than the fastest option` : "Fastest example"}</p>
+              <p>{daysFasterThanLowest ? `${daysFasterThanLowest} working days faster than the lowest price option` : "Lowest price"}</p>
+            </div>
+          </div>
+          <Button type="button" className="min-h-11" onClick={onGetStarted}>Compare your quotes</Button>
         </div>
       </div>
     </section>
