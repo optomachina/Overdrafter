@@ -15,6 +15,7 @@ import {
   shouldRunQa,
   shouldSkip,
   summarizeRequiredChecks,
+  unplacedBlockingCount,
 } from "./parse.mjs";
 
 const SHA = "a".repeat(40);
@@ -63,6 +64,24 @@ describe("findingsFromSeat", () => {
     expect(findings).toEqual([
       { severity: "high", file: "scripts/foo.mjs", line: 3, model: "claude", message: "bug" },
     ]);
+  });
+
+  it("counts dropped high or unrated findings as blocking, but not dropped low/medium/info ones", () => {
+    const seat = {
+      findings: [
+        { severity: "high", file: "scripts/foo.mjs", message: "placed" },
+        { severity: "high", file: "n/a", message: "dropped high" },
+        { severity: "HIGH", file: "../x", message: "dropped high" },
+        { file: "none", message: "dropped, no severity" },
+        { severity: "critical", message: "dropped, unknown severity" },
+        { severity: "low", file: "n/a", message: "dropped low" },
+        { severity: "medium", file: "/abs", message: "dropped medium" },
+        { severity: "info", file: "-", message: "dropped info" },
+      ],
+    };
+    expect(unplacedBlockingCount(seat)).toBe(4);
+    expect(findingsFromSeat(seat, "codex").map((finding) => finding.message)).toEqual(["placed"]);
+    expect(unplacedBlockingCount({})).toBe(0);
   });
 });
 
@@ -206,6 +225,20 @@ describe("coerceSeat", () => {
     const seat = coerceSeat(JSON.stringify({ verdict: "INFRA", notes: ["rate limited"], findings: [] }), "verifier");
     expect(seat.infra).toBe(true);
     expect(seat.verdict).toBeNull();
+  });
+
+  it("turns a PASS with findings into PASS_NOTES and tags findings with the seat's family", () => {
+    const raw = { verdict: "PASS", notes: [], findings: [{ severity: "medium", file: "a.mjs", line: 1, message: "m" }] };
+    expect(coerceSeat(raw, "reviewer")).toMatchObject({ verdict: "PASS_NOTES", findings: [{ model: "claude" }] });
+    expect(coerceSeat(raw, "reviewer", "codex")).toMatchObject({ verdict: "PASS_NOTES", findings: [{ model: "codex" }] });
+  });
+
+  it("keeps the seat's raw verdict and raw finding count next to the coerced verdict", () => {
+    expect(coerceSeat({ verdict: "PASS", notes: [], findings: [{ severity: "low", file: "n/a" }] }, "reviewer")).toMatchObject({
+      verdict: "PASS", rawVerdict: "PASS", rawFindingCount: 1, unplacedBlocking: 0, findings: [],
+    });
+    expect(coerceSeat({ verdict: "PASS_NOTES", notes: ["low: x"], findings: [] }, "reviewer")).toMatchObject({ verdict: "PASS_NOTES", rawVerdict: "PASS_NOTES", rawFindingCount: 0 });
+    expect(coerceSeat({ verdict: "FAIL", notes: [], findings: [] }, "reviewer")).toMatchObject({ verdict: "CHANGES_REQUIRED", rawVerdict: "CHANGES_REQUIRED" });
   });
 });
 

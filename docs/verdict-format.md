@@ -37,7 +37,7 @@ Field names follow the OVD-845 §6 schema. This format adds the following:
 | --- | --- |
 | `role` | `verifier` or `reviewer`. `parseVerdictComments` returns only the `verifier` verdict as `verdict`; `reviewer` verdicts come back in `reviews`. **Both roles are `ovd-merge-gate` input:** it needs a verifier PASS and at least one reviewer PASS (see below). |
 | `findings` | Required for `reviewer` (use `[]` for none), forbidden for `verifier`. Items are `{ severity, file, line, model }` plus optional `message` and `corroborated`. `file` is repo-relative (no leading `/`, no drive letter, no `..` segment), like a gate finding. `line` is an integer ≥ 1 or `null` for a file-level finding. |
-| `notes` | Strings prefixed with a severity: `high: `, `medium: `, `low: ` or `info: `. `PASS_NOTES` needs at least one note. Under OVD-845, a `PASS_NOTES` verdict with a `high:` note (`hasHighNote`) can't be merged. |
+| `notes` | Strings prefixed with a severity: `high: `, `medium: `, `low: ` or `info: `. `PASS_NOTES` needs at least one note. Under OVD-845, a `PASS_NOTES` verdict with a `high:` note (`hasHighNote`) can't be merged. In the enforced gate a `PASS_NOTES` verdict with no `high` finding or `high:` note counts as a pass even when it carries `low` or `medium` findings; a plain `PASS` that carries any finding is `actionable_findings`. |
 | `verifier.model_family` | Lower-case family token. The schema accepts any token; `ovd-merge-gate` accepts only ruling 4's `claude`, `codex`, `grok`, `jev` or `human` and the exact lowercase aliases `opus` and `sonnet`, both normalized to `claude`. Other values (including `claude-opus`, `gpt-6`, uppercase variants and empty strings) are rejected with `verdict_schema_error`. The emitter writes the canonical family. |
 | `verifier.github_login` | GitHub login, with an optional `[bot]` suffix. It must match the author of the comment. |
 
@@ -279,7 +279,9 @@ only when all of these hold:
   `reason: infra` and a `ci-run`/`verify-run` the FAIL did not cite. A FAIL
   with any finding or a `high:` note is a product FAIL and needs a new head.
   Any `high` finding or `high:` note on a bound verdict, from either role,
-  blocks.
+  blocks. In the enforced gate (`evaluate`), findings on a trusted verdict at
+  the head are `actionable_findings` unless the verdict is `PASS_NOTES` with
+  no `high` finding or `high:` note; such a PASS_NOTES counts as a clean pass.
 - **(d) Trusted authors.** Only comments by `TRUSTED_VERIFIERS` count, a
   constant in the default-branch script (stage A: `["optomachina"]`), never a
   repo variable or env value. `verifier.github_login` must equal the comment
