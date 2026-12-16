@@ -407,3 +407,24 @@ npm --prefix worker run install:browsers
   governed profile only through the snapshot revocation, exact-runtime
   re-authentication, generation-zero reseed, and two-probe procedure; other
   session tools are internal/deferred only.
+
+### Offline migration drift report
+
+An authorized operator can export the ledger with a read-only SQL session using
+`select version from supabase_migrations.schema_migrations order by version;`.
+Save only the version values, one per line, or a JSON array of version strings
+(or objects with a `version` string). Compare the export with a current main
+checkout offline:
+
+```sh
+node scripts/migration-drift.mjs supabase/migrations --ledger ledger.txt
+# Alternatively: cat ledger.txt | node scripts/migration-drift.mjs supabase/migrations
+```
+
+The JSON report lists missing migrations with filenames and ages, extra ledger
+versions, and intentionally pending versions. Exit codes are 0 for no drift,
+1 for drift, and 2 when evidence is unavailable or invalid. An optional
+`--allow-pending pending.json` accepts an object mapping each version to a
+nonempty reason, for example `{"20260101000000":"Awaiting rollout"}`.
+Review pending entries regularly. A scheduled job would require a read-only
+production credential and is outside this change; this tool never connects to a database.

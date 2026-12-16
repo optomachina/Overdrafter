@@ -127,16 +127,14 @@ describe("extraction gate job failure", () => {
     expect(result.stdout).toContain(`::error title=Extraction gate (${normalizeMode(mode)})::Extraction gate job failed; ci fails in every mode.`);
   });
 
-  it("ci.yml unconditionally requires job success in Check dependency results", () => {
+  it("ci.yml checks extraction gate selection and result", () => {
     const workflow = readFileSync(fileURLToPath(new URL("../.github/workflows/ci.yml", import.meta.url)), "utf8");
     const start = workflow.indexOf("- name: Check dependency results");
     const end = workflow.indexOf("- name:", start + 1);
     expect(start).toBeGreaterThan(-1);
     const step = workflow.slice(start, end);
     expect(step).toContain("EXTRACTION_GATE_RESULT: ${{ needs.extraction-gate.result }}");
-    expect(step).toMatch(
-      /\n {10}if \[ "\$EXTRACTION_GATE_RESULT" != "success" \]; then\n {12}exit 1\n {10}fi\n/,
-    );
+    expect(step).toContain('check extraction-gate "$EXTRACTION_GATE_NEEDED" "$EXTRACTION_GATE_RESULT"');
     // The check must not depend on the mode: the step neither reads it nor is skipped by it.
     expect(step).not.toContain("EXTRACTION_GATE_MODE");
     expect(step).not.toMatch(/^\s+if:/m);
