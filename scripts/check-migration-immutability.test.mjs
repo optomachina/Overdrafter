@@ -460,7 +460,7 @@ describe("gate_loosening (checker and CI job)", { timeout: 20_000 }, () => {
     expect(surface.job).toContain("continue-on-error: true");
     expect(surface.job).toContain(`git show "HEAD^1:$file"`);
     expect(surface.job).not.toContain("--enforce");
-    expect(surface.mentions).toEqual([]);
+    expect(surface.mentions.every((line) => line.includes("steps.select.outputs.migration-immutability") || line.includes("for job in "))).toBe(true);
     const ciJob = readFileSync(ciPath, "utf8").split(/\n {2}ci:\n/)[1] ?? "";
     expect(ciJob).not.toMatch(/\bmigration-immutability\b/);
   });

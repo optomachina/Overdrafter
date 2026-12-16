@@ -71,13 +71,18 @@ test('missing or failed prerequisite cannot run selected suite', () => {
 });
 test('CI requires replacement success before the standard lane and final aggregate', () => {
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  assert.match(ci, /  test:\n    needs: ovd591-qualification/);
+  assert.match(ci, /  test:\n    if: [^\n]+\n    needs: \[changes, ovd591-qualification\]/);
   assert.match(ci, /OVD591_PSQL_QUALIFIED: \$\{\{ needs\.ovd591-qualification\.result \}\}/);
   assert.match(ci, /run: node scripts\/run-supabase-policy-tests.mjs/);
   assert.match(ci, /run: node scripts\/test-reconcile-claim-fence.mjs --ci-local "\$RUNNER_TEMP\/reconcile-claim-fence"/);
   assert(ci.indexOf('Test reconcile claim fence concurrency on local database') > ci.indexOf('Reset local database'));
   assert(ci.indexOf('Test reconcile claim fence concurrency on local database') < ci.indexOf('Seed local database'));
-  assert.match(ci, /\[ "\$OVD591_SQL_RESULT" != "success" \]/);
+  assert.match(ci, /- ovd591-qualification/);
+  assert.match(ci, /OVD591_SQL_RESULT: \$\{\{ needs\.ovd591-qualification\.result \}\}/);
+  assert.match(ci, /OVD591_SQL_NEEDED: \$\{\{ needs\.changes\.outputs\.ovd591-qualification \}\}/);
+  assert.match(ci, /check ovd591-qualification "\$OVD591_SQL_NEEDED" "\$OVD591_SQL_RESULT"/);
+  assert.match(ci, /true:success\|false:skipped\) ;;/);
+  assert.match(ci, /\*\) exit 1 ;;/);
 });
 test('the dedicated CI runner refuses non-CI execution before accessing Docker', t => {
   const f = fixture(t);
