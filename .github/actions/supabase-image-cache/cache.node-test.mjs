@@ -109,7 +109,7 @@ test('throttling retries with bounded exponential backoff; permanent errors stop
 });
 
 test('all consumers use the cache, pinned external actions and explicit read permissions', () => {
-  const workflows = ['ci', 'verify', 'ephemeral-db', ...[707, 797, 831].map(n => `ovd${n}-pending-pgtap`)];
+  const workflows = ['ci', 'verify', 'ephemeral-db'];
   for (const file of workflows) {
     const text = readFileSync(new URL(`../../workflows/${file}.yml`, import.meta.url), 'utf8');
     assert(text.includes('/supabase-image-cache'));

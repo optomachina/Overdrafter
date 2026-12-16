@@ -99,5 +99,5 @@ Steps and expected lines:
 
 1. `npm run migration:new` and copy the draft body unchanged.
 2. Rename `supabase/tests/pending/ovd797_jarvis_channels.sql.pending` to `supabase/tests/ovd797_jarvis_channels.sql`.
-3. Delete `.github/workflows/ovd797-pending-pgtap.yml`.
+3. Promote the pending pgTAP into supabase/tests (the per-draft workflow `ovd797-pending-pgtap.yml` was retired).
 4. Regenerate `src/integrations/supabase/types.ts`.

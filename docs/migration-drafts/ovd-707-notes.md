@@ -235,6 +235,6 @@ workflow above is the faithful proof on a real local Supabase stack. Results:
 1. Run `npm run migration:new` and combine `ovd-707-a.sql` and `ovd-707-b-seed.sql` into one migration (regenerate the seed first if the drift test fails).
 2. Rename `supabase/tests/pending/ovd707_*.sql.pending` to `supabase/tests/ovd707_*.sql`.
 3. Add the OVD-602 allowlist rows above.
-4. Delete `.github/workflows/ovd707-pending-pgtap.yml` and the `ovd-707-*` Sonar CPD exclusion if the promoted migration no longer needs it.
+4. Promote the pending pgTAP into supabase/tests (the per-draft workflow `ovd707-pending-pgtap.yml` was retired) and the `ovd-707-*` Sonar CPD exclusion if the promoted migration no longer needs it.
 5. Resolve the remaining design questions (Q3, Q5, Q6); Q1, Q2 and Q4 are decided above.
 6. In the same window, for each seeded live provider (`fictiv`, `quickparts`, `weerg`, `xometry`): one admin records a real dry run, and a different admin activates it, or Blaine activates through the override. Until then the service read returns nothing for them. Default-off `oshcut` is not seeded or approved by this migration.

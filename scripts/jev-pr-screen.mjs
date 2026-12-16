@@ -26,11 +26,14 @@
  * order is a miss. A marker is used only
  * when pr is a real PR number and sha is that PR's current head SHA on GitHub.
  * Reading is fail-safe: re-screens on anything missing, mismatched or
- * untrusted. Only an accepted (confident) Jev answer is written, and writing
+ * untrusted. An accepted (confident) Jev answer is written; so is an uncertain
+ * one whose own choice and final tier are not risky, as jevTier "normal" at its
+ * real low confidence (markerFields). A failed call writes nothing, and writing
  * fails open: a write failure never fails the screen. A hit replays the stored
- * answer at its stored confidence, and the final tier is the highest of the
- * local deterministic tier, the replayed Jev tier and the marker's tier, so a
- * hit never lowers a tier.
+ * answer at its stored confidence (an uncertain marker replays as uncertain
+ * "normal", so its final tier stays at least normal), and the final tier is the
+ * highest of the local deterministic tier, the replayed Jev tier and the
+ * marker's tier, so a hit never lowers a tier.
  *
  * Usage: NODE_USE_ENV_PROXY=1 node scripts/jev-pr-screen.mjs [--base-ref <ref>] [--caller <id>] <input.json> [log.jsonl]
  * input.json: [{ pr, sha, title, files: [path | {path}, ...], additions?, deletions?, deterministic: "low"|"normal"|"risky", notes? }]
@@ -346,17 +349,33 @@ async function readHit(sha, io, stateHash) {
 }
 
 /**
- * Write a marker only for an accepted (confident) Jev answer. Fails open with a
- * warning. stateHash is the digest screenOne computed once and used for the
- * lookup; it is passed in, never recomputed here.
+ * The marker fields for a screen, or null when no marker may be written. An
+ * accepted (confident) answer records Jev's tier. An uncertain answer (below
+ * the confidence floor) records jevTier "normal" at its real, low confidence,
+ * the tier finalTier gives it (never below normal), but only when Jev's own
+ * choice was not "risky" and the final tier is not "risky": a deterministic
+ * risky tier (sensitive paths, files incomplete, list unavailable) writes no
+ * marker, so the merge gate keeps blocking. A failed call writes nothing.
+ */
+export function markerFields(gate, deterministic) {
+  const tier = finalTier(deterministic, gate);
+  if (gate?.status === "accepted" && TIERS.includes(gate.choice)) return { tier, jevTier: gate.choice };
+  if (gate?.status !== "uncertain" || !TIERS.includes(gate.choice) || gate.choice === "risky" || tier === "risky") return null;
+  return { tier, jevTier: "normal" };
+}
+
+/**
+ * Write a marker for an accepted answer, or an uncertain one that markerFields
+ * allows. Fails open with a warning. stateHash is the digest screenOne computed
+ * once and used for the lookup; it is passed in, never recomputed here.
  */
 async function recordMarker(pr, sha, stateHash, result, { io, floor, sensitivePaths, warn }) {
   const gate = gatedChoice(result, "tier", floor);
-  if (gate.status !== "accepted" || !TIERS.includes(gate.choice)) return;
+  const fields = markerFields(gate, deterministicTier(pr, sensitivePaths).tier);
+  if (!fields) return;
   const incident = result.answers?.incident?.noul;
   const marker = {
-    tier: finalTier(deterministicTier(pr, sensitivePaths).tier, gate),
-    jevTier: gate.choice,
+    ...fields,
     confidence: gate.confidence,
     pIncident: isProbability(incident) ? incident : null,
     model: result.model,

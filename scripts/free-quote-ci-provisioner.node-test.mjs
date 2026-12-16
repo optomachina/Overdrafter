@@ -62,5 +62,8 @@ test('reusable workflow is mandatory in aggregate CI and contains no secrets or 
   assert(!/secrets\.|SUPABASE_URL|DATABASE_URL|workflow_dispatch|continue-on-error/.test(workflow));
   assert.match(ci, /uses: \.\/\.github\/workflows\/free-quote-sql-qualification\.yml/);
   assert.match(ci, /- free-quote-sql-qualification/); assert.match(ci, /FREE_QUOTE_SQL_RESULT: \$\{\{ needs\.free-quote-sql-qualification\.result \}\}/);
-  assert.match(ci, /\[ "\$FREE_QUOTE_SQL_RESULT" != "success" \]/);
+  assert.match(ci, /FREE_QUOTE_SQL_NEEDED: \$\{\{ needs\.changes\.outputs\.free-quote-sql-qualification \}\}/);
+  assert.match(ci, /check free-quote-sql-qualification "\$FREE_QUOTE_SQL_NEEDED" "\$FREE_QUOTE_SQL_RESULT"/);
+  assert.match(ci, /true:success\|false:skipped\) ;;/);
+  assert.match(ci, /\*\) exit 1 ;;/);
 });

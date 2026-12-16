@@ -114,6 +114,9 @@ export function main(env = process.env) {
   const secondReviewSeat = model === "opus" && env.SONNET_SEAT !== "false" && env.REVIEW_SONNET_JSON
     ? coerceSeat(readJsonFile(env.REVIEW_SONNET_JSON) ?? env.REVIEW_SONNET_JSON, "reviewer")
     : null;
+  // The cross-family Codex seat runs only on a Claude-built PR (CODEX_SEAT from prepare.mjs) and
+  // writes {} while it is dormant (no OPENAI_API_KEY secret), which posts nothing.
+  const codexSeat = env.CODEX_SEAT === "true" && env.CODEX_JSON ? coerceSeat(readJsonFile(env.CODEX_JSON), "reviewer", "codex") : null;
   const checks = ["green", "pending", "red"].includes(env.CHECKS) ? env.CHECKS : "pending";
   const conflicts = Number(env.CONFLICTS ?? 0) || 0;
   const threads = Number(env.THREADS ?? 0) || 0;
@@ -133,11 +136,12 @@ export function main(env = process.env) {
     secondReviewSeat,
     // SECOND_SEAT=opus (prepare.mjs) makes the second seat a fresh-session Opus (OVD-1276).
     secondModel: env.SECOND_SEAT === "opus" ? "opus" : "sonnet",
+    codexSeat,
     runId,
     fresh,
   });
   if (payload.payloads.length === 0) {
-    return emptyPayloadsResult(qaSeat, reviewSeat, secondReviewSeat);
+    return emptyPayloadsResult(qaSeat, reviewSeat, secondReviewSeat, codexSeat);
   }
   const secondId = env.SECOND_SEAT === "opus" ? "opus-reviewer-2" : "sonnet-reviewer";
   if (secondReviewSeat && !payload.payloads.some((item) => item.id === secondId)) {
