@@ -6,7 +6,7 @@ import { extractVerdictBlocks } from "../verdict-schema.mjs";
 
 export const VERIFIER_LOGIN = "overdrafter-verifier[bot]";
 export const QA_ID = "cloud-qa";
-export const REVIEWER_IDS = Object.freeze({ opus: "opus-reviewer", sonnet: "sonnet-reviewer" });
+export const REVIEWER_IDS = Object.freeze({ opus: "opus-reviewer", sonnet: "sonnet-reviewer", codex: "codex-reviewer" });
 /** OVD-1276: the second Opus seat on a sensitive Claude-built PR posts under its own id. */
 export const SECOND_OPUS_ID = "opus-reviewer-2";
 export const ARCHITECT_CONTEXT = "Context: fresh-session; no-build-context";
@@ -75,15 +75,39 @@ export function notesFromSeat(seat) {
   return notes;
 }
 
+const SEVERITIES = Object.freeze(["high", "medium", "low", "info"]);
+
+/** A repo-relative file a posted finding can name, or null for a missing, placeholder or unsafe path. */
+function placeableFile(item) {
+  const file = typeof item?.file === "string" ? item.file.trim() : "";
+  if (!file || file === "n/a" || file === "none" || file === "-" || !SAFE_PATH.test(file)) return null;
+  return file;
+}
+
+/**
+ * How many findings findingsFromSeat drops (no usable file) that must still block: a high
+ * finding, or one whose severity is missing or unknown. Dropped low/medium/info findings are
+ * not counted.
+ */
+export function unplacedBlockingCount(seat) {
+  let count = 0;
+  for (const item of Array.isArray(seat?.findings) ? seat.findings : []) {
+    if (placeableFile(item)) continue;
+    const severity = typeof item?.severity === "string" ? item.severity.trim().toLowerCase() : "";
+    if (!["medium", "low", "info"].includes(severity)) count += 1;
+  }
+  return count;
+}
+
 export function findingsFromSeat(seat, modelFamily) {
   const findings = [];
   for (const item of Array.isArray(seat?.findings) ? seat.findings : []) {
-    const file = typeof item?.file === "string" ? item.file.trim() : "";
-    if (!file || file === "n/a" || file === "none" || file === "-" || !SAFE_PATH.test(file)) continue;
+    const file = placeableFile(item);
+    if (!file) continue;
     const severity = String(item?.severity ?? "low").toLowerCase();
     const line = item?.line == null || item?.line === "" ? null : Number(item.line);
     findings.push({
-      severity: ["high", "medium", "low", "info"].includes(severity) ? severity : "low",
+      severity: SEVERITIES.includes(severity) ? severity : "low",
       file,
       line: Number.isInteger(line) && line >= 1 ? line : null,
       model: modelFamily,
@@ -229,15 +253,20 @@ export function parseStructuredOutput(raw) {
   }
 }
 
-export function coerceSeat(raw, role) {
+export function coerceSeat(raw, role, modelFamily = "claude") {
   const seat = parseStructuredOutput(raw) ?? {};
   const { verdict, infra } = normalizeSeatVerdict(seat.verdict, role);
   const notes = notesFromSeat(seat);
-  const findings = findingsFromSeat(seat, "claude");
+  const findings = findingsFromSeat(seat, modelFamily);
   let next = verdict;
   if (next === "PASS" && (notes.length || findings.length)) next = "PASS_NOTES";
   return {
     verdict: next,
+    // The verdict the seat itself gave, before the PASS -> PASS_NOTES coercion above.
+    rawVerdict: verdict,
+    // Any finding entry at all, placed or dropped: a raw PASS with one does not pass.
+    rawFindingCount: Array.isArray(seat.findings) ? seat.findings.length : 0,
+    unplacedBlocking: unplacedBlockingCount(seat),
     infra,
     notes,
     findings,
@@ -248,24 +277,40 @@ export function coerceSeat(raw, role) {
 const PASSING_REVIEW = new Set(["PASS", "PASS_NOTES"]);
 
 /** One reviewer verdict payload for a seat, or null when the seat gave no usable verdict. */
-function reviewerPayload({ reviewSeat, model, sha, fresh, runId, id = reviewerIdFor(model) }) {
+function reviewerPayload({ reviewSeat, model, sha, fresh, runId, id = reviewerIdFor(model), modelFamily = "claude" }) {
   if (!reviewSeat || reviewSeat.infra || !reviewSeat.verdict) return null;
   const notes = [...reviewSeat.notes];
-  // Findings on a PASS block the gate (actionable_findings). Promote to CHANGES_REQUIRED.
+  const label = modelFamily === "codex" ? "Codex" : "Claude";
+  // A high finding on a pass blocks the gate (actionable_findings). Promote it to CHANGES_REQUIRED.
+  // Low/medium findings ride on PASS_NOTES, which the gate counts as a pass, but only when the
+  // seat itself said PASS_NOTES: a seat that said plain PASS and still reported a finding is
+  // inconsistent and is promoted to CHANGES_REQUIRED. A high or unknown-severity finding with no
+  // usable file is dropped from the posted findings, so it blocks through a high note instead.
   let headerVerdict = reviewSeat.verdict;
-  if (PASSING_REVIEW.has(headerVerdict) && reviewSeat.findings.length) headerVerdict = "CHANGES_REQUIRED";
-  if (headerVerdict === "PASS_NOTES" && notes.length === 0) notes.push("info: review notes from hosted Claude review");
+  const rawVerdict = reviewSeat.rawVerdict ?? reviewSeat.verdict;
+  const rawFindingCount = reviewSeat.rawFindingCount ?? reviewSeat.findings.length;
+  const unplaced = reviewSeat.unplacedBlocking ?? 0;
+  if (PASSING_REVIEW.has(headerVerdict)) {
+    if (reviewSeat.findings.some((finding) => finding.severity === "high")) headerVerdict = "CHANGES_REQUIRED";
+    if (rawVerdict === "PASS" && rawFindingCount > 0) {
+      headerVerdict = "CHANGES_REQUIRED";
+      notes.push(`high: hosted ${label} review gave PASS but reported findings; a pass with findings must be PASS_NOTES`);
+    }
+    if (unplaced > 0) headerVerdict = "CHANGES_REQUIRED";
+  }
+  if (unplaced > 0) notes.push(`high: hosted ${label} review reported a high or unrated finding with no usable file`);
+  if (headerVerdict === "PASS_NOTES" && notes.length === 0) notes.push(`info: review notes from hosted ${label} review`);
   // overdrafter.verdict/v1 only carries PASS | PASS_NOTES | FAIL. The gate reads a
   // FAIL block under an Architect header as CHANGES_REQUIRED (HEADER_VERDICT), so a
   // changes-required review posts as a FAIL block instead of crashing emit-verdict.
   const verdict = headerVerdict === "CHANGES_REQUIRED" ? "FAIL" : headerVerdict;
-  if (verdict === "FAIL" && notes.length === 0) notes.push("high: hosted Claude review requested changes; see findings");
+  if (verdict === "FAIL" && notes.length === 0) notes.push(`high: hosted ${label} review requested changes; see findings`);
   return {
     role: "reviewer",
     verdict,
     headerVerdict,
     id,
-    modelFamily: "claude",
+    modelFamily,
     notes,
     findings: reviewSeat.findings,
     header: formatArchitectHeader({ model, sha, verdict: headerVerdict, fresh, runId }),
@@ -285,6 +330,7 @@ export function buildPayloads({
   reviewSeat,
   secondReviewSeat = null,
   secondModel = "sonnet",
+  codexSeat = null,
   runId,
   fresh = false,
 }) {
@@ -322,12 +368,18 @@ export function buildPayloads({
     if (payload) payloads.push(payload);
   }
 
+  // Cross-family seat on a Claude-built PR (prepare.mjs codex_seat): a Codex review posted as
+  // "Architect review (codex)" under its own verifier id and model family codex. It fills no
+  // Opus/Sonnet seat; the gate only lets it excuse reviewer_same_family for Claude reviewers.
+  const codex = reviewerPayload({ reviewSeat: codexSeat, model: "codex", sha, fresh: false, runId: typeof runId === "string" && runId ? `${runId}-codex` : runId, modelFamily: "codex" });
+  if (codex) payloads.push(codex);
+
   return { evidence, payloads, sha, baseSha, checks, conflicts, threads };
 }
 
 /** Result when buildPayloads produced nothing. Infra is an intentional skip; an empty seat is an error. */
-export function emptyPayloadsResult(qaSeat, reviewSeat, secondReviewSeat = null) {
-  if (qaSeat?.infra || reviewSeat?.infra || secondReviewSeat?.infra) {
+export function emptyPayloadsResult(qaSeat, reviewSeat, secondReviewSeat = null, codexSeat = null) {
+  if (qaSeat?.infra || reviewSeat?.infra || secondReviewSeat?.infra || codexSeat?.infra) {
     return { posted: [], skipped: "QA reported INFRA; not posting a verdict" };
   }
   throw new Error("no structured output from Claude QA or review; not posting a silent empty result");
