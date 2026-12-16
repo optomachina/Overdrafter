@@ -87,7 +87,7 @@ if (start >= 0) {
   if (end < 0) fail("AGENTS.md: no heading follows the Migration window section");
   end += 1;
 } else {
-  start = agents.indexOf("## Standing approvals and the Blaine channel");
+  start = agents.indexOf("## Standing approvals and the owner channel");
   if (start < 0) fail("AGENTS.md: neither a Migration window section nor the Standing approvals heading to insert before was found");
   end = start;
 }
