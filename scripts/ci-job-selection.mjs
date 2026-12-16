@@ -19,8 +19,8 @@ export function selectJobs(paths, event = "pull_request") {
     // type-checked and bundled with the app.
     if (/^(AGENTS|AGENTS\.override|CLAUDE|CLAUDE\.local|GEMINI|WORKFLOW)\.md$/i.test(name) || (path.endsWith(".md") && !path.includes("/")) || path.startsWith("supabase/functions/")) return all();
     if (path.endsWith(".sql") || path.startsWith("supabase/")) jobs = sqlJobs;
-    else if (path.startsWith("src/")) jobs = ["lint", "typecheck", "unit", "browser-test", "build", "test", "ovd591-qualification"];
-    else if (path.startsWith("worker/")) jobs = ["lint", "unit", "verify-worker", "extraction-gate", "test", "ovd591-qualification"];
+    else if (path.startsWith("src/")) jobs = ["lint", "typecheck", "unit", "browser-test", "build", "test", "ovd591-qualification", "verify-worker", "extraction-gate"];
+    else if (path.startsWith("worker/")) jobs = ["lint", "typecheck", "unit", "browser-test", "verify-worker", "extraction-gate", "test", "ovd591-qualification"];
     else if (path.startsWith("e2e/")) jobs = ["lint", "unit", "browser-test"];
     else if (path.startsWith("docs/") || path.endsWith(".md")) jobs = ["lint", "unit", "test", "ovd591-qualification"];
     else return all();

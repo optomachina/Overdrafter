@@ -7,8 +7,8 @@ describe("CI job selection", () => {
   it.each([
     [["docs/guide.md"], ["lint", "test", "unit", "ovd591-qualification"]],
     [["docs/ci/gate-event-matrix.md"], ["lint", "test", "unit", "ovd591-qualification"]],
-    [["src/app.ts"], ["lint", "typecheck", "test", "unit", "browser-test", "build", "ovd591-qualification"]],
-    [["worker/src/job.ts"], ["lint", "test", "unit", "verify-worker", "extraction-gate", "ovd591-qualification"]],
+    [["src/app.ts"], ["lint", "typecheck", "test", "unit", "browser-test", "build", "verify-worker", "extraction-gate", "ovd591-qualification"]],
+    [["worker/src/job.ts"], ["lint", "typecheck", "test", "unit", "browser-test", "verify-worker", "extraction-gate", "ovd591-qualification"]],
     [["supabase/migrations/example.sql"], ["lint", "test", "unit", "browser-test", "rls-deny-coverage", "ovd591-qualification", "ovd591-retention-qualification", "free-quote-sql-qualification", "migration-immutability"]],
     [["e2e/example.ts"], ["lint", "unit", "browser-test"]],
   ])("selects needed jobs for %s", (paths, expected) => expect(selected(paths)).toEqual(expected));

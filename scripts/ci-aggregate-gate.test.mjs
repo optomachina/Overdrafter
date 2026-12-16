@@ -38,7 +38,7 @@ describe("ci aggregate gate", () => {
   it("wires every selectable job and falls back to all after checkout failure", () => {
     expect(Object.keys(jobs.changes.outputs).sort()).toEqual([...JOBS].sort());
     for (const job of JOBS) {
-      expect(jobs[job].if).toBe(`\${{ always() && needs.changes.outputs.${job} != 'false' }}`);
+      expect(jobs[job].if).toBe(`\${{ !cancelled() && needs.changes.outputs.${job} != 'false' }}`);
       expect([jobs[job].needs].flat()).toContain("changes");
     }
     const dir = mkdtempSync(join(tmpdir(), "ci-selection-"));
@@ -94,7 +94,7 @@ describe("ci aggregate gate", () => {
     expect(runCheck({ [job]: "cancelled" }, { [job]: "false" })).not.toBe(0);
     expect(runCheck({ [job]: "success" }, { [job]: "false" })).not.toBe(0);
     expect(runCheck({ [job]: "skipped" }, { [job]: "invalid" })).not.toBe(0);
-    expect(jobs[job].if).toBe(`\${{ always() && needs.changes.outputs.${job} != 'false' }}`);
+    expect(jobs[job].if).toBe(`\${{ !cancelled() && needs.changes.outputs.${job} != 'false' }}`);
   });
 
   it("runs every vitest shard exactly once, unconditionally", () => {

@@ -66,7 +66,7 @@ jobs:
           fi
 
   lint:
-    if: ${{ always() && needs.changes.outputs.lint != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.lint != 'false' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -99,7 +99,7 @@ jobs:
         run: bash scripts/preflight.sh lint
 
   typecheck:
-    if: ${{ always() && needs.changes.outputs.typecheck != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.typecheck != 'false' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -117,7 +117,7 @@ jobs:
   # The contract, database and integration checks. The vitest suite runs in the
   # unit job. Only this job needs ovd591-qualification (for the policy tests).
   test:
-    if: ${{ always() && needs.changes.outputs.test != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
     needs: [changes, ovd591-qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -239,7 +239,7 @@ jobs:
   # shard installs the same tools. No vitest file uses the local Supabase stack;
   # the one suite that does (test:integration:quote) runs in the test job.
   unit:
-    if: ${{ always() && needs.changes.outputs.unit != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.unit != 'false' }}
     needs: changes
     # Pinned to noble: the OCR step below installs exact noble package versions,
     # so an ubuntu-latest image change must not break every PR.
@@ -315,7 +315,7 @@ jobs:
   # Pinned to noble: Playwright 1.58.2 has no Chromium build for ubuntu26.04-x64,
   # and ubuntu-latest now resolves to that image. The unit job is already pinned.
   browser-test:
-    if: ${{ always() && needs.changes.outputs.browser-test != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.browser-test != 'false' }}
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -434,7 +434,7 @@ jobs:
           if-no-files-found: warn
 
   build:
-    if: ${{ always() && needs.changes.outputs.build != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -461,7 +461,7 @@ jobs:
   # Baseline growth and edits to the checker or this job are reported as
   # gate_loosening (Grok Bot countersign + Blaine's card); report only.
   rls-deny-coverage:
-    if: ${{ always() && needs.changes.outputs.rls-deny-coverage != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.rls-deny-coverage != 'false' }}
     needs: changes
     name: rls-deny-coverage
     runs-on: ubuntu-latest
@@ -517,7 +517,7 @@ jobs:
           if-no-files-found: warn
 
   verify-worker:
-    if: ${{ always() && needs.changes.outputs.verify-worker != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.verify-worker != 'false' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -549,7 +549,7 @@ jobs:
   # the job after emitting its line, and so does any non-gate step, which fails
   # ci in every mode.
   extraction-gate:
-    if: ${{ always() && needs.changes.outputs.extraction-gate != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.extraction-gate != 'false' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -652,7 +652,7 @@ jobs:
           if [ "$result" = "error" ]; then exit "$code"; fi
 
   ovd420-recovery-egress-network:
-    if: ${{ always() && needs.changes.outputs.ovd420-recovery-egress-network != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.ovd420-recovery-egress-network != 'false' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -668,17 +668,17 @@ jobs:
         run: sudo bash scripts/verify-ovd420-recovery-egress-network.sh
 
   ovd591-qualification:
-    if: ${{ always() && needs.changes.outputs.ovd591-qualification != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.ovd591-qualification != 'false' }}
     needs: changes
     uses: ./.github/workflows/ovd591-qualification.yml
 
   ovd591-retention-qualification:
-    if: ${{ always() && needs.changes.outputs.ovd591-retention-qualification != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.ovd591-retention-qualification != 'false' }}
     needs: changes
     uses: ./.github/workflows/ovd591-retention-qualification.yml
 
   free-quote-sql-qualification:
-    if: ${{ always() && needs.changes.outputs.free-quote-sql-qualification != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.free-quote-sql-qualification != 'false' }}
     needs: changes
     uses: ./.github/workflows/free-quote-sql-qualification.yml
 
@@ -694,7 +694,7 @@ jobs:
   # timeline shows Blaine applied it after the head was pushed; that waiver and
   # edits to the checker or this job are reported as gate_loosening.
   migration-immutability:
-    if: ${{ always() && needs.changes.outputs.migration-immutability != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.migration-immutability != 'false' }}
     needs: changes
     name: migration-immutability
     runs-on: ubuntu-latest
@@ -858,7 +858,7 @@ jobs:
           check free-quote-sql-qualification "$FREE_QUOTE_SQL_NEEDED" "$FREE_QUOTE_SQL_RESULT"
 
       - name: Checkout extraction gate decision script
-        if: ${{ always() && needs.changes.outputs.extraction-gate != 'false' }}
+        if: ${{ !cancelled() && needs.changes.outputs.extraction-gate != 'false' }}
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
@@ -880,7 +880,7 @@ jobs:
       # only the parsed result line (fail/error: warning in report, fail in
       # enforce); any unsuccessful extraction-gate job fails ci above in every mode.
       - name: Decide extraction gate
-        if: ${{ always() && needs.changes.outputs.extraction-gate != 'false' }}
+        if: ${{ !cancelled() && needs.changes.outputs.extraction-gate != 'false' }}
         env:
           EXTRACTION_GATE_MODE: ${{ vars.EXTRACTION_GATE_MODE }}
           EXTRACTION_GATE_OUTPUT: ${{ needs.extraction-gate.outputs.result-line }}
