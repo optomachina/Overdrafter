@@ -1,0 +1,94 @@
+# Nightly read-only check that every committed migration is recorded in the
+# production migration ledger. It uses a login role that can only read the
+# version column of supabase_migrations.schema_migrations, and the session is
+# read-only. Exit 1 (drift) or 2 (ledger unavailable) fails the run on purpose
+# so unapplied migrations show up as a red scheduled run.
+name: Migration drift nightly
+on:
+  schedule:
+    - cron: '23 12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: migration-drift-nightly-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  drift-report:
+    # Only the default branch is compared with production; a dispatch from any
+    # other ref would report that branch's migrations.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch || 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+      - name: Install psql
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Export migration ledger and compare
+        env:
+          LEDGER_URL: ${{ secrets.OVD_PROD_MIGRATION_LEDGER_URL }}
+        run: |
+          unavailable() {
+            printf '{\n  "status": "ledger-unavailable",\n  "error": "%s"\n}\n' "$1" > migration-drift.json
+            cat migration-drift.json
+            echo "::error::migration ledger was unavailable or invalid: $1"
+            exit 2
+          }
+          [ -n "$LEDGER_URL" ] || unavailable "ledger secret is not configured"
+          # libpq uses the last value it sees, so appending these forces a
+          # verified TLS connection to the database's public root certificate
+          # whatever the secret contains.
+          root_ca="$RUNNER_TEMP/supabase-root-2021-ca.crt"
+          # Supabase Root 2021 CA, the provider's published root for database TLS.
+          cat > "$root_ca" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDxDCCAqygAwIBAgIUbLxMod62P2ktCiAkxnKJwtE9VPYwDQYJKoZIhvcNAQEL
+          BQAwazELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5l
+          dyBDYXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJh
+          c2UgUm9vdCAyMDIxIENBMB4XDTIxMDQyODEwNTY1M1oXDTMxMDQyNjEwNTY1M1ow
+          azELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5ldyBD
+          YXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJhc2Ug
+          Um9vdCAyMDIxIENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqQXW
+          QyHOB+qR2GJobCq/CBmQ40G0oDmCC3mzVnn8sv4XNeWtE5XcEL0uVih7Jo4Dkx1Q
+          DmGHBH1zDfgs2qXiLb6xpw/CKQPypZW1JssOTMIfQppNQ87K75Ya0p25Y3ePS2t2
+          GtvHxNjUV6kjOZjEn2yWEcBdpOVCUYBVFBNMB4YBHkNRDa/+S4uywAoaTWnCJLUi
+          cvTlHmMw6xSQQn1UfRQHk50DMCEJ7Cy1RxrZJrkXXRP3LqQL2ijJ6F4yMfh+Gyb4
+          O4XajoVj/+R4GwywKYrrS8PrSNtwxr5StlQO8zIQUSMiq26wM8mgELFlS/32Uclt
+          NaQ1xBRizkzpZct9DwIDAQABo2AwXjALBgNVHQ8EBAMCAQYwHQYDVR0OBBYEFKjX
+          uXY32CztkhImng4yJNUtaUYsMB8GA1UdIwQYMBaAFKjXuXY32CztkhImng4yJNUt
+          aUYsMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAB8spzNn+4VU
+          tVxbdMaX+39Z50sc7uATmus16jmmHjhIHz+l/9GlJ5KqAMOx26mPZgfzG7oneL2b
+          VW+WgYUkTT3XEPFWnTp2RJwQao8/tYPXWEJDc0WVQHrpmnWOFKU/d3MqBgBm5y+6
+          jB81TU/RG2rVerPDWP+1MMcNNy0491CTL5XQZ7JfDJJ9CCmXSdtTl4uUQnSuv/Qx
+          Cea13BX2ZgJc7Au30vihLhub52De4P/4gonKsNHYdbWjg7OWKwNv/zitGDVDB9Y2
+          CMTyZKG3XEu5Ghl1LEnI3QmEKsqaCLv12BnVjbkSeZsMnevJPs1Ye6TjjJwdik5P
+            o/bKiIz+Fq8=
+          -----END CERTIFICATE-----
+          CERT
+          tls="sslmode=verify-full&sslrootcert=$root_ca"
+          case "$LEDGER_URL" in
+            *\?*) url="$LEDGER_URL&$tls" ;;
+            *) url="$LEDGER_URL?$tls" ;;
+          esac
+          psql "$url" -v ON_ERROR_STOP=1 -At -c "select version from supabase_migrations.schema_migrations order by version" > ledger.txt 2> psql-error.txt || { head -n 1 psql-error.txt >&2; unavailable "ledger export failed"; }
+          set +e
+          node scripts/migration-drift.mjs supabase/migrations --ledger ledger.txt > migration-drift.json
+          status=$?
+          set -e
+          cat migration-drift.json
+          if [ "$status" -eq 1 ]; then echo "::error::committed migrations and the production ledger disagree (see missing and extra in the report)"; fi
+          if [ "$status" -eq 2 ]; then echo "::error::migration ledger was unavailable or invalid"; fi
+          exit "$status"
+      - name: Upload drift report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: migration-drift
+          path: migration-drift.json
+          if-no-files-found: ignore
+          retention-days: 30

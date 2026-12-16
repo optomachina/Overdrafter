@@ -138,6 +138,7 @@
     { "glob": "scripts/check-sourcing-worker-scope.mjs", "class": "infra_ci" },
     { "glob": "scripts/extraction-gate-decision.mjs", "class": "infra_ci" },
     { "glob": "scripts/verify-skill-drift.mjs", "class": "infra_ci" },
+    { "glob": "scripts/migration-drift.mjs", "class": "infra_ci" },
     { "glob": "scripts/lint-security-definer.mjs", "class": "infra_ci" },
     { "glob": "scripts/security-definer-baseline.json", "class": "infra_ci" },
     { "glob": "scripts/check-rls-deny-coverage.mjs", "class": "infra_ci" },

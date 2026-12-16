@@ -426,5 +426,14 @@ versions, and intentionally pending versions. Exit codes are 0 for no drift,
 1 for drift, and 2 when evidence is unavailable or invalid. An optional
 `--allow-pending pending.json` accepts an object mapping each version to a
 nonempty reason, for example `{"20260101000000":"Awaiting rollout"}`.
-Review pending entries regularly. A scheduled job would require a read-only
-production credential and is outside this change; this tool never connects to a database.
+Review pending entries regularly. The script itself never connects to a database.
+
+The `Migration drift nightly` workflow runs this comparison every night and on
+manual dispatch. It reads the ledger through the `OVD_PROD_MIGRATION_LEDGER_URL`
+Actions secret, a login role that can only select the `version` column of
+`supabase_migrations.schema_migrations` in a read-only session. A red run means
+committed migrations and the production ledger disagree, with missing or extra
+versions (exit 1), or the ledger or the migration input could not be read or is
+invalid (exit 2). Check the report's status and error fields before investigating the
+database; the JSON report is uploaded as the `migration-drift`
+artifact.
