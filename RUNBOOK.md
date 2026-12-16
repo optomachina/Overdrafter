@@ -432,6 +432,8 @@ The `Migration drift nightly` workflow runs this comparison every night and on
 manual dispatch. It reads the ledger through the `OVD_PROD_MIGRATION_LEDGER_URL`
 Actions secret, a login role that can only select the `version` column of
 `supabase_migrations.schema_migrations` in a read-only session. A red run means
-committed migrations are missing from production (exit 1) or the ledger could
-not be read (exit 2); the JSON report is uploaded as the `migration-drift`
+committed migrations and the production ledger disagree, with missing or extra
+versions (exit 1), or the ledger or the migration input could not be read or is
+invalid (exit 2). Check the report's status and error fields before investigating the
+database; the JSON report is uploaded as the `migration-drift`
 artifact.
