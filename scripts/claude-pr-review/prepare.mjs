@@ -86,16 +86,21 @@ export function resolvePrRef(env) {
   return { pr: "", sha: "", baseSha: "", headRepo: "", isDraft: false };
 }
 
-/** The PR's sensitive classes, labels and whether its Built-by line names a Claude builder. */
+/**
+ * The PR's sensitive classes, labels, whether its Built-by line names a Claude builder, and
+ * whether it names only Claude builders (the cross-family Codex seat runs only then).
+ */
 function describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }) {
   const files = github.files(pr).map((file) => file.filename).filter(Boolean);
   const classified = classifyPaths(files, loadPaths({ root }));
+  // The Built-by line is PR-supplied, but it only chooses the seats: the gate rechecks it.
+  const families = builderFamiliesFromBody(pull.body, loadRoutingFor(root));
   return {
     classes: classified.classes,
     sensitive: classified.sensitive,
     labels: (pull.labels ?? []).map((label) => label.name),
-    // The Built-by line is PR-supplied, but it only chooses the seat: the gate rechecks it.
-    claudeBuilt: builderFamiliesFromBody(pull.body, loadRoutingFor(root)).includes("claude"),
+    claudeBuilt: families.includes("claude"),
+    claudeOnly: families.length > 0 && families.every((family) => family === "claude"),
   };
 }
 
@@ -131,6 +136,7 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
   let ciRunUrl = "";
   let labels = [];
   let claudeBuilt = false;
+  let claudeOnly = false;
 
   if (sameRepo && (PR_NUMBER.test(pr) || HEX40.test(sha))) {
     const pull = PR_NUMBER.test(pr) ? github.pull(pr) : github.pullByHead(sha);
@@ -139,7 +145,7 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
       sha = pull.head?.sha ?? sha;
       baseSha = pull.base?.sha ?? baseSha;
       isDraft = Boolean(pull.draft);
-      ({ classes, sensitive, labels, claudeBuilt } = describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }));
+      ({ classes, sensitive, labels, claudeBuilt, claudeOnly } = describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }));
       const canWait = sameRepo && !isDraft && hasOauth && hasAppKey && (eventName === "workflow_run" || eventName === "workflow_dispatch")
         && !(eventName === "workflow_run" && env.WR_CONCLUSION === "cancelled");
       const summary = waitForChecks({ github, pr, sha, canWait, sleep, waitAttempts, waitIntervalMs });
@@ -169,6 +175,9 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
     sonnet_seat: sonnetSeat ? "true" : "false",
     second_seat: secondSeat ?? "none",
     claude_built: claudeBuilt ? "true" : "false",
+    // Cross-family Codex review (dormant until the OPENAI_API_KEY secret exists): Claude-only
+    // builds. A Codex-built or mixed build keeps its Claude review only.
+    codex_seat: claudeOnly ? "true" : "false",
     sensitive: sensitive ? "true" : "false",
     classes: classes.join(","),
     checks,
@@ -223,7 +232,7 @@ export function main(env = process.env) {
       `- skip: ${values.skip}${values.skip_reason ? ` (${values.skip_reason})` : ""}`,
       `- pr: ${values.pr || "(none)"}`,
       `- sha: ${values.sha || "(none)"}`,
-      `- model: ${values.model} (sonnet seat: ${values.sonnet_seat}; claude-built: ${values.claude_built})`,
+      `- model: ${values.model} (sonnet seat: ${values.sonnet_seat}; claude-built: ${values.claude_built}; codex seat: ${values.codex_seat})`,
       `- sensitive: ${values.sensitive} (${values.classes || "none"})`,
       `- checks: ${values.checks}`,
       "",

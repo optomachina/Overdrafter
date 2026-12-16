@@ -109,7 +109,7 @@ The CI workflow is the faithful proof, because it runs on the full `supabase/mig
 1. Run `npm run migration:new` and copy the draft body unchanged. Confirm pgcrypto is still in `extensions` on the target (`select extnamespace::regnamespace from pg_extension where extname = 'pgcrypto'`).
 2. Rename `supabase/tests/pending/ovd831_agent_api_keys.sql.pending` to `supabase/tests/ovd831_agent_api_keys.sql`.
 3. Add the four OVD-602 allowlist rows above to `supabase/tests/api_role_privilege_inventory.sql`.
-4. Delete `.github/workflows/ovd831-pending-pgtap.yml`.
+4. Promote the pending pgTAP into supabase/tests (the per-draft workflow `ovd831-pending-pgtap.yml` was retired).
 5. Regenerate `src/integrations/supabase/types.ts`.
 6. Attach the OVD-602 inventory diff (exactly the four rows), the DM-1R dump diff (empty), and the pgTAP output to the approval card.
 7. Deploy order: migration first, then any route that calls `verifyAgentApiKey` (S5/S6). The verifier fails closed (`unavailable`) when the RPCs are missing, so deploying it early refuses every key. It does not admit any.
