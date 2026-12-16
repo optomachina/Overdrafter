@@ -51,6 +51,7 @@ Last updated: August 12, 2026
 - `supabase/migrations/` - canonical schema history.
 - `supabase/functions/` - deployed Edge Functions.
 - `.github/` - CI and pull request workflow configuration.
+- `.agents/skills/` - repository agent skills.
 - `.codex/skills/` - repo-local Codex skills used by the Symphony workflow.
 - `docs/` - supporting documentation and historical source material, not root canonical docs.
 - `scripts/` - seed helpers and Symphony guard scripts.

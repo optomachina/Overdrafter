@@ -15,4 +15,4 @@ Perform the acceptance checks and regression review before merge. Run them; do n
 ## Preferred skill preload
 - `.agents/skills/qa-regression-check/SKILL.md`
 
-Your pass verdict is one of the gates for low-risk auto-merge (see AGENTS.md, "Approval timing and low-risk auto-merge"). If the classifier reports any sensitive path, state it; the PR must wait for Blaine's explicit OK.
+Your pass verdict is one of the gates for low-risk auto-merge (see AGENTS.md, "Approval timing and low-risk auto-merge"). If the classifier reports any sensitive path, state it; the PR must wait for the owner's explicit OK.

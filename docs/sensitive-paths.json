@@ -75,6 +75,8 @@
 
     { "glob": ".github/workflows/**", "class": "infra_ci" },
     { "glob": ".github/actions/**", "class": "infra_ci" },
+    { "glob": "tools/guardrails/**", "class": "infra_ci" },
+    { "glob": "scripts/agent-instructions*", "class": "infra_ci" },
     { "glob": "**/{infra,terraform,deploy,k8s,helm,ops}/**", "class": "infra_ci" },
     { "glob": "**/*.tf", "class": "infra_ci" },
     { "glob": "**/Dockerfile*", "class": "infra_ci" },
