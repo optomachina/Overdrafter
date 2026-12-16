@@ -50,7 +50,7 @@ A worker exit is not success. A successful unit has an inspectable artifact or a
 
 ## Lifecycle phases
 
-Phases reuse the run-store states and gates above; none adds a state. Investigation is a `review`-kind unit (an assignment `kind`), not a new state. The agent-routing nodes named in `docs/agent-graph/graph.v1.yaml` are **provisional**: that file is in PR #799 and is not on `main`, so the last column is a pointer, not a dependency.
+Phases reuse the run-store states and gates above; none adds a state. Investigation is a `review`-kind unit (an assignment `kind`), not a new state. The agent-routing nodes named in `docs/agent-graph/graph.v1.yaml` are **provisional**: the draft is present on `main`, and the last column is a pointer, not a dependency.
 
 | Phase | Entry condition | Exit evidence | Store state(s) | Enforcing code | Graph node (provisional) |
 |---|---|---|---|---|---|
