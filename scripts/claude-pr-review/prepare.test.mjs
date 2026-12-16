@@ -81,7 +81,7 @@ describe("prepare", () => {
       loadPaths: loadSensitivePaths,
       github: { ...github, pull: () => ({ ...github.pull(), body: "Summary\n\nBuilt-by: bot=architect model=model:claude-opus\n" }) },
     });
-    expect(result).toMatchObject({ model: "opus", sonnet_seat: "false", claude_built: "true", sensitive: "false" });
+    expect(result).toMatchObject({ model: "opus", sonnet_seat: "false", claude_built: "true", sensitive: "false", codex_seat: "true" });
   });
 
   it("keeps both seats on a sensitive Claude-built PR", () => {
@@ -95,7 +95,19 @@ describe("prepare", () => {
         files: () => [{ filename: ".github/workflows/claude-pr-review.yml" }],
       },
     });
-    expect(result).toMatchObject({ model: "opus", sonnet_seat: "true", second_seat: "opus", claude_built: "true", sensitive: "true" });
+    expect(result).toMatchObject({ model: "opus", sonnet_seat: "true", second_seat: "opus", claude_built: "true", sensitive: "true", codex_seat: "true" });
+  });
+
+  it("runs the Codex seat only on a Claude-only build", () => {
+    const withBody = (body) => prepare({ env, root: process.cwd(), loadPaths: loadSensitivePaths, github: { ...github, pull: () => ({ ...github.pull(), body }) } });
+    expect(withBody("Built-by: bot=architect model=model:claude-opus; bot=designer model=model:claude-sonnet").codex_seat).toBe("true");
+    for (const body of [
+      "Built-by: bot=engineer model=model:codex",
+      "Built-by: bot=engineer model=model:codex; bot=architect model=model:claude-opus",
+      "Built-by: bot=overflow model=model:grok-overflow",
+      "Built-by: bot=overflow model=model:grok-overflow; bot=architect model=model:claude-opus",
+      "no builder line",
+    ]) expect(withBody(body).codex_seat, body).toBe("false");
   });
 
   it("reviews other builders, and an unreadable routing file, as before", () => {
@@ -104,7 +116,7 @@ describe("prepare", () => {
       .toMatchObject({ model: "sonnet", sonnet_seat: "false", claude_built: "false" });
     const claude = { ...github, pull: () => ({ ...github.pull(), body: "Built-by: bot=architect model=model:claude-opus" }) };
     expect(prepare({ env, root: process.cwd(), loadPaths: loadSensitivePaths, loadRoutingFor: () => null, github: claude }))
-      .toMatchObject({ model: "sonnet", claude_built: "false" });
+      .toMatchObject({ model: "sonnet", claude_built: "false", codex_seat: "false" });
     expect(loadTrustedRouting("/nonexistent-root")).toBeNull();
     expect(loadTrustedRouting(process.cwd())).not.toBeNull();
   });

@@ -14,6 +14,8 @@ The machine-readable rows live in the JSON. This page is the map of what each ev
 - `push: commit` tests the pushed commit and may fail `main`. `push: report-only` is the only push that may scan other open PRs (`--all`), and that step must pass `--report-only`. Open-PR overlap is not a defect of `main`.
 - `merge_group` has no `paths` filter. `verify.yml` omits `types`; every other `merge_group` workflow lists `checks_requested`. Making `verify.yml` required means setting `types: [checks_requested]` in the same PR.
 
+For `ci.yml`, pull requests select jobs from the merge-base diff; unknown paths, configuration or CI changes, and unavailable or empty diffs run every job. Push and merge-group runs always run every job. The aggregate accepts a skipped job only when selection explicitly omitted it. Report-only jobs remain report-only.
+
 ## Workflows
 
 | Workflow | Events | Push | merge_group types | Required |
@@ -35,6 +37,8 @@ The machine-readable rows live in the JSON. This page is the map of what each ev
 | `.github/workflows/verify.yml` | pull_request, merge_group | | (types omitted) | |
 
 `claude-pr-review.yml` runs Opus plus a Sonnet seat on sensitive PRs and Sonnet alone on other PRs, except that a non-sensitive Claude-built PR gets one fresh-session Opus seat and no Sonnet seat, and a sensitive Claude-built PR gets Opus plus a second, separate fresh-session Opus seat in place of Sonnet (OVD-1276). The second Opus posts as `opus-reviewer-2` with `Reviewer-Run: gha-<run id>-opus2`, distinct from the first Opus seat, and `ovd-merge-gate` accepts the two distinct fresh Opus passes for that PR. That fresh Opus is the review `ovd-merge-gate` requires for it (`requiredReviewModels`); any other non-sensitive PR passes on Sonnet or Opus. The workflow does not run on body edits, so after a Built-by change from another builder to Claude, re-run it with `workflow_dispatch`.
+
+On a PR whose Built-by families are all Claude, `claude-pr-review.yml` also runs a read-only Codex seat that posts `Architect review (codex)` as `codex-reviewer` (model family `codex`). It adds no event and no permission, it gets the `OPENAI_API_KEY` secret and no GitHub token, and it is dormant (writes `{}`, exits 0) until that secret exists. `ovd-merge-gate` uses a counted Codex PASS or PASS_NOTES only to excuse `reviewer_same_family` for the Claude reviewers of that PR; it fills no seat.
 
 A `workflow_run` or `workflow_dispatch` run of `claude-pr-review.yml` posts nothing for a seat that already has a verdict at the head, except that QA posts again when every earlier QA verdict at that head recorded `readiness.checks` `pending` or `red` and the current CHECKS snapshot is green. `ovd-merge-gate` already takes the newest QA PASS for `checks_not_green` and any green QA for `qa_not_pass`, so that newer green verdict clears both without a new commit.
 

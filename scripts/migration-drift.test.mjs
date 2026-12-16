@@ -32,6 +32,9 @@ test('CLI exits distinctly for missing evidence and seeded drift', () => {
   const unavailable = run('');
   assert.equal(unavailable.status, 2);
   assert.equal(JSON.parse(unavailable.stdout).status, 'ledger-unavailable');
+  const noDirectory = spawnSync(process.execPath, ['scripts/migration-drift.mjs', 'no-such-directory'], { input: '20260101000000', encoding: 'utf8' });
+  assert.equal(noDirectory.status, 2);
+  assert.equal(JSON.parse(noDirectory.stdout).status, 'invalid-input');
   const drift = run('20260101000000');
   assert.equal(drift.status, 1);
   assert.equal(JSON.parse(drift.stdout).status, 'drift');

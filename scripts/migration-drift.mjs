@@ -42,6 +42,7 @@ export function compareMigrations(files, ledger, pending = {}, now = Date.now())
 }
 
 function main(args) {
+  let status = 'invalid-input';
   try {
     const directory = args.shift();
     if (!directory || directory.startsWith('--')) throw new Error('migration directory required');
@@ -54,7 +55,9 @@ function main(args) {
       else if (option === '--allow-pending' && !pendingFile) pendingFile = value;
       else throw new Error(`unknown or duplicate option: ${option}`);
     }
+    status = 'ledger-unavailable';
     const ledger = parseLedger(readFileSync(ledgerFile ?? 0, 'utf8'));
+    status = 'invalid-input';
     const pending = pendingFile ? JSON.parse(readFileSync(pendingFile, 'utf8')) : {};
     if (!pending || Array.isArray(pending) || typeof pending !== 'object' || Object.entries(pending).some(([version, reason]) => !VERSION.test(version) || typeof reason !== 'string' || !reason.trim())) throw new Error('pending entries require versions and reasons');
     const files = readdirSync(directory).filter((file) => file.endsWith('.sql')).sort();
@@ -62,7 +65,7 @@ function main(args) {
     console.log(JSON.stringify(report, null, 2));
     return report.status === 'drift' ? 1 : 0;
   } catch (error) {
-    console.log(JSON.stringify({ status: 'ledger-unavailable', error: error.message }, null, 2));
+    console.log(JSON.stringify({ status, error: error.message }, null, 2));
     return 2;
   }
 }

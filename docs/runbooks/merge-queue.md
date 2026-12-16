@@ -50,6 +50,10 @@ out-of-date PR current with the update-branch API as a merge (never a rebase or
 force push) and proves the new head is that merge. If that update changes the
 reviewable diff (`diff_id`), it stops without merging (exit 11). Do not re-run
 land at the new head until a passing review and QA verdict exist at that head.
+A passing verdict is a PASS, or a PASS_NOTES with no high finding or high note:
+low or medium findings on a PASS_NOTES do not block `ovd-merge-gate`, while a
+high item, a FAIL or `CHANGES_REQUIRED`, or a plain PASS that carries findings
+does.
 The helper takes the head SHA that the passing review and QA verdict name. It
 pins any other PR head only when that head is the reviewed head brought up to
 date by update merges with the `diff_id` unchanged, so a re-run after a timeout

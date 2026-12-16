@@ -150,7 +150,7 @@ export function claimedDrafts(header, draftPaths) {
 
 /**
  * Expands touched drafts and pending tests to whole issue families, the way the
- * per-issue ovdNNN-pending-pgtap.yml workflows select them. A family joins:
+ * retired per-issue ovdNNN-pending-pgtap.yml workflows selected them. A family joins:
  *   - drafts and pending tests with the same issue number (ovd-766-c.sql, ovd766_c_guards.sql.pending);
  *   - a pending test and every draft its header names (ovd829_provider_settings
  *     targets ovd-828-s1.sql; ovd768_admin_list_guards targets ovd-766-b.sql).
@@ -477,7 +477,7 @@ export function applyInOrder(files, applyFile) {
  * file documents (`psql ... --single-transaction`); a draft that only works
  * outside one transaction would otherwise pass the stage and fail when promoted.
  * A draft carrying its own begin/commit only makes psql warn. The apply stage
- * still applies drafts without it, as the ovdNNN-pending-pgtap.yml apply steps do.
+ * still applies drafts without it, as the retired ovdNNN-pending-pgtap.yml apply steps did.
  */
 export function psqlCommand({ psql, root, dbUrl, file, singleTransaction = true }) {
   const args = ["-v", "ON_ERROR_STOP=1", "-X", "-q", ...(singleTransaction ? ["--single-transaction"] : [])];
