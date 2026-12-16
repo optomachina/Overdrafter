@@ -84,11 +84,7 @@ Revoke by removing this subsection; once OVD-822 lands, setting `revoked_at` on 
 
 ## Sensitive paths (single shared list)
 
-<<<<<<< HEAD
 `docs/sensitive-paths.json` is the source of truth. Triage, the Jev PR screen and the merge gates read it only through `scripts/lib/sensitive-paths.mjs` (no copied globs); gates read the base checkout's copy. A Linear issue touching it routes to the Claude thread first (`architect_first`); a PR touching it gets Opus review whatever the Jev score. Globs use picomatch semantics, dotfiles included, case ignored. The list below must match the JSON exactly in both directions. Adding a glob is free; removing, narrowing or reclassifying one is gate_loosening. Its defining and applying files are infra_ci, so editing them is sensitive.
-=======
-`docs/sensitive-paths.json` is the source of truth. Triage, the Jev PR screen and the merge gates read it only through `scripts/lib/sensitive-paths.mjs` (no copied globs); gates read the base checkout's copy. A Linear issue touching it routes to the Claude thread first (`architect_first`); a PR touching it gets Opus review whatever the Jev score. Globs use picomatch semantics, dotfiles included, case ignored. The list below must match the JSON exactly in both directions (`scripts/validate-agent-contract.mjs`). Adding a glob is free; removing, narrowing or reclassifying one is gate_loosening. Its defining and applying files are infra_ci, so editing them is sensitive.
->>>>>>> origin/main
 
 <!-- sensitive-paths:begin -->
 - **schema** (database schema): `**/*.sql`, `supabase/config.toml`, `docs/migration-drafts/**`, `**/*.{pgsql,psql}`, `scripts/check-lock-order.mjs`
