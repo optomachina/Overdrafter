@@ -120,6 +120,79 @@ describe("synthetic full Service acquisition contract", () => {
     expect(() => validateSyntheticFullService(JSON.stringify(value), options)).toThrow(/^acquisition_full_service_rejected$/);
   });
 
+  describe("drain mode", () => {
+    const rejected = /^acquisition_full_service_rejected$/;
+    const configure = (value, { drain, throttling, concurrency }) => {
+      const env = value.spec.template.spec.containers[0].env;
+      if (drain !== undefined) env.push(...[].concat(drain));
+      if (throttling !== undefined) value.spec.template.metadata.annotations["run.googleapis.com/cpu-throttling"] = throttling;
+      if (concurrency !== undefined) value.spec.template.spec.containerConcurrency = concurrency;
+      return value;
+    };
+    const on = { name: "WORKER_DRAIN_ON_REQUEST", value: "on" };
+
+    it("accepts the drain flag with request-based CPU and concurrency four", () => {
+      const { value, options } = fixture();
+      configure(value, { drain: on, throttling: "true", concurrency: 4 });
+      const result = validateSyntheticFullService(JSON.stringify(value), options);
+      expect(result.projection.resources.containerConcurrency).toBe(4);
+    });
+
+    it("still accepts the strict pairing without the drain flag", () => {
+      const { value, options } = fixture();
+      configure(value, { throttling: "false", concurrency: 1 });
+      expect(validateSyntheticFullService(JSON.stringify(value), options).projection.resources.containerConcurrency).toBe(1);
+    });
+
+    it.each([
+      ["no flag with concurrency four", { concurrency: 4 }],
+      ["no flag with request-based CPU", { throttling: "true" }],
+      ["no flag with the full drain pairing", { throttling: "true", concurrency: 4 }],
+      ["flag with concurrency four and always-on CPU", { drain: on, throttling: "false", concurrency: 4 }],
+      ["flag with concurrency one and request-based CPU", { drain: on, throttling: "true", concurrency: 1 }],
+      ["flag with the strict pairing", { drain: on }],
+      ["flag with concurrency two", { drain: on, throttling: "true", concurrency: 2 }],
+      ["flag with string concurrency", { drain: on, throttling: "true", concurrency: "4" }],
+      ["flag off", { drain: { ...on, value: "off" }, throttling: "true", concurrency: 4 }],
+      ["flag upper case", { drain: { ...on, value: "ON" }, throttling: "true", concurrency: 4 }],
+      ["flag with whitespace", { drain: { ...on, value: " on" }, throttling: "true", concurrency: 4 }],
+      ["flag empty", { drain: { ...on, value: "" }, throttling: "true", concurrency: 4 }],
+      ["flag without a value", { drain: { name: on.name }, throttling: "true", concurrency: 4 }],
+      ["flag from a secret", { drain: { name: on.name,
+        valueFrom: { secretKeyRef: { key: "latest", name: "TEST_ONLY" } } }, throttling: "true", concurrency: 4 }],
+      ["flag with value and secret", { drain: { ...on,
+        valueFrom: { secretKeyRef: { key: "latest", name: "TEST_ONLY" } } }, throttling: "true", concurrency: 4 }],
+      ["duplicate flag", { drain: [on, { ...on }], throttling: "true", concurrency: 4 }],
+    ])("rejects %s", (_, settings) => {
+      const { value, options } = fixture(); configure(value, settings);
+      expect(() => validateSyntheticFullService(JSON.stringify(value), options)).toThrow(rejected);
+    });
+
+    it.each([
+      ["max scale", value => { value.spec.template.metadata.annotations["autoscaling.knative.dev/maxScale"] = "2"; }],
+      ["service account", value => { value.spec.template.spec.serviceAccountName = "TEST_ONLY@example.invalid"; }],
+      ["network", value => { value.spec.template.metadata.annotations["run.googleapis.com/network-interfaces"] = "[]"; }],
+      ["egress", value => { value.spec.template.metadata.annotations["run.googleapis.com/vpc-access-egress"] = "private-ranges-only"; }],
+      ["execution environment", value => { value.spec.template.metadata.annotations["run.googleapis.com/execution-environment"] = "gen1"; }],
+      ["timeout", value => { value.spec.template.spec.timeoutSeconds = 3599; }],
+      ["extra environment", value => { value.spec.template.spec.containers[0].env.push({ name: "TEST_ONLY", value: "TEST_ONLY" }); }],
+      ["missing environment", value => {
+        const env = value.spec.template.spec.containers[0].env;
+        env.splice(env.findIndex(x => x.name === "WORKER_MODE"), 1);
+      }],
+    ])("keeps rejecting an inconsistent %s in drain mode", (_, mutate) => {
+      const { value, options } = fixture();
+      configure(value, { drain: on, throttling: "true", concurrency: 4 }); mutate(value);
+      expect(() => validateSyntheticFullService(JSON.stringify(value), options)).toThrow(rejected);
+    });
+
+    it("rejects caller-supplied drain options", () => {
+      const { value, options } = fixture();
+      configure(value, { throttling: "true", concurrency: 4 });
+      expect(() => validateSyntheticFullService(JSON.stringify(value), { ...options, drainMode: true })).toThrow(rejected);
+    });
+  });
+
   it("rejects an invalid packet build even when the environment matches it", () => {
     const { value, options } = fixture();
     options.packet.baselineBuild = "not-a-commit";

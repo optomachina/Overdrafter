@@ -94,6 +94,16 @@ function serviceEnvironmentValue(service, name) {
   return matches[0].value;
 }
 
+/** Drain mode requires one literal flag entry; a secret-sourced entry never counts. */
+function serviceDrainModeEnabled(service) {
+  const containers = service.spec?.template?.spec?.containers;
+  if (!Array.isArray(containers) || containers.length !== 1) return false;
+  const env = containers[0]?.env;
+  if (!Array.isArray(env)) return false;
+  const matches = env.filter((entry) => entry?.name === "WORKER_DRAIN_ON_REQUEST");
+  return matches.length === 1 && matches[0].value === "on" && matches[0].valueFrom === undefined;
+}
+
 function serviceImage(service) {
   const containers = service.spec?.template?.spec?.containers;
   if (!Array.isArray(containers) || containers.length !== 1) return null;
@@ -252,8 +262,16 @@ function evaluateServiceIdentity(service, expectations, failures) {
     prefix: "service",
     failures,
   });
-  if (service.spec?.template?.spec?.containerConcurrency !== 1) {
-    failures.push("service_concurrency_not_one");
+  const concurrency = service.spec?.template?.spec?.containerConcurrency;
+  const cpuThrottling =
+    service.spec?.template?.metadata?.annotations?.["run.googleapis.com/cpu-throttling"];
+  if (serviceDrainModeEnabled(service)) {
+    // Drain mode is admitted only with its exact deploy pairing.
+    if (concurrency !== 4) failures.push("service_drain_mode_concurrency_not_four");
+    if (cpuThrottling !== "true") failures.push("service_drain_mode_cpu_throttling_not_enabled");
+  } else {
+    if (concurrency !== 1) failures.push("service_concurrency_not_one");
+    if (cpuThrottling !== "false") failures.push("service_cpu_throttling_not_disabled");
   }
   if (service.spec?.template?.spec?.serviceAccountName !== expectations.serviceAccount) {
     failures.push("service_account_mismatch");

@@ -110,6 +110,7 @@ function compliantStable(expectations, retainedImage) {
           annotations: {
             ...annotations,
             "autoscaling.knative.dev/maxScale": "1",
+            "run.googleapis.com/cpu-throttling": "false",
           },
         },
         spec: {

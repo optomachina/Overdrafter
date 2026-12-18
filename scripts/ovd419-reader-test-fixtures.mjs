@@ -245,7 +245,7 @@ function compliantEgress(roleCount = 1) {
     service: {
       metadata: { name: TARGET.service, resourceVersion: "TEST_ONLY_service_v1" },
       spec: { traffic: [{ latestRevision: true, percent: 100 }], template: {
-        metadata: { annotations: { ...networkAnnotations(), "autoscaling.knative.dev/maxScale": "1" } },
+        metadata: { annotations: { ...networkAnnotations(), "autoscaling.knative.dev/maxScale": "1", "run.googleapis.com/cpu-throttling": "false" } },
         spec: { containerConcurrency: 1, serviceAccountName: TARGET.serviceAccount, containers: [{ image: IMAGE, env: [
           { name: "WORKER_MODE", value: "live" }, { name: "WORKER_LIVE_ADAPTERS", value: "xometry" },
           { name: "PLAYWRIGHT_CAPTURE_TRACE", value: "false" }, { name: "XOMETRY_BROWSER_ENGINE", value: "camoufox" },

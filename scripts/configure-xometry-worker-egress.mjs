@@ -27,6 +27,13 @@ function environmentValue(container, name) {
   return matches[0].value;
 }
 
+/** Drain mode requires one literal flag entry; a secret-sourced entry never counts. */
+function drainModeEnabled(container) {
+  if (!Array.isArray(container.env)) return false;
+  const matches = container.env.filter((entry) => entry?.name === "WORKER_DRAIN_ON_REQUEST");
+  return matches.length === 1 && matches[0]?.value === "on" && matches[0]?.valueFrom === undefined;
+}
+
 function sanitizeMetadata(metadata) {
   const result = structuredClone(metadata ?? {});
   for (const key of [
@@ -83,17 +90,25 @@ export function buildWorkerEgressManifest(service, expectations, { clearNetwork 
   const scalingMode = service.metadata?.annotations?.["run.googleapis.com/scalingMode"];
   const manualInstanceCount =
     service.metadata?.annotations?.["run.googleapis.com/manualInstanceCount"];
+  // Drain mode is admitted only with its exact deploy pairing; otherwise the
+  // service must keep always-on CPU and one request per instance. The manifest
+  // copies the current spec, so the live mode is preserved, never switched.
+  const cpuThrottling = currentAnnotations?.["run.googleapis.com/cpu-throttling"];
+  const capacityMode =
+    drainModeEnabled(currentContainer)
+      ? { concurrency: 4, cpuThrottling: "true" }
+      : { concurrency: 1, cpuThrottling: "false" };
   if (
     !clearNetwork &&
     (
-      template.spec?.containerConcurrency !== 1 ||
+      template.spec?.containerConcurrency !== capacityMode.concurrency ||
+      cpuThrottling !== capacityMode.cpuThrottling ||
       template.spec?.serviceAccountName !== expectations.serviceAccount ||
       (revisionMinScale !== undefined && revisionMinScale !== "0") ||
       (serviceMinScale !== undefined && serviceMinScale !== "0") ||
       (scalingMode !== undefined && scalingMode !== "automatic") ||
       manualInstanceCount !== undefined ||
       currentAnnotations?.["autoscaling.knative.dev/maxScale"] !== "1" ||
-      currentAnnotations?.["run.googleapis.com/cpu-throttling"] !== "false" ||
       currentAnnotations?.["run.googleapis.com/execution-environment"] !== "gen2" ||
       environmentValue(currentContainer, "WORKER_MODE") !== "live" ||
       !isStableEgressLiveAdapterValue(environmentValue(currentContainer, "WORKER_LIVE_ADAPTERS")) ||

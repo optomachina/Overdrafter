@@ -51,6 +51,7 @@ function compliantEvidence() {
             annotations: {
               ...networkAnnotations(),
               "autoscaling.knative.dev/maxScale": "1",
+              "run.googleapis.com/cpu-throttling": "false",
             },
           },
           spec: {
@@ -536,6 +537,164 @@ describe("stable egress evidence evaluation", () => {
     expect(evaluateStableEgressEvidence(evidence, EXPECTED).failures).toContain(
       "service_invoker_iam_check_disabled",
     );
+  });
+
+  describe("drain-mode worker capacity", () => {
+    function capacityEvidence({ drain, cpuThrottling, concurrency }) {
+      const evidence = compliantEvidence();
+      const { spec, metadata } = evidence.service.spec.template;
+      if (drain !== undefined) spec.containers[0].env.push({ name: "WORKER_DRAIN_ON_REQUEST", value: drain });
+      if (cpuThrottling === undefined) {
+        delete metadata.annotations["run.googleapis.com/cpu-throttling"];
+      } else {
+        metadata.annotations["run.googleapis.com/cpu-throttling"] = cpuThrottling;
+      }
+      spec.containerConcurrency = concurrency;
+      return evidence;
+    }
+    const capacityFailures = (failures) =>
+      failures.filter((code) => /concurrency|cpu_throttling/.test(code));
+
+    it("accepts request-based CPU with concurrency four only when drain mode is on", () => {
+      expect(
+        evaluateStableEgressEvidence(
+          capacityEvidence({ drain: "on", cpuThrottling: "true", concurrency: 4 }),
+          EXPECTED,
+        ),
+      ).toEqual({ ok: true, invalid: false, failures: [] });
+    });
+
+    it("keeps the always-on settings when drain mode is off", () => {
+      expect(
+        evaluateStableEgressEvidence(
+          capacityEvidence({ drain: "off", cpuThrottling: "false", concurrency: 1 }),
+          EXPECTED,
+        ).ok,
+      ).toBe(true);
+    });
+
+    const strictFailures = ["service_concurrency_not_one", "service_cpu_throttling_not_disabled"];
+    const nonDrainFlags = [
+      ["absent", undefined],
+      ["off", "off"],
+      ["true", "true"],
+      ["ON", "ON"],
+      ["padded", " on"],
+      ["empty", ""],
+    ];
+
+    it.each(nonDrainFlags)("rejects the drain-mode pairing when the drain flag is %s", (_, drain) => {
+      const { ok, failures } = evaluateStableEgressEvidence(
+        capacityEvidence({ drain, cpuThrottling: "true", concurrency: 4 }),
+        EXPECTED,
+      );
+      expect(ok).toBe(false);
+      expect(capacityFailures(failures)).toEqual(strictFailures);
+    });
+
+    it.each(
+      nonDrainFlags.flatMap(([label, drain]) =>
+        [
+          ["request-based CPU", "true"],
+          ["a missing CPU throttling annotation", undefined],
+          ["a non-canonical CPU throttling value", "False"],
+        ].map(([cpuLabel, cpuThrottling]) => [label, cpuLabel, drain, cpuThrottling]),
+      ),
+    )("rejects concurrency one when the drain flag is %s with %s", (_, __, drain, cpuThrottling) => {
+      const { ok, failures } = evaluateStableEgressEvidence(
+        capacityEvidence({ drain, cpuThrottling, concurrency: 1 }),
+        EXPECTED,
+      );
+      expect(ok).toBe(false);
+      expect(capacityFailures(failures)).toEqual(["service_cpu_throttling_not_disabled"]);
+    });
+
+    it("does not treat a duplicated or secret-sourced drain flag as drain mode", () => {
+      const duplicated = capacityEvidence({ drain: "on", cpuThrottling: "true", concurrency: 4 });
+      duplicated.service.spec.template.spec.containers[0].env.push({
+        name: "WORKER_DRAIN_ON_REQUEST",
+        value: "on",
+      });
+      expect(capacityFailures(evaluateStableEgressEvidence(duplicated, EXPECTED).failures)).toEqual(
+        strictFailures,
+      );
+
+      const secretSourced = capacityEvidence({ cpuThrottling: "true", concurrency: 4 });
+      secretSourced.service.spec.template.spec.containers[0].env.push({
+        name: "WORKER_DRAIN_ON_REQUEST",
+        valueFrom: { secretKeyRef: { name: "synthetic", key: "latest" } },
+      });
+      expect(
+        capacityFailures(evaluateStableEgressEvidence(secretSourced, EXPECTED).failures),
+      ).toEqual(strictFailures);
+    });
+
+    it("does not treat a literal drain flag with a secret source as drain mode", () => {
+      const mixed = capacityEvidence({ cpuThrottling: "true", concurrency: 4 });
+      mixed.service.spec.template.spec.containers[0].env.push({
+        name: "WORKER_DRAIN_ON_REQUEST",
+        value: "on",
+        valueFrom: { secretKeyRef: { name: "synthetic", key: "latest" } },
+      });
+      expect(capacityFailures(evaluateStableEgressEvidence(mixed, EXPECTED).failures)).toEqual(
+        strictFailures,
+      );
+    });
+
+    it.each([
+      ["always-on CPU with concurrency four", "false", 4, ["service_drain_mode_cpu_throttling_not_enabled"]],
+      ["request-based CPU with concurrency one", "true", 1, ["service_drain_mode_concurrency_not_four"]],
+      ["request-based CPU with concurrency two", "true", 2, ["service_drain_mode_concurrency_not_four"]],
+      ["request-based CPU with concurrency eight", "true", 8, ["service_drain_mode_concurrency_not_four"]],
+      ["a string concurrency", "true", "4", ["service_drain_mode_concurrency_not_four"]],
+      ["a missing concurrency", "true", undefined, ["service_drain_mode_concurrency_not_four"]],
+      ["a missing CPU throttling annotation", undefined, 4, ["service_drain_mode_cpu_throttling_not_enabled"]],
+      ["a non-canonical CPU throttling value", "True", 4, ["service_drain_mode_cpu_throttling_not_enabled"]],
+      ["the full always-on pairing", "false", 1, [
+        "service_drain_mode_concurrency_not_four",
+        "service_drain_mode_cpu_throttling_not_enabled",
+      ]],
+    ])("rejects drain mode with %s", (_, cpuThrottling, concurrency, expected) => {
+      const { ok, failures } = evaluateStableEgressEvidence(
+        capacityEvidence({ drain: "on", cpuThrottling, concurrency }),
+        EXPECTED,
+      );
+      expect(ok).toBe(false);
+      expect(capacityFailures(failures)).toEqual(expected);
+    });
+
+    it("keeps every other service rule in drain mode", () => {
+      const evidence = capacityEvidence({ drain: "on", cpuThrottling: "true", concurrency: 4 });
+      const { spec, metadata } = evidence.service.spec.template;
+      spec.serviceAccountName = "other@synthetic-project.iam.gserviceaccount.com";
+      metadata.annotations = {
+        ...networkAnnotations("different-network", EXPECTED.subnet),
+        "autoscaling.knative.dev/maxScale": "2",
+        "autoscaling.knative.dev/minScale": "1",
+        "run.googleapis.com/cpu-throttling": "true",
+      };
+      const env = spec.containers[0].env;
+      env.find((entry) => entry.name === "WORKER_LIVE_ADAPTERS").value = "fictiv";
+      env.find((entry) => entry.name === "WORKER_MODE").value = "simulate";
+      env.find((entry) => entry.name === "PLAYWRIGHT_CAPTURE_TRACE").value = "true";
+      evidence.service.metadata.annotations = { "run.googleapis.com/invoker-iam-disabled": "true" };
+
+      const { ok, failures } = evaluateStableEgressEvidence(evidence, EXPECTED);
+      expect(ok).toBe(false);
+      expect(failures).toEqual(
+        expect.arrayContaining([
+          "service_account_mismatch",
+          "service_network_mismatch",
+          "service_max_scale_not_one",
+          "service_min_scale_not_zero",
+          "service_live_adapters_not_xometry_only",
+          "service_worker_mode_not_live",
+          "service_trace_capture_not_disabled",
+          "service_invoker_iam_check_disabled",
+        ]),
+      );
+      expect(capacityFailures(failures)).toEqual([]);
+    });
   });
 
   it("rejects malformed IAM evidence instead of treating it as private", () => {
