@@ -61,7 +61,7 @@ export const TRUSTED_VERIFIERS = Object.freeze(["overdrafter-verifier[bot]"]);
 export const APP_TRUSTED_VERIFIERS = Object.freeze(["overdrafter-verifier[bot]"]);
 /** The merging identity; in stage B its verdicts are ignored (verifier_is_merger). */
 export const MERGER_LOGINS = Object.freeze(["optomachina"]);
-/** Grok Bot posts approval records as optomachina when Blaine approves the card (residual risk R2). */
+/** Only optomachina can record Blaine’s card approval (residual risk R2). */
 export const TRUSTED_APPROVERS = Object.freeze(["optomachina"]);
 export const IDENTITY_NOTES = Object.freeze({
   "shared-account": "identity: shared-account (not enforced): verifier ≠ author not enforced (single identity)",

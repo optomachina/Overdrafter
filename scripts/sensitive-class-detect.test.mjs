@@ -2869,3 +2869,35 @@ describe("enforced gate machinery overlay", () => {
     }
   });
 });
+
+describe("homepage description edits", () => {
+  const html = '<head><meta name="viewport"><meta name="description" content="Organize CAD files">' +
+    '<meta property="og:description" content="Organize CAD files"><meta name="twitter:description" content="Organize CAD files"></head>';
+  const next = html.replaceAll("Organize CAD files", "Review CAD files");
+  const check = (after, changes = {}, before = html) => detect({
+    files: [{ filename: "index.html", status: "modified", ...changes }],
+    config: enforcedConfig, readBaseFile: () => before, readHeadFile: () => after,
+  });
+
+  it("allows only matching plain text descriptions on the existing page", async () => {
+    const result = await check(next);
+    expect(result.classes).toEqual([]);
+    expect(result.files[0].category).toBe("frontend_ui");
+  });
+
+  it.each([
+    next + "<script></script>", next.replace("Review CAD", "Other"),
+    next.replaceAll("Review CAD", 'text" onclick="run()'),
+    next.replaceAll("Review CAD", "x&amp;y"), next.replace("</head>", '<meta name="description" content="duplicate"></head>'),
+    next.replace("viewport", "changed"), html, null,
+  ])("holds other content or missing evidence %#", async (after) => {
+    expect((await check(after)).classes).toContain(UNCLASSIFIED);
+  });
+
+  it("holds additions, renames, removals and missing base text", async () => {
+    for (const status of ["added", "removed", "renamed"]) {
+      expect((await check(next, { status, previous_filename: status === "renamed" ? "other.html" : undefined })).classes).toContain(UNCLASSIFIED);
+    }
+    expect((await check(next, {}, null)).classes).toContain(UNCLASSIFIED);
+  });
+});
