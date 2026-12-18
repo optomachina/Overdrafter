@@ -1,6 +1,6 @@
 # OverDrafter Mission
 
-Last updated: December 7, 2026
+Last updated: December 16, 2026
 
 Status: direction document, started on December 4, 2026 and
 awaiting owner review. It states where the product is going and why. It does not
@@ -13,6 +13,39 @@ checked as of that day. Where it describes the future, it says so.
 ## Mission, in one line
 
 From requirement to factory-ready part, in one record.
+
+## Who this should empower
+
+Our long-term ambition is to give a million independent creators the
+capabilities of a manufacturing company. Someone with expertise, a vision
+and good taste should be able to earn a living designing hardware, even
+without formal credentials, a large team or capital to equip a factory.
+
+> You bring the imagination, judgment and taste. We bring the organization.
+
+For the first release, that starts with a concrete decision. A buyer with
+a supported part needs to know what suppliers can offer and when. The
+broader ambition leaves the current design partner and beta gates intact.
+
+### Anticipate the next useful decision
+
+This is a design principle for future work. Prepare reversible work within
+the user's permissions. Speak up when a choice changes cost, schedule,
+quality or intent. Explain the evidence and uncertainty, show what would
+change, and make it easy to decline or defer. Stay quiet when a prompt
+would add work without helping the decision.
+
+For example, a creator sketching a consumer product might benefit from
+comparing compatible finishes. Someone revising an assembly needs to know
+which parts, drawings and offers the change affects. Keep each decision
+tied to the version it concerns. Preserve human control over engineering
+release, supplier disclosure, spending and publication.
+
+Longer term, we want a creator to take a tested design to a first sale.
+A private storefront draft, financing for a fabricator's tooling and
+materials, and routing work across available global capacity are separate
+possibilities. Each needs its own evidence and safeguards. Ordering a
+prototype would never imply consent to list it for sale.
 
 ## Elevator pitch
 

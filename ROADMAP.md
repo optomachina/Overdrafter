@@ -1,6 +1,6 @@
 # OverDrafter Roadmap
 
-Last updated: December 7, 2026
+Last updated: December 16, 2026
 
 ## Purpose
 
@@ -21,6 +21,24 @@ inventory.
 
 Git history preserves the superseded horizon, capability-map, TODO, and
 speculative roadmap documents removed during the August 2026 consolidation.
+
+## Independent creators (December 16, 2026)
+
+[Mission](docs/MISSION.md#who-this-should-empower) describes the long-term
+goal and the principle of anticipating the next useful decision. The
+[portfolio index](https://linear.app/overdrafter/document/overdrafter-product-portfolio-and-future-capability-index-e5566af77774)
+records the new ideas alongside existing marketplace and cost analysis
+work. Keep the existing ownership and history:
+
+- OVD-1239 and OVD-1240 cover the engineering stack and sketch intake.
+  OVD-1260 and OVD-1263 cover concepts and decision records.
+- Price versus lead time stays neutral in 1.0. OVD-303 covers deferred
+  Pareto emphasis. Quantity comparisons do not authorize new supplier calls.
+- OVD-1230 and OVD-1234 cover the shop network and capacity routing.
+
+These examples change no release gate, date, provider, priority or active
+queue. The 1.0 journey ends at vendor handoff. Commercial concepts remain
+subject to the [promotion gate](#promotion-gate).
 
 ## Direction (December 4, 2026)
 
