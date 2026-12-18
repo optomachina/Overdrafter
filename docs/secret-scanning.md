@@ -237,8 +237,7 @@ npm run secrets:paths -- --base-ref origin/main --enforce
 
 ## Workflow: `.github/workflows/secret-scan.yml`
 
-**Ships in report mode.** Blaine's approval on 2026-10-16 ("secret scanning
-tool is approved") covers two things: the pinned gitleaks binary and this
+**Ships in report mode.** The owner approval on 2026-10-16 covers two things: the pinned gitleaks binary and this
 report-mode workflow with `continue-on-error`. It does not cover making the
 job required or enforcing.
 
