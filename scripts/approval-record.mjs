@@ -2,7 +2,7 @@
  * OVD-845 / OVD-959: Blaine's approval record for a sensitive PR,
  * `overdrafter.approval/v1` (schema from the OVD-921 plan).
  *
- * Grok Bot posts one fenced block when Blaine approves the card:
+ * A trusted login posts one fenced block after Blaine approves the card:
  *
  *   ```overdrafter-approval
  *   { "schema": "overdrafter.approval/v1", "sha": "<40-hex head>",

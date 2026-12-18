@@ -62,6 +62,14 @@ describe("prepare", () => {
     expect(result.run_qa).toBe("true");
   });
 
+  it("dispatch can add independent Opus review without changing the path classification", () => {
+    const result = prepare({
+      env: { ...env, EVENT_NAME: "workflow_dispatch", DISPATCH_PR: "12" },
+      root: process.cwd(), loadPaths: loadSensitivePaths, github: { ...github, files: () => [{ filename: "index.html" }] },
+    });
+    expect(result).toMatchObject({ sensitive: "false", model: "opus", sonnet_seat: "true" });
+  });
+
   it("selects Opus when the trusted matcher reports a sensitive path", () => {
     const result = prepare({
       env,

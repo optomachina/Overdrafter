@@ -52,9 +52,10 @@ Prepare reversible work first and ask only at the protected boundary. Goals, iss
 
 ## Standing approvals and the owner channel
 
-- The owner talks only to Grok Bot. The team (the Claude thread, Engineer, Designer, QA) never asks the owner directly; they hand decisions to Grok Bot, and approvals Grok Bot relays from the owner count as the owner's own.
+- The owner may give instructions and approvals directly to any active agent. Grok Bot is an optional relay. When a coordinator is unavailable, continue through the active channel and record the decision against the exact action and revision.
 - Standing approval covers all reversible work in this file: branches, commits, pushes, PRs and PR comments, Linear issues/sub-issues/labels, reviews, QA verdicts, and handoffs between bots. Do not stop to ask for these.
-- Protected actions (above) still need the owner's exact OK: Grok Bot requests it as soon as the item is ready, with one approval card naming the commit SHA and the passing checks, merge and production migration listed as separate actions.
+- For each protected action, present one approval card with the exact SHA, action, scope and passing checks. Treat merge and production migration separately. Preserve required trusted GitHub records, independent reviews and holds. A chat approval cannot impersonate a verifier or replace an authenticated approval record.
+- If a provider is unavailable, route work to another available independent reviewer where the gate permits it. Preserve builder attribution. Retry a specifically required reviewer when available and keep the affected action blocked until the required evidence exists.
 
 ### Approval timing and low-risk auto-merge (the owner, 2026-10-14)
 

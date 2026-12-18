@@ -1427,8 +1427,38 @@ async function classifyHeadSql(filename, config, readHeadFile) {
   }
 }
 
+// Only plain copy in the existing three description slots may vary. Compare
+// complete pinned files so a truncated patch cannot conceal another edit.
+function descriptionTemplate(html) {
+  if (typeof html !== "string" || html.length > 65536 || html.includes("\uFFFD")) return null;
+  const tags = ['name="description"', 'property="og:description"', 'name="twitter:description"'];
+  let text;
+  for (const tag of tags) {
+    const prefix = `<meta ${tag} content="`;
+    const parts = html.split(prefix);
+    if (parts.length !== 2) return null;
+    const match = /^([A-Za-z0-9 .,!?()'/-]{1,512})">/.exec(parts[1]);
+    if (!match || !match[1].trim() || (text !== undefined && text !== match[1])) return null;
+    text = match[1];
+    html = parts[0] + prefix + parts[1].slice(text.length);
+  }
+  return html;
+}
+
+async function onlyDescriptions(readBase, readHead) {
+  if (!readBase || !readHead) return false;
+  try {
+    const before = await readBase("index.html");
+    const after = await readHead("index.html");
+    const template = descriptionTemplate(before);
+    return template !== null && before !== after && template === descriptionTemplate(after);
+  } catch {
+    return false; // Missing evidence leaves the normal unclassified hold intact.
+  }
+}
+
 /** The result entry of one changed file; `entry` is null for a malformed file, and `errors` is what went wrong. */
-async function classifyFile(file, index, config, readHeadFile) {
+async function classifyFile(file, index, config, readHeadFile, readBaseFile) {
   const problem = fileProblem(file);
   if (problem) return { entry: null, errors: [`changed file ${index + 1}: ${problem}`] };
   const { paths, classes, reasons, categories } = classifyNames(file, config);
@@ -1444,7 +1474,12 @@ async function classifyFile(file, index, config, readHeadFile) {
     }
   }
   // A rename keeps its safe category only when both names share it.
-  const category = !classes.length && categories.every((name) => name && name === categories[0]) ? categories[0] : null;
+  let category = !classes.length && categories.every((name) => name && name === categories[0]) ? categories[0] : null;
+  if (!category && !classes.length && file.filename === "index.html" &&
+      file.status === "modified" && !file.previous_filename && await onlyDescriptions(readBaseFile, readHeadFile)) {
+    category = "frontend_ui";
+    reasons.push("frontend_ui:homepage-descriptions");
+  }
   // Fail closed: only a safe category makes a file with no class non-sensitive.
   if (!classes.length && !category) {
     classes.push(UNCLASSIFIED);
@@ -1478,7 +1513,7 @@ export async function detect({ files, readHeadFile, readBaseFile, config, sha = 
   if (!Array.isArray(files)) allErrors.push("the changed-file list is not an array");
   else if (files.length === 0 && !allowEmpty) allErrors.push("the changed-file list is empty, but the PR does not report zero changed files");
   const results = [];
-  for await (const outcome of inSequence(list, (file, index) => classifyFile(file, index, config, readHead))) {
+  for await (const outcome of inSequence(list, (file, index) => classifyFile(file, index, config, readHead, readBaseFile))) {
     allErrors.push(...outcome.errors);
     if (outcome.entry) results.push(outcome.entry);
   }

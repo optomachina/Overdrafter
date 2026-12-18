@@ -97,6 +97,7 @@ function describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }) {
   const families = builderFamiliesFromBody(pull.body, loadRoutingFor(root));
   return {
     classes: classified.classes,
+    homepage: files.includes("index.html"),
     sensitive: classified.sensitive,
     labels: (pull.labels ?? []).map((label) => label.name),
     claudeBuilt: families.includes("claude"),
@@ -132,6 +133,7 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
   let isDraft = ref.isDraft;
   let classes = [];
   let sensitive = false;
+  let homepage = false;
   let checks = "pending";
   let ciRunUrl = "";
   let labels = [];
@@ -145,7 +147,7 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
       sha = pull.head?.sha ?? sha;
       baseSha = pull.base?.sha ?? baseSha;
       isDraft = Boolean(pull.draft);
-      ({ classes, sensitive, labels, claudeBuilt, claudeOnly } = describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }));
+      ({ classes, sensitive, homepage, labels, claudeBuilt, claudeOnly } = describePull({ pull, pr, root, github, loadPaths, loadRoutingFor }));
       const canWait = sameRepo && !isDraft && hasOauth && hasAppKey && (eventName === "workflow_run" || eventName === "workflow_dispatch")
         && !(eventName === "workflow_run" && env.WR_CONCLUSION === "cancelled");
       const summary = waitForChecks({ github, pr, sha, canWait, sleep, waitAttempts, waitIntervalMs });
@@ -154,7 +156,12 @@ export function prepare({ env, root, loadPaths = loadSensitivePaths, loadRouting
     }
   }
 
-  const { model, sonnetSeat, secondSeat } = reviewSeats({ sensitive, claudeBuilt });
+  // A manual review can supply both seats when the content detector
+  // escalated a path the initial path-only screen could not classify.
+  const { model, sonnetSeat, secondSeat } = reviewSeats({
+    sensitive: sensitive || (homepage && !claudeBuilt && eventName === "workflow_dispatch"),
+    claudeBuilt,
+  });
   const decision = shouldSkip({
     sameRepo,
     isDraft,
