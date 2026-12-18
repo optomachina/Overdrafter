@@ -18,7 +18,8 @@ export function ExamplePartViews() {
     <figure className="min-w-0 border border-border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-border pl-3 sm:pl-5">
         <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Sample part</span>
-        <div role="group" aria-label="Part view" className="flex">
+        <fieldset className="flex min-w-0">
+          <legend className="sr-only">Part view</legend>
           {views.map((option) => (
             <button
               type="button"
@@ -31,7 +32,7 @@ export function ExamplePartViews() {
               {option.label}
             </button>
           ))}
-        </div>
+        </fieldset>
       </div>
       <div className="relative">
         <img src={view.src} alt={view.description} width="1200" height="960"

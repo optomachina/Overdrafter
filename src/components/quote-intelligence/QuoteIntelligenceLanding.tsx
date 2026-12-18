@@ -1,10 +1,10 @@
 import { AnonymousHomeLanding } from "./AnonymousHomeLanding";
 
 type QuoteIntelligenceLandingProps = {
-  onUpload: () => void;
-  onSignIn: () => void;
-  onCreateAccount: () => void;
-  isUploadDisabled?: boolean;
+  readonly onUpload: () => void;
+  readonly onSignIn: () => void;
+  readonly onCreateAccount: () => void;
+  readonly isUploadDisabled?: boolean;
 };
 
 /** Signed-out workspace links keep the upload intent through the existing auth gate. */

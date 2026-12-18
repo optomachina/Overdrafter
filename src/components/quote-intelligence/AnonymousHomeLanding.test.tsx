@@ -33,8 +33,9 @@ describe("AnonymousHomeLanding", () => {
 
   it("switches the sample projection without changing the part or requesting a file", () => {
     render(<AnonymousHomeLanding onSignIn={vi.fn()} onSignUp={vi.fn()} />);
+    const views = within(screen.getByRole("group", { name: "Part view" }));
     for (const label of ["Front", "Top", "Iso"]) {
-      const view = screen.getByRole("button", { name: label });
+      const view = views.getByRole("button", { name: label });
       fireEvent.click(view);
       expect(view).toHaveAttribute("aria-pressed", "true");
       expect(screen.getByRole("img", { name: new RegExp("^" + label, "i") })).toBeVisible();
