@@ -13,11 +13,11 @@ function Comparison({ onGetStarted }: { onGetStarted: () => void }) {
 const chartState = vi.hoisted(() => ({ shouldThrow: false }));
 
 vi.mock("@/components/quotes/ClientQuoteComparisonChart", () => ({
-  ClientQuoteComparisonChart: () => {
+  ClientQuoteComparisonChart: ({ hoveredKey }: { readonly hoveredKey: string | null }) => {
     if (chartState.shouldThrow) {
       throw new Error("chart chunk unavailable");
     }
-    return <div data-testid="example-scatter-chart" />;
+    return <div data-testid="example-scatter-chart" data-preview={hoveredKey} />;
   },
 }));
 
@@ -60,6 +60,25 @@ describe("AnonymousQuoteChartShowcase", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Compare your quotes" }));
     expect(onGetStarted).toHaveBeenCalledOnce();
+  });
+
+  it("restores the keyboard preview after the pointer leaves another offer", async () => {
+    render(<Comparison onGetStarted={vi.fn()} />);
+    const chart = await screen.findByTestId("example-scatter-chart");
+    const apex = screen.getByRole("button", { name: "Select Apex CNC example" });
+    const northline = screen.getByRole("button", { name: "Select Northline Manufacturing example" });
+    fireEvent.focus(apex);
+    fireEvent.mouseEnter(northline);
+    expect(screen.getByRole("heading", { name: "Northline Manufacturing" })).toBeVisible();
+    fireEvent.mouseLeave(northline);
+    expect(chart).toHaveAttribute("data-preview", "apex-standard");
+    expect(screen.getByRole("heading", { name: "Apex CNC" })).toBeVisible();
+    fireEvent.mouseEnter(northline);
+    fireEvent.blur(apex);
+    expect(chart).toHaveAttribute("data-preview", "northline-value");
+    fireEvent.mouseLeave(northline);
+    expect(chart).not.toHaveAttribute("data-preview");
+    expect(screen.getByRole("heading", { name: "Mesa Precision" })).toBeVisible();
   });
 
   it("keeps the landing call to action usable when the interactive chart fails", async () => {

@@ -61,11 +61,13 @@ class QuoteChartErrorBoundary extends Component<QuoteChartErrorBoundaryProps, Qu
 
 export function AnonymousQuoteChartShowcase({ onGetStarted, selection, onSelect }: AnonymousQuoteChartShowcaseProps) {
   const selectedKey = selection.key;
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const [pointerKey, setPointerKey] = useState<string | null>(null);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const previewKey = pointerKey ?? focusedKey;
   const [shouldLoadChart, setShouldLoadChart] = useState(false);
   const chartHostRef = useRef<HTMLDivElement>(null);
-  const activeQuote = anonymousHomeExampleQuotes.find((quote) => quote.key === hoveredKey) ?? selection;
-  const isPreviewing = hoveredKey !== null && hoveredKey !== selectedKey;
+  const activeQuote = anonymousHomeExampleQuotes.find((quote) => quote.key === previewKey) ?? selection;
+  const isPreviewing = activeQuote.key !== selectedKey;
   const savingsVersusFastest = anonymousHomeFastestQuote.totalPriceUsd - activeQuote.totalPriceUsd;
   const daysFasterThanLowest =
     anonymousHomeLowestPriceQuote.leadTimeBusinessDays - activeQuote.leadTimeBusinessDays;
@@ -121,12 +123,12 @@ export function AnonymousQuoteChartShowcase({ onGetStarted, selection, onSelect 
                     <ClientQuoteComparisonChart
                       options={anonymousHomeExampleQuotes}
                       selectedKey={selectedKey}
-                      hoveredKey={hoveredKey}
+                      hoveredKey={previewKey}
                       partId="homepage-example"
                       diagnosticsEnabled={false}
                       colorMode="monochrome"
                       onSelect={onSelect}
-                      onHover={setHoveredKey}
+                      onHover={setPointerKey}
                     />
                   </Suspense>
                 </QuoteChartErrorBoundary>
@@ -156,10 +158,10 @@ export function AnonymousQuoteChartShowcase({ onGetStarted, selection, onSelect 
                     isSelected && "bg-accent font-semibold",
                   )}
                   onClick={() => onSelect(quote)}
-                  onFocus={() => setHoveredKey(quote.key)}
-                  onBlur={() => setHoveredKey((key) => key === quote.key ? null : key)}
-                  onMouseEnter={() => setHoveredKey(quote.key)}
-                  onMouseLeave={() => setHoveredKey((key) => key === quote.key ? null : key)}
+                  onFocus={() => setFocusedKey(quote.key)}
+                  onBlur={() => setFocusedKey(null)}
+                  onMouseEnter={() => setPointerKey(quote.key)}
+                  onMouseLeave={() => setPointerKey(null)}
                 >
                   <span className="flex items-center gap-2">
                     {isSelected && <Check aria-hidden="true" className="size-4 shrink-0 text-paper-red" />}

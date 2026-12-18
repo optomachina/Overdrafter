@@ -26,9 +26,9 @@ export function ExamplePartViews() {
               key={option.label}
               aria-pressed={view === option}
               onClick={() => setView(option)}
-              className="flex min-h-11 items-center gap-2 border-l border-border px-3 font-mono text-xs hover:bg-accent focus-visible:outline-offset-[-3px] aria-pressed:bg-accent aria-pressed:text-paper-red aria-pressed:font-semibold lg:px-4"
+              className="flex min-h-11 items-center gap-2 border-l border-border px-3 font-mono text-xs hover:bg-accent focus-visible:outline-offset-[-3px] aria-pressed:bg-accent aria-pressed:text-accent-foreground aria-pressed:font-semibold lg:px-4"
             >
-              <option.icon className="hidden size-4 lg:block" aria-hidden="true" />
+              <option.icon className="hidden size-4 lg:block" color={view === option ? "var(--accent-red)" : undefined} aria-hidden="true" />
               {option.label}
             </button>
           ))}
