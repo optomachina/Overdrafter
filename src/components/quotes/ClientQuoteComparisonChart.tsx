@@ -378,6 +378,7 @@ function WorkingDaysQuoteComparisonChart({
 
         {vendorKeys.map((vendorKey) => (
           <Scatter
+            isAnimationActive={false}
             key={vendorKey}
             name={vendorKey}
             data={pointsByVendor.get(vendorKey) ?? []}
