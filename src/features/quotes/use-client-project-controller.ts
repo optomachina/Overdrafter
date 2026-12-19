@@ -939,19 +939,16 @@ export function useClientProjectController() {
     }
   }, [filteredJobs, focusedJobId]);
 
+  // Refreshing quote data changes the jobs array. Only a new link or a newly
+  // available linked part should reopen an inspector the buyer dismissed.
+  const linkedPartId = focusedJobSearchParam && projectJobIds.includes(focusedJobSearchParam)
+    ? focusedJobSearchParam
+    : null;
   useEffect(() => {
-    if (!focusedJobSearchParam) {
-      return;
-    }
-
-    if (!projectJobs.some((job) => job.id === focusedJobSearchParam)) {
-      return;
-    }
-
-    setFocusedJobId((current) => (current === focusedJobSearchParam ? current : focusedJobSearchParam));
+    if (!linkedPartId) return;
+    setFocusedJobId(linkedPartId);
     setIsInspectorOpen(true);
-    setMobileDrawerOpen(isMobile);
-  }, [focusedJobSearchParam, isMobile, projectJobs]);
+  }, [linkedPartId, projectId]);
 
   useEffect(() => {
     if (!focusedJobId) {

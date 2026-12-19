@@ -344,6 +344,7 @@ function renderWithClient(initialEntry: string) {
 
   return {
     ...view,
+    queryClient,
     rerenderProject: () => view.rerender(buildProjectTree(initialEntry, queryClient)),
   };
 }
@@ -1670,6 +1671,27 @@ describe("ClientProject", () => {
     await waitFor(() => {
       expect(screen.getByTestId("location-path")).toHaveTextContent("/parts/job-1");
     });
+  });
+
+  it("keeps a closed inspector closed when the linked part refreshes after a selection", async () => {
+    const { queryClient, rerenderProject } = renderWithClient("/projects/project-1?part=job-1");
+    const inspector = await screen.findByRole("complementary", { name: "Project inspector" });
+    await within(inspector).findByRole("heading", { name: "BRKT-001" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide inspector" }));
+
+    act(() => {
+      const changes = queryClient.setQueriesData<ClientQuoteWorkspaceItem["job"][]>(
+        { queryKey: ["project-jobs", "project-1"] },
+        jobs => jobs?.map(job => ({ ...job, selected_vendor_quote_offer_id: "new-choice" })),
+      );
+      expect(changes[0]?.[1]?.[0]?.selected_vendor_quote_offer_id).toBe("new-choice");
+    });
+    rerenderProject();
+    expect(screen.queryByRole("complementary", { name: "Project inspector" })).not.toBeInTheDocument();
+    const cell = screen.getByText("BRKT-001");
+    expect(cell.closest("tr")).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(cell);
+    expect(screen.getByRole("complementary", { name: "Project inspector" })).toBeInTheDocument();
   });
 
   it("hydrates the quick preview from the project route query param", async () => {
