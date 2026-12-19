@@ -1138,11 +1138,12 @@ describe("ClientProject", () => {
     });
   });
 
-  it("starts another project in US only after viewing All sourcing", async () => {
+  it.each([false, true])("resets to US only on return even when the other project changes scope (%s)", async (switchOther) => {
     vi.stubEnv("VITE_ENABLE_PROJECT_SOURCING_SCOPE", "1");
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter initialEntries={["/projects/project-1"]}>
+          <Link to="/projects/project-1">Return to first project</Link>
           <Link to="/projects/project-2">Next project</Link>
           <Routes><Route path="/projects/:projectId" element={<ClientProject />} /></Routes>
         </MemoryRouter>
@@ -1151,6 +1152,12 @@ describe("ClientProject", () => {
     fireEvent.click(await screen.findByRole("button", { name: "US-only sourcing" }));
     expect(screen.getByRole("button", { name: "All sourcing" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: "Next project" }));
+    expect(await screen.findByRole("button", { name: "US-only sourcing" })).toBeInTheDocument();
+    if (switchOther) {
+      fireEvent.click(screen.getByRole("button", { name: "US-only sourcing" }));
+      expect(screen.getByRole("button", { name: "All sourcing" })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("link", { name: "Return to first project" }));
     expect(await screen.findByRole("button", { name: "US-only sourcing" })).toBeInTheDocument();
   });
 

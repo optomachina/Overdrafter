@@ -963,6 +963,10 @@ const ClientProject = () => {
   const sourcingEnabled = import.meta.env.VITE_ENABLE_PROJECT_SOURCING_SCOPE === "1";
   const [globalView, setGlobalView] = useState<string | null>(null);
   const projectKey = JSON.stringify([workspaceAccessScope, projectId]);
+  // The router reuses this page across projects. Forget All sourcing on every departure.
+  if (globalView !== null && globalView !== projectKey) {
+    setGlobalView(null);
+  }
   const scope = globalView === projectKey ? "global" : "domestic";
   const changeScope = (next: QuotePresetScope) => setGlobalView(next === "global" ? projectKey : null);
   const usOnly = sourcingEnabled && scope === "domestic";
