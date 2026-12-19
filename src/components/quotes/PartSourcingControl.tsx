@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { setCustomOrCots } from "@/features/quotes/api/part-sourcing-api";
 import { invalidateClientWorkspaceQueries } from "@/features/quotes/use-client-workspace-data";
 import { applyJobPartTypeToCachedReads, applyPartTypeToCachedReads } from "@/features/quotes/part-sourcing-cache";
@@ -40,6 +41,9 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
         setSaving(null);
       }
     },
+    onError: () => {
+      toast.error("We couldn't confirm the part type change. Refresh to check it, then try again.");
+    },
     onSuccess: async (result, selection) => {
       const savedItemId = "itemId" in target ? target.itemId : result?.itemId;
       if (savedItemId) await applyPartTypeToCachedReads(queryClient, [savedItemId], selection, result?.sequence);
@@ -73,7 +77,7 @@ export function PartSourcingControl({ target, value, disabled = false, title, cl
             aria-pressed={pressed}
             disabled={disabled || pending}
             onClick={() => {
-              if (option.value !== value) void mutation.mutateAsync(option.value);
+              if (option.value !== value) mutation.mutate(option.value);
             }}
             className={cn(
               "min-h-7 px-2 py-1 text-muted-foreground",
