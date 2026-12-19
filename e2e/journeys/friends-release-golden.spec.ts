@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../test";
 import { revokeFriendsReleaseAccess, seedFriendsReleasePart } from "./friends-release-seed.mjs";
 
@@ -23,6 +23,38 @@ async function saveDetails(page: Page) {
   await expect(page.getByText("Request details updated.", { exact: true })).toBeVisible();
 }
 
+// Capture the accepted option ID, not just the optimistic row highlight.
+async function choosePublished(page: Page, row: Locator, input: "mouse" | "keyboard") {
+  const key = await row.getAttribute("data-quote-key");
+  const [saved] = await Promise.all([
+    page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/rest/v1/rpc/api_select_quote_option" &&
+      response.request().method() === "POST"),
+    input === "keyboard" ? row.press("Enter") : row.getByRole("cell").first().click(),
+  ]);
+  expect(saved.ok()).toBe(true);
+  const { p_package_id: packageId, p_option_id: optionId } = saved.request().postDataJSON();
+  expect(key).toBe(`published:${optionId}`);
+  const id = await saved.json();
+  await expect(page.getByText("Selected quote updated.", { exact: true })).toBeVisible();
+  return { id, package_id: packageId, option_id: optionId };
+}
+
+async function reloadChoice(page: Page, choice: Awaited<ReturnType<typeof choosePublished>>) {
+  const [read] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return response.request().method() === "GET" && url.pathname === "/rest/v1/client_selections" &&
+        Boolean(url.searchParams.get("package_id")?.includes(choice.package_id));
+    }),
+    page.reload(),
+  ]);
+  expect(read.ok()).toBe(true);
+  const records: { package_id: string }[] = await read.json();
+  // Workspace reads return newest first. A stale selection in history does not count.
+  expect(records.find((record) => record.package_id === choice.package_id)).toMatchObject(choice);
+}
+
 test.use({
   storageState: "playwright/.auth/client.json",
   viewport: { width: 1440, height: 1000 },
@@ -42,6 +74,13 @@ test.describe("friends release golden journey (OVD-1011)", () => {
     expect(new URL(baseURL!).origin).toBe("http://127.0.0.1:4173");
     expect(process.env.VITE_SUPABASE_URL ?? "http://127.0.0.1:54321").toBe("http://127.0.0.1:54321");
     const unexpectedRequests: string[] = [];
+    const selectionWrites: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() !== "POST") return;
+      const { pathname } = new URL(request.url());
+      if (pathname === "/rest/v1/rpc/api_select_quote_option") selectionWrites.push(request.postDataJSON().p_option_id);
+      if (pathname === "/rest/v1/rpc/api_set_job_selected_vendor_quote_offer") selectionWrites.push("legacy");
+    });
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       const local = ["http://127.0.0.1:4173", "http://127.0.0.1:54321"].includes(url.origin);
@@ -145,8 +184,8 @@ test.describe("friends release golden journey (OVD-1011)", () => {
       await expect(chart.getByText(/^Ships \w{3}, \w{3} \d{1,2}, \d{4}; transit not quoted, arrives later$/)).toBeVisible();
     });
 
-    await test.step("6. Inspect quote price and lead time without purchasing controls", async () => {
-      await rows.filter({ hasText: "Fixture US" }).getByRole("cell").first().click();
+    const domestic = await test.step("6. Inspect quote price and lead time without purchasing controls", async () => {
+      const choice = await choosePublished(page, rows.filter({ hasText: "Fixture US" }), "mouse");
       const detail = panel.getByTestId("selected-option-summary");
       await expect(detail).toBeVisible();
       await detail.getByText("Response source facts", { exact: true }).click();
@@ -160,9 +199,37 @@ test.describe("friends release golden journey (OVD-1011)", () => {
       await expect(detail.getByRole("definition").filter({ hasText: /^9 working days$/ })).toBeVisible();
       await expect(detail.getByRole("button")).toHaveCount(0);
       await expect(detail.getByRole("link")).toHaveCount(0);
+      return choice;
     });
 
-    await test.step("7. No order or checkout controls anywhere visited", async () => {
+    await test.step("7. Restore the saved offer and replace it without changing the default filter", async () => {
+      const selected = panel.locator('tr[data-quote-key][aria-selected="true"]');
+      const usOnly = panel.getByRole("button", { name: "US-only sourcing" });
+      await reloadChoice(page, domestic);
+      await expect(page).toHaveURL(partUrl);
+      await expect(usOnly).toHaveAttribute("aria-pressed", "true");
+      await expect(selected).toHaveCount(1);
+      await expect(selected).toHaveAttribute("data-quote-key", `published:${domestic.option_id}`);
+      await noCommerce(page);
+
+      await usOnly.click();
+      const replacement = await choosePublished(page, rows.filter({ hasText: "Fixture INTL" }), "keyboard");
+      expect(replacement.package_id).toBe(domestic.package_id);
+      expect(replacement.option_id).not.toBe(domestic.option_id);
+      await reloadChoice(page, replacement);
+      await expect(usOnly).toHaveAttribute("aria-pressed", "true");
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText("Fixture US");
+      await expect(selected).toHaveCount(0);
+
+      await usOnly.click();
+      await expect(selected).toHaveCount(1);
+      await expect(selected).toHaveAttribute("data-quote-key", `published:${replacement.option_id}`);
+      await expect(selected).toContainText("Fixture INTL");
+      expect(selectionWrites).toEqual([domestic.option_id, replacement.option_id]);
+    });
+
+    await test.step("8. No order or checkout controls anywhere visited", async () => {
       await noCommerce(page);
       await page.getByRole("button", { name: /open account menu/i }).click();
       await noCommerce(page);
