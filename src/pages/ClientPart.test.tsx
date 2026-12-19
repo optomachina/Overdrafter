@@ -1278,6 +1278,27 @@ describe("ClientPart", () => {
     });
   });
 
+  it.each(["desktop", "tablet", "phone"])("keeps part type choices reachable on %s", async (layout) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: layout === "desktop" || (layout === "tablet" && query.includes("640px")),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    renderWithClient("/parts/job-1");
+    const group = await screen.findByRole("group", { name: "Part type" });
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    if (layout === "desktop") {
+      expect(breadcrumb).toContainElement(group);
+    } else {
+      expect(breadcrumb).not.toContainElement(group);
+      expect(screen.getByRole("tabpanel", { name: "Overview" })).toContainElement(group);
+    }
+    expect(within(group).getByRole("button", { name: "Custom" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "COTS" })).toBeEnabled();
+    expect(within(group).getByRole("button", { name: "Reference" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "More part actions" })).toBeEnabled();
+  });
+
   it.each([
     { jobSelection: null, purchased: true, quoteDisabled: false },
     { jobSelection: "custom", purchased: true, quoteDisabled: false },

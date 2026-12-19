@@ -1391,10 +1391,11 @@ const ClientPart = () => {
 
   const statusWord = quoteRequestViewModel?.label ?? null;
   // An item-level mark only hides that line from the fabrication lists; quoting always covers the whole job.
+  const partTypeClass = layoutMode === "desktop" ? undefined : "w-full [&>button]:min-h-11 [&>button]:flex-1";
   const sourcingControl = focusedImportedLine?.itemId ? (
-    <PartSourcingControl target={{ itemId: focusedImportedLine.itemId }} title={ITEM_COTS_HINT} value={focusedImportedLine.partType ?? (focusedImportedLine.purchased ? "cots" : "custom")} />
+    <PartSourcingControl className={partTypeClass} target={{ itemId: focusedImportedLine.itemId }} title={ITEM_COTS_HINT} value={focusedImportedLine.partType ?? (focusedImportedLine.purchased ? "cots" : "custom")} />
   ) : !isAssemblyView && partDetail?.job ? (
-    <PartSourcingControl target={{ jobId: partDetail.job.id }} value={jobIsReference ? "reference" : jobIsCots ? "cots" : "custom"} />
+    <PartSourcingControl className={partTypeClass} target={{ jobId: partDetail.job.id }} value={jobIsReference ? "reference" : jobIsCots ? "cots" : "custom"} />
   ) : null;
   const headerContent = (
     <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
@@ -1412,12 +1413,12 @@ const ClientPart = () => {
         ) : null}
         {focusedPart && !focusedLoading && importedAssembly.data ? <><Link to={parentHref} className="min-w-0 max-w-[200px] truncate rounded-[2px] px-1 py-0.5 text-xs text-muted-foreground underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper-red">Part of {importedAssembly.data.name}</Link><span aria-hidden="true" className="text-muted-foreground">/</span></> : null}
         <h1
-          className="min-w-[6.5rem] truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
+          className="min-w-0 lg:min-w-[6.5rem] truncate font-mono text-[13px] font-semibold uppercase tracking-[0.04em] text-foreground"
           title={(!focusedLoading && focusedPart?.name) || presentation?.description || undefined}
         >
           {focusedTitle || "Part"}
         </h1>
-        {sourcingControl}
+        {layoutMode === "desktop" ? sourcingControl : null}
       </nav>
       {!focusedPart && statusWord ? (
         <span
@@ -1649,6 +1650,14 @@ const ClientPart = () => {
                 </PanelTabList>
                 <PanelContent value="overview">
                   <div className="space-y-4">
+                    {sourcingControl ? (
+                      <div className="space-y-1.5">
+                        {layoutMode === "phone" && focusedTitle ? (
+                          <p aria-hidden="true" className="break-words font-mono text-xs font-semibold">{focusedTitle}</p>
+                        ) : null}
+                        {sourcingControl}
+                      </div>
+                    ) : null}
                     {nextActionBlock}
                     {assemblySummary}
                     {quoteStatusCard}
