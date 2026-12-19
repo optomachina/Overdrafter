@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Locator, type Page, type Request } from "@playwright/test";
 import { step } from "./fixtures/intake/step";
@@ -222,6 +222,14 @@ function toastWithText(page: Page, text: string): Locator {
   return page.locator("[data-sonner-toast]").filter({ hasText: text });
 }
 
+/** Compare the actual browser download, even when this structure-only model cannot be meshed. */
+async function checkOriginal(page: Page, action: Locator, name: string, assembly: boolean) {
+  await expect(action).toBeEnabled({ timeout: 15_000 });
+  const [download] = await Promise.all([page.waitForEvent("download"), action.click()]);
+  expect(download.suggestedFilename()).toBe(name);
+  expect(readFileSync(await download.path()).equals(Buffer.from(step(assembly))), name).toBe(true);
+}
+
 test.describe("client STEP intake from the parts page", () => {
   test.describe.configure({ timeout: 120_000 });
 
@@ -265,12 +273,27 @@ test.describe("client STEP intake from the parts page", () => {
 
       const { page } = second;
       const parts = page.getByRole("list", { name: "parts", exact: true });
-      await expect(parts.locator(`a[href="/parts/${partId}"]`)).toBeVisible();
+      const partLink = parts.locator(`a[href="/parts/${partId}"]`);
+      await expect(partLink).toBeVisible();
       await expect(parts.locator(`a[href*="/${assemblyId}"]`)).toHaveCount(0);
+
+      await partLink.click();
+      await expect(page).toHaveURL(`/parts/${partId}`);
+      await checkOriginal(page, page.getByTitle("Download Synthetic bracket.step", { exact: true }), "Synthetic bracket.step", false);
+
+      await page.goto("/parts");
       await page.getByRole("navigation", { name: "Item type" }).getByRole("link", { name: "Assemblies" }).click();
       const assemblies = page.getByRole("list", { name: "assemblies", exact: true });
-      await expect(assemblies.locator(`a[href="/assemblies/${assemblyId}"]`)).toBeVisible();
+      const assemblyLink = assemblies.locator(`a[href="/assemblies/${assemblyId}"]`);
+      await expect(assemblyLink).toBeVisible();
       await expect(assemblies.locator(`a[href*="/${partId}"]`)).toHaveCount(0);
+
+      await assemblyLink.click();
+      await expect(page).toHaveURL(`/assemblies/${assemblyId}`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "More part actions" }).click();
+      const download = page.getByRole("menuitem", { name: "Download CAD file" });
+      await checkOriginal(page, download, "Synthetic gearbox.step", true);
     } finally {
       await second.close();
     }
