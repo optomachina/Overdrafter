@@ -10,6 +10,14 @@ export type ExtractionCompletionSummary = {
   lifecycle: "partial" | "succeeded";
 };
 
+// The client metadata query reads reviewFields, while the parser tracks the
+// tolerance outside the model's text fields. Preserve that review signal too.
+function reviewFieldNames(extraction: DrawingExtractionPayload): string[] {
+  return extraction.tightestTolerance.reviewNeeded
+    ? [...extraction.reviewFields, "tightestToleranceInch"]
+    : extraction.reviewFields;
+}
+
 export function summarizeExtractionOutcome(
   extraction: DrawingExtractionPayload,
 ): ExtractionCompletionSummary {
@@ -24,7 +32,7 @@ export function summarizeExtractionOutcome(
       ? null
       : "tightestToleranceInch",
   ].filter((value): value is string => Boolean(value));
-  const reviewFields = extraction.reviewFields.filter((field) => !missingFields.includes(field));
+  const reviewFields = reviewFieldNames(extraction).filter((field) => !missingFields.includes(field));
 
   return {
     missingFields,
@@ -58,7 +66,7 @@ export function buildStoredExtractionPayload(
     extractedFinishRaw: extraction.extractedFinishRaw,
     quoteDescription: extraction.quoteDescription,
     quoteFinish: extraction.quoteFinish,
-    reviewFields: extraction.reviewFields,
+    reviewFields: reviewFieldNames(extraction),
     debugCandidates: extraction.debugCandidates,
     modelFallbackUsed: extraction.modelFallbackUsed,
     modelName: extraction.modelName,

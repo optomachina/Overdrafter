@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import fixture from "../../../src/features/quotes/client-part-metadata-projection.fixture.json";
 import type { DrawingExtractionPayload } from "../types";
-import { buildStoredExtractionPayload } from "./sharedResult";
+import { buildStoredExtractionPayload, summarizeExtractionOutcome } from "./sharedResult";
 
 // OVD-978: worker side of the client part metadata projection guard. The client-side
 // assertions live in src/features/quotes/client-part-metadata-projection.test.tsx, which
@@ -31,6 +31,32 @@ describe("worker extraction payload (OVD-978)", () => {
       expect(stored).not.toHaveProperty("warnings");
       expect(stored.pageCount).toBe(pageCount);
     }
+  });
+
+  it.each([true, false])("projects a tolerance review flag alongside field reviews (%s)", (reviewNeeded) => {
+    const { workerInput, pageCount, workerBuildVersion } = partByKey("complete").extraction!;
+    const input = structuredClone(workerInput) as unknown as DrawingExtractionPayload;
+    input.reviewFields = ["material"];
+    input.tightestTolerance.reviewNeeded = reviewNeeded;
+    const stored = buildStoredExtractionPayload(input, pageCount, workerBuildVersion);
+    const expected = reviewNeeded ? ["material", "tightestToleranceInch"] : ["material"];
+
+    expect(stored.reviewFields).toEqual(expected);
+    expect(summarizeExtractionOutcome(input).reviewFields).toEqual(expected);
+    expect(stored.tolerances.valueInch).toBe(input.tightestTolerance.valueInch);
+    expect(input.reviewFields).toEqual(["material"]);
+    expect(stored).not.toHaveProperty("warnings");
+  });
+
+  it("counts a missing tolerance once in the worker summary while retaining the stored review flag", () => {
+    const { workerInput, pageCount, workerBuildVersion } = partByKey("partial").extraction!;
+    const input = structuredClone(workerInput) as unknown as DrawingExtractionPayload;
+    input.tightestTolerance = { ...input.tightestTolerance, raw: null, valueInch: null, reviewNeeded: true };
+
+    expect(buildStoredExtractionPayload(input, pageCount, workerBuildVersion).reviewFields).toContain("tightestToleranceInch");
+    const summary = summarizeExtractionOutcome(input);
+    expect(summary.missingFields).toContain("tightestToleranceInch");
+    expect(summary.reviewFields).not.toContain("tightestToleranceInch");
   });
 
   it("writes material and finish as objects even when nothing was found", () => {
