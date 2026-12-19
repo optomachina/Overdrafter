@@ -196,17 +196,19 @@ function formatPartCountLabel(count: number, suffix = "part") {
 function buildProjectSummaryStatCards(summary: ProjectSummaryModel) {
   const selectedCountLabel = formatPartCountLabel(summary.selectedCount);
   const totalPartLabel = formatPartCountLabel(summary.totalCount);
+  const emptySpend = summary.hiddenCount ? "No visible selections" : "No selections yet";
+  const emptySchedule = summary.hiddenCount ? "No visible lead times" : "No selected lead times yet";
 
   return [
     {
       label: summary.hiddenCount ? "Visible spend" : "Total spend",
       value: formatCurrencyLabel(summary.totalSpendUsd),
-      caption: summary.selectedCount > 0 ? `${selectedCountLabel} selected` : summary.hiddenCount ? "No visible selections" : "No selections yet",
+      caption: summary.selectedCount > 0 ? `${selectedCountLabel} selected` : emptySpend,
     },
     {
       label: summary.hiddenCount ? "Visible critical path" : "Critical path",
       value: summary.criticalPathDays === null ? "—" : `${summary.criticalPathDays} bd`,
-      caption: summary.criticalPathLabel ? `Driven by ${summary.criticalPathLabel}` : summary.hiddenCount ? "No visible lead times" : "No selected lead times yet",
+      caption: summary.criticalPathLabel ? `Driven by ${summary.criticalPathLabel}` : emptySchedule,
     },
     {
       label: "Quoted",
@@ -219,6 +221,33 @@ function buildProjectSummaryStatCards(summary: ProjectSummaryModel) {
       caption: `${summary.selectedCount} of ${totalPartLabel}`,
     },
   ];
+}
+
+function projectSelectionStatus(summary: ProjectSummaryModel) {
+  if (summary.hiddenCount > 0) {
+    return {
+      label: `${summary.hiddenCount} hidden`,
+      callout: "Switch to All sourcing to include hidden selections in spend and schedule.",
+    };
+  }
+  if (summary.quotedCount === 0) {
+    return {
+      label: "No quotes to select",
+      callout: "No parts are quoted yet, so there is nothing to select.",
+    };
+  }
+  const pending = summary.pendingSelectionCount;
+  if (pending > 0) {
+    const subject = formatPartCountLabel(pending, "quoted part");
+    return {
+      label: formatPartCountLabel(pending, "pending selection"),
+      callout: `${subject}${pending === 1 ? " still needs" : " still need"} a selected option.`,
+    };
+  }
+  return {
+    label: "All selections made",
+    callout: "A selection has been made for every quoted part.",
+  };
 }
 
 function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: boolean) {
@@ -261,23 +290,12 @@ function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: 
             className: STATUS_TONE.state,
             label: "All parts quoted",
           },
-    selectionCoverage:
-      summary.hiddenCount > 0
-        ? { className: STATUS_TONE.state, label: `${summary.hiddenCount} hidden` }
-        : summary.quotedCount === 0
-        ? {
-            className: "border border-border bg-muted text-muted-foreground",
-            label: "No quotes to select",
-          }
-        : summary.pendingSelectionCount > 0
-        ? {
-            className: STATUS_TONE.state,
-            label: `${formatPartCountLabel(summary.pendingSelectionCount, "pending selection")}`,
-          }
-        : {
-            className: STATUS_TONE.state,
-            label: "All selections made",
-          },
+    selectionCoverage: {
+      className: summary.quotedCount === 0 && summary.hiddenCount === 0
+        ? "border border-border bg-muted text-muted-foreground"
+        : STATUS_TONE.state,
+      label: projectSelectionStatus(summary).label,
+    },
   };
 }
 
@@ -290,23 +308,16 @@ function buildProjectSummaryCallouts(summary: ProjectSummaryModel) {
     summary.unquotedCount > 0
       ? `${formatPartCountLabel(summary.unquotedCount)}${summary.unquotedCount === 1 ? " has" : " have"} not been quoted yet.`
       : "Every part in this project has at least one quote.";
-  const selectionCallout =
-    summary.hiddenCount > 0
-      ? "Switch to All sourcing to include hidden selections in spend and schedule."
-      : summary.quotedCount === 0
-      ? "No parts are quoted yet, so there is nothing to select."
-      : summary.pendingSelectionCount > 0
-      ? `${formatPartCountLabel(summary.pendingSelectionCount, "quoted part")}${summary.pendingSelectionCount === 1 ? " still needs" : " still need"} a selected option.`
-      : "A selection has been made for every quoted part.";
+  const emptySchedule = summary.hiddenCount
+    ? "No lead time is available for the visible selections."
+    : "Select at least one quote option to establish the current project critical path.";
 
   return [
     quoteCallout,
-    selectionCallout,
+    projectSelectionStatus(summary).callout,
     summary.criticalPathLabel && summary.criticalPathDays !== null
       ? `${summary.criticalPathLabel} sets the schedule at ${summary.criticalPathDays} business days.`
-      : summary.hiddenCount
-      ? "No lead time is available for the visible selections."
-      : "Select at least one quote option to establish the current project critical path.",
+      : emptySchedule,
   ];
 }
 
@@ -1528,7 +1539,7 @@ const ClientProject = () => {
               <QuoteSourcingToggle scope={scope} onScopeChange={changeScope} />
               <span>{usOnly ? "US only" : "All sourcing"}</span>
               {hasHiddenChoices ? (
-                <span role="status" className="text-muted-foreground">Some saved choices are hidden.</span>
+                <output className="text-muted-foreground">Some saved choices are hidden.</output>
               ) : null}
             </div>
           ) : null}

@@ -98,7 +98,7 @@ export function QuoteSourcingToggle({
   disabled,
   domesticAriaLabel = "US-only sourcing",
   globalAriaLabel = "All sourcing",
-}: Pick<QuoteSelectionFunctionBarProps, "scope" | "onScopeChange" | "disabled" | "domesticAriaLabel" | "globalAriaLabel">) {
+}: Readonly<Pick<QuoteSelectionFunctionBarProps, "scope" | "onScopeChange" | "disabled" | "domesticAriaLabel" | "globalAriaLabel">>) {
   return (
     <TooltipProvider delayDuration={150}>
       <Tooltip>
