@@ -268,7 +268,9 @@ vi.mock("@/components/quotes/ClientQuoteDecisionPanel", () => ({
     quoteDataMessage,
     emptyState,
     options,
+    previousSelectionUnavailable,
   }: {
+    previousSelectionUnavailable?: boolean;
     title?: string;
     quoteDataStatus?: string;
     quoteDataMessage?: string | null;
@@ -283,6 +285,7 @@ vi.mock("@/components/quotes/ClientQuoteDecisionPanel", () => ({
 
     return (
       <div data-testid="quote-decision-panel">
+        {previousSelectionUnavailable ? <span>Previous choice unavailable</span> : null}
         {title ? <div>{title}</div> : null}
         {quoteDataStatus === "schema_unavailable" ? (
           <>
@@ -1407,6 +1410,22 @@ describe("ClientProject", () => {
     } else {
       await waitFor(() => expect(screen.getByRole("button", { name: "Review order" })).toBeEnabled());
     }
+  });
+
+  it("reports an expired saved offer without keeping its spend or review action", async () => {
+    const item = createProjectSummaryWorkspaceItem({
+      jobId: "job-1", partId: "part-1", partNumber: "BRKT-001", description: "Bracket",
+      totalPriceUsd: 100, leadTimeBusinessDays: 7,
+    });
+    item.part!.vendorQuotes[0].offers[0].valid_until = "2001-01-01T00:00:00Z";
+    item.publishedQuoteOptions = [];
+    item.publishedQuoteSelection = null;
+    api.fetchJobsByProject.mockResolvedValue([item.job]);
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
+    renderWithClient("/projects/project-1?part=job-1");
+    expect(await screen.findByText("Previous choice unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review order" })).toBeDisabled();
+    expect(within(screen.getByRole("region", { name: "Project summary" })).getByText("No selections yet")).toBeInTheDocument();
   });
 
   it("keeps valid imported quotes available in the project comparison", async () => {
