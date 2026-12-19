@@ -31,7 +31,7 @@ project=(-project OverDrafter.xcodeproj -scheme OverDrafter -destination "platfo
   -derivedDataPath "$out/DerivedData" CODE_SIGNING_ALLOWED=NO "OVERDRAFTER_BASE_URL=$origin")
 products="$out/DerivedData/Build/Products"
 xcodebuild "${project[@]}" -configuration Debug build-for-testing
-test "$(plutil -extract OverDrafterBaseURL raw "$products/Debug-iphonesimulator/OverDrafter.app/Info.plist")" = "$origin"
+[[ "$(plutil -extract OverDrafterBaseURL raw "$products/Debug-iphonesimulator/OverDrafter.app/Info.plist")" == "$origin" ]]
 xcodebuild "${project[@]}" -configuration Debug -resultBundlePath "$out/Routing.xcresult" test-without-building
 xcrun xcresulttool get test-results summary --path "$out/Routing.xcresult" > "$out/summary.json"
 python3 - "$out/summary.json" <<'PY'
@@ -46,5 +46,5 @@ print(f"{count} simulator tests passed")
 PY
 xcodebuild "${project[@]}" -configuration Release build
 app="$products/Release-iphonesimulator/OverDrafter.app"
-test -x "$app/OverDrafter"
+[[ -x "$app/OverDrafter" ]]
 echo "Verified unsigned simulator build at $app"
