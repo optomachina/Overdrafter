@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ClientPartRequirementView,
@@ -1136,6 +1136,51 @@ describe("ClientProject", () => {
       expect(screen.getByText("BRKT-002 sets the schedule at 22 business days.")).toBeInTheDocument();
       expect(screen.getByText("1 part has not been quoted yet.")).toBeInTheDocument();
     });
+  });
+
+  it("starts another project in US only after viewing All sourcing", async () => {
+    vi.stubEnv("VITE_ENABLE_PROJECT_SOURCING_SCOPE", "1");
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/projects/project-1"]}>
+          <Link to="/projects/project-2">Next project</Link>
+          <Routes><Route path="/projects/:projectId" element={<ClientProject />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "US-only sourcing" }));
+    expect(screen.getByRole("button", { name: "All sourcing" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Next project" }));
+    expect(await screen.findByRole("button", { name: "US-only sourcing" })).toBeInTheDocument();
+  });
+
+  it.each(["foreign", "unknown"] as const)("reveals a saved %s choice only in All sourcing without changing it", async (origin) => {
+    vi.stubEnv("VITE_ENABLE_PROJECT_SOURCING_SCOPE", "1");
+    const items = ["domestic", origin].map((_, i) => createProjectSummaryWorkspaceItem({
+      jobId: `job-${i + 1}`, partId: `part-${i + 1}`, partNumber: `PART-${i + 1}`,
+      description: "Bracket", totalPriceUsd: i ? 800 : 1200, leadTimeBusinessDays: i ? 22 : 14, quoteStatus: "received",
+    }));
+    items[0].part!.vendorQuotes[0].offers[0].geographic_origin = "domestic";
+    items[1].part!.vendorQuotes[0].offers[0].geographic_origin = origin;
+    api.fetchJobsByProject.mockResolvedValue(items.map((item) => item.job));
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue(items);
+    renderWithClient("/projects/project-1");
+    const summary = within(await screen.findByRole("region", { name: "Project summary" }));
+    const review = screen.getByRole("button", { name: "Review order" });
+    const us = await screen.findByRole("button", { name: "US-only sourcing" });
+    await waitFor(() => expect(summary.getByText("Visible spend").nextElementSibling).toHaveTextContent("$1,200"));
+    expect(summary.getByText("14 bd")).toBeInTheDocument();
+    expect(review).toBeDisabled();
+    expect(review).toHaveAccessibleDescription(/All sourcing/);
+    fireEvent.click(us);
+    expect(summary.getByText("$2,000")).toBeInTheDocument();
+    expect(summary.getByText("22 bd")).toBeInTheDocument();
+    expect(review).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "All sourcing" }));
+    expect(summary.getByText("Visible spend").nextElementSibling).toHaveTextContent("$1,200");
+    expect(review).toBeDisabled();
+    expect(api.persistClientQuoteSelection).not.toHaveBeenCalled();
+    expect(api.setJobSelectedVendorQuoteOffer).not.toHaveBeenCalled();
   });
 
   it.each(["simulated", "stale"] as const)(
