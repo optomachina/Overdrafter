@@ -194,6 +194,68 @@ describe("ManualQuoteIntakeCard exact completion", () => {
     expect(adminApiMock.completeAdminManualQuoteRequest).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { requestId: "request-2" },
+    { quoteRunId: "run-2" },
+  ])("starts a clean draft when request context changes to %j", (next) => {
+    const client = new QueryClient();
+    const card = (target: ManualQuoteCompletionTarget) => (
+      <QueryClientProvider client={client}>
+        <ManualQuoteIntakeCard jobId="job-1" parts={[makePart()]} completionTarget={target} />
+      </QueryClientProvider>
+    );
+    const { rerender, container } = render(card(makeCompletionTarget()));
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Reviewed" } });
+    fireEvent.change(screen.getByLabelText("Total price (USD)"), { target: { value: "25" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["demo"], "old.txt")] },
+    });
+    rerender(card(makeCompletionTarget()));
+    expect(screen.getByText("old.txt")).toBeInTheDocument();
+    rerender(card(makeCompletionTarget(next)));
+    expect(screen.getByLabelText("Operator reason")).toHaveValue("");
+    expect(screen.getByLabelText("Total price (USD)")).toHaveValue(null);
+    expect(screen.queryByText("old.txt")).toBeNull();
+  });
+
+  it("restores a supplier's own draft and locks editing until its save resolves", async () => {
+    let finish!: () => void;
+    internalReviewApiMock.recordManualVendorQuote.mockReturnValueOnce(
+      new Promise((resolve) => { finish = () => resolve({ createdNewQuoteRun: true }); }),
+    );
+    const { container } = renderCard(null);
+    const selectSupplier = async (name: string) => {
+      fireEvent.click(screen.getAllByRole("combobox")[1]);
+      fireEvent.click(await screen.findByRole("option", { name }));
+    };
+    const price = () => screen.getByLabelText("Total price (USD)");
+    const link = () => screen.getByLabelText("Vendor quote or purchasing link");
+    await selectSupplier("Xometry");
+    fireEvent.change(price(), { target: { value: "23" } });
+    fireEvent.change(link(), { target: { value: "https://example.com/demo" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["demo"], "quote.txt")] },
+    });
+    await selectSupplier("Fictiv");
+    expect(price()).toHaveValue(null);
+    expect(link()).toHaveValue("");
+    expect(screen.queryByText("quote.txt")).toBeNull();
+    fireEvent.change(price(), { target: { value: "35" } });
+    await selectSupplier("Xometry");
+    expect(price()).toHaveValue(23);
+    expect(link()).toHaveValue("https://example.com/demo");
+    expect(screen.getByText("quote.txt")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(price()).toBeDisabled());
+    expect(screen.getAllByRole("combobox")[1]).toBeDisabled();
+    finish();
+    await waitFor(() => expect(screen.getAllByRole("combobox")[1]).toBeEnabled());
+    expect(price()).toHaveValue(null);
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).toHaveBeenCalledOnce();
+    await selectSupplier("Fictiv");
+    expect(price()).toHaveValue(35);
+  });
+
   it("records eMachineShop through the existing manual completion path", async () => {
     renderCard(makeCompletionTarget());
 

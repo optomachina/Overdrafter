@@ -294,7 +294,28 @@ function SelectedPartSummary({
   );
 }
 
-export function ManualQuoteIntakeCard({
+export function ManualQuoteIntakeCard(props: ManualQuoteIntakeCardProps) {
+  const target = props.completionTarget;
+  // Never retain drafts across requests, even when the route keeps this card mounted.
+  const scope = JSON.stringify([props.jobId, target?.requestId, target?.quoteRunId, target?.requestedVendors[0]]);
+  return <ManualQuoteEditor key={scope} {...props} />;
+}
+
+function createDraft() {
+  return {
+    status: "official_quote_received" as VendorStatus,
+    quoteUrl: "",
+    completionReason: "",
+    summaryNote: "",
+    sourceText: "",
+    evidenceFiles: [] as File[],
+    offers: [createOfferDraft(0)],
+  };
+}
+
+type QuoteDraft = ReturnType<typeof createDraft>;
+
+function ManualQuoteEditor({
   jobId,
   parts,
   disabled = false,
@@ -305,15 +326,19 @@ export function ManualQuoteIntakeCard({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedPartId, setSelectedPartId] = useState(parts[0]?.id ?? "");
   const [vendor, setVendor] = useState<VendorName>(
-    completionTarget?.requestedVendors[0] ?? (completionTarget ? "xometry" : "emachineshop"),
+    completionTarget?.requestedVendors[0] ?? "emachineshop",
   );
-  const [status, setStatus] = useState<VendorStatus>("official_quote_received");
-  const [quoteUrl, setQuoteUrl] = useState("");
-  const [completionReason, setCompletionReason] = useState("");
-  const [summaryNote, setSummaryNote] = useState("");
-  const [sourceText, setSourceText] = useState("");
-  const [evidenceFiles, setEvidenceFiles] = useState<File[]>([]);
-  const [offers, setOffers] = useState<OfferDraft[]>([createOfferDraft(0)]);
+  const [drafts, setDrafts] = useState<Record<string, QuoteDraft>>({});
+  const draftKey = JSON.stringify([selectedPartId, vendor]);
+  const draft = useMemo(() => drafts[draftKey] ?? createDraft(), [drafts, draftKey]);
+  const { status, quoteUrl, completionReason, summaryNote, sourceText, evidenceFiles, offers } = draft;
+  const updateDraft = (updates: Partial<QuoteDraft>) => {
+    setDrafts((current) => ({
+      ...current,
+      [draftKey]: { ...(current[draftKey] ?? draft), ...updates },
+    }));
+  };
+
   const availableVendors = useMemo<VendorName[]>(() => {
     if (!completionTarget) {
       return MANUAL_QUOTE_VENDORS;
@@ -332,12 +357,6 @@ export function ManualQuoteIntakeCard({
 
     return parts.filter((part) => completionTarget.partIds.includes(part.id));
   }, [completionTarget, parts]);
-  const formDisabled =
-    disabled ||
-    Boolean(completionTarget?.isStale) ||
-    Boolean(completionTarget && !completionTarget.hasAal2) ||
-    Boolean(completionTarget && completionTarget.jobId !== jobId);
-
   useEffect(() => {
     if (!availableParts.length) {
       setSelectedPartId("");
@@ -351,24 +370,14 @@ export function ManualQuoteIntakeCard({
     }
   }, [availableParts, selectedPartId]);
 
-  useEffect(() => {
-    if (completionTarget && !COMPLETION_STATUSES.includes(status)) {
-      setStatus("official_quote_received");
-    }
-  }, [completionTarget, status]);
-
-  useEffect(() => {
-    setVendor(completionTarget?.requestedVendors[0] ?? "emachineshop");
-  }, [completionTarget]);
-
   const selectedPart = useMemo(
     () => availableParts.find((part) => part.id === selectedPartId) ?? null,
     [availableParts, selectedPartId],
   );
 
   const submitMutation = useMutation({
-    mutationFn: async () => {
-      if (!selectedPartId) {
+    mutationFn: async (submittedKey: string) => {
+      if (!selectedPart || submittedKey !== draftKey) {
         throw new Error("Select a part before recording a quote.");
       }
 
@@ -425,7 +434,7 @@ export function ManualQuoteIntakeCard({
         throw error;
       }
     },
-    onSuccess: async (result) => {
+    onSuccess: async (result, savedKey) => {
       if (completionTarget) {
         toast.success(
           "Manual quote received. The request and run are complete and the job is in internal review.",
@@ -438,12 +447,11 @@ export function ManualQuoteIntakeCard({
         );
       }
 
-      setQuoteUrl("");
-      setCompletionReason("");
-      setSummaryNote("");
-      setSourceText("");
-      setEvidenceFiles([]);
-      setOffers([createOfferDraft(0)]);
+      setDrafts((current) => {
+        const remaining = { ...current };
+        delete remaining[savedKey];
+        return remaining;
+      });
 
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
@@ -464,6 +472,13 @@ export function ManualQuoteIntakeCard({
     },
   });
 
+  const formDisabled =
+    disabled ||
+    submitMutation.isPending ||
+    Boolean(completionTarget?.isStale) ||
+    Boolean(completionTarget && !completionTarget.hasAal2) ||
+    Boolean(completionTarget && completionTarget.jobId !== jobId);
+
   const handleEvidenceUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = Array.from(event.target.files ?? []);
 
@@ -482,7 +497,7 @@ export function ManualQuoteIntakeCard({
       return true;
     });
 
-    setEvidenceFiles((current) => [...current, ...validFiles]);
+    updateDraft({ evidenceFiles: [...evidenceFiles, ...validFiles] });
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -490,13 +505,13 @@ export function ManualQuoteIntakeCard({
   };
 
   const updateOffer = (offerId: string, updates: Partial<OfferDraft>) => {
-    setOffers((current) =>
-      current.map((offer) => (offer.id === offerId ? { ...offer, ...updates } : offer)),
-    );
+    updateDraft({
+      offers: offers.map((offer) => (offer.id === offerId ? { ...offer, ...updates } : offer)),
+    });
   };
 
   const removeOffer = (offerId: string) => {
-    setOffers((current) => (current.length === 1 ? current : current.filter((offer) => offer.id !== offerId)));
+    if (offers.length > 1) updateDraft({ offers: offers.filter((offer) => offer.id !== offerId) });
   };
 
   return (
@@ -551,7 +566,7 @@ export function ManualQuoteIntakeCard({
             <Label>Status</Label>
             <Select
               value={status}
-              onValueChange={(value) => setStatus(value as VendorStatus)}
+              onValueChange={(value) => updateDraft({ status: value as VendorStatus })}
               disabled={formDisabled}
             >
               <SelectTrigger className="border-border bg-muted text-foreground">
@@ -576,7 +591,7 @@ export function ManualQuoteIntakeCard({
               className="border-border bg-muted"
               value={completionReason}
               disabled={formDisabled}
-              onChange={(event) => setCompletionReason(event.target.value)}
+              onChange={(event) => updateDraft({ completionReason: event.target.value })}
               placeholder="Reviewed supplier response and normalized the offer"
             />
           </div>
@@ -592,7 +607,7 @@ export function ManualQuoteIntakeCard({
               className="border-border bg-muted"
               value={quoteUrl}
               disabled={formDisabled}
-              onChange={(event) => setQuoteUrl(event.target.value)}
+              onChange={(event) => updateDraft({ quoteUrl: event.target.value })}
               placeholder="https://vendor.example/shared-quote/123"
             />
             <p className="text-xs text-muted-foreground">
@@ -605,7 +620,7 @@ export function ManualQuoteIntakeCard({
               className="border-border bg-muted"
               value={summaryNote}
               disabled={formDisabled}
-              onChange={(event) => setSummaryNote(event.target.value)}
+              onChange={(event) => updateDraft({ summaryNote: event.target.value })}
               placeholder="Imported from forwarded vendor reply"
             />
           </div>
@@ -652,7 +667,7 @@ export function ManualQuoteIntakeCard({
                     variant="ghost"
                     size="icon"
                     className="text-muted-foreground hover:text-foreground"
-                    onClick={() => setEvidenceFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))}
+                    onClick={() => updateDraft({ evidenceFiles: evidenceFiles.filter((_, fileIndex) => fileIndex !== index) })}
                     disabled={formDisabled}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -669,7 +684,7 @@ export function ManualQuoteIntakeCard({
             className="min-h-32 border-border bg-muted"
             value={sourceText}
             disabled={formDisabled}
-            onChange={(event) => setSourceText(event.target.value)}
+            onChange={(event) => updateDraft({ sourceText: event.target.value })}
             placeholder="Paste the vendor email, OCR output, or quote body here."
           />
           <div className="flex flex-wrap gap-2 text-xs">
@@ -684,7 +699,7 @@ export function ManualQuoteIntakeCard({
           </div>
         </div>
 
-        <div ref={offersRef} className="space-y-4 rounded-3xl border border-border bg-muted p-4">
+        <div key={draftKey} ref={offersRef} className="space-y-4 rounded-3xl border border-border bg-muted p-4">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="font-medium text-foreground">Offer lanes</p>
@@ -696,7 +711,7 @@ export function ManualQuoteIntakeCard({
               type="button"
               variant="outline"
               className="border-border bg-accent"
-              onClick={() => setOffers((current) => [...current, createOfferDraft(current.length)])}
+              onClick={() => updateDraft({ offers: [...offers, createOfferDraft(offers.length)] })}
               disabled={formDisabled}
             >
               <Plus className="mr-2 h-4 w-4" />
@@ -914,13 +929,12 @@ export function ManualQuoteIntakeCard({
               invalid.reportValidity();
               return;
             }
-            submitMutation.mutate();
+            submitMutation.mutate(draftKey);
           }}
           disabled={
             formDisabled ||
-            !selectedPartId ||
-            Boolean(completionTarget && !completionReason.trim()) ||
-            submitMutation.isPending
+            !selectedPart ||
+            Boolean(completionTarget && !completionReason.trim())
           }
         >
           {submitMutation.isPending ? (
