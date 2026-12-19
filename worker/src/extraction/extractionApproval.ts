@@ -6,6 +6,20 @@ import { currentRevisionReads, isPlaceholderOrLabelValue, type CellRead } from "
 const CELL_FIELDS = new Set(["partNumber", "revision", "material", "finish", "description"]);
 const comparable = (value: string | null) => value?.replace(/\s+/g, " ").trim().toUpperCase() ?? null;
 
+// OCR sometimes collapses neighbouring headers into "MATERIAL. SIZE DWG. NO. REV".
+// The cell reader retains the next row as unresolved. A competing explicit alloy
+// can still veto approval, but it must never supply or replace a value.
+const ALUMINUM_GRADE = /^AL(?:UMINIUM|UMINUM)?\s*([1-8]\d{3})(?:[ -]([TH]\d{1,4}|O|F))?\b/i;
+const NEIGHBOUR_HEADERS = /^[.:]?\s*(?:SIZE\s+)?(?:DWG\.?|DRAWING)\s*(?:NO\.?|NUMBER|#)\s+(?:REVISION|REV)\.?\s+/i;
+
+function conflictingAluminumGrade(primary: string | null, observed: string): boolean {
+  const selected = primary?.match(ALUMINUM_GRADE);
+  const alternate = observed.replace(NEIGHBOUR_HEADERS, "").match(ALUMINUM_GRADE);
+  if (!selected || !alternate) return false;
+  return selected[1] !== alternate[1] ||
+    Boolean(selected[2] && alternate[2] && selected[2].toUpperCase() !== alternate[2].toUpperCase());
+}
+
 type ApprovalInput = {
   titleBlockApprovalEnabled?: boolean;
   fields: Record<string, ExtractedFieldSignal>;
@@ -67,9 +81,11 @@ export function finalizeExtractionApproval(input: ApprovalInput): { toleranceApp
       }
       const proven = geometryProven && input.cellProof.drawingProven && input.cellProof.independentComplete && cells.some(agrees) &&
         cells.every((read) => (read.status === "empty" && read.complete) || agrees(read));
+      const differs = (value: string | null) => value !== null && comparable(value) !== comparable(field.value);
       const conflict = independentReads.some((read) => read.field === name &&
-        [read.value, ...(read.observations ?? []).filter((observation) => observation.binding === "label_owned")
-          .map((observation) => observation.value)].some((value) => value !== null && comparable(value) !== comparable(field.value)));
+        (differs(read.value) || read.observations?.some((observation) => observation.binding === "label_owned"
+          ? differs(observation.value)
+          : name === "material" && conflictingAluminumGrade(field.value, observation.value))));
       reviewNeeded ||= !proven || conflict;
       let proofReason = "title_block_page_unread";
       if (proven) proofReason = "title_block_cell_proven";

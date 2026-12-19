@@ -135,6 +135,32 @@ describe("final extraction approval invariants", () => {
     expect(result.reasons).toContain("independent_source_conflict");
   });
 
+  it.each([
+    ["MATERIAL. SIZE DWG. NO. REV", "AL 7075-T6", true],
+    ["MATERIAL SIZE DWG. NO. REV", "AL 7075-T6", true],
+    ["MATERIAL. SIZE DWG. NO. REV", "AL 6061-T4", true],
+    ["MATERIAL. SIZE DWG. NO. REV", "AL 6061-T6", false],
+    ["MATERIAL. SIZE DWG. NO. REV", "ALUMINUM 6061-T6", false],
+    ["MATERIAL. SIZE DWG. NO. REV", "B 7075-T6 B", false],
+    // A rejected, label-owned observation already requires review. Preserve its veto.
+    ["MATERIAL. SIZE DWG. NO. REV", "NOTE: AL 7075-T6", true],
+  ] as const)("checks the alloy below a merged OCR header %s / %s", async (header, visible, conflict) => {
+    const value = "AL 6061-T6";
+    const input = pdf([...phrase("MATERIAL", 100, 100), ...phrase(value, 100, 120)],
+      `MATERIAL
+${value}`, `${header}
+${visible}
+Fw B ABC-1001 B
+AS MACHINED`);
+    const material = infer(input).material;
+    expect(material).toMatchObject({ value, reviewNeeded: conflict });
+    expect(material.reasons.includes("independent_source_conflict")).toBe(conflict);
+    const merged = await hybrid(input, model({ material: value }));
+    expect(merged.material).toMatchObject({ raw: value, normalized: value, reviewNeeded: conflict });
+    expect(merged.reviewFields.includes("material")).toBe(conflict);
+    expect(merged.material.reasons.includes("independent_source_conflict")).toBe(conflict);
+  });
+
   it("ambiguous OCR retains competing identifiers as veto evidence", () => {
     const words = [...phrase("PART NUMBER", 100, 100), box("ABC-001", 100, 120)];
     const input = pdf(words, "PART NUMBER\nABC-001", "PART NUMBER\nABC-001\nABC-002");
