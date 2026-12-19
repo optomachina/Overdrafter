@@ -463,3 +463,104 @@ test.describe("client STEP intake from the parts page", () => {
     }
   });
 });
+
+const manualSave = "api_record_manual_vendor_quote";
+
+async function saveManualOffer(page: Page, jobId: string, partId: string, name: string, price: number, days: number) {
+  const card = page.getByRole("heading", { name: "Manual quote intake", exact: true }).locator("../..");
+  const vendor = name.toLowerCase();
+  const reference = `DEMO-${vendor}-${jobId.slice(0, 8)}`;
+  await card.getByRole("combobox").nth(1).click();
+  await page.getByRole("option", { name, exact: true }).click();
+  const amount = card.getByPlaceholder("1250.00", { exact: true });
+  await amount.fill(String(price));
+  await card.getByPlaceholder("10", { exact: true }).fill(String(days));
+  await card.getByPlaceholder("Q-10459", { exact: true }).fill(reference);
+
+  const accepted = page.waitForResponse((response) => rpcCalled(response.request()) === manualSave);
+  await card.getByRole("button", { name: "Record manual quote" }).click();
+  const response = await accepted;
+  expect(response.ok(), `manual save returned HTTP ${response.status()}`).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({ p_job_id: jobId, p_part_id: partId, p_vendor: vendor });
+  const { vendorQuoteResultId: id, quoteRunId: run } = await response.json();
+  expect(id).toEqual(expect.any(String));
+  expect(run).toEqual(expect.any(String));
+  await expect(amount).toHaveValue("");
+  return {
+    result: { id, quote_run_id: run, part_id: partId, vendor, quote_url: null, raw_payload: expect.objectContaining({ source: "manual-quote-intake" }) },
+    offer: { vendor_quote_result_id: id, total_price_usd: price, lead_time_business_days: days, quote_ref: reference },
+  };
+}
+
+// Keep uploads in this file serial with the intake cases that count organization jobs.
+test.describe("manual quote persistence", () => {
+  test.use({ storageState: "playwright/.auth/internal.json", serviceWorkers: "block" });
+
+  test("an estimator reload keeps both offers on the buyer's newly uploaded part", async ({ browser, baseURL, page }) => {
+    test.setTimeout(180_000);
+    expect(baseURL).toBe("http://127.0.0.1:4173");
+    expect(SUPABASE_ORIGIN).toBe("http://127.0.0.1:54321");
+    const unexpected: string[] = [];
+    const buyer = await openClientSession(browser, baseURL, { unexpected });
+    let jobId: string;
+    let partId: string;
+    try {
+      await intakeInput(buyer.page).setInputFiles({
+        name: "Manual pricing sample.step", mimeType: "model/step", buffer: Buffer.from(step(false)),
+      });
+      await answerNotExportControlled(buyer.page);
+      await expect(buyer.page).toHaveURL(PART_URL, { timeout: 60_000 });
+      jobId = PART_URL.exec(buyer.page.url())![1];
+      const parts = await buyer.rest(`parts?select=id&job_id=eq.${jobId}`) as { id: string }[];
+      expect(parts).toHaveLength(1);
+      partId = parts[0].id;
+    } finally {
+      await buyer.close();
+    }
+
+    const writes: string[] = [];
+    await page.route("**/*", (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const rpc = rpcCalled(request);
+      if (![baseURL, SUPABASE_ORIGIN].includes(url.origin) || url.pathname.startsWith("/functions/v1/") ||
+          (rpc && /dispatch|request_quote|start_quote_run|publish|checkout|order/.test(rpc))) {
+        unexpected.push("blocked request");
+        return route.abort();
+      }
+      if (rpc === manualSave) writes.push(request.postDataJSON().p_vendor);
+      return route.continue();
+    });
+    await page.goto(`/internal/jobs/${jobId}`);
+    const first = await saveManualOffer(page, jobId, partId, "Xometry", 19.5, 8);
+    const next = await saveManualOffer(page, jobId, partId, "Fictiv", 31.25, 4);
+    expect(next.result.id).not.toBe(first.result.id);
+    expect(next.result.quote_run_id).toBe(first.result.quote_run_id);
+
+    // The form invalidates its query after saving. Ignore in-flight reads from the old document.
+    const fresh = new Set<Request>();
+    let reloading = false;
+    page.on("request", (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) reloading = true;
+      if (reloading && request.method() === "GET") fresh.add(request);
+    });
+    const read = (table: string, id: string) => page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return fresh.has(response.request()) && url.origin === SUPABASE_ORIGIN &&
+        url.pathname === `/rest/v1/${table}` && url.search.includes(id);
+    });
+    const [results, offers] = await Promise.all([
+      read("vendor_quote_results", first.result.quote_run_id),
+      read("vendor_quote_offers", first.result.id),
+      page.reload(),
+    ]);
+    for (const [response, expected] of [[results, [first.result, next.result]], [offers, [first.offer, next.offer]]] as const) {
+      expect(response.ok()).toBe(true);
+      const rows = await response.json();
+      expect(rows).toHaveLength(2);
+      for (const row of expected) expect(rows).toContainEqual(expect.objectContaining(row));
+    }
+    expect(writes).toEqual(["xometry", "fictiv"]);
+    expect(unexpected).toEqual([]);
+  });
+});
