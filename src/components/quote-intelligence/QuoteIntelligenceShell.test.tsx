@@ -262,6 +262,20 @@ describe("QuoteIntelligenceShell", () => {
     expect(screen.getByRole("link", { name: "OverDrafter" })).toHaveAttribute("href", "/parts?app=ios");
   });
 
+  it.each([
+    ["OverDrafterCollections/1", false],
+    ["OverDrafterCollections/1.1", true],
+    ["Other-OverDrafterCollections/1", true],
+  ] as const)("shows web collection links only without an exact native capability (%s)", (capability, visible) => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue(`OverDrafter-iOS/1.0 ${capability}`);
+    try {
+      renderShell({}, "/assemblies/assembly-7?app=ios");
+      expect(screen.queryByRole("navigation", { name: "Collections" }) !== null).toBe(visible);
+    } finally {
+      agent.mockRestore();
+    }
+  });
+
   it("gives the iOS app a collection row that keeps app mode", () => {
     renderShell({}, "/assemblies/assembly-7?app=ios");
 

@@ -1,6 +1,11 @@
 import Foundation
 
 enum AppDestination: String, CaseIterable, Hashable, Identifiable {
+    // Exercise the beta tabs on Simulator. Device builds opt in with OVD_COLLECTION_TABS.
+#if targetEnvironment(simulator) || OVD_COLLECTION_TABS
+    case projects
+    case assemblies
+#endif
     case parts
     case quotes
     case search
@@ -9,6 +14,12 @@ enum AppDestination: String, CaseIterable, Hashable, Identifiable {
 
     var title: String {
         switch self {
+#if targetEnvironment(simulator) || OVD_COLLECTION_TABS
+        case .projects:
+            return "Projects"
+        case .assemblies:
+            return "Assemblies"
+#endif
         case .parts:
             return "Parts"
         case .quotes:
@@ -20,6 +31,12 @@ enum AppDestination: String, CaseIterable, Hashable, Identifiable {
 
     var systemImage: String {
         switch self {
+#if targetEnvironment(simulator) || OVD_COLLECTION_TABS
+        case .projects:
+            return "folder"
+        case .assemblies:
+            return "shippingbox"
+#endif
         case .parts:
             return "cube"
         case .quotes:
