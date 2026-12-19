@@ -31,6 +31,7 @@ import {
   safeSendCutSendEvaluationError,
   type SendCutSendEvaluationManifest,
 } from "../adapters/sendcutsend.js";
+import { RMFG_API_ORIGIN } from "../adapters/rmfgHttpTransport.js";
 import { SENDCUTSEND_SHEET_ENVELOPE } from "../adapters/sendcutsendPortal.js";
 import { loadConfig } from "../config.js";
 import {
@@ -191,7 +192,7 @@ function usage() {
     "Fabworks additionally requires explicit exact matrix metadata, for example: --fabworks-process sheet_metal_bending --fabworks-material \"6061-T6 aluminum\" --fabworks-geometry bent_sheet_3d",
     "OSH Cut additionally requires: --oshcut-process laser_cutting --oshcut-material aluminum_6061_t6 --oshcut-geometry flat_sheet --oshcut-thickness-in <inches>",
     "SendCutSend additionally requires either a complete reviewed digest-bound manifest (local envelope evaluation only) or, for the quote-only sheet lane, the approval file plus: --sendcutsend-process sheet_laser_cutting --sendcutsend-material \"6061-T6 aluminum\" --sendcutsend-thickness-in 0.125 or 0.250",
-    "RMFG runs only when named and requires the stated stock, for example: --rmfg-grade 6061-T6 --rmfg-thickness-in 0.125",
+    "RMFG requires --approval-file and --approval-file-sha256, a single STEP, and stated stock, for example: --rmfg-grade 6061-T6 --rmfg-thickness-in 0.125",
     "",
     `Live evaluation vendors: ${[...LIVE_EVALUATION_VENDORS, ...NAMED_ONLY_EVALUATION_VENDORS].join(", ")}`,
     "",
@@ -690,7 +691,10 @@ export function parseSmokeArgs(argv: string[], env: NodeJS.ProcessEnv = process.
   });
 
   const oshcutPackage = parseOshcutPackageMetadata(argv, vendors);
-  if (vendors.includes("rmfg") && quantities.some((quantity) => quantity !== 1)) {
+  if (vendors.includes("rmfg") && (hasInvalidQuantityToken(rawQuantities)
+    || quantities.length !== 1 || quantities[0] !== 1
+    || argv.filter((arg) => arg === "--quantities").length > 1
+    || (argv.includes("--quantities") && readFlag(argv, "--quantities") === null))) {
     throw new Error("RMFG quotes only quantity 1; pass --quantities 1 when --vendor includes rmfg.");
   }
   if (vendors.includes("oshcut")) {
@@ -723,7 +727,7 @@ export async function loadProviderPortalApproval(
   args: SmokeArgs,
 ): Promise<ProviderPortalApprovalDescriptor | null> {
   const portalVendors = args.vendors.filter((vendor) =>
-    getExtendedVendorWorkflow(vendor) || (vendor === "sendcutsend" && isSendCutSendSheetLane(args)));
+    vendor === "rmfg" || getExtendedVendorWorkflow(vendor) || (vendor === "sendcutsend" && isSendCutSendSheetLane(args)));
   if (!args.approvalFilePath || !args.approvalFileSha256) {
     if (portalVendors.length > 0) {
       throw new Error(
@@ -745,6 +749,30 @@ export async function loadProviderPortalApproval(
     || JSON.stringify(approval.requestedQuantities) !== JSON.stringify(args.quantities)
   ) {
     throw new Error("Provider portal approval file or digest is invalid for the selected provider.");
+  }
+  if (approval.providerKey === "rmfg" && (
+    args.vendors.length !== 1 || !args.confirmedNonExportControlled || !args.rmfgStock
+    || args.quantities.length !== 1 || args.quantities[0] !== 1
+    || args.drawingPath !== null || approval.drawingFileSha256 !== null
+    || approval.accountMode !== "api_key"
+    || approval.allowedOrigins.length !== 1 || approval.allowedOrigins[0] !== RMFG_API_ORIGIN
+    || JSON.stringify(approval.artifactScope) !== '["cad_upload","scrubbed_local_evidence"]'
+    || !/\.st(?:ep|p)$/i.test(args.cadPath)
+    || await fs.realpath(args.cadPath) !== args.cadPath || !(await fs.lstat(args.cadPath)).isFile()
+    || await sha256File(args.cadPath) !== approval.cadFileSha256
+  )) {
+    throw new Error("RMFG requires exact approval for one confirmed STEP file and quantity 1.");
+  }
+  return approval;
+}
+
+async function verifyRmfgCapture(args: SmokeArgs, staged: StagedEvaluationFiles) {
+  const approval = await loadProviderPortalApproval(args);
+  if (approval?.providerKey !== "rmfg" || !staged.authorization.nonExportControlled
+    || staged.drawingPath !== null || staged.authorization.drawingFileSha256 !== null
+    || staged.authorization.cadFileSha256 !== approval.cadFileSha256
+    || await sha256File(staged.cadPath) !== approval.cadFileSha256) {
+    throw new Error("RMFG capture does not match the approved file.");
   }
   return approval;
 }
@@ -1636,6 +1664,7 @@ export async function runQuote(
 ): Promise<SmokeRow> {
   if (vendor === "oshcut") assertOshcutWorkerGates(config);
   await assertQuoteAdmission(args, vendor, quantity, stagedFiles, sendCutSendManifest);
+  if (vendor === "rmfg") providerPortalApproval = await verifyRmfgCapture(args, stagedFiles);
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
   const registry = buildRegistry(config);
@@ -1685,6 +1714,9 @@ export async function runQuote(
         providerPortalApproval,
         requestedQuantities: args.quantities,
       });
+    if (vendor === "rmfg") {
+      adapterInput.beforeProviderDisclosure = async () => { await verifyRmfgCapture(args, stagedFiles); };
+    }
     const harnessPriceCaptureHook = runArtifacts?.screenshotHook(vendor, quantity);
     if (harnessPriceCaptureHook) adapterInput.harnessPriceCaptureHook = harnessPriceCaptureHook;
     const evaluate = (input: VendorQuoteAdapterInput) => adapter.evaluateLocally
@@ -1812,12 +1844,13 @@ export async function runEvaluationBatch(
 ): Promise<SmokeRow[]> {
   assertFabworksPackageMetadata(args);
   assertOshcutBatch(args);
+  const rmfgApproval = args.vendors.includes("rmfg") ? await loadProviderPortalApproval(args) : null;
   await assertOperatorProvidersEnabled(
     args.vendors.filter((vendor) => isLiveProviderVendor(vendor, args) && !OFFLINE_EVALUATION_PORTAL_VENDORS.has(vendor)),
     dependencies.killSwitchReader,
   );
   const sendCutSendManifest = await loadSendCutSendEvaluationManifest(args);
-  const providerPortalApproval = await loadProviderPortalApproval(args);
+  const providerPortalApproval = rmfgApproval ?? await loadProviderPortalApproval(args);
   const buildRegistry = dependencies.buildRegistry ?? buildLiveEvaluationAdapterRegistry;
   const makeVendorConfig = dependencies.makeVendorConfig ?? makeConfig;
   const prepareConfig = dependencies.prepareConfig ?? prepareRuntimeSecrets;
@@ -1850,14 +1883,15 @@ export async function runEvaluationBatch(
       drawingPath: args.drawingPath,
       confirmedNonExportControlled: args.confirmedNonExportControlled,
     });
+    if (rmfgApproval) await verifyRmfgCapture(args, stagedFiles);
     if (sendCutSendManifest) {
       await verifyStagedSendCutSendBytes(args, sendCutSendManifest, stagedFiles);
     }
     for (const vendor of args.vendors) {
       const workflow = getExtendedVendorWorkflow(vendor);
-      const providerSession = isLiveProviderVendor(vendor, args);
+      const providerSession = vendor !== "rmfg" && isLiveProviderVendor(vendor, args);
       const scopedConfig = scopeRuntimeCredentialPreparation(
-        vendor === "sendcutsend"
+        vendor === "sendcutsend" || vendor === "rmfg"
           ? makeVendorConfig(vendor, credentialRuntimeDir, providerSession)
           : makeVendorConfig(vendor, credentialRuntimeDir),
         vendor,
@@ -1871,7 +1905,7 @@ export async function runEvaluationBatch(
       };
 
       console.log(`\n## ${workflow?.displayName ?? vendor}`);
-      console.log(`  Session state: ${config.vendorStorageStateDir ? "configured" : "not configured"}`);
+      console.log(vendor === "rmfg" ? "  Authentication mode: API key" : `  Session state: ${config.vendorStorageStateDir ? "configured" : "not configured"}`);
 
       for (const quantity of args.quantities) {
         const row = await runQuote(

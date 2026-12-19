@@ -2534,3 +2534,116 @@ describe("SendCutSend quote-only sheet lane (OVD-1056)", () => {
     expect(makeVendorConfig).toHaveBeenCalledWith("sendcutsend", expect.any(String), true);
   });
 });
+
+
+describe("RMFG evaluation through the quote-only API", () => {
+  it.each(["1,1", "", "0", "1,x", "1,", "1.0"])("rejects invalid quantity %j", (list) => {
+    expect(() => parseSmokeArgs(["--vendor", "rmfg", "--cad", "./plate.step",
+      "--rmfg-grade", "6061-T6", "--rmfg-thickness-in", "0.125", "--quantities", list], {}))
+      .toThrow(/only quantity 1/);
+  });
+
+  async function fixture(overrides = {}) {
+    const { descriptor, approvalPath } = await providerApprovalFixture();
+    const cadPath = path.join(path.dirname(approvalPath), "plate.step");
+    await fs.copyFile(new URL("../adapters/fixtures/sendcutsend-sheet-plate-0125.step", import.meta.url), cadPath);
+    await fs.writeFile(approvalPath, JSON.stringify({
+      ...descriptor, providerKey: "rmfg", accountMode: "api_key", allowedOrigins: ["https://api.rmfg.com"],
+      cadPath, cadFileSha256: await sha256File(cadPath), ...overrides,
+    }));
+    return parseSmokeArgs(["--vendor", "rmfg", "--cad", cadPath, "--confirm-non-export-controlled",
+      "--rmfg-grade", "6061-T6", "--rmfg-thickness-in", "0.125",
+      "--approval-file", approvalPath, "--approval-file-sha256", await sha256File(approvalPath)], {});
+  }
+
+  it("rejects missing or mismatched permission before settings, staging or provider work", async () => {
+    const args = await fixture();
+    const stageFiles = vi.fn();
+    vi.mocked(assertOperatorProvidersEnabled).mockClear();
+    for (const invalid of [
+      { ...args, approvalFilePath: null }, { ...args, confirmedNonExportControlled: false },
+      await fixture({ accountMode: "browser" }), await fixture({ artifactScope: ["cad_upload", "drawing_upload"] }),
+      await fixture({ allowedOrigins: ["https://example.org"] }), await fixture({ cadFileSha256: "a".repeat(64) }),
+    ]) await expect(runEvaluationBatch(invalid, { stageFiles })).rejects.toThrow(/approval/);
+    expect(stageFiles).not.toHaveBeenCalled();
+    expect(assertOperatorProvidersEnabled).not.toHaveBeenCalled();
+  });
+
+  it("refuses changed staged bytes before runtime preparation", async () => {
+    const args = await fixture();
+    const makeVendorConfig = vi.fn();
+    await expect(runEvaluationBatch(args, { makeVendorConfig, stageFiles: async (input) => {
+      const staged = await stageLiveEvaluationFiles(input);
+      await fs.writeFile(staged.cadPath, "changed");
+      return staged;
+    } })).rejects.toThrow(/capture does not match/);
+    expect(makeVendorConfig).not.toHaveBeenCalled();
+  });
+
+  it("checks the reviewed bytes again immediately before disclosure", async () => {
+    const args = await fixture();
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubEnv("RMFG_API_KEY", "synthetic-api-key");
+    const [row] = await runEvaluationBatch(args, {
+      buildRegistry(config) {
+        const registry = buildLiveEvaluationAdapterRegistry(config);
+        const adapter = registry.rmfg!;
+        const evaluate = adapter.evaluateLocally!.bind(adapter);
+        adapter.evaluateLocally = async (input) => {
+          await fs.appendFile(args.approvalFilePath!, " ");
+          return evaluate(input);
+        };
+        return registry;
+      },
+    });
+    expect(row.error).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("stages, analyzes, matches catalog stock and extracts a synthetic offer without a browser", async () => {
+    const plateDesign = {
+      id: "design-plate", status: "ready",
+      parts: [{ id: "part-plate", analysis_status: "ready", instance_count: 1, suggested_process: "sheet_metal",
+        detected_thickness_mm: 3.175, bend_count: 0 }],
+    };
+    const plateCatalog = { has_more: false, data: [
+      { id: "stock-6061-090", material: "Aluminum", type: "6061 T6", thickness_in: 0.09, bendable: false },
+      { id: "stock-6061-125", material: "Aluminum", type: "6061 T6", thickness_in: 0.125, bendable: false },
+      { id: "stock-5052-125", material: "Aluminum", type: "5052-H32", thickness_in: 0.125, bendable: true },
+    ] };
+    const plateQuote = {
+      id: "quote-plate", status: "ready", currency: "usd", requirements: [], expires_at: "2099-11-21T00:00:00Z",
+      amount_subtotal_cents: 4321, amount_shipping_cents: null, amount_tax_cents: null, amount_total_cents: 4321,
+      items: [{ design_id: "design-plate", quantity: 1, status: "ready", unit_amount_cents: 4321, amount_cents: 4321,
+        requirements: [],
+        line_items: [{ part_id: "part-plate", process: "sheet_metal", quantity: 1, material_id: "stock-6061-125",
+          unit_amount_cents: 4321, amount_cents: 4321 }],
+        dfm: { design_id: "design-plate", status: "ready", requirements: [],
+          configuration: { parts: [{ part_id: "part-plate", material_id: "stock-6061-125" }] },
+          parts: [{ part_id: "part-plate", status: "ready", issues: [] }] } }],
+    };
+    const platePath = (catalog: unknown = plateCatalog) => (url: URL) => {
+      if (url.pathname === "/v1/analyze") return { status: 202, body: plateDesign };
+      if (url.pathname === "/v1/materials") return { status: 200, body: catalog };
+      if (url.pathname === "/v1/quotes") return { status: 201, body: plateQuote };
+      return { status: 404, body: {} };
+    };
+    const args = await fixture();
+    const calls: string[] = [];
+    vi.stubEnv("RMFG_API_KEY", "synthetic-api-key");
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      const url = new URL(input);
+      calls.push(url.origin + url.pathname);
+      const { body, status } = platePath()(url);
+      return Response.json(body, { status });
+    });
+    const prepareConfig = vi.fn();
+    const [row] = await runEvaluationBatch(args, { prepareConfig });
+    expect(prepareConfig).not.toHaveBeenCalled();
+    expect(calls).toEqual(["analyze", "materials", "quotes"].map((name) => "https://api.rmfg.com/v1/" + name));
+    expect(row).toMatchObject({ status: "instant_quote_received", quantity: 1, totalPriceUsd: 43.21 });
+    expect(JSON.stringify(row)).not.toContain("synthetic-api-key");
+    expect(JSON.stringify(row)).not.toContain(args.cadPath);
+  });
+});
