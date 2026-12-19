@@ -48,7 +48,7 @@ enum DeepLinkRouter {
         // A destination may be the custom URL host or a path component.
         // Only decode the route name. An escaped slash belongs to the ID.
         var route = source.host.flatMap { AppDestination(routeComponent: $0) }
-        var path = source.percentEncodedPath.split(separator: "/")[...]
+        var path = source.encodedPathSegments[...]
         while route == nil, let component = path.popFirst() {
             route = component.removingPercentEncoding.flatMap { AppDestination(routeComponent: $0) }
         }

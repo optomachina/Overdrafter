@@ -20,7 +20,7 @@ struct AppConfiguration: Equatable {
             preconditionFailure("Validated OverDrafter base URL could not be decomposed.")
         }
 
-        let basePath = components.percentEncodedPath.split(separator: "/").joined(separator: "/")
+        let basePath = components.encodedPathSegments.joined(separator: "/")
         components.percentEncodedPath = (basePath.isEmpty ? "" : "/" + basePath) + destination.routePath
         components.setIOSAppMarker()
         components.fragment = nil
@@ -131,6 +131,11 @@ extension URL {
 }
 
 extension URLComponents {
+    // Split on the URL path separator before decoding so %2F stays within its segment.
+    var encodedPathSegments: [Substring] {
+        percentEncodedPath.split(separator: "/")
+    }
+
     // URLSearchParams treats a literal + as a space. Preserve %2B and other
     // escapes when replacing the app marker for the web workspace.
     mutating func setIOSAppMarker(appendingEncodedItems items: [URLQueryItem] = []) {
