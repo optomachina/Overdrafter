@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PartAggregate } from "@/features/quotes/types";
 import {
   ManualQuoteIntakeCard,
@@ -80,7 +80,7 @@ function makeCompletionTarget(
   };
 }
 
-function renderCard(completionTarget: ManualQuoteCompletionTarget) {
+function renderCard(completionTarget: ManualQuoteCompletionTarget | null) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -100,7 +100,10 @@ function renderCard(completionTarget: ManualQuoteCompletionTarget) {
 }
 
 describe("ManualQuoteIntakeCard exact completion", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   beforeEach(() => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", "");
     vi.clearAllMocks();
     Element.prototype.scrollIntoView = vi.fn();
     vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(
@@ -120,6 +123,54 @@ describe("ManualQuoteIntakeCard exact completion", () => {
     });
     internalReviewApiMock.uploadManualQuoteEvidence.mockResolvedValue([]);
     internalReviewApiMock.removeUnregisteredManualQuoteEvidence.mockResolvedValue(undefined);
+  });
+
+  it("retains the original list without the manual launch flag", async () => {
+    renderCard(null);
+    fireEvent.click(screen.getAllByRole("combobox")[1]);
+    expect(await screen.findByRole("option", { name: "Xometry" })).toBeVisible();
+    expect(screen.getAllByRole("option")).toHaveLength(7);
+    expect(screen.queryByRole("option", { name: /RMFG|Quickparts|OSH Cut/ })).toBeNull();
+  });
+
+  it("adds three launch suppliers without copying a link into a new RMFG quote", async () => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", "1");
+    internalReviewApiMock.recordManualVendorQuote.mockResolvedValue({ createdNewQuoteRun: true });
+    renderCard(null);
+    fireEvent.change(screen.getByLabelText("Vendor quote or purchasing link"), {
+      target: { value: "https://example.com/previous" },
+    });
+    fireEvent.click(screen.getAllByRole("combobox")[1]);
+    for (const name of ["Xometry", "Fictiv", "Quickparts", "SendCutSend", "OSH Cut", "RMFG"]) {
+      expect(await screen.findByRole("option", { name })).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole("option", { name: "RMFG" }));
+    const link = screen.getByLabelText("Vendor quote or purchasing link");
+    expect(link).toBeDisabled();
+    expect(link).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Total price (USD)"), { target: { value: "112.35" } });
+    fireEvent.change(screen.getByPlaceholderText("Q-10459"), { target: { value: "SAMPLE-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(internalReviewApiMock.recordManualVendorQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        vendor: "rmfg", partId: "part-1", quoteUrl: undefined,
+        offers: [expect.objectContaining({ totalPriceUsd: 112.35, quoteRef: "SAMPLE-1" })],
+      }),
+    ));
+  });
+
+  it.each(["0", "1"])("keeps an existing RMFG request scoped and omits guest URLs with flag %s", async (flag) => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", flag);
+    renderCard(makeCompletionTarget({ requestedVendors: ["rmfg"] }));
+    expect(screen.getAllByRole("combobox")[1]).toBeDisabled();
+    expect(screen.getByLabelText("Vendor quote or purchasing link")).toBeDisabled();
+    expect(screen.getByText(/Keep temporary project keys/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Verified" } });
+    fireEvent.change(screen.getByLabelText("Total price (USD)"), { target: { value: "14" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    await waitFor(() => expect(adminApiMock.completeAdminManualQuoteRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ vendor: "rmfg", quoteUrl: undefined }),
+    ));
   });
 
   it.each([
