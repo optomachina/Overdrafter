@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(WebKit)
+import WebKit
+#endif
 @testable import OverDrafter
 
 final class RoutingTests: XCTestCase {
@@ -171,6 +174,76 @@ final class RoutingTests: XCTestCase {
             .blocked
         )
     }
+
+    func testSearchKeepsEncodedPlusDistinctFromFormSpaces() {
+        for source in ["overdrafter://search", "https://overdrafter.vercel.app/search"] {
+            let link = URL(string: source + "?q=bracket%2B12+rev+A&app=web&%61pp=old")!
+            XCTAssertEqual(
+                DeepLinkRouter.target(for: link, configuration: production)?.url.absoluteString,
+                "https://overdrafter.vercel.app/search?q=bracket%2B12+rev+A&app=ios"
+            )
+        }
+    }
+
+    func testCustomLinksKeepEncodedIdentifierAndRepeatedItems() {
+        for prefix in ["overdrafter://parts", "overdrafter:///parts"] {
+            let link = URL(string: prefix + "/part%2F3?item=sensor%2B1&item=T%26G#B%202")!
+            let target = DeepLinkRouter.target(for: link, configuration: production)
+            XCTAssertEqual(target?.destination, .parts)
+            XCTAssertEqual(
+                target?.url.absoluteString,
+                "https://overdrafter.vercel.app/parts/part%2F3?item=sensor%2B1&item=T%26G&app=ios#B%202"
+            )
+        }
+    }
+
+    func testWorkspaceAndDeepLinkKeepEncodedBaseParameters() {
+        let configuration = AppConfiguration(
+            baseURL: URL(string: "https://beta.example/base%2Fteam/?team=R%2BD&app=other#old")!,
+            allowsInsecureLocalhost: false
+        )
+        XCTAssertEqual(
+            configuration.workspaceURL(for: .quotes).absoluteString,
+            "https://beta.example/base%2Fteam/quotes?team=R%2BD&app=ios"
+        )
+        let link = URL(string: "overdrafter://quotes/demo?part=B%2B1&app=web")!
+        XCTAssertEqual(
+            DeepLinkRouter.target(for: link, configuration: configuration)?.url.absoluteString,
+            "https://beta.example/base%2Fteam/quotes/demo?team=R%2BD&part=B%2B1&app=ios"
+        )
+    }
+
+#if canImport(WebKit)
+    @MainActor
+    func testWebKitOpensTheEncodedPartAndRevision() async throws {
+        let shell = AppShellState(configuration: AppConfiguration(
+            baseURL: try XCTUnwrap(URL(string: "https://workspace.invalid")),
+            allowsInsecureLocalhost: false
+        ))
+        shell.openDeepLink(try XCTUnwrap(URL(string: "overdrafter://parts/part%2F3?rev=A%2B1&app=web")))
+        XCTAssertEqual(shell.selection, .parts)
+
+        // Resolve the shell URL in WebKit using an in-memory page with no remote resources.
+        let configuration = WebWorkspaceSession.shared.makeConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        let loaded = expectation(for: NSPredicate(format: "title == %@ OR title == %@", "Bracket", "Missing"),
+                                 evaluatedWith: view)
+        view.loadHTMLString("""
+            <script>
+              const url = new URL(document.baseURI);
+              const [, tab, key, extra] = url.pathname.split('/');
+              const revision = url.searchParams.get('rev');
+              const records = new Map([['part/3:A+1', 'Bracket']]);
+              const match = tab === 'parts' && !extra && url.searchParams.get('app') === 'ios'
+                && records.get(decodeURIComponent(key) + ':' + revision);
+              document.title = match || 'Missing';
+            </script>
+            """, baseURL: shell.workspaceURL(for: .parts))
+        await fulfillment(of: [loaded], timeout: 15)
+        XCTAssertEqual(view.title, "Bracket")
+    }
+#endif
 
     func testCustomSchemeRoutesDestinations() {
         XCTAssertEqual(
