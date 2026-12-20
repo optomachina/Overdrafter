@@ -949,6 +949,7 @@ const ClientProject = () => {
     focusedQuoteOptions,
     focusedRequestedByDate,
     focusedSelectedOption,
+    previousSelectionUnavailable,
     focusedVendorPreferences,
     focusedVendorPreferencesErrorMessage,
     focusedSourcingResult,
@@ -1742,6 +1743,7 @@ const ClientProject = () => {
                     description="Compare the selected project part by the same price-and-working-day decision surface used in Parts and Quotes."
                     options={focusedQuoteOptions}
                     selectedOption={focusedSelectedOption}
+                    previousSelectionUnavailable={previousSelectionUnavailable}
                     onSelect={(option) => handleSelectQuoteOption(focusedJobId, option)}
                     requestedByDate={focusedRequestedByDate}
                     quoteDataStatus={focusedQuoteDataStatus}
