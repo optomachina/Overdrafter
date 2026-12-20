@@ -48,11 +48,13 @@ async function isolatedBrowser(browser: Browser) {
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 
-if (process.env.GITHUB_ACTIONS === "true") {
-  test("a buyer resets a password from the local inbox and signs in again", async ({ browser }) => {
+const workspaces = process.env.GITHUB_ACTIONS === "true" ? ["web", "ios"] : [];
+for (const workspace of workspaces) {
+  test(`buyer resets a password from the local inbox and signs in again (${workspace})`, async ({ browser }) => {
     test.setTimeout(150_000);
     const { createInboxBuyer } = await import("../../worker/test-support/synthetic-pack");
     const buyer = await createInboxBuyer();
+    const marker = workspace === "ios" ? "&app=ios" : "";
     const replacement = "New9!" + randomUUID();
     const server = createFlagOnServer(8080, {
       VITE_APP_URL: app, VITE_SUPABASE_URL: api, VITE_SUPABASE_PUBLISHABLE_KEY: buyer.publishable,
@@ -63,7 +65,7 @@ if (process.env.GITHUB_ACTIONS === "true") {
       const first = await isolatedBrowser(browser);
       try {
         const page = await first.newPage();
-        await page.goto(app + "/?auth=forgot-password");
+        await page.goto(app + "/?auth=forgot-password" + marker);
         await page.locator("#auth-email").fill(buyer.email);
         const sent = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/auth/v1/recover");
         await page.getByRole("button", { name: "Send reset link" }).click();
@@ -76,11 +78,17 @@ if (process.env.GITHUB_ACTIONS === "true") {
         }
         const update = page.getByRole("button", { name: "Update password" });
         await expect(update).toBeEnabled();
+        const expectedApp = workspace === "ios" ? "ios" : null;
+        expect(new URL(page.url()).searchParams.get("app")).toBe(expectedApp);
         await page.getByLabel("New password", { exact: true }).fill(replacement);
         await page.getByLabel("Confirm new password", { exact: true }).fill(replacement);
         const saved = page.waitForResponse((r) => r.request().method() === "PUT" && new URL(r.url()).pathname === "/auth/v1/user");
         await update.click();
         expect((await saved).ok()).toBe(true);
+        await expect.poll(() => {
+          const url = new URL(page.url());
+          return ["/", "/parts"].includes(url.pathname) && url.searchParams.get("app") === expectedApp;
+        }, { message: "Password update returns to the original workspace" }).toBe(true);
       } finally {
         await first.close();
       }

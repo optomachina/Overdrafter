@@ -174,7 +174,7 @@ export function AuthPanel({
       }
 
       if (authMode === "forgot-password") {
-        await requestPasswordReset(email);
+        await requestPasswordReset(email, isIOSAppWorkspace ? "ios" : undefined);
         setAuthMode("sign-in");
         setNotice(`Password reset email sent to ${email}.`);
         toast.success("Password reset email sent.");
