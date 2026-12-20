@@ -4,15 +4,16 @@
 -- Stop on any other routine body. No backfill or worker setting change.
 do $guard$
 declare
+  permission_name constant text := 'EXECUTE';
   target oid := 'public.api_auto_approve_job_requirements(uuid)'::regprocedure;
 begin
   if not exists (
     select 1 from pg_catalog.pg_proc
     where oid = target and prosecdef
-      and pg_catalog.md5(prosrc) in ('44e892cb7312b93d520b4769b7f77544', '85ef6541030ac389c9e507947f94f315')
-  ) or pg_catalog.has_function_privilege('anon', target, 'EXECUTE')
-    or pg_catalog.has_function_privilege('authenticated', target, 'EXECUTE')
-    or not pg_catalog.has_function_privilege('service_role', target, 'EXECUTE') then
+      and pg_catalog.md5(prosrc) in ('44e892cb7312b93d520b4769b7f77544', '0804f5eda6d6f4eb3e1ef43794efd630')
+  ) or pg_catalog.has_function_privilege('anon', target, permission_name)
+    or pg_catalog.has_function_privilege('authenticated', target, permission_name)
+    or not pg_catalog.has_function_privilege('service_role', target, permission_name) then
     raise exception 'OVD-1314 refused: unexpected auto approval routine or grants' using errcode = '55000';
   end if;
 end;
@@ -361,10 +362,10 @@ begin
     if v_requirement.id is null and (
       v_has_review_blocker
       or (v_extraction.extraction -> 'reviewFields') ?| array['material', 'tightestToleranceInch']
-      or coalesce(v_extraction.extraction #> '{material,reviewNeeded}', 'false'::jsonb) <> 'false'::jsonb
+      or coalesce(v_extraction.extraction #> '{material,reviewNeeded}' <> 'false'::jsonb, false)
       or (
         v_tightest_tolerance_inch is not null
-        and coalesce(v_extraction.extraction #> '{tolerances,reviewNeeded}', 'false'::jsonb) <> 'false'::jsonb
+        and coalesce(v_extraction.extraction #> '{tolerances,reviewNeeded}' <> 'false'::jsonb, false)
       )
     ) then
       if v_extraction.id is not null then
