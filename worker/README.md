@@ -179,6 +179,8 @@ specify `rmfg`, `api_key`, only `https://api.rmfg.com`, `quote_only`, and
 hash, set drawing fields to null and use `[1]`. The descriptor does not encode
 stock. Include stock and command in the owner review. A digest alone does not
 grant permission. The shared supplier switch and dispatch limits still apply.
+Use `--quantities 1` once. The evaluator rejects `--quantity`, inline values
+such as `--quantities=10`, and repeated quantity flags.
 
 For browser-based evaluation vendors, authenticate with the existing
 `auth:xometry`, `auth:fictiv`, or `auth:vendor` command and configure the

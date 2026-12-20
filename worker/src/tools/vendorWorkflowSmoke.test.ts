@@ -2537,6 +2537,15 @@ describe("SendCutSend quote-only sheet lane (OVD-1056)", () => {
 
 
 describe("RMFG evaluation through the quote-only API", () => {
+  it.each([
+    ["--quantities=10"], ["--quantities="], ["--quantities", "1", "--quantities=10"],
+    ["--quantity", "10"], ["--quantity=10"], ["--quantities"], ["--quantities", "1", "--quantities", "1"],
+  ])("rejects ambiguous RMFG quantity flags %# starting with %s", (...flags) => {
+    expect(() => parseSmokeArgs(["--vendor", "rmfg", "--cad", "./plate.step",
+      "--rmfg-grade", "6061-T6", "--rmfg-thickness-in", "0.125", ...flags], {}))
+      .toThrow(/only quantity 1/);
+  });
+
   it.each(["1,1", "", "0", "1,x", "1,", "1.0"])("rejects invalid quantity %j", (list) => {
     expect(() => parseSmokeArgs(["--vendor", "rmfg", "--cad", "./plate.step",
       "--rmfg-grade", "6061-T6", "--rmfg-thickness-in", "0.125", "--quantities", list], {}))

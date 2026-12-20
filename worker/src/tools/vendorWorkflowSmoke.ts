@@ -693,6 +693,8 @@ export function parseSmokeArgs(argv: string[], env: NodeJS.ProcessEnv = process.
   const oshcutPackage = parseOshcutPackageMetadata(argv, vendors);
   if (vendors.includes("rmfg") && (hasInvalidQuantityToken(rawQuantities)
     || quantities.length !== 1 || quantities[0] !== 1
+    // readFlag ignores inline and singular spellings, which would otherwise default to one.
+    || argv.some((arg) => arg === "--quantity" || arg.startsWith("--quantity=") || arg.startsWith("--quantities="))
     || argv.filter((arg) => arg === "--quantities").length > 1
     || (argv.includes("--quantities") && readFlag(argv, "--quantities") === null))) {
     throw new Error("RMFG quotes only quantity 1; pass --quantities 1 when --vendor includes rmfg.");
