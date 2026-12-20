@@ -20,17 +20,9 @@ struct AppConfiguration: Equatable {
             preconditionFailure("Validated OverDrafter base URL could not be decomposed.")
         }
 
-        let basePath = components.path
-            .split(separator: "/")
-            .map(String.init)
-            .joined(separator: "/")
-        let destinationPath = destination.routePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        components.path = "/\([basePath, destinationPath].filter { !$0.isEmpty }.joined(separator: "/"))"
-
-        var queryItems = components.queryItems ?? []
-        queryItems.removeAll { $0.name == "app" }
-        queryItems.append(URLQueryItem(name: "app", value: "ios"))
-        components.queryItems = queryItems
+        let basePath = components.encodedPathSegments.joined(separator: "/")
+        components.percentEncodedPath = (basePath.isEmpty ? "" : "/" + basePath) + destination.routePath
+        components.setIOSAppMarker()
         components.fragment = nil
 
         guard let url = components.url else {
@@ -135,5 +127,22 @@ extension URL {
         return host == "localhost"
             || host == "127.0.0.1"
             || host == "::1"
+    }
+}
+
+extension URLComponents {
+    // Split on the URL path separator before decoding so %2F stays within its segment.
+    var encodedPathSegments: [Substring] {
+        percentEncodedPath.split(separator: "/")
+    }
+
+    // URLSearchParams treats a literal + as a space. Preserve %2B and other
+    // escapes when replacing the app marker for the web workspace.
+    mutating func setIOSAppMarker(appendingEncodedItems items: [URLQueryItem] = []) {
+        var encoded = percentEncodedQueryItems ?? []
+        encoded.append(contentsOf: items)
+        encoded.removeAll { $0.name.removingPercentEncoding == "app" }
+        encoded.append(URLQueryItem(name: "app", value: "ios"))
+        percentEncodedQueryItems = encoded
     }
 }
