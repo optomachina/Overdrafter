@@ -239,7 +239,7 @@ async function activeTask(db: LocalDb) {
 async function processOnlyClaim(db: LocalDb, taskId: string, jobId: string, partId: string, org: string) {
   const worker = "pickup-" + randomUUID();
   const task = await claimNextTask(db, worker);
-  if (!task || task.id !== taskId || task.organization_id !== org || task.job_id !== jobId ||
+  if (task?.id !== taskId || task.organization_id !== org || task.job_id !== jobId ||
       task.part_id !== partId || task.status !== "running" || task.locked_by !== worker ||
       task.attempts !== 1 || !task.attempt_id) throw new Error("Unexpected database claim");
   await runOwnedExtraction(db, task, taskId, partId, org, task.attempt_id);

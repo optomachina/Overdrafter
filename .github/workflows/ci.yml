@@ -437,7 +437,7 @@ jobs:
         if: ${{ matrix.lane == 'authenticated' }}
         env:
           OVD_ISOLATED_PICKUP: "1"
-        run: npm run e2e:authenticated -- e2e/intake.spec.ts --grep "automatic pickup" --workers=1 --output=pickup-results
+        run: npm run e2e:authenticated -- e2e/intake.spec.ts --grep "automatic pickup" --workers=1 --output=authenticated-results/pickup --trace=off
 
       - name: Test authenticated browser workflows
         if: ${{ matrix.lane == 'authenticated' }}
