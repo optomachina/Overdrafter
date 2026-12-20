@@ -408,6 +408,14 @@ jobs:
         if: ${{ matrix.lane == 'fixture' }}
         run: npm run e2e:fixture
 
+      - name: Install local drawing worker and PDF tools
+        if: ${{ matrix.lane == 'authenticated' }}
+        run: |
+          npm --prefix worker ci --ignore-scripts
+          sudo apt-get update -qq
+          sudo apt-get install -y -q --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng
+          tesseract --list-langs | grep -qx eng
+
       - name: Start local Supabase
         if: ${{ matrix.lane == 'authenticated' }}
         run: npm run db:start
