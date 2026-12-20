@@ -374,12 +374,31 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
       await navigateWithinApp(page, "/parts?debug=1");
       await expect(page.getByText("FX-100").first()).toBeVisible();
 
+      // Keep a second collection open like a separate iPhone web view. Don't
+      // refresh it between identities. Both pages use this actor's storage.
+      const mobile = await actor.context.newPage();
+      await mobile.setViewportSize({ width: 390, height: 844 });
+      await mobile.goto("/parts?app=ios&debug=1");
+      await expect(mobile.getByText("FX-100").first()).toBeVisible();
+      await installPartNameObserver(mobile, CLIENT_PART_NAMES);
+      await setProbePhase(mobile, "owner");
+      await navigateWithinApp(mobile, `${reviewPath}&app=ios`);
+      await expect(mobile.getByText(CLIENT_QUOTED_PROJECT_NAME).first()).toBeVisible();
+      await navigateWithinApp(mobile, "/parts?app=ios&debug=1");
+      await expect(mobile.getByText("FX-100").first()).toBeVisible();
+      await expect.poll(async () => (await readProbeRecords(mobile, "owner")).length).toBeGreaterThan(0);
+      await page.bringToFront();
+
       await setProbePhase(page, "owner-parts");
       await page.getByRole("button", { name: /open account menu/i }).click();
       await page.getByRole("menuitem", { name: "Log out" }).click();
       await setProbePhase(page, "logout");
       await page.getByRole("button", { name: "Log out" }).click();
       await expect(page.getByRole("button", { name: /open account menu/i })).toHaveCount(0);
+
+      await expect(mobile.getByRole("button", { name: "Sign in" }).first()).toBeVisible();
+      await expect(mobile.getByText("FX-100").first()).toHaveCount(0);
+      await setProbePhase(mobile, "after-signout");
 
       await setProbePhase(page, "anonymous");
       await page.getByRole("button", { name: "Sign in" }).first().click();
@@ -394,6 +413,13 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
       await expect(page.getByRole("heading", { name: CLIENT_QUOTED_PROJECT_NAME })).toHaveCount(0);
       await navigateWithinApp(page, `/parts/${CLIENT_QUOTED_JOB_ID}?debug=1`);
       await expect(page.getByText(PART_DENIED_MESSAGE)).toBeVisible();
+
+      await mobile.bringToFront();
+      await expect(mobile.getByText("No parts yet")).toBeVisible();
+      await navigateWithinApp(mobile, `/parts/${CLIENT_QUOTED_JOB_ID}?app=ios&debug=1`);
+      await expect(mobile.getByText(PART_DENIED_MESSAGE)).toBeVisible();
+      expect(await mobile.evaluate(() => window.__accessScopeProbe?.phase)).toBe("after-signout");
+      expect(await readProbeRecords(mobile, "after-signout")).toEqual([]);
 
       const records = await page.evaluate(() => window.__accessScopeProbe?.records ?? []);
       await test.info().attach("part-name-observer.json", {
