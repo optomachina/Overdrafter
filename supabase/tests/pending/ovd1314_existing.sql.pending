@@ -39,9 +39,11 @@ end;
 $$;
 
 create temp table existing on commit drop as
-select label, part.*, gen_random_uuid() as attempt
-from (values ('explicit'),('blank'),('placeholder')) names(label)
-cross join lateral (select * from pg_temp.u4_case() offset length(names.label)*0) part;
+select 'explicit'::text as label, part.*, gen_random_uuid() as attempt from pg_temp.u4_case() part
+union all
+select 'blank'::text as label, part.*, gen_random_uuid() as attempt from pg_temp.u4_case() part
+union all
+select 'placeholder'::text as label, part.*, gen_random_uuid() as attempt from pg_temp.u4_case() part;
 grant select on existing to authenticated, service_role;
 select is((select count(distinct job_id)::integer from existing),3,'three isolated jobs');
 select set_config('request.jwt.claims','{"sub":"97940000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}',true);
