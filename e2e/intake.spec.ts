@@ -767,39 +767,49 @@ if (process.env.GITHUB_ACTIONS === "true") {
 test.describe("staff drawing review", () => {
   test.use({ storageState: "playwright/.auth/internal.json", serviceWorkers: "block" });
 
-  const modes = process.env.GITHUB_ACTIONS === "true" ? (["staged", "worker"] as const) : [];
+  const selected = process.env.OVD_ISOLATED_PICKUP === "1" ? ["automatic pickup"] as const : ["staged", "worker"] as const;
+  const modes = process.env.GITHUB_ACTIONS === "true" ? selected : [];
   for (const mode of modes) {
     test(`staff correct a held drawing before a fresh buyer sees approved values (${mode})`, async ({ browser, baseURL, page }) => {
       test.setTimeout(150_000);
       expect(baseURL).toBe("http://127.0.0.1:4173");
       expect(SUPABASE_ORIGIN).toBe("http://127.0.0.1:54321");
-      const { stageStaffReview } = await import("../worker/test-support/synthetic-pack");
+      const { automaticReview, stageStaffReview } = await import("../worker/test-support/synthetic-pack");
       const unexpected: string[] = [];
       const { minimalPdf, syntheticSheet } = await import("../worker/test-support/minimalPdf");
-      const drawing = mode === "worker"
+      const drawing = mode !== "staged"
         ? minimalPdf(syntheticSheet({ finish: null }))
         : readFileSync(SAMPLE_DRAWING);
       const name = "staff-" + crypto.randomUUID();
-      const buyer = await openClientSession(browser, baseURL, { unexpected });
-      let jobId: string;
-      let partId: string;
-      try {
-        const queued = buyer.page.waitForResponse((r) => rpcCalled(r.request()) === "api_request_extraction");
-        await intakeInput(buyer.page).setInputFiles([
-          { name: name + ".step", mimeType: "model/step", buffer: Buffer.from(step(false).replace("Synthetic root", name)) },
-          { name: name + ".pdf", mimeType: "application/pdf", buffer: drawing },
-        ]);
-        await answerNotExportControlled(buyer.page);
-        await expect(buyer.page).toHaveURL(PART_URL, { timeout: 60_000 });
-        expect((await queued).ok()).toBe(true);
-        jobId = PART_URL.exec(buyer.page.url())![1];
-        const rows = await buyer.rest("parts?select=id&job_id=eq." + jobId) as { id: string }[];
-        expect(rows).toHaveLength(1);
-        partId = rows[0].id;
-      } finally {
-        await buyer.close();
-      }
-      const state = await stageStaffReview(jobId, partId, CLIENT_ORGANIZATION_ID, name + ".pdf", mode);
+      const upload = async () => {
+        const buyer = await openClientSession(browser, baseURL, { unexpected });
+        try {
+          const queued = buyer.page.waitForResponse((r) => rpcCalled(r.request()) === "api_request_extraction");
+          await intakeInput(buyer.page).setInputFiles([
+            { name: name + ".step", mimeType: "model/step", buffer: Buffer.from(step(false).replace("Synthetic root", name)) },
+            { name: name + ".pdf", mimeType: "application/pdf", buffer: drawing },
+          ]);
+          await answerNotExportControlled(buyer.page);
+          await expect(buyer.page).toHaveURL(PART_URL, { timeout: 60_000 });
+          expect((await queued).ok()).toBe(true);
+          const jobId = PART_URL.exec(buyer.page.url())![1];
+          const rows = await buyer.rest("parts?select=id&job_id=eq." + jobId) as { id: string }[];
+          expect(rows).toHaveLength(1);
+          return { jobId, partId: rows[0].id };
+        } finally {
+          await buyer.close();
+        }
+      };
+      const file = name + ".pdf";
+      const org = CLIENT_ORGANIZATION_ID;
+      const directReview = async (source: "staged" | "worker") => {
+        const { jobId, partId } = await upload();
+        const state = await stageStaffReview(jobId, partId, org, file, source);
+        return { jobId, partId, state };
+      };
+      const { jobId, partId, state } = mode === "automatic pickup"
+        ? await automaticReview(org, file, upload)
+        : await directReview(mode);
       expect(await state()).toEqual({ status: "needs_spec_review", requirements: 0 });
 
       await page.route("**/*", (route) => {

@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import type { QueueTaskRecord } from "../src/types.js";
-import { markTaskCompleted } from "../src/queue.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { claimNextTask, markTaskCompleted } from "../src/queue.js";
 import { autoApproveJobRequirements } from "../src/autoApprove.js";
 import { buildZip } from "./zipBuilder.js";
 import { parseCadImportPayload, runCadPackageImport } from "../src/cad-import/package-import.js";
@@ -222,6 +223,71 @@ export async function stageStaffReview(
     if (refreshed.error || refreshed.data !== "needs_spec_review") throw new Error("Job did not enter review");
   }
 
+  return reviewState(db, jobId, partId, org);
+}
+
+type LocalDb = ReturnType<typeof localStack>["db"];
+type Uploaded = { jobId: string; partId: string };
+
+async function activeTask(db: LocalDb) {
+  const { data, error } = await db.from("work_queue").select("id,organization_id,job_id,part_id,task_type,status")
+    .in("status", ["queued", "running"]).limit(2);
+  if (error || data.length > 1) throw new Error("Cannot prove an exclusive queue");
+  return data[0];
+}
+
+async function processOnlyClaim(db: LocalDb, taskId: string, jobId: string, partId: string, org: string) {
+  const worker = "pickup-" + randomUUID();
+  const task = await claimNextTask(db, worker);
+  if (task?.id !== taskId || task.organization_id !== org || task.job_id !== jobId ||
+      task.part_id !== partId || task.status !== "running" || task.locked_by !== worker ||
+      task.attempts !== 1 || !task.attempt_id) throw new Error("Unexpected database claim");
+  await runOwnedExtraction(db, task, taskId, partId, org, task.attempt_id);
+  return { jobId, partId };
+}
+
+async function claimDrawing(db: LocalDb, org: string, fileName: string, signal: AbortSignal) {
+  const deadline = Date.now() + 75_000;
+  while (!signal.aborted && Date.now() < deadline) {
+    const target = await activeTask(db);
+    if (!target) {
+      await delay(250, undefined, { signal });
+      continue;
+    }
+    if (target.task_type !== "extract_part" || target.status !== "queued" || target.organization_id !== org ||
+        !target.job_id || !target.part_id) throw new Error("Unexpected work before drawing claim");
+    const { taskId } = await queuedDrawing(target.job_id, target.part_id, org, fileName);
+    if (taskId !== target.id || (await activeTask(db))?.id !== taskId) throw new Error("Drawing queue changed");
+    signal.throwIfAborted();
+    return processOnlyClaim(db, taskId, target.job_id, target.part_id, org);
+  }
+  throw new Error("No drawing appeared within the pickup window");
+}
+
+// Only the first, single-test invocation on the fresh CI stack can use the global
+// claim RPC. The normal browser suite shares a queue and must never poll it.
+export async function automaticReview(org: string, fileName: string, upload: () => Promise<Uploaded>) {
+  if (process.env.OVD_ISOLATED_PICKUP !== "1" || !/^staff-[a-f0-9-]{36}\.pdf$/.test(fileName)) {
+    throw new Error("Expected the isolated drawing test");
+  }
+  const { db } = localStack();
+  if (await activeTask(db)) throw new Error("Pickup requires an empty queue before upload");
+  const stop = new AbortController();
+  const pickup = claimDrawing(db, org, fileName, stop.signal);
+  const intake = upload();
+  try {
+    const [claimed, uploaded] = await Promise.all([pickup, intake]);
+    if (claimed.jobId !== uploaded.jobId || claimed.partId !== uploaded.partId) {
+      throw new Error("The worker result does not belong to the buyer upload");
+    }
+    return { ...uploaded, state: reviewState(db, uploaded.jobId, uploaded.partId, org) };
+  } finally {
+    stop.abort();
+    await Promise.allSettled([pickup, intake]);
+  }
+}
+
+function reviewState(db: LocalDb, jobId: string, partId: string, org: string) {
   return async () => {
     const job = await db.from("jobs").select("status").match({ id: jobId, organization_id: org }).single();
     const requirements = await db.from("approved_part_requirements").select("part_id")
