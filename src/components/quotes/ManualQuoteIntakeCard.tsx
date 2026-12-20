@@ -58,6 +58,13 @@ const MANUAL_QUOTE_VENDORS: VendorName[] = [
   "emachineshop",
 ];
 
+const LAUNCH_QUOTE_VENDORS: VendorName[] = [
+  ...MANUAL_QUOTE_VENDORS,
+  "quickparts",
+  "rmfg",
+  "oshcut",
+];
+
 const MANUAL_QUOTE_STATUSES: VendorStatus[] = [
   "official_quote_received",
   "instant_quote_received",
@@ -339,17 +346,12 @@ function ManualQuoteEditor({
     }));
   };
 
-  const availableVendors = useMemo<VendorName[]>(() => {
-    if (!completionTarget) {
-      return MANUAL_QUOTE_VENDORS;
-    }
-
-    if (completionTarget.requestedVendors.length === 0) {
-      return MANUAL_QUOTE_VENDORS;
-    }
-
-    return [completionTarget.requestedVendors[0]];
-  }, [completionTarget]);
+  const requestedVendor = completionTarget?.requestedVendors[0];
+  const manualVendors = import.meta.env.VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS === "1"
+    ? LAUNCH_QUOTE_VENDORS
+    : MANUAL_QUOTE_VENDORS;
+  const availableVendors = requestedVendor ? [requestedVendor] : manualVendors;
+  const isRmfg = vendor === "rmfg";
   const availableParts = useMemo(() => {
     if (!completionTarget) {
       return parts;
@@ -405,7 +407,7 @@ function ManualQuoteEditor({
         partId: selectedPartId,
         vendor,
         status,
-        quoteUrl: quoteUrl.trim() || undefined,
+        quoteUrl: isRmfg ? undefined : quoteUrl.trim() || undefined,
         summaryNote: summaryNote.trim() || undefined,
         sourceText: sourceText.trim() || undefined,
         offers: offerPayloads,
@@ -605,13 +607,15 @@ function ManualQuoteEditor({
             <Input
               id="manual-vendor-quote-url"
               className="border-border bg-muted"
-              value={quoteUrl}
-              disabled={formDisabled}
+              value={isRmfg ? "" : quoteUrl}
+              disabled={formDisabled || isRmfg}
               onChange={(event) => updateDraft({ quoteUrl: event.target.value })}
-              placeholder="https://vendor.example/shared-quote/123"
+              placeholder={isRmfg ? "No link needed" : "https://vendor.example/shared-quote/123"}
             />
             <p className="text-xs text-muted-foreground">
-              Supported vendor links are made available to the customer. Prefer the vendor's guest or purchasing link.
+              {isRmfg
+                ? "Keep temporary project keys and cart links private. Enter the quote reference and price below."
+                : "Supported vendor links are made available to the customer. Prefer the vendor's guest or purchasing link."}
             </p>
           </div>
           <div className="space-y-2">
