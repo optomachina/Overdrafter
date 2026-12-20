@@ -73,7 +73,9 @@ async function openClientSession(
   baseURL: string | undefined,
   options: { meshModelOnPartPage?: boolean; unexpected?: string[] } = {},
 ): Promise<ClientSession> {
-  const context = await browser.newContext({ baseURL });
+  // Playwright also applies test.use storageState to newContext. Never bring
+  // the estimator's session into a fresh buyer login.
+  const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
   if (options.unexpected) {
     // The structure check only talks to the disposable app and database, with no dispatch.
     const blocked = options.unexpected;
