@@ -20,7 +20,7 @@ A client uploads a STEP part, sees it open as a part with its CAD view, compares
 Preconditions: `quote-compare` fixture mode; `quote-intake`, `quote-destination` local mode with the seeded client and its organization "Fixture Machine Co.".
 
 - **Compare (fixture).** `verify.sh --features quote`. Runs `e2e/quote-comparison.spec.ts` (cases a to i plus lapse and phone). Expect one selected offer, no order/checkout control in the decision panel.
-- **Intake and destination (local).** `verify.sh --mode local --prepare --features quote`. Runs `e2e/intake.spec.ts` and `e2e/sourcing-destination.spec.ts`. Expect the part to reopen after reload; after saving the address, reload Settings and see it persisted.
+- **Intake and destination (local).** `verify.sh --mode local --prepare --features quote`. Runs `e2e/intake.spec.ts` and `e2e/sourcing-destination.spec.ts`. Expect the part to reopen after reload. After a fresh sign-in, the desktop toolbar and phone menu must download the original STEP part and assembly respectively, with matching names and bytes. After saving the address, reload Settings and see it persisted.
 - **Confirmation harness.** `npm run e2e:quote-confirmation` (own config, not wrapped by `verify.sh`).
 
 ## Gotchas
