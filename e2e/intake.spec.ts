@@ -763,3 +763,74 @@ if (process.env.GITHUB_ACTIONS === "true") {
     }
   });
 }
+
+test.describe("staff drawing review", () => {
+  test.use({ storageState: "playwright/.auth/internal.json", serviceWorkers: "block" });
+
+  if (process.env.GITHUB_ACTIONS === "true") {
+    test("staff correct a held drawing before a fresh buyer sees approved values", async ({ browser, baseURL, page }) => {
+      test.setTimeout(150_000);
+      expect(baseURL).toBe("http://127.0.0.1:4173");
+      expect(SUPABASE_ORIGIN).toBe("http://127.0.0.1:54321");
+      const { stageStaffReview } = await import("../worker/test-support/synthetic-pack");
+      const unexpected: string[] = [];
+      const name = "staff-" + crypto.randomUUID();
+      const buyer = await openClientSession(browser, baseURL, { unexpected });
+      let jobId: string;
+      let partId: string;
+      try {
+        const queued = buyer.page.waitForResponse((r) => rpcCalled(r.request()) === "api_request_extraction");
+        await intakeInput(buyer.page).setInputFiles([
+          { name: name + ".step", mimeType: "model/step", buffer: Buffer.from(step(false).replace("Synthetic root", name)) },
+          { name: name + ".pdf", mimeType: "application/pdf", buffer: readFileSync(SAMPLE_DRAWING) },
+        ]);
+        await answerNotExportControlled(buyer.page);
+        await expect(buyer.page).toHaveURL(PART_URL, { timeout: 60_000 });
+        expect((await queued).ok()).toBe(true);
+        jobId = PART_URL.exec(buyer.page.url())![1];
+        const rows = await buyer.rest("parts?select=id&job_id=eq." + jobId) as { id: string }[];
+        expect(rows).toHaveLength(1);
+        partId = rows[0].id;
+      } finally {
+        await buyer.close();
+      }
+      const state = await stageStaffReview(jobId, partId, CLIENT_ORGANIZATION_ID, name + ".pdf");
+      expect(await state()).toEqual({ status: "needs_spec_review", requirements: 0 });
+
+      await page.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (![baseURL, SUPABASE_ORIGIN].includes(url.origin) || url.pathname.startsWith("/functions/v1/") ||
+            /dispatch|request_quote|start_quote_run|publish|checkout|order/.test(rpcCalled(route.request()) ?? "")) {
+          unexpected.push("blocked request");
+          return route.abort();
+        }
+        return route.continue();
+      });
+      await page.goto("/internal/jobs/" + jobId);
+      await expect(page.getByText(/Extracted: AL 6061-T6/)).toBeVisible();
+      await page.getByLabel("Description", { exact: true }).fill("Inspected plate");
+      await page.getByLabel("Material", { exact: true }).fill("AL 7075-T6");
+      await page.getByLabel("Tightest tolerance (inches)", { exact: true }).fill("0.003");
+      await page.getByLabel("Quantity", { exact: true }).fill("4");
+      const saved = page.waitForResponse((r) => rpcCalled(r.request()) === "api_approve_job_requirements");
+      await page.getByRole("button", { name: "Save approved requirements" }).click();
+      const approval = await saved;
+      expect(approval.ok()).toBe(true);
+      expect(await approval.json()).toBe(1);
+      expect(await state()).toEqual({ status: "ready_to_quote", requirements: 1 });
+
+      const reopened = await openClientSession(browser, baseURL, { unexpected });
+      try {
+        await reopened.page.goto("/parts/" + jobId);
+        expect(await reopened.readPartMetadata(jobId)).toEqual([
+          expect.objectContaining({
+            jobId, partId, description: "Inspected plate", material: "AL 7075-T6", tightestToleranceInch: 0.003, quantity: 4,
+          }),
+        ]);
+        expect(unexpected).toEqual([]);
+      } finally {
+        await reopened.close();
+      }
+    });
+  }
+});
