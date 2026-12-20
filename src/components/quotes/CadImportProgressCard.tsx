@@ -54,7 +54,7 @@ export function getCadImportCopy(cadImport: CadImport): CadImportCopy {
       return {
         state: "PART",
         title: `${source} partly imported`,
-        detail: `${checked} Some files were missing or could not be read.`,
+        detail: "Check the package for missing, unreadable or duplicate files.",
       };
     case "failed":
       return { state: "FAIL", title: `${source} import failed`, detail: failureDetail(cadImport.error) };

@@ -12,6 +12,11 @@ function chain(result: () => Result) {
   let start = 0;
   let end: number | null = null;
   for (const method of ["select", "eq", "in", "not", "order", "limit"]) builder[method] = () => builder;
+  let requireRoot = false;
+  builder.not = (column: string) => {
+    requireRoot = column === "root_item_version_id";
+    return builder;
+  };
   builder.range = (from: number, to: number) => {
     start = from;
     end = to;
@@ -19,6 +24,7 @@ function chain(result: () => Result) {
   };
   const page = (): Result => {
     const full = result();
+    if (requireRoot && Array.isArray(full.data)) return { ...full, data: full.data.filter((r) => r.root_item_version_id) };
     if (full.error || !Array.isArray(full.data) || end == null) return full;
     return { data: (full.data as unknown[]).slice(start, end + 1), error: null };
   };
@@ -108,6 +114,24 @@ describe("fetchImportedAssembly", () => {
       items: { data: { display_name: "Synthetic assembly" }, error: null },
     };
     expect((await fetchImportedAssembly("job-1"))?.missingFiles).toEqual(["candidate-8mm.SLDPRT", "clip.SLDPRT"]);
+  });
+
+  it("retains the earlier BOM without assigning its report to a newer rootless upload", async () => {
+    tables.imports = {
+      data: [
+        { status: "partial", root_item_version_id: null, report: { missing: [{ file: "new.SLDPRT" }] } },
+        { status: "succeeded", root_item_version_id: "rv", report: { missing: [{ file: "old.SLDPRT" }] } },
+      ],
+      error: null,
+    };
+    tables.rows = {
+      item_versions: { data: { item_id: "root-item", job_file_id: "old" }, error: null },
+      items: { data: { display_name: "Earlier assembly" }, error: null },
+    };
+    expect(await fetchImportedAssembly("job-1")).toMatchObject({
+      name: "Earlier assembly", jobFileId: "old", status: "succeeded",
+      missingFiles: ["old.SLDPRT"], newerPackage: { missingFiles: ["new.SLDPRT"] },
+    });
   });
 
   it("builds the assembly, merged lines and warnings", async () => {

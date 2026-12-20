@@ -192,6 +192,18 @@ describe("ImportedAssemblyPanel", () => {
     expect(notice.compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("distinguishes the latest package from the earlier BOM", async () => {
+    fetchAssembly.mockResolvedValue(assembly(2, {
+      missingFiles: ["old.SLDPRT"], newerPackage: { missingFiles: ["new.SLDPRT"] },
+    }));
+    renderPanel();
+    const note = await screen.findByRole("note", { name: "Earlier assembly" });
+    expect(note.textContent).toContain("This BOM is from an earlier upload.");
+    expect(within(note).getByRole("list", { name: "Missing from the latest completed import" }).textContent).toBe("new.SLDPRT");
+    expect(within(note).getByRole("list", { name: "Missing from the earlier upload" }).textContent).toBe("old.SLDPRT");
+    expect(screen.getByRole("table")).toBeTruthy();
+  });
+
   it("explains an empty bill of materials", async () => {
     fetchAssembly.mockResolvedValue(assembly(0));
     renderPanel();

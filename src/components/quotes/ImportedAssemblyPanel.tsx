@@ -205,12 +205,11 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
 
   return (
     <section aria-label="Imported assembly" className={cn(STATUS_TONE.callout, "px-3 py-3", className)}>
-      {data.missingFiles?.length ? (
-        <div role="note" aria-label="Missing from this upload" className="mb-3 rounded-[2px] border border-border bg-card p-3 text-xs">
-          <p className="font-medium">Missing from this upload</p>
-          <ul className="my-1 max-h-32 list-disc overflow-y-auto pl-4 [overflow-wrap:anywhere]">
-            {data.missingFiles.map((name) => <li key={name}>{name}</li>)}
-          </ul>
+      {data.newerPackage || data.missingFiles?.length ? (
+        <div role="note" aria-label={data.newerPackage ? "Earlier assembly" : "Missing from this upload"} className="mb-3 rounded-[2px] border border-border bg-card p-3 text-xs">
+          {data.newerPackage ? <p className="mb-1">The latest completed import has no single assembly. This BOM is from an earlier upload.</p> : null}
+          <MissingFiles title="Missing from the latest completed import" files={data.newerPackage?.missingFiles} />
+          <MissingFiles title={data.newerPackage ? "Missing from the earlier upload" : "Missing from this upload"} files={data.missingFiles} />
           <p>The assembly may show an earlier version. Check the files before requesting quotes.</p>
         </div>
       ) : null}
@@ -300,5 +299,17 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
         </ul>
       ) : null}
     </section>
+  );
+}
+
+function MissingFiles({ title, files }: { title: string; files?: string[] }) {
+  if (!files?.length) return null;
+  return (
+    <>
+      <p className="font-medium">{title}</p>
+      <ul aria-label={title} className="my-1 max-h-32 list-disc overflow-y-auto pl-4 [overflow-wrap:anywhere]">
+        {files.map((name) => <li key={name}>{name}</li>)}
+      </ul>
+    </>
   );
 }

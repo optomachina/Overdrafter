@@ -28,16 +28,15 @@ describe("CAD import progress", () => {
   it("explains empty SOLIDWORKS archives", () => {
     expect(getCadImportCopy({ ...base, status: "failed", error: "no_solidworks_files" }).detail).toBe("The zip has no SOLIDWORKS parts or assemblies. Add .SLDPRT/.SLDASM files and upload it again.");
   });
-  it("does not count missing members as imported when every entry was processed", () => {
-    const { detail } = getCadImportCopy({ ...base, status: "partial", partsDone: 3 });
-    expect(detail).toContain("Checked 3 of 3 entries.");
-    expect(detail).not.toContain("parts imported");
+  it.each([1, 3])("omits the last progress count on a partial result with %i entries checked", (partsDone) => {
+    const { detail } = getCadImportCopy({ ...base, status: "partial", partsDone });
+    expect(detail).toBe("Check the package for missing, unreadable or duplicate files.");
   });
   it.each([
     ["queued", "QUEUE", "Waiting to start."],
     ["running", "RUN", "Checked 1 of 3 entries."],
     ["succeeded", "OK", "1 entry processed."],
-    ["partial", "PART", "Checked 1 of 3 entries."],
+    ["partial", "PART", "Check the package"],
     ["failed", "FAIL", "The import did not finish."],
   ] as const)("describes %s", (status, state, detail) => {
     const copy = getCadImportCopy({ ...base, status });
