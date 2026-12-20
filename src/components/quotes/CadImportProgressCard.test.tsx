@@ -28,11 +28,15 @@ describe("CAD import progress", () => {
   it("explains empty SOLIDWORKS archives", () => {
     expect(getCadImportCopy({ ...base, status: "failed", error: "no_solidworks_files" }).detail).toBe("The zip has no SOLIDWORKS parts or assemblies. Add .SLDPRT/.SLDASM files and upload it again.");
   });
+  it.each([1, 3])("omits the last progress count on a partial result with %i entries checked", (partsDone) => {
+    const { detail } = getCadImportCopy({ ...base, status: "partial", partsDone });
+    expect(detail).toBe("Check the package for missing, unreadable or duplicate files.");
+  });
   it.each([
     ["queued", "QUEUE", "Waiting to start."],
-    ["running", "RUN", "1 of 3 parts imported."],
-    ["succeeded", "OK", "1 parts imported."],
-    ["partial", "PART", "1 of 3 parts imported."],
+    ["running", "RUN", "Checked 1 of 3 entries."],
+    ["succeeded", "OK", "1 entry processed."],
+    ["partial", "PART", "Check the package"],
     ["failed", "FAIL", "The import did not finish."],
   ] as const)("describes %s", (status, state, detail) => {
     const copy = getCadImportCopy({ ...base, status });
@@ -47,7 +51,7 @@ describe("CAD import progress", () => {
     expect((await screen.findByRole("progressbar")).getAttribute("value")).toBe("58");
     expect(screen.getByText("3/4 · 58%")).toBeTruthy();
     expect(screen.getByText("Building parts list", { selector: "li" }).getAttribute("aria-current")).toBe("step");
-    expect(screen.getByText("1 of 3 parts imported.")).toBeTruthy();
+    expect(screen.getByText("Checked 1 of 3 entries.")).toBeTruthy();
   });
 
   it.each([
@@ -67,7 +71,7 @@ describe("CAD import progress", () => {
     fetchImports.mockRejectedValueOnce(new Error("offline")).mockResolvedValue([{ ...base, status: "running" }]);
     renderCard();
     expect(await screen.findByText(/Unable to refresh/)).toBeTruthy();
-    expect(await screen.findByText("1 of 3 parts imported.", {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByText("Checked 1 of 3 entries.", {}, { timeout: 8000 })).toBeTruthy();
     expect(fetchImports).toHaveBeenCalledTimes(2);
   }, 10000);
 

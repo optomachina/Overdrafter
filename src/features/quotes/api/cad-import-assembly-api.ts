@@ -22,23 +22,51 @@ export type ImportedAssembly = {
   lines: ImportedAssemblyLine[];
   placements: number;
   warnings: string[];
+  missingFiles?: string[];
+  /** Present even for an empty list when a newer completed package has no single root. */
+  newerPackage?: { missingFiles: string[] };
+};
+
+type OrderedImports = {
+  order: (column: string, options: { ascending: boolean }) => {
+    limit: (count: number) => Promise<{ data: unknown; error: unknown }>;
+  };
 };
 
 type LatestImportQuery = {
   select: (columns: string) => {
     eq: (column: string, value: string) => {
-      in: (column: string, values: string[]) => {
-        not: (column: string, operator: string, value: null) => {
-          order: (column: string, options: { ascending: boolean }) => {
-            limit: (count: number) => Promise<{ data: unknown; error: unknown }>;
-          };
-        };
+      in: (column: string, values: string[]) => OrderedImports & {
+        not: (column: string, operator: string, value: null) => OrderedImports;
       };
     };
   };
 };
 
+async function latestPackage(jobId: string, requireRoot = false) {
+  const imports = (untypedSupabase.from("cad_imports") as LatestImportQuery)
+    .select("status, root_item_version_id, configuration_name, report")
+    .eq("job_id", jobId)
+    .in("status", ["succeeded", "partial"]);
+  const query = requireRoot ? imports.not("root_item_version_id", "is", null) : imports;
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(1);
+  if (error) throw error;
+  return Array.isArray(data) ? (data[0] as Record<string, unknown> | undefined) : undefined;
+}
+
 const MAX_WARNINGS = 20;
+
+function readMissingFiles(report: unknown): string[] {
+  if (!report || typeof report !== "object" || !("missing" in report) || !Array.isArray(report.missing)) return [];
+  const files = new Set<string>();
+  for (const entry of report.missing) {
+    // STEP rows without geometry are component labels, not missing files.
+    if (typeof entry?.file !== "string" || entry.reason === "no_geometry") continue;
+    const name = entry.file.split(/[\\/]/).pop()?.trim();
+    if (name && name !== "." && name !== "..") files.add(name);
+  }
+  return [...files];
+}
 
 function readWarnings(report: unknown): string[] {
   if (!report || typeof report !== "object") return [];
@@ -139,15 +167,12 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     const fixture = getFixtureImportedAssembly(jobId);
     if (fixture !== undefined) return fixture;
   }
-  const { data: imports, error: importError } = await (untypedSupabase.from("cad_imports") as LatestImportQuery)
-    .select("status, root_item_version_id, configuration_name, report")
-    .eq("job_id", jobId)
-    .in("status", ["succeeded", "partial"])
-    .not("root_item_version_id", "is", null)
-    .order("created_at", { ascending: false })
-    .limit(1);
-  if (importError) throw importError;
-  const row = Array.isArray(imports) ? (imports[0] as Record<string, unknown> | undefined) : undefined;
+  const latest = await latestPackage(jobId);
+  if (!latest) return null;
+  // Retain the previous BOM when a newer package has multiple roots. Its
+  // missing-file report belongs to that package, not the displayed assembly.
+  const fallback = latest.root_item_version_id == null;
+  const row = fallback ? await latestPackage(jobId, true) : latest;
   if (!row || typeof row.root_item_version_id !== "string") return null;
   const rootVersionId = row.root_item_version_id;
 
@@ -216,5 +241,7 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     lines,
     placements: bomRows.reduce((sum, line) => sum + line.quantity, 0),
     warnings: readWarnings(row.report),
+    missingFiles: readMissingFiles(row.report),
+    ...(fallback ? { newerPackage: { missingFiles: readMissingFiles(latest.report) } } : {}),
   };
 }

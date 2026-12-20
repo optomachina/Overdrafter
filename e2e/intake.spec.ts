@@ -6,7 +6,7 @@ import { test, expect } from "./test";
 
 // Authenticated lane only (no @fixture tag): these cases need the local stack
 // seeded by scripts/seed-dev.mjs, whose e2e/fixtures/beta-access.sql enrolls
-// client.demo's organization in Founding Beta. No worker runs in this lane, so
+// client.demo's organization in Founding Beta. No background worker runs in this lane, so
 // CAD extraction never completes; the cases stop at browser intake, routing and
 // the in-browser CAD viewer.
 const CLIENT_EMAIL = "client.demo@overdrafter.local";
@@ -634,3 +634,56 @@ test.describe("manual quote persistence", () => {
     expect(unexpected).toEqual([]);
   }
 });
+
+// Only the authenticated CI job owns a disposable stack. Local runs exercise
+// the denial instead of reading local credentials or starting a package task.
+if (process.env.GITHUB_ACTIONS !== "true") {
+  test("the package handler refuses a non-CI stack", async () => {
+    const { syntheticPack } = await import("../worker/test-support/synthetic-pack");
+    expect(() => syntheticPack()).toThrow("requires the isolated CI stack");
+  });
+} else {
+  test("a buyer reopens the assembly and two parts from a synthetic Pack and Go", async ({ browser, baseURL }) => {
+    test.setTimeout(180_000);
+    expect(baseURL).toBe("http://127.0.0.1:4173");
+    expect(SUPABASE_ORIGIN).toBe("http://127.0.0.1:54321");
+    const { createFlagOnServer } = await import("./journeys/flag-on-dev-server");
+    const { syntheticPack } = await import("../worker/test-support/synthetic-pack");
+    const pack = syntheticPack();
+    const server = createFlagOnServer(4198, pack.serverFlags);
+    try {
+      await server.start();
+      const session = await openClientSession(browser, server.origin);
+      try {
+        const { page } = session;
+        const [response] = await Promise.all([
+          page.waitForResponse((r) => rpcCalled(r.request()) === "cad_import_request", { timeout: 60_000 }),
+          intakeInput(page).setInputFiles(pack.file).then(() => answerNotExportControlled(page)),
+        ]);
+        expect(response.ok()).toBe(true);
+        const importId = await response.json();
+        expect(importId).toMatch(/^[a-f0-9-]{36}$/);
+        const query = "cad_imports?select=status,root_item_version_id,job_id&id=eq." + importId;
+        expect(await session.rest(query)).toEqual([expect.objectContaining({ status: "queued", root_item_version_id: null })]);
+
+        const { result, jobId } = await pack.handle(importId, CLIENT_ORGANIZATION_ID);
+        expect(result).toMatchObject({ status: "succeeded", counts: { created: 3, failed: 0, bom_lines: 2 } });
+        const saved = await session.rest(query);
+        expect(saved).toEqual([{ status: "succeeded", root_item_version_id: expect.any(String), job_id: jobId }]);
+        await page.goto("/assemblies/" + jobId);
+        const bom = page.getByRole("region", { name: "Imported assembly", exact: true });
+        await expect(bom.getByText("synthetic-assembly", { exact: true })).toBeVisible();
+        await page.reload();
+        await expect(bom.locator("tbody tr")).toHaveCount(2);
+        for (const name of ["baseline-5mm", "candidate-8mm"]) {
+          await expect(bom.getByRole("row").filter({ hasText: name })).toBeVisible();
+        }
+        expect(await session.rest(query)).toEqual(saved);
+      } finally {
+        await session.close();
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+}
