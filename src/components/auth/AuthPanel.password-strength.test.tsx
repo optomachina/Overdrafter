@@ -18,10 +18,18 @@ const mocks = vi.hoisted(() => ({
   authState: "anonymous",
   isError: false,
   isFetching: false,
+  hasResolvedInitialAuth: true,
 }));
 
 vi.mock("@/hooks/use-app-session", () => ({
-  useAppSession: () => ({ user: mocks.user, refetch: mocks.refetch, authState: mocks.authState, isError: mocks.isError, isFetching: mocks.isFetching }),
+  useAppSession: () => ({
+    user: mocks.user,
+    hasResolvedInitialAuth: mocks.hasResolvedInitialAuth,
+    refetch: mocks.refetch,
+    authState: mocks.authState,
+    isError: mocks.isError,
+    isFetching: mocks.isFetching,
+  }),
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -111,6 +119,7 @@ describe("AuthPanel password strength handling", () => {
     mocks.authState = "anonymous";
     mocks.isError = false;
     mocks.isFetching = false;
+    mocks.hasResolvedInitialAuth = true;
     mocks.refetch.mockResolvedValue(undefined);
   });
 
@@ -173,6 +182,31 @@ describe("AuthPanel password strength handling", () => {
       );
     },
   );
+
+  it.each([true, false])("waits for recovery to settle before offering a restart (valid link: %s)", (valid) => {
+    mocks.hasResolvedInitialAuth = false;
+    const panel = () => (
+      <MemoryRouter>
+        <AuthPanel initialMode="update-password" />
+      </MemoryRouter>
+    );
+    const { rerender } = render(panel());
+    const restart = () => screen.queryByRole("button", { name: "Request a new reset link" });
+    const update = screen.getByRole("button", { name: "Update password" });
+    expect(restart()).not.toBeInTheDocument();
+    expect(update).toBeDisabled();
+
+    mocks.hasResolvedInitialAuth = true;
+    mocks.user = valid ? { id: "user-1" } : null;
+    rerender(panel());
+    if (valid) {
+      expect(restart()).not.toBeInTheDocument();
+      expect(update).toBeEnabled();
+    } else {
+      expect(restart()).toBeVisible();
+      expect(update).toBeDisabled();
+    }
+  });
 
   it("mounts one recovery form so autofill and labels target the same fields at every width", () => {
     mocks.user = { id: "user-1" };

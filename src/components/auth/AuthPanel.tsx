@@ -96,7 +96,7 @@ export function AuthPanel({
 }: AuthPanelProps) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { user, authState, isError, isFetching, refetch } = useAppSession();
+  const { user, authState, hasResolvedInitialAuth, isError, isFetching, refetch } = useAppSession();
   const [authMode, setAuthMode] = useState<AuthPanelMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -360,7 +360,7 @@ export function AuthPanel({
         </div>
       ) : null}
 
-      {authMode === "update-password" && !user ? (
+      {authMode === "update-password" && hasResolvedInitialAuth && !user ? (
         <div className="my-5 rounded-3xl border border-border bg-accent px-4 py-3 text-sm text-foreground/80">
           <p>
             If your link expired or opened in another browser, request a new one and open it here.
