@@ -14,6 +14,8 @@ The machine-readable rows live in the JSON. This page is the map of what each ev
 - `push: commit` tests the pushed commit and may fail `main`. `push: report-only` is the only push that may scan other open PRs (`--all`), and that step must pass `--report-only`. Open-PR overlap is not a defect of `main`.
 - `merge_group` has no `paths` filter. `verify.yml` omits `types`; every other `merge_group` workflow lists `checks_requested`. Making `verify.yml` required means setting `types: [checks_requested]` in the same PR.
 
+The authenticated browser job in `ci.yml` installs the worker, Poppler and Tesseract for the synthetic drawing journey. It runs the extraction handler on the test's own task against loopback Supabase. It never starts a queue poller. Events, job selection and required checks are unchanged.
+
 For `ci.yml`, pull requests select jobs from the merge-base diff; unknown paths, configuration or CI changes, and unavailable or empty diffs run every job. Push and merge-group runs always run every job. The aggregate accepts a skipped job only when selection explicitly omitted it. Report-only jobs remain report-only.
 
 ## Workflows
