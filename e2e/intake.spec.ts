@@ -63,6 +63,8 @@ type ClientSession = {
   countJobs: () => Promise<number>;
   readJob: (jobId: string) => Promise<unknown>;
   saveDrawingSpec: (jobId: string) => Promise<void>;
+  readPartMetadata: (jobId: string) => Promise<unknown>;
+  /** GETs a PostgREST path (table and query) with the page's own session and returns the JSON rows. */
   rest: (pathAndQuery: string) => Promise<unknown>;
   close: () => Promise<void>;
 };
@@ -164,6 +166,15 @@ async function openClientSession(
     },
     readJob: (jobId) => restGet(`jobs?select=id,title&id=eq.${jobId}`),
     rest: restGet,
+    async readPartMetadata(jobId) {
+      const response = await page.request.post(SUPABASE_ORIGIN + "/rest/v1/rpc/api_list_client_part_metadata", {
+        headers: await buyerHeaders(),
+        data: { p_job_ids: [jobId] },
+        maxRedirects: 0,
+      });
+      expect(response.status()).toBe(200);
+      return response.json();
+    },
     async saveDrawingSpec(jobId) {
       const response = await page.request.post(SUPABASE_ORIGIN + "/rest/v1/rpc/api_update_client_part_request", {
         headers: await buyerHeaders(),
@@ -738,10 +749,14 @@ if (process.env.GITHUB_ACTIONS === "true") {
     const reopened = await openClientSession(browser, baseURL, { unexpected });
     try {
       await reopened.page.goto("/parts/" + jobId);
-      const values = await reopened.rest(
+      // A buyer sees the projection used by jobs-api, never the internal approval row.
+      const internal = await reopened.rest(
         "approved_part_requirements?select=material,tightest_tolerance_inch,quantity&part_id=eq." + partId,
       );
-      expect(values).toEqual([{ material: "AL 7075-T6", tightest_tolerance_inch: 0.003, quantity: 4 }]);
+      expect(internal).toEqual([]);
+      expect(await reopened.readPartMetadata(jobId)).toEqual([
+        expect.objectContaining({ jobId, partId, material: "AL 7075-T6", tightestToleranceInch: 0.003, quantity: 4 }),
+      ]);
       expect(unexpected).toEqual([]);
     } finally {
       await reopened.close();
