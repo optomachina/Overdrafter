@@ -539,26 +539,34 @@ test.describe("manual quote persistence", () => {
     expect(next.result.id).not.toBe(first.result.id);
     expect(next.result.quote_run_id).toBe(first.result.quote_run_id);
 
-    // The form invalidates its query after saving. Ignore in-flight reads from the old document.
-    const fresh = new Set<Request>();
-    let reloading = false;
-    page.on("request", (request) => {
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) reloading = true;
-      if (reloading && request.method() === "GET") fresh.add(request);
+    // The save also refreshes the old document. Only inspect reads that start
+    // after the new document commits. Capture the actual loopback response
+    // before passing it to the app so Chromium cannot discard its body.
+    const results = "/rest/v1/vendor_quote_results";
+    const offers = "/rest/v1/vendor_quote_offers";
+    const reads = new Map<string, unknown>();
+    let reloaded = false;
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) reloaded = true;
     });
-    const read = (table: string, id: string) => page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return fresh.has(response.request()) && url.origin === SUPABASE_ORIGIN &&
-        url.pathname === `/rest/v1/${table}` && url.search.includes(id);
+    await page.route("**/rest/v1/**", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const matches = (url.pathname === results && url.search.includes(first.result.quote_run_id)) ||
+        (url.pathname === offers && url.search.includes(first.result.id));
+      if (!reloaded || !matches || request.method() !== "GET" || url.origin !== SUPABASE_ORIGIN) {
+        return route.fallback();
+      }
+      const response = await route.fetch({ maxRedirects: 0 });
+      expect(response.ok(), `reload ${url.pathname} returned HTTP ${response.status()}`).toBe(true);
+      const rows: unknown = await response.json();
+      await route.fulfill({ response });
+      reads.set(url.pathname, rows);
     });
-    const [results, offers] = await Promise.all([
-      read("vendor_quote_results", first.result.quote_run_id),
-      read("vendor_quote_offers", first.result.id),
-      page.reload(),
-    ]);
-    for (const [response, expected] of [[results, [first.result, next.result]], [offers, [first.offer, next.offer]]] as const) {
-      expect(response.ok()).toBe(true);
-      const rows = await response.json();
+    await page.reload();
+    await expect.poll(() => reads.size).toBe(2);
+    for (const [path, expected] of [[results, [first.result, next.result]], [offers, [first.offer, next.offer]]] as const) {
+      const rows = reads.get(path);
       expect(rows).toHaveLength(2);
       for (const row of expected) expect(rows).toContainEqual(expect.objectContaining(row));
     }
