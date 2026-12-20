@@ -1652,6 +1652,20 @@ async function recordFailedRunArtifacts(
   );
 }
 
+function attachEvaluationHooks(
+  input: VendorQuoteAdapterInput,
+  vendor: LiveAutomationVendorName,
+  args: SmokeArgs,
+  staged: StagedEvaluationFiles,
+  artifacts: LiveHarnessRunArtifacts | null,
+) {
+  if (vendor === "rmfg") {
+    input.beforeProviderDisclosure = async () => { await verifyRmfgCapture(args, staged); };
+  }
+  const capture = artifacts?.screenshotHook(vendor, input.requestedQuantity);
+  if (capture) input.harnessPriceCaptureHook = capture;
+}
+
 export async function runQuote(
   config: WorkerConfig,
   args: SmokeArgs,
@@ -1716,11 +1730,7 @@ export async function runQuote(
         providerPortalApproval,
         requestedQuantities: args.quantities,
       });
-    if (vendor === "rmfg") {
-      adapterInput.beforeProviderDisclosure = async () => { await verifyRmfgCapture(args, stagedFiles); };
-    }
-    const harnessPriceCaptureHook = runArtifacts?.screenshotHook(vendor, quantity);
-    if (harnessPriceCaptureHook) adapterInput.harnessPriceCaptureHook = harnessPriceCaptureHook;
+    attachEvaluationHooks(adapterInput, vendor, args, stagedFiles, runArtifacts);
     const evaluate = (input: VendorQuoteAdapterInput) => adapter.evaluateLocally
       ? adapter.evaluateLocally(input)
       : adapter.quote(input);
@@ -1907,7 +1917,8 @@ export async function runEvaluationBatch(
       };
 
       console.log(`\n## ${workflow?.displayName ?? vendor}`);
-      console.log(vendor === "rmfg" ? "  Authentication mode: API key" : `  Session state: ${config.vendorStorageStateDir ? "configured" : "not configured"}`);
+      if (vendor === "rmfg") console.log(`  Authentication mode: ${rmfgApproval?.accountMode}`);
+      else console.log(`  Session state: ${config.vendorStorageStateDir ? "configured" : "not configured"}`);
 
       for (const quantity of args.quantities) {
         const row = await runQuote(
