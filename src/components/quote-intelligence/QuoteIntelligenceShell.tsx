@@ -273,7 +273,7 @@ function DestinationNavigation({ collapsed, onNavigate }: DestinationNavigationP
   );
 }
 
-// The native iOS tabs predate Projects and the Library, so the web shell carries the collections.
+// Older iOS builds need web collection links. New builds supply native tabs.
 function IosCollectionNavigation() {
   const location = useLocation();
 
@@ -531,6 +531,7 @@ export function QuoteIntelligenceShell({
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isIosApp = searchParams.get("app") === "ios";
+  const nativeCollections = isIosApp && navigator.userAgent.split(/\s+/).includes("OverDrafterCollections/1");
   const [sidebarCollapsed, setSidebarCollapsed] = useSidebarCollapseState();
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const mobileNavigationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -591,7 +592,7 @@ export function QuoteIntelligenceShell({
             headerContent={headerContent}
             fixtureSlot={fixed ? <FixturePanel variant="chip" /> : null}
           />
-          {isIosApp ? <IosCollectionNavigation /> : null}
+          {isIosApp && !nativeCollections ? <IosCollectionNavigation /> : null}
           {fixed ? null : (
             <>
               <FixturePanel />

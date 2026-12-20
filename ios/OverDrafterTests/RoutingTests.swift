@@ -22,6 +22,29 @@ final class RoutingTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testCollectionsKeepIndependentDeepLinksAndHistory() {
+        let shell = AppShellState(configuration: production)
+#if targetEnvironment(simulator) || OVD_COLLECTION_TABS
+        XCTAssertEqual(AppDestination.allCases, [.projects, .assemblies, .parts, .quotes, .search])
+        XCTAssertEqual(shell.selection, .parts)
+        shell.openDeepLink(URL(string: "overdrafter://projects/demo")!)
+        XCTAssertEqual(shell.selection, .projects)
+        shell.openDeepLink(URL(string: "overdrafter://assemblies/abc?item=child")!)
+        XCTAssertEqual(shell.selection, .assemblies)
+        XCTAssertEqual(shell.workspaceURL(for: .assemblies).absoluteString,
+                       "https://overdrafter.vercel.app/assemblies/abc?item=child&app=ios")
+        XCTAssertEqual(shell.workspaceURL(for: .projects).path, "/projects/demo")
+        XCTAssertFalse(shell.pageState(for: .projects) === shell.pageState(for: .assemblies))
+        shell.openDeepLink(URL(string: "https://supplier.example/projects/demo")!)
+        XCTAssertEqual(shell.selection, .assemblies)
+#else
+        XCTAssertEqual(AppDestination.allCases, [.parts, .quotes, .search])
+        shell.openDeepLink(URL(string: "overdrafter://assemblies/abc")!)
+        XCTAssertEqual(shell.selection, .parts)
+#endif
+    }
+
     func testConfigurationLoaderPrefersAValidSecureEnvironmentOverride() {
         let configuration = AppConfiguration.load(
             environment: [
@@ -68,10 +91,12 @@ final class RoutingTests: XCTestCase {
             forInfoDictionaryKey: "CFBundleShortVersionString"
         ) as? String
 
-        XCTAssertEqual(
-            WebWorkspaceSession.shared.makeConfiguration().applicationNameForUserAgent,
-            "OverDrafter-iOS/\(version ?? "unknown")"
-        )
+        let agent = WebWorkspaceSession.shared.makeConfiguration().applicationNameForUserAgent
+#if targetEnvironment(simulator) || OVD_COLLECTION_TABS
+        XCTAssertEqual(agent, "OverDrafter-iOS/\(version ?? "unknown") OverDrafterCollections/1")
+#else
+        XCTAssertEqual(agent, "OverDrafter-iOS/\(version ?? "unknown")")
+#endif
     }
 
     func testConfiguredHTTPSHostStaysInsideApp() {
