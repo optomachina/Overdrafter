@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
+import { markTaskCompleted } from "../src/queue.js";
 import { autoApproveJobRequirements } from "../src/autoApprove.js";
 import { buildZip } from "./zipBuilder.js";
 import { parseCadImportPayload, runCadPackageImport } from "../src/cad-import/package-import.js";
@@ -99,7 +100,7 @@ export function syntheticPack() {
 
 // Probe the actual RPC and embedded read while the newly queued extraction is pending.
 // Only the two stored drawing states are staged. No queue consumer or supplier runs.
-export async function savedDrawingProbe(jobId: string, partId: string, org: string, fileName: string) {
+async function queuedDrawing(jobId: string, partId: string, org: string, fileName: string) {
   const { db } = localStack();
   const scope = { job_id: jobId, organization_id: org };
   const file = await db.from("job_files").select("id").match({ ...scope, original_name: fileName }).single();
@@ -111,6 +112,11 @@ export async function savedDrawingProbe(jobId: string, partId: string, org: stri
     .match({ ...scope, part_id: partId, status: "queued", task_type: "extract_part" }).single();
   if (task.error || !task.data) throw new Error("Expected a pending extraction");
 
+  return { db, taskId: task.data.id as string };
+}
+
+export async function savedDrawingProbe(jobId: string, partId: string, org: string, fileName: string) {
+  const { db } = await queuedDrawing(jobId, partId, org, fileName);
   const target = { id: randomUUID(), organization_id: org, part_id: partId };
   return {
     read: () => autoApproveJobRequirements(db, jobId, partId, org),
@@ -127,5 +133,48 @@ export async function savedDrawingProbe(jobId: string, partId: string, org: stri
         .match({ ...target, status: "needs_review" }).select("id").single();
       if (error) throw new Error("Failed to stage approved drawing: " + error.code);
     },
+  };
+}
+
+// The general claim RPC could take another test's work. Stage only the new upload's
+// attempt and the parser output, then use the real save, approval and completion paths.
+export async function stageStaffReview(jobId: string, partId: string, org: string, fileName: string) {
+  if (!/^staff-[a-f0-9-]{36}\.pdf$/.test(fileName)) throw new Error("Expected a unique synthetic drawing");
+  const { db, taskId } = await queuedDrawing(jobId, partId, org, fileName);
+  const attempt = randomUUID();
+  const running = await db.from("work_queue").update({
+    status: "running", attempt_id: attempt, attempts: 1, locked_at: new Date().toISOString(), locked_by: "qa-" + attempt,
+  }).match({
+    id: taskId, organization_id: org, job_id: jobId, part_id: partId, task_type: "extract_part", status: "queued",
+  }).select("*").single();
+  if (running.error || running.data.attempt_id !== attempt) throw new Error("Cannot stage the owned attempt");
+  const saved = await db.rpc("api_save_drawing_extraction_for_attempt", {
+    p_task_id: taskId, p_attempt_id: attempt,
+    p_extraction: {
+      status: "needs_review", extractor_version: "worker-pdf-v3", confidence: 0.72, warnings: [], evidence: [],
+      extraction: {
+        extractedDescriptionRaw: { value: "Uncertain plate", reviewNeeded: true },
+        material: { normalized: "AL 6061-T6", reviewNeeded: true },
+        tolerances: { valueInch: 0.005, unit: "in", reviewNeeded: true },
+        reviewFields: ["description", "material", "tightestToleranceInch"],
+      },
+    },
+  });
+  if (saved.error || saved.data !== true) throw new Error("Attempt-bound drawing save failed");
+  const approval = await autoApproveJobRequirements(db, jobId, partId, org);
+  if (!approval.reviewHold || approval.approvedCount !== 0) throw new Error("Unresolved description was approved");
+  await markTaskCompleted(db, running.data, { reviewRequired: approval.reviewHold });
+  const finished = await db.from("work_queue").select("payload")
+    .match({ id: taskId, status: "completed", attempt_id: attempt }).single();
+  if (finished.error || finished.data.payload.reviewRequired !== true) throw new Error("Missing review outcome");
+  const refreshed = await db.rpc("api_refresh_job_extraction_status", { p_job_id: jobId });
+  if (refreshed.error || refreshed.data !== "needs_spec_review") throw new Error("Job did not enter review");
+
+  return async () => {
+    const job = await db.from("jobs").select("status").match({ id: jobId, organization_id: org }).single();
+    const requirements = await db.from("approved_part_requirements").select("part_id")
+      .match({ part_id: partId, organization_id: org });
+    if (job.error || requirements.error) throw new Error("Could not verify approval");
+    return { status: job.data.status, requirements: requirements.data.length };
   };
 }
