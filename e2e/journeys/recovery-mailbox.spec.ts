@@ -50,7 +50,7 @@ test.use({ trace: "off", screenshot: "off", video: "off" });
 
 const workspaces = process.env.GITHUB_ACTIONS === "true" ? ["web", "ios"] : [];
 for (const workspace of workspaces) {
-  test(`a ${workspace} buyer resets a password from the local inbox and signs in again`, async ({ browser }) => {
+  test(`buyer resets a password from the local inbox and signs in again (${workspace})`, async ({ browser }) => {
     test.setTimeout(150_000);
     const { createInboxBuyer } = await import("../../worker/test-support/synthetic-pack");
     const buyer = await createInboxBuyer();
@@ -79,7 +79,7 @@ for (const workspace of workspaces) {
         const update = page.getByRole("button", { name: "Update password" });
         await expect(update).toBeEnabled();
         const expectedApp = workspace === "ios" ? "ios" : null;
-        expect(new URL(page.url()).searchParams.get("app") === expectedApp).toBe(true);
+        expect(new URL(page.url()).searchParams.get("app")).toBe(expectedApp);
         await page.getByLabel("New password", { exact: true }).fill(replacement);
         await page.getByLabel("Confirm new password", { exact: true }).fill(replacement);
         const saved = page.waitForResponse((r) => r.request().method() === "PUT" && new URL(r.url()).pathname === "/auth/v1/user");
