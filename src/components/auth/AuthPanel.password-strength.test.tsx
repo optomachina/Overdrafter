@@ -65,6 +65,22 @@ function PasswordChangePanel() {
   );
 }
 
+function LandingLocation() {
+  const { pathname, search, hash } = useLocation();
+  return <output data-testid="landing">{pathname + search + hash}</output>;
+}
+
+function renderSignInRoute(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/signin" element={<SignIn />} />
+        <Route path="/" element={<LandingLocation />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 function renderPanel(path = "/", initialMode: "sign-in" | "update-password" = "sign-in") {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -155,6 +171,49 @@ describe("AuthPanel password strength handling", () => {
       expect(screen.getByTestId("password-change-query")).toHaveTextContent(
         path.includes("app=ios") ? "?mode=recovery&app=ios" : "?mode=recovery",
       );
+    },
+  );
+
+  it("mounts one recovery form so autofill and labels target the same fields at every width", () => {
+    mocks.user = { id: "user-1" };
+    renderSignInRoute("/signin?mode=recovery");
+    expect(screen.getByLabelText("New password")).toBeVisible();
+    expect(screen.getByLabelText("Confirm new password")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update password" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Request a new reset link" })).not.toBeInTheDocument();
+  });
+
+  it.each([["", "/?auth=forgot-password"], ["&app=ios", "/?auth=forgot-password&app=ios"]])(
+    "lets a visitor without a recovery session restart in the current browser %s",
+    async (marker, expected) => {
+      renderSignInRoute(`/signin?mode=recovery${marker}&code=expired#discard`);
+      expect(screen.getByRole("button", { name: "Update password" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Request a new reset link" }));
+      expect((await screen.findByTestId("landing")).textContent).toBe(expected);
+      expect(mocks.updateCurrentUserPassword).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([["&app=ios", "/?app=ios"], ["", "/"], ["&app=unknown", "/"]])(
+    "returns from recovery with only the supported app marker %s",
+    async (marker, expected) => {
+      mocks.user = { id: "user-1" };
+      mocks.updateCurrentUserPassword.mockResolvedValue(undefined);
+      renderSignInRoute(`/signin?mode=recovery&other=discard${marker}#discard`);
+      for (const label of ["New password", "Confirm new password"]) {
+        fireEvent.change(screen.getByLabelText(label), { target: { value: "synthetic-password" } });
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Update password" }));
+      expect((await screen.findByTestId("landing")).textContent).toBe(expected);
+      expect(mocks.updateCurrentUserPassword).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([["?app=ios&other=discard", "/?auth=signin&app=ios"], ["", "/?auth=signin"]])(
+    "retains workspace mode on the normal sign-in redirect %s",
+    async (query, expected) => {
+      renderSignInRoute(`/signin${query}`);
+      expect((await screen.findByTestId("landing")).textContent).toBe(expected);
     },
   );
 

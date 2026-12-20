@@ -1,27 +1,32 @@
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { OverDrafterMark } from "@/components/OverDrafterMark";
 import { AuthPanel } from "@/components/auth/AuthPanel";
-import { GuestAppShell } from "@/components/auth/GuestAppShell";
+import { FOUNDING_BETA_POLICY_LINKS } from "@/lib/founding-beta-policy";
 
 const SignIn = () => {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const recoveryModeRequested = searchParams.get("mode") === "recovery";
+  const signInUrl = searchParams.get("app") === "ios" ? "/?auth=signin&app=ios" : "/?auth=signin";
 
-  if (!recoveryModeRequested) {
-    return <Navigate to="/?auth=signin" replace />;
+  if (searchParams.get("mode") !== "recovery") {
+    return <Navigate to={signInUrl} replace />;
   }
 
   return (
-    <GuestAppShell
-      authOpen
-      heading="Reset your password"
-      subtitle="Finish the recovery step and return directly to the app."
-      reservePanelSpace
-      onOpenAuth={(mode) => {
-        navigate(mode === "signup" ? "/?auth=signup" : "/?auth=signin", { replace: true });
-      }}
-      panel={<AuthPanel initialMode="update-password" />}
-    />
+    <main className="flex min-h-svh flex-col items-center justify-center gap-5 bg-background px-4 py-6 text-foreground">
+      <div className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+        <OverDrafterMark className="size-7" />
+        OverDrafter
+      </div>
+      <h1 className="sr-only">Reset your password</h1>
+      <AuthPanel className="max-w-md bg-card text-card-foreground shadow-sm" initialMode="update-password" />
+      <Link className="text-sm font-medium underline underline-offset-4" to={signInUrl} replace>
+        Back to log in
+      </Link>
+      <footer className="flex gap-4 text-sm text-muted-foreground">
+        <a href={FOUNDING_BETA_POLICY_LINKS.terms}>Beta Terms</a>
+        <a href={FOUNDING_BETA_POLICY_LINKS.privacy}>Privacy notice</a>
+      </footer>
+    </main>
   );
 };
 

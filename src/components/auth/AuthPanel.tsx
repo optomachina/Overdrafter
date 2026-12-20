@@ -67,7 +67,7 @@ function getPanelCopy(authMode: AuthPanelMode) {
       return {
         eyebrow: "Secure your account",
         title: "Choose a new password",
-        description: "Choose a stronger password, then return directly to the app.",
+        description: "Use at least 8 characters.",
         submitLabel: "Update password",
       };
     case "verify-email":
@@ -101,9 +101,7 @@ export function AuthPanel({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [notice, setNotice] = useState<string | null>(
-    initialMode === "update-password" ? "Choose a new password for your account." : null,
-  );
+  const [notice, setNotice] = useState<string | null>(null);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshingVerification, setIsRefreshingVerification] = useState(false);
@@ -111,7 +109,7 @@ export function AuthPanel({
 
   useEffect(() => {
     setAuthMode(initialMode);
-    setNotice(initialMode === "update-password" ? "Choose a new password for your account." : null);
+    setNotice(null);
     setPendingVerificationEmail("");
     setPassword("");
     setConfirmPassword("");
@@ -123,7 +121,7 @@ export function AuthPanel({
     } = supabase.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") {
         setAuthMode("update-password");
-        setNotice("Choose a new password for your account.");
+        setNotice(null);
       }
     });
 
@@ -199,7 +197,7 @@ export function AuthPanel({
         await updateCurrentUserPassword(password);
         await refetch();
         toast.success("Password updated.");
-        navigate("/", { replace: true });
+        navigate(isIOSAppWorkspace ? "/?app=ios" : "/", { replace: true });
         onSuccess?.();
         return;
       }
@@ -363,9 +361,22 @@ export function AuthPanel({
       ) : null}
 
       {authMode === "update-password" && !user ? (
-        <div className="mt-5 rounded-3xl border border-border bg-accent px-4 py-3 text-sm text-foreground/80">
-          Waiting for the recovery link to establish a session. If this does not clear, reopen the
-          reset email and try again.
+        <div className="my-5 rounded-3xl border border-border bg-accent px-4 py-3 text-sm text-foreground/80">
+          <p>
+            If your link expired or opened in another browser, request a new one and open it here.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-3 min-h-11 w-full"
+            onClick={() =>
+              navigate(isIOSAppWorkspace ? "/?auth=forgot-password&app=ios" : "/?auth=forgot-password", {
+                replace: true,
+              })
+            }
+          >
+            Request a new reset link
+          </Button>
         </div>
       ) : null}
 
@@ -403,7 +414,7 @@ export function AuthPanel({
             </>
           ) : null}
 
-          <form className="space-y-4" onSubmit={handleSubmit}>
+          <form className={cn("space-y-4", authMode === "update-password" && "mt-5")} onSubmit={handleSubmit}>
             {showEmailField ? (
               <div className="space-y-2">
                 <Label htmlFor="auth-email" className="text-foreground/80">
@@ -428,6 +439,7 @@ export function AuthPanel({
                 </Label>
                 <Input
                   id="auth-password"
+                  autoComplete={authMode === "update-password" ? "new-password" : undefined}
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
@@ -445,6 +457,7 @@ export function AuthPanel({
                 </Label>
                 <Input
                   id="auth-confirm-password"
+                  autoComplete="new-password"
                   type="password"
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
