@@ -7,7 +7,10 @@ type Client = Parameters<typeof autoApproveJobRequirements>[0];
 
 function clientReturning(
   result: { data: unknown; error: unknown },
-  approval = { data: { id: "approval-123" } as { id: string } | null, error: null as unknown },
+  approval: { data: unknown; error: unknown } = {
+    data: { approved_part_requirements: { id: "approval-123" }, drawing_extractions: null },
+    error: null,
+  },
 ) {
   const rpc = vi.fn().mockResolvedValue(result);
   const maybeSingle = vi.fn().mockResolvedValue(approval);
@@ -33,13 +36,32 @@ describe("autoApproveJobRequirements", () => {
     expect(rpc).toHaveBeenCalledWith("api_auto_approve_job_requirements", {
       p_job_id: "job-123",
     });
-    expect(from).toHaveBeenCalledWith("approved_part_requirements");
-    expect(query.select).toHaveBeenCalledWith("id");
+    expect(from).toHaveBeenCalledWith("parts");
+    expect(query.select).toHaveBeenCalledWith("approved_part_requirements(id),drawing_extractions(status)");
     expect(query.eq).toHaveBeenCalledWith("organization_id", "org-123");
-    expect(query.eq).toHaveBeenCalledWith("part_id", "part-123");
+    expect(query.eq).toHaveBeenCalledWith("id", "part-123");
+    expect(query.eq).toHaveBeenCalledWith("job_id", "job-123");
+    expect(query.eq).toHaveBeenCalledWith("approved_part_requirements.organization_id", "org-123");
+    expect(query.eq).toHaveBeenCalledWith("drawing_extractions.organization_id", "org-123");
     expect(query.limit).toHaveBeenCalledWith(1);
     expect(query.maybeSingle).toHaveBeenCalledOnce();
     expect(rpc.mock.invocationCallOrder[0]).toBeLessThan(from.mock.invocationCallOrder[0]);
+  });
+
+  it.each([
+    { saved: true, status: "needs_review", hold: true },
+    { saved: true, status: "approved", hold: false },
+    { saved: false, status: "approved", hold: true },
+    { saved: true, status: "unexpected", hold: true },
+  ])("saved=$saved, drawing=$status reports reviewHold=$hold", async ({ saved, status, hold }) => {
+    const data = {
+      approved_part_requirements: saved ? { id: "saved" } : null,
+      drawing_extractions: { status },
+    };
+    const { client } = clientReturning({ data: 1, error: null }, { data, error: null });
+    await expect(autoApproveJobRequirements(client, "job", "part", "org")).resolves.toEqual({
+      approvedCount: 1, reviewHold: hold,
+    });
   });
 
   it.each([0, 1])("reports a review hold without this part's approval when RPC returns %i", async (data) => {
