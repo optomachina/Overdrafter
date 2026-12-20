@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { buildZip } from "./zipBuilder.js";
 import { parseCadImportPayload, runCadPackageImport } from "../src/cad-import/package-import.js";
@@ -19,7 +19,18 @@ function localStack() {
   if (process.env.GITHUB_ACTIONS !== "true" || process.env.GITHUB_WORKFLOW !== "CI") {
     throw new Error("The package handler test requires the isolated CI stack");
   }
-  const result = spawnSync("supabase", ["status", "-o", "json"], { encoding: "utf8", timeout: 15_000 });
+  // The pinned setup-cli action extracts the binary in a fresh tool-cache
+  // directory. Never execute a project-local binary or search the inherited PATH.
+  const temp = "/home/runner/work/_temp";
+  if (process.env.RUNNER_TEMP !== temp) throw new Error("Expected the hosted Linux runner");
+  const binaries = readdirSync(temp, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^[a-f0-9-]{36}$/.test(entry.name))
+    .map((entry) => temp + "/" + entry.name + "/supabase")
+    .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile());
+  if (binaries.length !== 1) throw new Error("Expected one CI-installed Supabase CLI");
+  const result = spawnSync(binaries[0], ["status", "-o", "json"], {
+    encoding: "utf8", timeout: 15_000, env: { ...process.env, PATH: "/usr/bin:/bin" },
+  });
   if (result.status !== 0) throw new Error("Local stack is unavailable");
   let config;
   try {
@@ -57,7 +68,7 @@ export function syntheticPack() {
     async handle(importId: string, organizationId: string) {
       const ports = createSupabaseCadImportPorts(db, { fetch: onlyLocal });
       const record = await ports.loadImport(importId);
-      if (!record || record.organizationId !== organizationId || record.sourceKind !== "packgo_zip" ||
+      if (record?.organizationId !== organizationId || record.sourceKind !== "packgo_zip" ||
           record.attempt !== 1 || record.status !== "queued" || record.source.originalName !== file.name ||
           record.source.sizeBytes !== buffer.length) throw new Error("Unexpected package record");
 
