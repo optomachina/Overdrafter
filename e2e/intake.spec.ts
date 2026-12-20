@@ -489,14 +489,28 @@ test.describe("client STEP intake from the parts page", () => {
   });
 });
 
+const suppliers = [
+  { name: "Xometry", vendor: "xometry", days: 8, price: 19.5, sourcing: "" },
+  { name: "Fictiv", vendor: "fictiv", days: 4, price: 31.25, sourcing: "" },
+  { name: "RMFG", vendor: "rmfg", days: 5, price: 15, sourcing: "Domestic" },
+  { name: "Quickparts", vendor: "quickparts", days: 11, price: 48.75, sourcing: "" },
+  { name: "SendCutSend", vendor: "sendcutsend", days: 6, price: 22.25, sourcing: "" },
+  { name: "OSH Cut", vendor: "oshcut", days: 7, price: 21.25, sourcing: "" },
+] as const;
+
 const manualSave = "api_record_manual_vendor_quote";
 
-async function saveManualOffer(page: Page, jobId: string, partId: string, name: string, price: number, days: number) {
+async function saveManualOffer(page: Page, jobId: string, partId: string, sample: typeof suppliers[number]) {
+  const { name, vendor, price, days, sourcing } = sample;
   const card = page.getByRole("heading", { name: "Manual quote intake", exact: true }).locator("../..");
-  const vendor = name.toLowerCase();
   const reference = `DEMO-${vendor}-${jobId.slice(0, 8)}`;
   await card.getByRole("combobox").nth(1).click();
   await page.getByRole("option", { name, exact: true }).click();
+  const link = card.getByLabel("Vendor quote or purchasing link");
+  await expect(link).toHaveValue("");
+  if (vendor === "rmfg") await expect(link).toBeDisabled();
+  else await expect(link).toBeEnabled();
+  if (sourcing) await card.getByPlaceholder("Domestic", { exact: true }).fill(sourcing);
   const amount = card.getByPlaceholder("1250.00", { exact: true });
   await amount.fill(String(price));
   await card.getByPlaceholder("10", { exact: true }).fill(String(days));
@@ -506,14 +520,20 @@ async function saveManualOffer(page: Page, jobId: string, partId: string, name: 
   await card.getByRole("button", { name: "Record manual quote" }).click();
   const response = await accepted;
   expect(response.ok(), `manual save returned HTTP ${response.status()}`).toBe(true);
-  expect(response.request().postDataJSON()).toMatchObject({ p_job_id: jobId, p_part_id: partId, p_vendor: vendor });
+  expect(response.request().postDataJSON()).toMatchObject({
+    p_job_id: jobId, p_part_id: partId, p_vendor: vendor, p_quote_url: null,
+    p_offers: [expect.objectContaining({ quoteRef: reference, totalPriceUsd: price, leadTimeBusinessDays: days })],
+  });
   const { vendorQuoteResultId: id, quoteRunId: run } = await response.json();
   expect(id).toEqual(expect.any(String));
   expect(run).toEqual(expect.any(String));
   await expect(amount).toHaveValue("");
   return {
     result: { id, quote_run_id: run, part_id: partId, vendor, quote_url: null, raw_payload: expect.objectContaining({ source: "manual-quote-intake" }) },
-    offer: { vendor_quote_result_id: id, total_price_usd: price, lead_time_business_days: days, quote_ref: reference },
+    offer: {
+      vendor_quote_result_id: id, supplier: name, sourcing: sourcing || null, geographic_origin: "unknown",
+      total_price_usd: price, lead_time_business_days: days, quote_ref: reference,
+    },
   };
 }
 
@@ -522,6 +542,16 @@ test.describe("manual quote persistence", () => {
   test.use({ storageState: "playwright/.auth/internal.json", serviceWorkers: "block" });
 
   test("an estimator reload keeps both offers on the buyer's newly uploaded part", async ({ browser, baseURL, page }) => {
+    await checkManualReload(browser, baseURL, page, suppliers.slice(0, 2), "Manual pricing sample");
+  });
+
+  test("an estimator reload keeps all six launch offers on the buyer's newly uploaded part", async ({ browser, baseURL, page }) => {
+    await checkManualReload(browser, baseURL, page, suppliers, "Six supplier sample");
+  });
+
+  async function checkManualReload(
+    browser: Browser, baseURL: string | undefined, page: Page, samples: ReadonlyArray<typeof suppliers[number]>, title: string,
+  ) {
     test.setTimeout(180_000);
     expect(baseURL).toBe("http://127.0.0.1:4173");
     expect(SUPABASE_ORIGIN).toBe("http://127.0.0.1:54321");
@@ -531,7 +561,8 @@ test.describe("manual quote persistence", () => {
     let partId: string;
     try {
       await intakeInput(buyer.page).setInputFiles({
-        name: "Manual pricing sample.step", mimeType: "model/step", buffer: Buffer.from(step(false)),
+        name: `${title}.step`, mimeType: "model/step",
+        buffer: Buffer.from(samples.length === 2 ? step(false) : step(false).replace("Synthetic root", title)),
       });
       await answerNotExportControlled(buyer.page);
       await expect(buyer.page).toHaveURL(PART_URL, { timeout: 60_000 });
@@ -557,10 +588,13 @@ test.describe("manual quote persistence", () => {
       return route.continue();
     });
     await page.goto(`/internal/jobs/${jobId}`);
-    const first = await saveManualOffer(page, jobId, partId, "Xometry", 19.5, 8);
-    const next = await saveManualOffer(page, jobId, partId, "Fictiv", 31.25, 4);
-    expect(next.result.id).not.toBe(first.result.id);
-    expect(next.result.quote_run_id).toBe(first.result.quote_run_id);
+    const saved = [];
+    for (const sample of samples) {
+      saved.push(await saveManualOffer(page, jobId, partId, sample));
+    }
+    const first = saved[0];
+    expect(new Set(saved.map(({ result }) => result.id)).size).toBe(samples.length);
+    expect(new Set(saved.map(({ result }) => result.quote_run_id)).size).toBe(1);
 
     // The save also refreshes the old document. Only inspect reads that start
     // after the new document commits. Capture the actual loopback response
@@ -588,12 +622,15 @@ test.describe("manual quote persistence", () => {
     });
     await page.reload();
     await expect.poll(() => reads.size).toBe(2);
-    for (const [path, expected] of [[results, [first.result, next.result]], [offers, [first.offer, next.offer]]] as const) {
+    for (const [path, expected] of [
+      [results, saved.map((item) => item.result)],
+      [offers, saved.map((item) => item.offer)],
+    ] as const) {
       const rows = reads.get(path);
-      expect(rows).toHaveLength(2);
+      expect(rows).toHaveLength(samples.length);
       for (const row of expected) expect(rows).toContainEqual(expect.objectContaining(row));
     }
-    expect(writes).toEqual(["xometry", "fictiv"]);
+    expect(writes).toEqual(samples.map(({ vendor }) => vendor));
     expect(unexpected).toEqual([]);
-  });
+  }
 });

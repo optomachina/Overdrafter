@@ -42,6 +42,8 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_ENABLE_FIXTURE_MODE: "1",
+      // Only the isolated authenticated test server needs the expanded estimator menu.
+      ...(!fixtureOnly && baseURL === "http://127.0.0.1:4173" ? { VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS: "1" } : {}),
       VITE_ENABLE_ENGINEERING_WORKBENCH: fixtureOnly ? "1" : "0",
       VITE_SUPABASE_URL: fixtureOnly
         ? "http://127.0.0.1:9"
