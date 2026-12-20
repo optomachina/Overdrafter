@@ -347,7 +347,8 @@ function ManualQuoteEditor({
   };
 
   const requestedVendor = completionTarget?.requestedVendors[0];
-  const manualVendors = import.meta.env.VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS === "1"
+  const launchSuppliersEnabled = import.meta.env.VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS === "1";
+  const manualVendors = launchSuppliersEnabled
     ? LAUNCH_QUOTE_VENDORS
     : MANUAL_QUOTE_VENDORS;
   const availableVendors = requestedVendor ? [requestedVendor] : manualVendors;
@@ -415,6 +416,14 @@ function ManualQuoteEditor({
       };
 
       if (!uploadScope) {
+        // The standalone RPC title-cases these keys as "Rmfg" and "Oshcut".
+        if (launchSuppliersEnabled && (isRmfg || vendor === "oshcut")) {
+          const supplier = formatVendorName(vendor);
+          return recordManualVendorQuote({
+            ...input,
+            offers: offerPayloads.map((offer) => ({ ...offer, supplier })),
+          });
+        }
         return recordManualVendorQuote(input);
       }
 

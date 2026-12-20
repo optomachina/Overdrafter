@@ -159,6 +159,25 @@ describe("ManualQuoteIntakeCard exact completion", () => {
     ));
   });
 
+  it.each(["RMFG", "OSH Cut"])("saves the picker name on every standalone %s offer", async (name) => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", "1");
+    internalReviewApiMock.recordManualVendorQuote.mockResolvedValue({ createdNewQuoteRun: true });
+    renderCard(null);
+    fireEvent.click(screen.getAllByRole("combobox")[1]);
+    fireEvent.click(await screen.findByRole("option", { name }));
+    vi.mocked(crypto.randomUUID).mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+    fireEvent.click(screen.getByRole("button", { name: "Add lane" }));
+    screen.getAllByPlaceholderText("1250.00").forEach((input, index) => {
+      fireEvent.change(input, { target: { value: String(10 + index) } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(internalReviewApiMock.recordManualVendorQuote).toHaveBeenCalledOnce());
+    expect(internalReviewApiMock.recordManualVendorQuote.mock.calls[0][0].offers).toEqual([
+      expect.objectContaining({ supplier: name, totalPriceUsd: 10 }),
+      expect.objectContaining({ supplier: name, totalPriceUsd: 11 }),
+    ]);
+  });
+
   it.each(["0", "1"])("keeps an existing RMFG request scoped and omits guest URLs with flag %s", async (flag) => {
     vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", flag);
     renderCard(makeCompletionTarget({ requestedVendors: ["rmfg"] }));
@@ -171,6 +190,7 @@ describe("ManualQuoteIntakeCard exact completion", () => {
     await waitFor(() => expect(adminApiMock.completeAdminManualQuoteRequest).toHaveBeenCalledWith(
       expect.objectContaining({ vendor: "rmfg", quoteUrl: undefined }),
     ));
+    expect(adminApiMock.completeAdminManualQuoteRequest.mock.calls[0][0].offers[0]).not.toHaveProperty("supplier");
   });
 
   it.each([
