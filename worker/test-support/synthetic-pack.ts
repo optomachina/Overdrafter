@@ -178,3 +178,14 @@ export async function stageStaffReview(jobId: string, partId: string, org: strin
     return { status: job.data.status, requirements: requirements.data.length };
   };
 }
+
+// The account belongs exclusively to the disposable CI database. Never accept an
+// address, redirect, key or service endpoint supplied by a caller.
+export async function createInboxBuyer() {
+  const { db, publishable } = localStack();
+  const email = "reset-" + randomUUID() + "@overdrafter.local";
+  const password = "Fixture9!" + randomUUID();
+  const created = await db.auth.admin.createUser({ email, password, email_confirm: true });
+  if (created.error || created.data.user?.email !== email) throw new Error("Cannot create disposable inbox buyer");
+  return { email, password, publishable };
+}
