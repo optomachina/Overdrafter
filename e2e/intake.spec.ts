@@ -62,7 +62,7 @@ type ClientSession = {
   /** Counts the organization's jobs through PostgREST with the page's own session. */
   countJobs: () => Promise<number>;
   readJob: (jobId: string) => Promise<unknown>;
-  /** GETs a PostgREST path (table and query) with the page's own session and returns the JSON rows. */
+  saveDrawingSpec: (jobId: string) => Promise<void>;
   rest: (pathAndQuery: string) => Promise<unknown>;
   close: () => Promise<void>;
 };
@@ -132,7 +132,7 @@ async function openClientSession(
   await expect(page).toHaveURL(/\/parts/);
   await expect(page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
 
-  const restGet = async (pathAndQuery: string): Promise<unknown> => {
+  const buyerHeaders = async () => {
     const accessToken = await page.evaluate(() => {
       const key = Object.keys(window.localStorage).find((name) => /^sb-.+-auth-token$/.test(name));
       const stored: { access_token?: unknown } | null = key
@@ -143,8 +143,12 @@ async function openClientSession(
     expect(accessToken, "the page should hold client.demo's Supabase session").toBeTruthy();
     expect(publishableKey, "the app should have called Supabase with its publishable key").toBeTruthy();
 
+    return { apikey: publishableKey!, Authorization: `Bearer ${accessToken}` };
+  };
+
+  const restGet = async (pathAndQuery: string): Promise<unknown> => {
     const response = await page.request.get(`${SUPABASE_ORIGIN}/rest/v1/${pathAndQuery}`, {
-      headers: { apikey: publishableKey!, Authorization: `Bearer ${accessToken}` },
+      headers: await buyerHeaders(),
     });
     expect(response.status(), `GET /rest/v1/${pathAndQuery}`).toBe(200);
     return response.json();
@@ -160,6 +164,14 @@ async function openClientSession(
     },
     readJob: (jobId) => restGet(`jobs?select=id,title&id=eq.${jobId}`),
     rest: restGet,
+    async saveDrawingSpec(jobId) {
+      const response = await page.request.post(SUPABASE_ORIGIN + "/rest/v1/rpc/api_update_client_part_request", {
+        headers: await buyerHeaders(),
+        data: { p_job_id: jobId, p_material: "AL 7075-T6", p_tightest_tolerance_inch: 0.003, p_quantity: 4 },
+        maxRedirects: 0,
+      });
+      expect(response.status()).toBe(200);
+    },
     close: () => context.close(),
   };
 }
@@ -684,6 +696,55 @@ if (process.env.GITHUB_ACTIONS !== "true") {
       }
     } finally {
       await server.stop();
+    }
+  });
+}
+
+if (process.env.GITHUB_ACTIONS === "true") {
+  test("a saved buyer part keeps its review hold across the worker PostgREST read", async ({ browser, baseURL }) => {
+    test.setTimeout(150_000);
+    expect(baseURL).toBe("http://127.0.0.1:4173");
+    expect(SUPABASE_ORIGIN).toBe("http://127.0.0.1:54321");
+    const { savedDrawingProbe } = await import("../worker/test-support/synthetic-pack");
+    const unexpected: string[] = [];
+    const buyer = await openClientSession(browser, baseURL, { unexpected });
+    const name = "review-" + crypto.randomUUID();
+    let jobId: string;
+    let partId: string;
+    try {
+      const queued = buyer.page.waitForResponse((r) => rpcCalled(r.request()) === "api_request_extraction");
+      await intakeInput(buyer.page).setInputFiles([
+        { name: name + ".step", mimeType: "model/step", buffer: Buffer.from(step(false)) },
+        { name: name + ".pdf", mimeType: "application/pdf", buffer: readFileSync(SAMPLE_DRAWING) },
+      ]);
+      await answerNotExportControlled(buyer.page);
+      await expect(buyer.page).toHaveURL(PART_URL, { timeout: 60_000 });
+      expect((await queued).ok()).toBe(true);
+      jobId = PART_URL.exec(buyer.page.url())![1];
+      const rows = await buyer.rest("parts?select=id&job_id=eq." + jobId) as { id: string }[];
+      expect(rows).toHaveLength(1);
+      partId = rows[0].id;
+      const probe = await savedDrawingProbe(jobId, partId, CLIENT_ORGANIZATION_ID, name + ".pdf");
+      expect(await probe.read()).toEqual({ approvedCount: 0, reviewHold: true });
+      await buyer.saveDrawingSpec(jobId);
+      expect(await probe.read()).toEqual({ approvedCount: 1, reviewHold: false });
+      await probe.hold();
+      expect(await probe.read()).toEqual({ approvedCount: 1, reviewHold: true });
+      await probe.markApproved();
+      expect(await probe.read()).toEqual({ approvedCount: 1, reviewHold: false });
+    } finally {
+      await buyer.close();
+    }
+    const reopened = await openClientSession(browser, baseURL, { unexpected });
+    try {
+      await reopened.page.goto("/parts/" + jobId);
+      const values = await reopened.rest(
+        "approved_part_requirements?select=material,tightest_tolerance_inch,quantity&part_id=eq." + partId,
+      );
+      expect(values).toEqual([{ material: "AL 7075-T6", tightest_tolerance_inch: 0.003, quantity: 4 }]);
+      expect(unexpected).toEqual([]);
+    } finally {
+      await reopened.close();
     }
   });
 }
