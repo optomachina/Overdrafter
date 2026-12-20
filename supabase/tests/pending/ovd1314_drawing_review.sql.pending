@@ -1,0 +1,100 @@
+-- OVD-1314. Apply docs/migration-drafts/ovd-1314.sql after OVD-979 U4.
+-- Synthetic inputs. Exercise the real attempt fence, approval and status refresh.
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+select plan(78);
+
+select ok(has_function_privilege('service_role','public.api_auto_approve_job_requirements(uuid)','execute'), 'worker can approve');
+select ok(not has_function_privilege('authenticated','public.api_auto_approve_job_requirements(uuid)','execute'), 'buyer cannot auto approve');
+select ok(not has_function_privilege('anon','public.api_auto_approve_job_requirements(uuid)','execute'), 'anonymous user cannot auto approve');
+
+insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
+values ('13140000-0000-4000-8000-000000000001','authenticated','authenticated','buyer@example.test',now(),'{"provider":"email"}'),
+       ('13140000-0000-4000-8000-000000000003','authenticated','authenticated','reviewer@example.test',now(),'{"provider":"email"}');
+insert into public.organizations (id,name,slug)
+values ('13140000-0000-4000-8000-000000000002','Synthetic drawings','ovd1314');
+insert into public.organization_memberships (organization_id,user_id,role)
+values ('13140000-0000-4000-8000-000000000002','13140000-0000-4000-8000-000000000001','client'),
+       ('13140000-0000-4000-8000-000000000002','13140000-0000-4000-8000-000000000003','internal_admin');
+
+create temp table sheets on commit drop as
+select gen_random_uuid() as job_id, gen_random_uuid() as part_id, gen_random_uuid() as file_id,
+  gen_random_uuid() as task_id, gen_random_uuid() as attempt, label, expected,
+  jsonb_build_object('extractor_version','worker-pdf-v3','confidence',0.78,'warnings','[]'::jsonb,
+    'evidence','[]'::jsonb,'status','needs_review','extraction',jsonb_build_object(
+      'material', '{"normalized":"AL 6061-T6"}'::jsonb || material::jsonb,
+      'tolerances', '{"valueInch":0.005,"unit":"in"}'::jsonb || tolerance::jsonb,
+      'reviewFields', fields::jsonb)) as payload
+from (values
+  ('material',0,'{"reviewNeeded":true}','{}','[]'),
+  ('tolerance',0,'{}','{"reviewNeeded":true}','[]'),
+  ('both',0,'{"reviewNeeded":true}','{"reviewNeeded":true}','["material","tightestToleranceInch"]'),
+  ('listed material',0,'{}','{}','["material"]'),
+  ('listed tolerance',0,'{}','{}','["tightestToleranceInch"]'),
+  ('clean',1,'{"reviewNeeded":false}','{"reviewNeeded":false}','[]'),
+  ('legacy',1,'{}','{"valueInch":null,"unit":"unknown","reviewNeeded":true,"reasons":["legacy_unit_blind_tolerance"]}','[]'),
+  ('wrong type',0,'{"reviewNeeded":"false"}','{}','[]')
+) as cases(label,expected,material,tolerance,fields);
+grant select on sheets to authenticated, service_role;
+insert into public.jobs (id,organization_id,created_by,title,status)
+select job_id,'13140000-0000-4000-8000-000000000002','13140000-0000-4000-8000-000000000001',label,'extracting' from sheets;
+insert into public.job_files (id,job_id,organization_id,uploaded_by,storage_bucket,storage_path,original_name,normalized_name,file_kind)
+select file_id,job_id,'13140000-0000-4000-8000-000000000002','13140000-0000-4000-8000-000000000001',
+       'job-files','synthetic/'||file_id,'drawing.pdf','drawing','drawing' from sheets;
+insert into public.parts (id,job_id,organization_id,name,normalized_key,drawing_file_id)
+select part_id,job_id,'13140000-0000-4000-8000-000000000002','Sample','sample',file_id from sheets;
+insert into public.work_queue (id,organization_id,job_id,part_id,task_type,payload,status,attempts,attempt_id,locked_by,locked_at)
+select task_id,'13140000-0000-4000-8000-000000000002',job_id,part_id,'extract_part',
+       jsonb_build_object('drawingFileId',file_id),'running',1,attempt,'synthetic',now() from sheets;
+
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+set local role service_role;
+select is(public.api_save_drawing_extraction_for_attempt(task_id,gen_random_uuid(),payload),false,label||' stale attempt') from sheets;
+select is(public.api_save_drawing_extraction_for_attempt(task_id,attempt,payload),true,label||' active attempt') from sheets;
+select is(public.api_auto_approve_job_requirements(job_id),expected,label||' approval count') from sheets;
+select is(public.api_auto_approve_job_requirements(job_id),expected,label||' repeat') from sheets;
+reset role;
+update public.work_queue q set status='completed' from sheets s where q.id=s.task_id and q.attempt_id=s.attempt;
+set local role service_role;
+select is(public.api_refresh_job_extraction_status(job_id)::text,
+  case expected when 0 then 'needs_spec_review' else 'ready_to_quote' end,label||' job status') from sheets;
+reset role;
+
+select is((select count(*)::integer from public.approved_part_requirements r where r.part_id=s.part_id),
+  expected,label||' requirement count') from sheets s;
+select is((select e.status::text from public.drawing_extractions e where e.part_id=s.part_id),
+  case expected when 0 then 'needs_review' else 'approved' end,label||' drawing status') from sheets s;
+select is((select e.extraction from public.drawing_extractions e where e.part_id=s.part_id),
+  payload->'extraction',label||' preserves suggestions and units') from sheets s;
+select is(r.tightest_tolerance_inch,0.005::numeric,'clean numerical tolerance copied')
+  from sheets s join public.approved_part_requirements r using(part_id) where label='clean';
+select is(r.spec_snapshot->'tightestToleranceInch','null'::jsonb,'legacy number stays null')
+  from sheets s join public.approved_part_requirements r using(part_id) where label='legacy';
+
+select set_config('request.jwt.claims','{"sub":"13140000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}',true);
+set local role authenticated;
+select public.api_update_client_part_request(p_job_id=>job_id,p_material=>'AL 7075-T6',p_tightest_tolerance_inch=>0.003)
+  from sheets where label='both';
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+set local role service_role;
+select is(public.api_auto_approve_job_requirements(job_id),1,'preserve existing buyer requirement') from sheets where label='both';
+reset role;
+select is(r.material,'AL 7075-T6','buyer alloy retained') from sheets s join public.approved_part_requirements r using(part_id) where label='both';
+select is(r.tightest_tolerance_inch,0.003::numeric,'buyer tolerance retained')
+  from sheets s join public.approved_part_requirements r using(part_id) where label='both';
+select set_config('request.jwt.claims','{"sub":"13140000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal1"}',true);
+set local role authenticated;
+select is(public.api_approve_job_requirements(job_id,jsonb_build_array(jsonb_build_object('partId',part_id,
+  'material','AL 7075-T6','tightestToleranceInch',0.003,'quantity',4))),1,'staff approval allowed') from sheets where label='material';
+reset role;
+select is(r.material,'AL 7075-T6','staff alloy retained') from sheets s join public.approved_part_requirements r using(part_id) where label='material';
+select is(r.tightest_tolerance_inch,0.003::numeric,'staff tolerance retained')
+  from sheets s join public.approved_part_requirements r using(part_id) where label='material';
+select is(r.quantity,4,'staff quantity retained') from sheets s join public.approved_part_requirements r using(part_id) where label='material';
+select is(j.status::text,'ready_to_quote','ready after staff approval') from sheets s join public.jobs j on j.id=s.job_id where label='material';
+select ok(not exists(select from public.work_queue where organization_id='13140000-0000-4000-8000-000000000002'
+  and task_type<>'extract_part'),'no supplier work created');
+select * from finish();
+rollback;
