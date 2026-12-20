@@ -303,7 +303,8 @@ final class RoutingTests: XCTestCase {
         defer {
             writer.stopLoading()
             reader.stopLoading()
-            withExtendedLifetime((writerDelegate, readerDelegate)) {}
+            XCTAssertTrue(writer.navigationDelegate === writerDelegate)
+            XCTAssertTrue(reader.navigationDelegate === readerDelegate)
         }
 
         let document = """

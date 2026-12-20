@@ -166,61 +166,59 @@ async function navigateWithinApp(page: Page, target: string) {
 }
 
 /** Records every rendered text or label that contains a watched name, tagged by phase. */
-async function installPartNameObserver(page: Page, names: string[]) {
-  await page.evaluate((watchedNames) => {
-    const probe: AccessScopeProbe = { phase: "installed", records: [] };
-    window.__accessScopeProbe = probe;
+function observePartNames(watchedNames: string[]) {
+  const probe: AccessScopeProbe = { phase: "installed", records: [] };
+  window.__accessScopeProbe = probe;
 
-    const inspect = (text: string | null | undefined) => {
-      if (!text) {
-        return;
+  const inspect = (text: string | null | undefined) => {
+    if (!text) {
+      return;
+    }
+
+    for (const name of watchedNames) {
+      if (text.includes(name)) {
+        probe.records.push({
+          phase: probe.phase,
+          name,
+          text: text.slice(0, 200),
+          path: window.location.pathname,
+          at: Math.round(performance.now()),
+          signedIn: Array.from(document.querySelectorAll("button")).some((button) =>
+            /open account menu/i.test(button.getAttribute("aria-label") ?? button.textContent ?? ""),
+          ),
+        });
       }
+    }
+  };
+  const inspectLabels = (element: Element) => {
+    inspect(element.getAttribute("aria-label"));
+    inspect(element.getAttribute("title"));
+  };
 
-      for (const name of watchedNames) {
-        if (text.includes(name)) {
-          probe.records.push({
-            phase: probe.phase,
-            name,
-            text: text.slice(0, 200),
-            path: window.location.pathname,
-            at: Math.round(performance.now()),
-            signedIn: Array.from(document.querySelectorAll("button")).some((button) =>
-              /open account menu/i.test(button.getAttribute("aria-label") ?? button.textContent ?? ""),
-            ),
-          });
-        }
+  new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (mutation.type === "characterData") {
+        inspect(mutation.target.textContent);
+      } else if (mutation.type === "attributes") {
+        inspectLabels(mutation.target as Element);
+      } else {
+        mutation.addedNodes.forEach((node) => {
+          inspect(node.textContent);
+
+          if (node instanceof Element) {
+            inspectLabels(node);
+            node.querySelectorAll("[aria-label], [title]").forEach(inspectLabels);
+          }
+        });
       }
-    };
-    const inspectLabels = (element: Element) => {
-      inspect(element.getAttribute("aria-label"));
-      inspect(element.getAttribute("title"));
-    };
-
-    new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        if (mutation.type === "characterData") {
-          inspect(mutation.target.textContent);
-        } else if (mutation.type === "attributes") {
-          inspectLabels(mutation.target as Element);
-        } else {
-          mutation.addedNodes.forEach((node) => {
-            inspect(node.textContent);
-
-            if (node instanceof Element) {
-              inspectLabels(node);
-              node.querySelectorAll("[aria-label], [title]").forEach(inspectLabels);
-            }
-          });
-        }
-      }
-    }).observe(document.documentElement, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["aria-label", "title"],
-    });
-  }, names);
+    }
+  }).observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["aria-label", "title"],
+  });
 }
 
 async function setProbePhase(page: Page, phase: string) {
@@ -363,7 +361,7 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
       await expect(page).toHaveURL(/\/parts/);
       await expect(page.getByText("FX-100").first()).toBeVisible();
 
-      await installPartNameObserver(page, CLIENT_PART_NAMES);
+      await page.evaluate(observePartNames, CLIENT_PART_NAMES);
 
       // Positive control: the observer records the owner's own in-app render of
       // project-review data, which the client caches under unscoped keys.
@@ -378,15 +376,13 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
       // refresh it between identities. Both pages use this actor's storage.
       const mobile = await actor.context.newPage();
       await mobile.setViewportSize({ width: 390, height: 844 });
+      // Observe the first render itself. The mobile layout can retain the list
+      // when changing routes, so a second insertion is not guaranteed.
+      await mobile.addInitScript(observePartNames, CLIENT_PART_NAMES);
       await mobile.goto("/parts?app=ios&debug=1");
       await expect(mobile.getByText("FX-100").first()).toBeVisible();
-      await installPartNameObserver(mobile, CLIENT_PART_NAMES);
+      await expect.poll(async () => (await readProbeRecords(mobile, "installed")).length).toBeGreaterThan(0);
       await setProbePhase(mobile, "owner");
-      await navigateWithinApp(mobile, `${reviewPath}&app=ios`);
-      await expect(mobile.getByText(CLIENT_QUOTED_PROJECT_NAME).first()).toBeVisible();
-      await navigateWithinApp(mobile, "/parts?app=ios&debug=1");
-      await expect(mobile.getByText("FX-100").first()).toBeVisible();
-      await expect.poll(async () => (await readProbeRecords(mobile, "owner")).length).toBeGreaterThan(0);
       await page.bringToFront();
 
       await setProbePhase(page, "owner-parts");
@@ -398,6 +394,7 @@ test.describe("Founding Beta enrollment and organization access scope", () => {
 
       await expect(mobile.getByRole("button", { name: "Sign in" }).first()).toBeVisible();
       await expect(mobile.getByText("FX-100").first()).toHaveCount(0);
+      expect(await mobile.evaluate(() => window.__accessScopeProbe?.phase)).toBe("owner");
       await setProbePhase(mobile, "after-signout");
 
       await setProbePhase(page, "anonymous");
