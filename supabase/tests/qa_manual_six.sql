@@ -1,7 +1,14 @@
 -- Only synthetic offers in one transaction. No network or vendor adapters.
 -- OVD-1309. Exercise the estimator form RPC, separate from inbox completion.
 begin;
-select plan(30);
+select plan(32);
+-- The original HTTP error came from a routine with public visible.
+-- The review inverse pins pg_catalog. Verify both exact type spellings.
+set local search_path = pg_catalog, public, extensions;
+select is(pg_catalog.format_type('public.quote_run_status'::regtype, null),'quote_run_status','older public path renders the bare type');
+set local search_path = pg_catalog, extensions;
+select is(pg_catalog.format_type('public.quote_run_status'::regtype, null),'public.quote_run_status','restricted path qualifies the type');
+set local search_path = public, extensions;
 
 create temporary table intake_ids on commit drop as
 select gen_random_uuid() as org_id, gen_random_uuid() as job_id, gen_random_uuid() as part_id,
@@ -44,7 +51,7 @@ select ok(coalesce((not has_function_privilege('anon','public.api_record_manual_
 create temp table qa_old as table qa_manual_code;
 set local role authenticated;
 select set_config('request.jwt.claim.sub',estimator_id::text,true) from intake_ids;
-select throws_ok($$select public.api_record_manual_vendor_quote(job_id,part_id,'rmfg',p_offers => '[{"offerId":"rmfg-A","supplier":"RMFG","quoteRef":"SYN-rmfg-A","requestedQuantity":1,"totalPriceUsd":10,"leadTimeBusinessDays":9,"sourcing":"USA","quoteDateIso":"2026-12-15","dueDate":"2027-01-11","process":"Sheet laser cutting","material":"6061-T6","finish":"As cut"}]'::jsonb) from intake_ids$$,'42804','column "status" is of type quote_run_status but expression is of type text','original definition reproduces 42804 for a synthetic RMFG offer');
+select throws_ok($$select public.api_record_manual_vendor_quote(job_id,part_id,'rmfg',p_offers => '[{"offerId":"rmfg-A","supplier":"RMFG","quoteRef":"SYN-rmfg-A","requestedQuantity":1,"totalPriceUsd":10,"leadTimeBusinessDays":9,"sourcing":"USA","quoteDateIso":"2026-12-15","dueDate":"2027-01-11","process":"Sheet laser cutting","material":"6061-T6","finish":"As cut"}]'::jsonb) from intake_ids$$,'42804','column "status" is of type public.quote_run_status but expression is of type text','original definition reproduces 42804 for a synthetic RMFG offer');
 reset role;
 select ok(coalesce((not exists(select 1 from public.quote_runs q join intake_ids i on i.job_id=q.job_id)),false),'failure leaves no partial run');
 \ir fixtures/qa_manual_apply.inc
@@ -113,7 +120,7 @@ create temp table qa_first as table qa_rows;
 select ok(coalesce((not exists ((table qa_old except all table qa_manual_code) union all (table qa_manual_code except all table qa_old))),false),'reversal restores previous routine and permissions with safe path');
 set local role authenticated;
 select set_config('request.jwt.claim.sub',estimator_id::text,true) from intake_ids;
-select throws_ok($$select public.api_record_manual_vendor_quote(job_id,part_id,'rmfg',p_offers => '[{"offerId":"rmfg-B","supplier":"RMFG","quoteRef":"SYN-rmfg-B","requestedQuantity":1,"totalPriceUsd":15,"leadTimeBusinessDays":5,"sourcing":"USA","quoteDateIso":"2026-12-15","dueDate":"2027-01-11","process":"Sheet laser cutting","material":"6061-T6","finish":"As cut"}]'::jsonb) from intake_ids$$,'42804','column "status" is of type quote_run_status but expression is of type text','reversal also reproduces the failed update');
+select throws_ok($$select public.api_record_manual_vendor_quote(job_id,part_id,'rmfg',p_offers => '[{"offerId":"rmfg-B","supplier":"RMFG","quoteRef":"SYN-rmfg-B","requestedQuantity":1,"totalPriceUsd":15,"leadTimeBusinessDays":5,"sourcing":"USA","quoteDateIso":"2026-12-15","dueDate":"2027-01-11","process":"Sheet laser cutting","material":"6061-T6","finish":"As cut"}]'::jsonb) from intake_ids$$,'42804','column "status" is of type public.quote_run_status but expression is of type text','reversal also reproduces the failed update');
 reset role;
 select ok(coalesce((not exists ((table qa_first except all table qa_rows) union all (table qa_rows except all table qa_first))),false),'failed replacement leaves all six original offers intact');
 \ir fixtures/qa_manual_apply.inc
