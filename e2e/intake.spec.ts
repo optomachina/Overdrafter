@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser, type Locator, type Page, type Request } from "@playwright/test";
+import { step } from "./fixtures/intake/step";
 import { test, expect } from "./test";
 
 // Authenticated lane only (no @fixture tag): these cases need the local stack
@@ -70,9 +71,25 @@ type ClientSession = {
 async function openClientSession(
   browser: Browser,
   baseURL: string | undefined,
-  options: { meshModelOnPartPage?: boolean } = {},
+  options: { meshModelOnPartPage?: boolean; unexpected?: string[] } = {},
 ): Promise<ClientSession> {
   const context = await browser.newContext({ baseURL });
+  if (options.unexpected) {
+    // The structure check only talks to the disposable app and database, with no dispatch.
+    const blocked = options.unexpected;
+    await context.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== baseURL && url.origin !== SUPABASE_ORIGIN) {
+        blocked.push("external origin");
+        return route.abort();
+      }
+      if (/^\/(functions\/v1\/|rest\/v1\/rpc\/api_(?:request_quote|start_quote_run|request_\w+_dispatch))/.test(url.pathname)) {
+        blocked.push("dispatch");
+        return route.abort();
+      }
+      return route.continue();
+    });
+  }
   // Meshing the quoted-sample model blocks a page's main thread for seconds (about 3.6 s per
   // copy on a 4-vCPU runner), and client.demo pages mesh every copy they show: the seeded parts
   // listed on /parts and the part page viewer. These cases test intake, routing and the intake
@@ -207,6 +224,58 @@ function toastWithText(page: Page, text: string): Locator {
 
 test.describe("client STEP intake from the parts page", () => {
   test.describe.configure({ timeout: 120_000 });
+
+  test("STEP structure and Library links survive a new buyer sign-in", async ({ browser, baseURL }) => {
+    test.setTimeout(180_000);
+    expect(baseURL).toBe("http://127.0.0.1:4173");
+    expect(SUPABASE_ORIGIN).toBe("http://127.0.0.1:54321");
+    const unexpected: string[] = [];
+    const first = await openClientSession(browser, baseURL, { unexpected });
+    const upload = async (name: string, assembly: boolean) => {
+      const { page } = first;
+      await intakeInput(page).setInputFiles({ name, mimeType: "model/step", buffer: Buffer.from(step(assembly)) });
+      await answerNotExportControlled(page);
+      await expect(page).toHaveURL(PART_URL, { timeout: 60_000 });
+      return PART_URL.exec(page.url())![1];
+    };
+
+    let partId: string;
+    let assemblyId: string;
+    try {
+      partId = await upload("Synthetic bracket.step", false);
+      await first.page.goto("/parts");
+      await expect(first.page.getByRole("heading", { name: "Library", exact: true })).toBeVisible();
+      assemblyId = await upload("Synthetic gearbox.step", true);
+      expect(assemblyId).not.toBe(partId);
+    } finally {
+      await first.close();
+    }
+
+    // Fresh context and login, without the original page's query cache or local storage.
+    const second = await openClientSession(browser, baseURL, { unexpected });
+    try {
+      const files = await second.rest(
+        `job_files?select=job_id,original_name,step_structure&job_id=in.(${partId},${assemblyId})`,
+      );
+      expect(files).toHaveLength(2);
+      expect(files).toEqual(expect.arrayContaining([
+        { job_id: partId, original_name: "Synthetic bracket.step", step_structure: "part" },
+        { job_id: assemblyId, original_name: "Synthetic gearbox.step", step_structure: "assembly" },
+      ]));
+
+      const { page } = second;
+      const parts = page.getByRole("list", { name: "parts", exact: true });
+      await expect(parts.locator(`a[href="/parts/${partId}"]`)).toBeVisible();
+      await expect(parts.locator(`a[href*="/${assemblyId}"]`)).toHaveCount(0);
+      await page.getByRole("navigation", { name: "Item type" }).getByRole("link", { name: "Assemblies" }).click();
+      const assemblies = page.getByRole("list", { name: "assemblies", exact: true });
+      await expect(assemblies.locator(`a[href="/assemblies/${assemblyId}"]`)).toBeVisible();
+      await expect(assemblies.locator(`a[href*="/${partId}"]`)).toHaveCount(0);
+    } finally {
+      await second.close();
+    }
+    expect(unexpected).toEqual([]);
+  });
 
   test("a STEP upload opens its part, and a reload shows the same part", async ({ browser, baseURL }) => {
     const session = await openClientSession(browser, baseURL);
