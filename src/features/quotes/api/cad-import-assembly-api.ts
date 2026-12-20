@@ -22,6 +22,7 @@ export type ImportedAssembly = {
   lines: ImportedAssemblyLine[];
   placements: number;
   warnings: string[];
+  missingFiles?: string[];
 };
 
 type LatestImportQuery = {
@@ -39,6 +40,18 @@ type LatestImportQuery = {
 };
 
 const MAX_WARNINGS = 20;
+
+function readMissingFiles(report: unknown): string[] {
+  if (!report || typeof report !== "object" || !("missing" in report) || !Array.isArray(report.missing)) return [];
+  const files = new Set<string>();
+  for (const entry of report.missing) {
+    // STEP rows without geometry are component labels, not missing files.
+    if (typeof entry?.file !== "string" || entry.reason === "no_geometry") continue;
+    const name = entry.file.split(/[\\/]/).pop()?.trim();
+    if (name && name !== "." && name !== "..") files.add(name);
+  }
+  return [...files];
+}
 
 function readWarnings(report: unknown): string[] {
   if (!report || typeof report !== "object") return [];
@@ -216,5 +229,6 @@ export async function fetchImportedAssembly(jobId: string): Promise<ImportedAsse
     lines,
     placements: bomRows.reduce((sum, line) => sum + line.quantity, 0),
     warnings: readWarnings(row.report),
+    missingFiles: readMissingFiles(row.report),
   };
 }

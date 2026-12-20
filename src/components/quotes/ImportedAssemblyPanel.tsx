@@ -205,6 +205,15 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
 
   return (
     <section aria-label="Imported assembly" className={cn(STATUS_TONE.callout, "px-3 py-3", className)}>
+      {data.missingFiles?.length ? (
+        <div role="note" aria-label="Missing from this upload" className="mb-3 rounded-[2px] border border-border bg-card p-3 text-xs">
+          <p className="font-medium">Missing from this upload</p>
+          <ul className="my-1 max-h-32 list-disc overflow-y-auto pl-4 [overflow-wrap:anywhere]">
+            {data.missingFiles.map((name) => <li key={name}>{name}</li>)}
+          </ul>
+          <p>The assembly may show an earlier version. Check the files before requesting quotes.</p>
+        </div>
+      ) : null}
       {focusedItemId ? <section ref={focusRef} tabIndex={-1} aria-label="Imported part detail" className="mb-4 rounded-[2px] border border-border p-3 focus:outline-none">
         {part ? <>
           <h2 className="text-base font-semibold">{part.name}</h2>

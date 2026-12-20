@@ -182,6 +182,16 @@ describe("ImportedAssemblyPanel", () => {
     expect(screen.getByText(/imported on its own/)).toBeTruthy();
   });
 
+  it.each(["partial", "succeeded"] as const)("identifies missing files before the BOM on a %s import", async (status) => {
+    fetchAssembly.mockResolvedValue(assembly(2, { status, missingFiles: ["candidate-8mm.SLDPRT", "clip.SLDPRT"] }));
+    renderPanel();
+    const notice = await screen.findByRole("note", { name: "Missing from this upload" });
+    expect(within(notice).getByText("candidate-8mm.SLDPRT")).toBeTruthy();
+    expect(within(notice).getByText("clip.SLDPRT")).toBeTruthy();
+    expect(notice.textContent).toContain("earlier version");
+    expect(notice.compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("explains an empty bill of materials", async () => {
     fetchAssembly.mockResolvedValue(assembly(0));
     renderPanel();

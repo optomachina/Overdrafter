@@ -37,6 +37,8 @@ function failureDetail(error: string | null): string {
 
 export function getCadImportCopy(cadImport: CadImport): CadImportCopy {
   const source = SOURCE_LABEL[cadImport.sourceKind];
+  const entries = cadImport.partsTotal === 1 ? "entry" : "entries";
+  const checked = `Checked ${cadImport.partsDone} of ${cadImport.partsTotal} ${entries}.`;
   switch (cadImport.status) {
     case "queued":
       return { state: "QUEUE", title: `Importing ${source}`, detail: "Waiting to start." };
@@ -44,18 +46,15 @@ export function getCadImportCopy(cadImport: CadImport): CadImportCopy {
       return {
         state: "RUN",
         title: `Importing ${source}`,
-        detail:
-          cadImport.partsTotal > 0
-            ? `${cadImport.partsDone} of ${cadImport.partsTotal} parts imported.`
-            : "Reading the package.",
+        detail: cadImport.partsTotal > 0 ? checked : "Reading the package.",
       };
     case "succeeded":
-      return { state: "OK", title: `${source} imported`, detail: `${cadImport.partsDone} parts imported.` };
+      return { state: "OK", title: `${source} imported`, detail: `${cadImport.partsDone} ${cadImport.partsDone === 1 ? "entry" : "entries"} processed.` };
     case "partial":
       return {
         state: "PART",
         title: `${source} partly imported`,
-        detail: `${cadImport.partsDone} of ${cadImport.partsTotal} parts imported. Some files were missing or could not be read.`,
+        detail: `${checked} Some files were missing or could not be read.`,
       };
     case "failed":
       return { state: "FAIL", title: `${source} import failed`, detail: failureDetail(cadImport.error) };

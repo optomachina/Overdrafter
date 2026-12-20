@@ -96,6 +96,20 @@ describe("fetchImportedAssembly", () => {
     expect(await fetchImportedAssembly("synthetic-package")).toMatchObject({ name: "Synthetic assembly", jobFileId: "native-member" });
   });
 
+  it("keeps only distinct missing file names, including bought parts, without paths or internal details", async () => {
+    const missing = [
+      { file: "folder\\candidate-8mm.SLDPRT", assembly: "internal", list_only: true },
+      { file: "folder/candidate-8mm.SLDPRT" }, { file: "clip.SLDPRT", purchased: true },
+      { file: "no solid", reason: "no_geometry" }, 1, null, {}, { file: 7 }, { file: "  " },
+    ];
+    tables.imports = { data: [{ status: "partial", root_item_version_id: "rv", report: { missing } }], error: null };
+    tables.rows = {
+      item_versions: { data: { item_id: "root-item" }, error: null },
+      items: { data: { display_name: "Synthetic assembly" }, error: null },
+    };
+    expect((await fetchImportedAssembly("job-1"))?.missingFiles).toEqual(["candidate-8mm.SLDPRT", "clip.SLDPRT"]);
+  });
+
   it("builds the assembly, merged lines and warnings", async () => {
     tables.imports = {
       data: [{ status: "partial", root_item_version_id: "rv", configuration_name: "Lip", report: { warnings: ["w1", 7, "w2"] } }],
@@ -117,6 +131,7 @@ describe("fetchImportedAssembly", () => {
     expect(assembly?.status).toBe("partial");
     expect(assembly?.configurationName).toBe("Lip");
     expect(assembly?.warnings).toEqual(["w1", "w2"]);
+    expect(assembly?.missingFiles).toEqual([]);
     expect(assembly?.lines).toHaveLength(1);
     expect(assembly?.lines[0]).toMatchObject({ name: "CHILD", quantity: 3 });
     expect(assembly?.placements).toBe(12);
