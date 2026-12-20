@@ -433,6 +433,12 @@ jobs:
           tesseract --version
           tesseract --list-langs | grep -qx eng
 
+      - name: Verify automatic drawing pickup before shared uploads
+        if: ${{ matrix.lane == 'authenticated' }}
+        env:
+          OVD_ISOLATED_PICKUP: "1"
+        run: npm run e2e:authenticated -- e2e/intake.spec.ts --grep "automatic pickup" --workers=1 --output=pickup-results
+
       - name: Test authenticated browser workflows
         if: ${{ matrix.lane == 'authenticated' }}
         run: npm run e2e:authenticated -- --output=authenticated-results
