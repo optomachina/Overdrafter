@@ -122,6 +122,78 @@ describe("ManualQuoteIntakeCard exact completion", () => {
     internalReviewApiMock.removeUnregisteredManualQuoteEvidence.mockResolvedValue(undefined);
   });
 
+  it.each([
+    ["1250.00", "-1"],
+    ["1250.00", "0.001"],
+    ["1250.00", "10000000000"],
+    ["125.00", "-1"],
+    ["125.00", "10.123"],
+    ["125.00", "10000000000"],
+    ["10", "-1"],
+    ["10", "2.5"],
+    ["10", "3651"],
+  ])("checks input %s before uploading evidence for %s", async (placeholder, value) => {
+    const { container } = renderCard(makeCompletionTarget({ requestedVendors: ["rmfg"] }));
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Reviewed" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["quote"], "quote.txt")] },
+    });
+    fireEvent.change(screen.getByPlaceholderText("1250.00"), { target: { value: "10.50" } });
+    const field = screen.getByPlaceholderText(placeholder);
+    fireEvent.change(field, { target: { value } });
+    const invalid = vi.fn();
+    field.addEventListener("invalid", invalid);
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    expect(invalid).toHaveBeenCalled();
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).not.toHaveBeenCalled();
+    expect(adminApiMock.completeAdminManualQuoteRequest).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    await waitFor(() => expect(adminApiMock.completeAdminManualQuoteRequest).toHaveBeenCalledOnce());
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a valid primary offer while correcting a later standalone offer", async () => {
+    vi.mocked(crypto.randomUUID).mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+    internalReviewApiMock.recordManualVendorQuote.mockResolvedValue({ createdNewQuoteRun: true });
+    renderCard(null);
+    fireEvent.change(screen.getByPlaceholderText("1250.00"), { target: { value: "10.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add lane" }));
+    const price = screen.getAllByPlaceholderText("1250.00")[1];
+    fireEvent.change(price, { target: { value: "-2" } });
+    const invalid = vi.fn();
+    price.addEventListener("invalid", invalid);
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    expect(invalid).toHaveBeenCalled();
+    expect(internalReviewApiMock.recordManualVendorQuote).not.toHaveBeenCalled();
+
+    fireEvent.change(price, { target: { value: "9999999999.99" } });
+    fireEvent.change(screen.getAllByLabelText("Lead time (business days)")[1], {
+      target: { value: "3650" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(internalReviewApiMock.recordManualVendorQuote).toHaveBeenCalledWith(
+      expect.objectContaining({ offers: [
+        expect.objectContaining({ totalPriceUsd: 10.5, leadTimeBusinessDays: null, unitPriceUsd: null }),
+        expect.objectContaining({ totalPriceUsd: 9999999999.99, leadTimeBusinessDays: 3650 }),
+      ] }),
+    ));
+  });
+
+  it("rejects a missing run before uploading request evidence", async () => {
+    const { container } = renderCard(makeCompletionTarget({ quoteRunId: null }));
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Reviewed" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["quote"], "quote.txt")] },
+    });
+    fireEvent.change(screen.getByPlaceholderText("1250.00"), { target: { value: "10.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("active quote run")));
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).not.toHaveBeenCalled();
+    expect(adminApiMock.completeAdminManualQuoteRequest).not.toHaveBeenCalled();
+  });
+
   it("records eMachineShop through the existing manual completion path", async () => {
     renderCard(makeCompletionTarget());
 

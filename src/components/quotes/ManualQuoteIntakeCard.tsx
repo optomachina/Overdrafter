@@ -301,6 +301,7 @@ export function ManualQuoteIntakeCard({
   completionTarget = null,
 }: ManualQuoteIntakeCardProps) {
   const queryClient = useQueryClient();
+  const offersRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedPartId, setSelectedPartId] = useState(parts[0]?.id ?? "");
   const [vendor, setVendor] = useState<VendorName>(
@@ -378,6 +379,14 @@ export function ManualQuoteIntakeCard({
             quoteRunId: completionTarget.quoteRunId,
           }
         : undefined;
+      if (completionTarget && !uploadScope) {
+        throw new Error("This manual request no longer has an active quote run.");
+      }
+
+      if (completionTarget && !completionReason.trim()) {
+        throw new Error("Add an operator reason before completing this request.");
+      }
+
       const artifacts = evidenceFiles.length > 0
         ? await uploadManualQuoteEvidence(jobId, evidenceFiles, uploadScope)
         : [];
@@ -394,25 +403,16 @@ export function ManualQuoteIntakeCard({
         artifacts,
       };
 
-      if (!completionTarget) {
+      if (!uploadScope) {
         return recordManualVendorQuote(input);
-      }
-
-      if (!completionTarget.quoteRunId) {
-        throw new Error("This manual request no longer has an active quote run.");
-      }
-
-      if (!completionReason.trim()) {
-        throw new Error("Add an operator reason before completing this request.");
       }
 
       try {
         return await completeAdminManualQuoteRequest({
           ...input,
-          quoteRequestId: completionTarget.requestId,
-          quoteRunId: completionTarget.quoteRunId,
+          ...uploadScope,
           reason: completionReason.trim(),
-          idempotencyKey: `manual-quote-request:${completionTarget.requestId}`,
+          idempotencyKey: `manual-quote-request:${uploadScope.quoteRequestId}`,
         });
       } catch (error) {
         try {
@@ -684,7 +684,7 @@ export function ManualQuoteIntakeCard({
           </div>
         </div>
 
-        <div className="space-y-4 rounded-3xl border border-border bg-muted p-4">
+        <div ref={offersRef} className="space-y-4 rounded-3xl border border-border bg-muted p-4">
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="font-medium text-foreground">Offer lanes</p>
@@ -734,10 +734,13 @@ export function ManualQuoteIntakeCard({
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Total price (USD)</Label>
+                    <Label htmlFor={`offer-${offer.id}-total`}>Total price (USD)</Label>
                     <Input
+                      id={`offer-${offer.id}-total`}
                       type="number"
+                      required
                       min="0"
+                      max="9999999999.99"
                       step="0.01"
                       className="border-border bg-muted"
                       value={offer.totalPriceUsd}
@@ -747,10 +750,12 @@ export function ManualQuoteIntakeCard({
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Lead time (days)</Label>
+                    <Label htmlFor={`offer-${offer.id}-lead`}>Lead time (business days)</Label>
                     <Input
+                      id={`offer-${offer.id}-lead`}
                       type="number"
                       min="0"
+                      max="3650"
                       step="1"
                       className="border-border bg-muted"
                       value={offer.leadTimeBusinessDays}
@@ -760,10 +765,12 @@ export function ManualQuoteIntakeCard({
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Unit price (USD)</Label>
+                    <Label htmlFor={`offer-${offer.id}-unit`}>Unit price (USD)</Label>
                     <Input
+                      id={`offer-${offer.id}-unit`}
                       type="number"
                       min="0"
+                      max="9999999999.99"
                       step="0.01"
                       className="border-border bg-muted"
                       value={offer.unitPriceUsd}
@@ -900,7 +907,15 @@ export function ManualQuoteIntakeCard({
         <Button
           type="button"
           className="w-full rounded-full"
-          onClick={() => submitMutation.mutate()}
+          onClick={() => {
+            // This card has no native form submit. Check every lane before uploading any evidence.
+            const invalid = offersRef.current?.querySelector<HTMLInputElement>("input:invalid");
+            if (invalid) {
+              invalid.reportValidity();
+              return;
+            }
+            submitMutation.mutate();
+          }}
           disabled={
             formDisabled ||
             !selectedPartId ||
