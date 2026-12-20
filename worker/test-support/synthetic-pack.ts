@@ -150,6 +150,7 @@ async function runOwnedExtraction(
   const { loadConfig } = await import("../src/config.js");
   const root = mkdtempSync(join(tmpdir(), "qa-drawing-"));
   try {
+    // The loopback client is injected. A future second client must fail closed.
     const config = loadConfig({
       SUPABASE_URL: origin, SUPABASE_SERVICE_ROLE_KEY: "unused-local-client-injected",
       WORKER_TEMP_DIR: root, WORKER_BUILD_VERSION: "qa-" + attempt,
@@ -168,7 +169,8 @@ async function runOwnedExtraction(
     .match({ id: taskId, status: "completed", attempt_id: attempt }).single();
   const payload = completed.data?.payload;
   if (completed.error || payload?.reviewRequired !== true || payload.modelFallbackUsed !== false ||
-      payload.autoApprovedPartCount !== 0 || !(payload.previewAssetCount > 0)) {
+      payload.autoApprovedPartCount !== 0 || !Number.isInteger(payload.previewAssetCount) ||
+      payload.previewAssetCount <= 0) {
     throw new Error("Expected a completed parser-only attempt with a preview and review hold");
   }
   const row = await db.from("drawing_extractions").select("extraction")
