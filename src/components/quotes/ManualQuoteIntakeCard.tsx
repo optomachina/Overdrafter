@@ -294,7 +294,7 @@ function SelectedPartSummary({
   );
 }
 
-export function ManualQuoteIntakeCard(props: ManualQuoteIntakeCardProps) {
+export function ManualQuoteIntakeCard(props: Readonly<ManualQuoteIntakeCardProps>) {
   const target = props.completionTarget;
   // Never retain drafts across requests, even when the route keeps this card mounted.
   const scope = JSON.stringify([props.jobId, target?.requestId, target?.quoteRunId, target?.requestedVendors[0]]);
@@ -320,7 +320,7 @@ function ManualQuoteEditor({
   parts,
   disabled = false,
   completionTarget = null,
-}: ManualQuoteIntakeCardProps) {
+}: Readonly<ManualQuoteIntakeCardProps>) {
   const queryClient = useQueryClient();
   const offersRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
