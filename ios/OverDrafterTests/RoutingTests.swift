@@ -282,6 +282,58 @@ final class RoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testIndependentWorkspacesObserveSharedStorageChanges() async throws {
+        // A fresh test origin on the real app data store. Never use a session key.
+        var origin = try XCTUnwrap(URLComponents(string: fixtureOrigin))
+        origin.host = "\(UUID().uuidString.lowercased()).workspace.invalid"
+        let shell = AppShellState(configuration: AppConfiguration(
+            baseURL: try XCTUnwrap(origin.url), allowsInsecureLocalhost: false
+        ))
+        let first = shell.workspaceURL(for: .parts)
+        let second = shell.workspaceURL(for: .quotes)
+        XCTAssertNotEqual(first.path, second.path)
+        let writerDelegate = FixtureNavigation(expectedURL: first)
+        let readerDelegate = FixtureNavigation(expectedURL: second)
+        let session = WebWorkspaceSession.shared
+        let writer = WKWebView(frame: .zero, configuration: session.makeConfiguration())
+        let reader = WKWebView(frame: .zero, configuration: session.makeConfiguration())
+        XCTAssertTrue(writer.configuration.websiteDataStore === reader.configuration.websiteDataStore)
+        writer.navigationDelegate = writerDelegate
+        reader.navigationDelegate = readerDelegate
+        defer {
+            writer.stopLoading()
+            reader.stopLoading()
+            XCTAssertTrue(writer.navigationDelegate === writerDelegate)
+            XCTAssertTrue(reader.navigationDelegate === readerDelegate)
+        }
+
+        let document = """
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+            <script>
+              const key = 'ovd-test-workspace';
+              const read = () => localStorage.getItem(key) ?? 'empty';
+              window.addEventListener('storage', event => {
+                if (event.key === key) document.title = read();
+              });
+              document.title = read();
+            </script>
+            """
+        let ready = NSPredicate(format: "title == %@", "empty")
+        let writerLoaded = expectation(for: ready, evaluatedWith: writer)
+        let readerLoaded = expectation(for: ready, evaluatedWith: reader)
+        writer.loadHTMLString(document, baseURL: first)
+        reader.loadHTMLString(document, baseURL: second)
+        await fulfillment(of: [writerLoaded, readerLoaded], timeout: 15)
+        for value in ["first", "empty", "second", "empty"] {
+            let observed = expectation(for: NSPredicate(format: "title == %@", value), evaluatedWith: reader)
+            let script = value == "empty" ? "localStorage.removeItem(key)" : "localStorage.setItem(key, '\(value)')"
+            _ = try await writer.evaluateJavaScript(script + "; true")
+            await fulfillment(of: [observed], timeout: 5)
+            XCTAssertEqual(reader.title, value)
+        }
+    }
+
+    @MainActor
     func testWebKitOpensTheEncodedPartAndRevision() async throws {
         let shell = AppShellState(configuration: AppConfiguration(
             baseURL: try XCTUnwrap(URL(string: fixtureOrigin)),
