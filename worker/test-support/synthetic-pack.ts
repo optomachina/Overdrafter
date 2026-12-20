@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
+import { autoApproveJobRequirements } from "../src/autoApprove.js";
 import { buildZip } from "./zipBuilder.js";
 import { parseCadImportPayload, runCadPackageImport } from "../src/cad-import/package-import.js";
 import { createSupabaseCadImportPorts } from "../src/cad-import/supabase-ports.js";
@@ -92,6 +93,39 @@ export function syntheticPack() {
         },
       }, payload);
       return { result, jobId: record.jobId };
+    },
+  };
+}
+
+// Probe the actual RPC and embedded read while the newly queued extraction is pending.
+// Only the two stored drawing states are staged. No queue consumer or supplier runs.
+export async function savedDrawingProbe(jobId: string, partId: string, org: string, fileName: string) {
+  const { db } = localStack();
+  const scope = { job_id: jobId, organization_id: org };
+  const file = await db.from("job_files").select("id").match({ ...scope, original_name: fileName }).single();
+  if (file.error || !file.data?.id) throw new Error("Expected this test's drawing upload");
+  const part = await db.from("parts").select("id")
+    .match({ ...scope, id: partId, drawing_file_id: file.data.id }).single();
+  if (part.error || !part.data) throw new Error("Unexpected drawing owner");
+  const task = await db.from("work_queue").select("id")
+    .match({ ...scope, part_id: partId, status: "queued", task_type: "extract_part" }).single();
+  if (task.error || !task.data) throw new Error("Expected a pending extraction");
+
+  const target = { id: randomUUID(), organization_id: org, part_id: partId };
+  return {
+    read: () => autoApproveJobRequirements(db, jobId, partId, org),
+    async hold() {
+      const { error } = await db.from("drawing_extractions").insert({
+        ...target, status: "needs_review", extractor_version: "synthetic-review",
+        extraction: { material: { normalized: "AL 6061-T6", reviewNeeded: true } },
+      });
+      if (error) throw new Error("Failed to stage held drawing: " + error.code);
+    },
+    async markApproved() {
+      const { error } = await db.from("drawing_extractions")
+        .update({ status: "approved", extraction: { material: { normalized: "AL 7075-T6" } } })
+        .match({ ...target, status: "needs_review" }).select("id").single();
+      if (error) throw new Error("Failed to stage approved drawing: " + error.code);
     },
   };
 }
