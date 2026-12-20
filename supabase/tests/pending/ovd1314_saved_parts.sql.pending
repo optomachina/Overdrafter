@@ -1,0 +1,116 @@
+-- OVD-1315. Test the saved requirement path in docs/migration-drafts/ovd-1314.sql.
+begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions;
+select plan(40);
+
+insert into auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data)
+values ('97940000-0000-4000-8000-000000000001', 'authenticated', 'authenticated',
+  'u4-client@example.test', now(), '{"provider":"email"}'),
+  ('97940000-0000-4000-8000-000000000003', 'authenticated', 'authenticated',
+  'u4-staff@example.test', now(), '{"provider":"email"}');
+insert into public.organizations (id, name, slug)
+values ('97940000-0000-4000-8000-000000000002', 'U4 synthetic org', 'ovd979-u4');
+insert into public.organization_memberships (organization_id, user_id, role)
+values ('97940000-0000-4000-8000-000000000002', '97940000-0000-4000-8000-000000000001', 'client'),
+  ('97940000-0000-4000-8000-000000000002', '97940000-0000-4000-8000-000000000003', 'internal_admin');
+
+create function pg_temp.u4_case() returns table(job_id uuid, part_id uuid, task_id uuid)
+language plpgsql as $$
+declare
+  j uuid := gen_random_uuid(); p uuid := gen_random_uuid();
+  f uuid := gen_random_uuid(); q uuid := gen_random_uuid();
+  org constant uuid := '97940000-0000-4000-8000-000000000002';
+  owner_id constant uuid := '97940000-0000-4000-8000-000000000001';
+begin
+  insert into public.jobs (id, organization_id, created_by, title, status)
+  values (j, org, owner_id, 'U4 synthetic job', 'extracting');
+  insert into public.job_files (id, job_id, organization_id, uploaded_by, storage_bucket,
+    storage_path, original_name, normalized_name, file_kind)
+  values (f, j, org, owner_id, 'job-files', 'synthetic/u4/' || f, 'part.pdf', 'part', 'drawing');
+  insert into public.parts (id, job_id, organization_id, name, normalized_key, drawing_file_id)
+  values (p, j, org, 'U4 part', 'part', f);
+  insert into public.work_queue (id, organization_id, job_id, part_id, task_type, payload)
+  values (q, org, j, p, 'extract_part', jsonb_build_object('drawingFileId', f));
+  return query select j, p, q;
+end;
+$$;
+
+create temp table existing on commit drop as
+select 'explicit'::text as label, part.*, gen_random_uuid() as attempt from pg_temp.u4_case() part
+union all
+select 'blank'::text as label, part.*, gen_random_uuid() as attempt from pg_temp.u4_case() part
+union all
+select 'placeholder'::text as label, part.*, gen_random_uuid() as attempt from pg_temp.u4_case() part;
+grant select on existing to authenticated, service_role;
+select is((select count(distinct job_id)::integer from existing),3,'three isolated jobs');
+select set_config('request.jwt.claims','{"sub":"97940000-0000-4000-8000-000000000001","role":"authenticated","aal":"aal1"}',true);
+set local role authenticated;
+select public.api_update_client_part_request(p_job_id=>job_id,p_material=>'AL 7075-T6',
+  p_tightest_tolerance_inch=>case label when 'explicit' then 0.003::numeric end,p_quantity=>4)
+from existing where label<>'placeholder';
+reset role;
+insert into public.approved_part_requirements (part_id,organization_id,approved_by,material,spec_snapshot)
+select part_id,'97940000-0000-4000-8000-000000000002','97940000-0000-4000-8000-000000000001','Unknown material',
+  '{"fieldSources":{"material":"auto"},"projectPartProperties":{"defaults":{"material":"Unknown material"}}}'
+from existing where label='placeholder';
+select is(r.material,case s.label when 'placeholder' then 'Unknown material' else 'AL 7075-T6' end,s.label||' prior material')
+from existing s join public.approved_part_requirements r using(part_id);
+select is(r.tightest_tolerance_inch,case s.label when 'explicit' then 0.003::numeric end,s.label||' prior tolerance')
+from existing s join public.approved_part_requirements r using(part_id);
+create temp table saved on commit drop as
+select r.part_id, r.spec_snapshot from public.approved_part_requirements r join existing s using(part_id);
+
+-- Include one clean sibling. Its approval must not release the disputed part.
+create temp table sibling on commit drop as
+select job_id,gen_random_uuid() as part_id,gen_random_uuid() as file_id from existing where label='placeholder';
+insert into public.job_files (id,job_id,organization_id,uploaded_by,storage_bucket,storage_path,original_name,normalized_name,file_kind)
+select file_id,job_id,'97940000-0000-4000-8000-000000000002','97940000-0000-4000-8000-000000000001',
+  'job-files','synthetic/'||file_id,'clean.pdf','clean','drawing' from sibling;
+insert into public.parts (id,job_id,organization_id,name,normalized_key,drawing_file_id)
+select part_id,job_id,'97940000-0000-4000-8000-000000000002','Clean','clean',file_id from sibling;
+insert into public.drawing_extractions (part_id,organization_id,extractor_version,extraction)
+select part_id,'97940000-0000-4000-8000-000000000002','worker-pdf-v3',
+  '{"material":{"normalized":"Steel"},"tolerances":{"valueInch":0.01}}' from sibling;
+
+update public.work_queue q set status='running',attempt_id=s.attempt,attempts=1,locked_by='qa',locked_at=now()
+from existing s where q.id=s.task_id;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+set local role service_role;
+select ok(public.api_save_drawing_extraction_for_attempt(task_id,attempt,'{
+  "extractor_version":"worker-pdf-v3","confidence":0.78,"warnings":[],"evidence":[],"status":"needs_review",
+  "extraction":{
+    "material":{"normalized":"AL 6061-T6","reviewNeeded":true},
+    "tolerances":{"valueInch":0.005,"unit":"in","reviewNeeded":true},
+    "reviewFields":["material","tightestToleranceInch"]
+  }
+}'::jsonb),label||' save') from existing;
+select is(public.api_auto_approve_job_requirements(job_id),case label when 'blank' then 0 else 1 end,label||' approvals') from existing;
+select is(public.api_auto_approve_job_requirements(job_id),case label when 'blank' then 0 else 1 end,label||' repeat') from existing;
+reset role;
+update public.work_queue q set status='completed' from existing s where q.id=s.task_id and q.attempt_id=s.attempt;
+set local role service_role;
+select is(public.api_refresh_job_extraction_status(job_id)::text,case label when 'explicit' then 'ready_to_quote' else 'needs_spec_review' end,label||' status') from existing;
+reset role;
+select is(e.status::text,case s.label when 'explicit' then 'approved' else 'needs_review' end,s.label||' extraction status') from existing s join public.drawing_extractions e using(part_id);
+select is(r.material,case s.label when 'placeholder' then 'Unknown material' else 'AL 7075-T6' end,s.label||' observed alloy after review flags')
+from existing s join public.approved_part_requirements r using(part_id);
+select is(r.tightest_tolerance_inch,case s.label when 'explicit' then 0.003::numeric end,s.label||' observed tolerance after review flags')
+from existing s join public.approved_part_requirements r using(part_id);
+select is(r.quantity,4,s.label||' explicit quantity') from existing s join public.approved_part_requirements r using(part_id) where label<>'placeholder';
+select ok(e.extraction->'reviewFields' @> '["material","tightestToleranceInch"]'::jsonb,s.label||' original flags')
+from existing s join public.drawing_extractions e using(part_id);
+select is(r.spec_snapshot,prior.spec_snapshot,s.label||' no change to saved defaults, overrides or quote values')
+from existing s join public.approved_part_requirements r using(part_id) join saved prior using(part_id) where label<>'explicit';
+select is(r.material,'Steel','clean sibling approved independently')
+from sibling join public.approved_part_requirements r using(part_id);
+select set_config('request.jwt.claims','{"sub":"97940000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal1"}',true);
+set local role authenticated;
+select is(public.api_approve_job_requirements(job_id,jsonb_build_array(jsonb_build_object('partId',part_id,
+  'material','AL 7075-T6','tightestToleranceInch',0.003,'quantity',4))),1,label||' explicit approval')
+from existing where label<>'explicit';
+reset role;
+select is(j.status::text,'ready_to_quote',s.label||' released after correction')
+from existing s join public.jobs j on j.id=s.job_id where label<>'explicit';
+select * from finish();
+rollback;

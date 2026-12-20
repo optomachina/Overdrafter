@@ -10,7 +10,7 @@ begin
   if not exists (
     select 1 from pg_catalog.pg_proc
     where oid = target and prosecdef
-      and pg_catalog.md5(prosrc) in ('44e892cb7312b93d520b4769b7f77544', '0804f5eda6d6f4eb3e1ef43794efd630')
+      and pg_catalog.md5(prosrc) in ('44e892cb7312b93d520b4769b7f77544', 'c67b9e59d11e0fdf0facbd730e644c92')
   ) or pg_catalog.has_function_privilege('anon', target, permission_name)
     or pg_catalog.has_function_privilege('authenticated', target, permission_name)
     or not pg_catalog.has_function_privilege('service_role', target, permission_name) then
@@ -72,6 +72,8 @@ declare
   v_part_number_review_needed boolean := false;
   v_revision_review_needed boolean := false;
   v_finish_review_needed boolean := false;
+  v_material_review_needed boolean;
+  v_tolerance_review_needed boolean;
   v_has_review_blocker boolean := false;
   v_extraction_newer boolean := false;
   v_part_writes public.parts[] := '{}';
@@ -357,17 +359,24 @@ begin
     v_part.quantity := v_quantity;
     v_part_writes := array_append(v_part_writes, v_part);
 
-    -- A worker can flag a field in its detailed signal or in the review list.
-    -- Keep OVD-1012's legacy unitless tolerance null. There is no number to copy.
-    if v_requirement.id is null and (
-      v_has_review_blocker
-      or (v_extraction.extraction -> 'reviewFields') ?| array['material', 'tightestToleranceInch']
-      or coalesce(v_extraction.extraction #> '{material,reviewNeeded}' <> 'false'::jsonb, false)
+    -- First-time review also applies to missing fields on saved requirements.
+    -- Never fill a placeholder or blank with a disputed value. Preserve explicit
+    -- buyer and staff values, and leave the extraction available for review.
+    v_material_review_needed :=
+      (v_extraction.extraction -> 'reviewFields') ? 'material'
+      or coalesce(v_extraction.extraction #> '{material,reviewNeeded}' <> 'false'::jsonb, false);
+    v_tolerance_review_needed :=
+      (v_extraction.extraction -> 'reviewFields') ? 'tightestToleranceInch'
       or (
+        -- OVD-1012 cleared legacy numbers when the unit was unknown.
         v_tightest_tolerance_inch is not null
         and coalesce(v_extraction.extraction #> '{tolerances,reviewNeeded}' <> 'false'::jsonb, false)
-      )
-    ) then
+      );
+
+    if (v_requirement.id is null and v_has_review_blocker)
+      or (v_material_review_needed and lower(trim(coalesce(v_requirement.material, ''))) in ('', 'unknown material'))
+      or (v_tolerance_review_needed and v_requirement.tightest_tolerance_inch is null)
+    then
       if v_extraction.id is not null then
         v_review_part_ids := array_append(v_review_part_ids, v_part.id);
       end if;
@@ -508,7 +517,7 @@ begin
   left join public.approved_part_requirements requirement on requirement.part_id = part.id
   where part.job_id = p_job_id
     and (part.cad_file_id is not null or part.drawing_file_id is not null)
-    and requirement.id is null
+    and (requirement.id is null or part.id = any(v_review_part_ids))
     and not exists (
       select 1 from unnest(v_requirement_writes) staged where staged.part_id = part.id
     );

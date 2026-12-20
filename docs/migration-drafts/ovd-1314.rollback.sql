@@ -10,7 +10,7 @@ begin
   if not exists (
     select 1 from pg_catalog.pg_proc
     where oid = target and prosecdef
-      and pg_catalog.md5(prosrc) in ('0804f5eda6d6f4eb3e1ef43794efd630', '44e892cb7312b93d520b4769b7f77544')
+      and pg_catalog.md5(prosrc) in ('c67b9e59d11e0fdf0facbd730e644c92', '44e892cb7312b93d520b4769b7f77544')
   ) or pg_catalog.has_function_privilege('anon', target, permission_name)
     or pg_catalog.has_function_privilege('authenticated', target, permission_name)
     or not pg_catalog.has_function_privilege('service_role', target, permission_name) then
