@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
+import { useExpiringQuoteResults } from "./use-expiring-quote-results";
 import { assertQuoteStillValid, confirmQuoteSelection, useQuoteSelectionQueue } from "./use-quote-selection-queue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -372,8 +373,8 @@ export function useClientProjectController() {
       ),
     [projectJobs, selectedOfferOverrides, workspaceItemsByJobId],
   );
-  const rawQuoteSelectionResultsByJobId = useMemo(
-    () =>
+  const buildProjectQuotes = useCallback(
+    (now: Date) =>
       Object.fromEntries(
         projectJobIds.map((jobId) => {
           const workspaceItem = workspaceItemsByJobId.get(jobId);
@@ -399,6 +400,7 @@ export function useClientProjectController() {
           );
           const selectionResult = buildClientQuoteSelectionResult({
             vendorQuotes: workspaceItem.part.vendorQuotes,
+            now,
             requestedByDate,
             excludedVendorKeys: excludedVendorKeysByJobId[jobId] ?? [],
             vendorLabels,
@@ -424,6 +426,7 @@ export function useClientProjectController() {
       >,
     [excludedVendorKeysByJobId, projectDueByDate, projectJobIds, requestDraftsByJobId, workspaceItemsByJobId],
   );
+  const rawQuoteSelectionResultsByJobId = useExpiringQuoteResults(buildProjectQuotes);
   const sourcingResultsByJobId = useMemo(
     () =>
       Object.fromEntries(
@@ -525,7 +528,7 @@ export function useClientProjectController() {
       ) as Record<string, QuoteDiagnostics>,
     [quoteSelectionResultsByJobId],
   );
-  const selectedOptionsByJobId = useMemo(
+  const storedSelections = useMemo(
     () =>
       Object.fromEntries(
         projectJobIds.map((jobId) => [
@@ -534,10 +537,14 @@ export function useClientProjectController() {
             optionsByJobId[jobId] ?? [],
             workspaceItemsByJobId.get(jobId),
             currentSelectedOfferIdsByJobId[jobId],
-          ).selectedOption,
+          ),
         ]),
-      ) as Record<string, ClientQuoteSelectionOption | null>,
+      ),
     [currentSelectedOfferIdsByJobId, optionsByJobId, projectJobIds, workspaceItemsByJobId],
+  );
+  const selectedOptionsByJobId = useMemo(
+    () => Object.fromEntries(projectJobIds.map((id) => [id, storedSelections[id].selectedOption])),
+    [projectJobIds, storedSelections],
   );
   const projectSelectionSummary = useMemo(
     () => summarizeSelectedQuoteOptions(projectJobIds.map((jobId) => selectedOptionsByJobId[jobId])),
@@ -593,6 +600,9 @@ export function useClientProjectController() {
   const focusedSelectedOption = pendingSelection
     ? focusedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
     : confirmedOption;
+  const previousSelectionUnavailable = Boolean(
+    !pendingSelection && !projectSelectionNeedsRefresh && focusedJob && storedSelections[focusedJob.id]?.previousSelectionUnavailable,
+  );
   const focusedSourcingResult = focusedJob
     ? sourcingResultsByJobId[focusedJob.id] ?? null
     : null;
@@ -1732,6 +1742,7 @@ export function useClientProjectController() {
     focusedSelectedOption,
     isSavingProjectSelection,
     projectSelectionNeedsRefresh,
+    previousSelectionUnavailable,
     focusedSourcingResult,
     focusedSummary,
     focusedVendorPreferences: focusedVendorPreferenceQuery.data ?? null,

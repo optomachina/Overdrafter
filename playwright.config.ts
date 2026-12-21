@@ -15,6 +15,9 @@ export default defineConfig({
   // e2e/delivered-comparison.config.ts.
   testIgnore: ["delivered-comparison.spec.ts"],
   fullyParallel: false,
+  // Signed-in specs share the seeded buyer organization. A different file can
+  // upload while intake checks the exact job count, even with fullyParallel off.
+  ...(fixtureOnly ? {} : { workers: 1, reporter: "list" as const }),
   globalSetup: "./e2e/global-setup.mjs",
   // The dev server serves ~340 unbundled modules before React mounts, so a cold
   // browser context can take over 5 s to paint its first heading. Match the
@@ -39,6 +42,8 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_ENABLE_FIXTURE_MODE: "1",
+      // Only the isolated authenticated test server needs the expanded estimator menu.
+      ...(!fixtureOnly && baseURL === "http://127.0.0.1:4173" ? { VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS: "1" } : {}),
       VITE_ENABLE_ENGINEERING_WORKBENCH: fixtureOnly ? "1" : "0",
       VITE_SUPABASE_URL: fixtureOnly
         ? "http://127.0.0.1:9"

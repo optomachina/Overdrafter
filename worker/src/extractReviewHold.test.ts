@@ -78,6 +78,7 @@ type DatabaseOptions = {
   trustedReuse: boolean;
   approvedCount: unknown;
   partApproved?: boolean;
+  drawingHeld?: boolean;
   approvalReadError?: { message: string };
   approvalError?: Error;
   artifactsPending?: boolean;
@@ -109,12 +110,18 @@ function database(options: DatabaseOptions) {
     let selected: string | null = null;
     const response = () => {
       if (inserted) return { data: null, error: table === "audit_events" ? options.auditInsertError ?? null : null };
+      if (table === "parts" && selected === "approved_part_requirements(id),drawing_extractions(status)") {
+        const approval = approvals.find((row) => row.part_id === filters.id) ?? null;
+        return {
+          data: {
+            approved_part_requirements: approval,
+            drawing_extractions: { status: options.drawingHeld || !approval ? "needs_review" : "approved" },
+          },
+          error: options.approvalReadError ?? null,
+        };
+      }
       if (table === "approved_part_requirements") {
-        // Keyed by the query shape, not call order: only the per-part approval
-        // read (select "id", scoped to the organization) sees the read error.
-        const isPartApprovalRead = selected === "id" && filters.organization_id === part.organization_id;
-        return { data: approvals.find((row) => row.part_id === filters.part_id) ?? null,
-          error: isPartApprovalRead ? options.approvalReadError ?? null : null };
+        return { data: approvals.find((row) => row.part_id === filters.part_id) ?? null, error: null };
       }
       const data = table === "parts" ? part : table === "job_files" ? [drawing] : table === "work_queue" ? queueRow : null;
       return { data, error: null };
@@ -238,6 +245,18 @@ describe("extract_part review hold without this part's approval", () => {
     });
     expectReuseAudit(db, true, approvedCount);
     expect(db.auditEvents.some((event) => event.event_type === "worker.extraction_failed")).toBe(false);
+  });
+});
+
+describe("a saved requirement with an unresolved drawing", () => {
+  it.each([false, true])("records the hold even if a sibling was approved (reuse=%s)", async (trustedReuse) => {
+    const db = await run({ trustedReuse, approvedCount: 1, partApproved: true, drawingHeld: true });
+    expect(markTaskFailed).not.toHaveBeenCalled();
+    expect(markTaskCompleted).toHaveBeenCalledTimes(1);
+    const result = { autoApprovedPartCount: 1, reviewRequired: true };
+    expect(vi.mocked(markTaskCompleted).mock.calls[0][2]).toMatchObject(result);
+    const audit = db.auditEvents.find((event) => event.event_type === "worker.extraction_completed");
+    expect(audit?.payload).toMatchObject(result);
   });
 });
 

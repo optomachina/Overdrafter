@@ -255,9 +255,9 @@ export async function fetchAppSessionData(): Promise<AppSessionData> {
   return session;
 }
 
-export async function requestPasswordReset(email: string): Promise<void> {
+export async function requestPasswordReset(email: string, app?: "ios"): Promise<void> {
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: buildAuthRedirectUrl("/signin?mode=recovery"),
+    redirectTo: buildAuthRedirectUrl(app === "ios" ? "/signin?mode=recovery&app=ios" : "/signin?mode=recovery"),
   });
 
   if (error) {

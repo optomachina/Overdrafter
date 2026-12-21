@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { assertQuoteStillValid, confirmQuoteSelection, useQuoteSelectionQueue } from "./use-quote-selection-queue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useExpiringQuoteResults } from "./use-expiring-quote-results";
 import { toast } from "sonner";
 import { useAppSession } from "@/hooks/use-app-session";
 import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagnostics";
@@ -1094,11 +1095,12 @@ export function useClientPartController(
     () => buildVendorLabelMap(partDetail?.part?.vendorQuotes.map((quote) => quote.vendor) ?? []),
     [partDetail?.part?.vendorQuotes],
   );
-  const quoteSelectionResult = useMemo(
-    () =>
-      partDetail?.part
+  const buildPartQuotes = useCallback(
+    (now: Date) => ({
+      part: partDetail?.part
         ? buildClientQuoteSelectionResult({
             vendorQuotes: partDetail.part.vendorQuotes,
+            now,
             requestedByDate: quoteViewRequestedByDate,
             excludedVendorKeys,
             vendorLabels: vendorLabelMap,
@@ -1107,8 +1109,10 @@ export function useClientPartController(
             options: [] as ClientQuoteSelectionOption[],
             diagnostics: partDetail?.quoteDiagnostics ?? EMPTY_QUOTE_DIAGNOSTICS,
           },
+    }),
     [excludedVendorKeys, partDetail?.part, partDetail?.quoteDiagnostics, quoteViewRequestedByDate, vendorLabelMap],
   );
+  const quoteSelectionResult = useExpiringQuoteResults(buildPartQuotes).part;
   const quoteOptions = quoteSelectionResult.options;
   const quoteDiagnostics = quoteSelectionResult.diagnostics;
   const quoteDataStatus: QuoteDataStatus =

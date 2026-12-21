@@ -41,44 +41,32 @@ enum DeepLinkRouter {
         for url: URL,
         configuration: AppConfiguration
     ) -> DeepLinkTarget? {
-        var routeComponents: [String] = []
-
-        if let host = url.host, !host.isEmpty {
-            routeComponents.append(host)
+        guard let source = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
         }
-        routeComponents.append(contentsOf: url.path.split(separator: "/").map(String.init))
 
+        // A destination may be the custom URL host or a path component.
+        // Only decode the route name. An escaped slash belongs to the ID.
+        var route = source.host.flatMap { AppDestination(routeComponent: $0) }
+        var path = source.encodedPathSegments[...]
+        while route == nil, let component = path.popFirst() {
+            route = component.removingPercentEncoding.flatMap { AppDestination(routeComponent: $0) }
+        }
         guard
-            let destinationIndex = routeComponents.firstIndex(where: {
-                AppDestination(routeComponent: $0) != nil
-            }),
-            let destination = AppDestination(routeComponent: routeComponents[destinationIndex])
+            let destination = route,
+            var components = URLComponents(
+                url: configuration.workspaceURL(for: destination),
+                resolvingAgainstBaseURL: false
+            )
         else {
             return nil
         }
 
-        guard var components = URLComponents(
-            url: configuration.baseURL,
-            resolvingAgainstBaseURL: false
-        ) else {
-            return nil
+        if !path.isEmpty {
+            components.percentEncodedPath += "/" + path.joined(separator: "/")
         }
-
-        let basePath = components.path
-            .split(separator: "/")
-            .map(String.init)
-        let destinationPath = Array(routeComponents[destinationIndex...])
-        components.path = "/\((basePath + destinationPath).joined(separator: "/"))"
-
-        var queryItems = components.queryItems ?? []
-        queryItems.append(contentsOf: URLComponents(
-            url: url,
-            resolvingAgainstBaseURL: false
-        )?.queryItems ?? [])
-        queryItems.removeAll { $0.name == "app" }
-        queryItems.append(URLQueryItem(name: "app", value: "ios"))
-        components.queryItems = queryItems
-        components.fragment = url.fragment
+        components.setIOSAppMarker(appendingEncodedItems: source.percentEncodedQueryItems ?? [])
+        components.percentEncodedFragment = source.percentEncodedFragment
 
         guard let targetURL = components.url else {
             return nil
@@ -95,10 +83,7 @@ enum DeepLinkRouter {
             return url
         }
 
-        var queryItems = components.queryItems ?? []
-        queryItems.removeAll { $0.name == "app" }
-        queryItems.append(URLQueryItem(name: "app", value: "ios"))
-        components.queryItems = queryItems
+        components.setIOSAppMarker()
         return components.url ?? url
     }
 

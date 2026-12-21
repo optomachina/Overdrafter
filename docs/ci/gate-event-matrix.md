@@ -14,6 +14,8 @@ The machine-readable rows live in the JSON. This page is the map of what each ev
 - `push: commit` tests the pushed commit and may fail `main`. `push: report-only` is the only push that may scan other open PRs (`--all`), and that step must pass `--report-only`. Open-PR overlap is not a defect of `main`.
 - `merge_group` has no `paths` filter. `verify.yml` omits `types`; every other `merge_group` workflow lists `checks_requested`. Making `verify.yml` required means setting `types: [checks_requested]` in the same PR.
 
+The authenticated browser job in `ci.yml` installs the worker, Poppler and Tesseract for the synthetic drawing journey. Before the shared suite, one browser test checks an empty loopback queue and waits for its own drawing. Only that invocation may use the global claim RPC. The shared tests continue to stage their own attempts. No long-running worker is started. Events, job selection and required checks are unchanged.
+
 For `ci.yml`, pull requests select jobs from the merge-base diff; unknown paths, configuration or CI changes, and unavailable or empty diffs run every job. Push and merge-group runs always run every job. The aggregate accepts a skipped job only when selection explicitly omitted it. Report-only jobs remain report-only.
 
 ## Workflows
@@ -43,3 +45,9 @@ On a PR whose Built-by families are all Claude, `claude-pr-review.yml` also runs
 A `workflow_run` or `workflow_dispatch` run of `claude-pr-review.yml` posts nothing for a seat that already has a verdict at the head, except that QA posts again when every earlier QA verdict at that head recorded `readiness.checks` `pending` or `red` and the current CHECKS snapshot is green. `ovd-merge-gate` already takes the newest QA PASS for `checks_not_green` and any green QA for `qa_not_pass`, so that newer green verdict clears both without a new commit.
 
 `ovd-merge-gate.yml` writes the queue check as a no-op success on `merge_group` and evaluates the pull request on `pull_request_target`, `issue_comment`, and `workflow_dispatch`. The queue job does not check out the merge group ref.
+
+## iPhone Simulator
+
+The optional `ios-simulator.yml` runs only on pull requests touching the iOS project or its check, from the same public repository. It adds no merge queue requirement. A standard macOS runner checks out the PR head with read-only contents access. The app uses loopback during testing. The log records the revision, Xcode version, simulator, passing XCTest count and unsigned Release simulator build. A skipped or missing job supplies no native evidence.
+
+With Xcode 16 or later and an installed iOS 17+ iPhone Simulator, run `./ios/verify-simulator.sh` from the repository root. Pass an optional simulator UDID to select a specific iPhone. The script prints a temporary directory with the result bundle and summary. It does not archive, sign or distribute an app. TestFlight and real-device acceptance remain separate.

@@ -1,6 +1,35 @@
 import SwiftUI
 import WebKit
 
+// Files suggests the last path component of the export URL. Keep uniqueness in
+// an exclusively created directory so a STEP name can still match its BOM.
+final class WorkspaceDownload {
+    let url: URL
+    private var ownedDirectory: URL?
+
+    init(suggestedFilename: String) throws {
+        let separators = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\"))
+        let name = suggestedFilename.components(separatedBy: separators)
+            .joined(separator: "-")
+            .replacingOccurrences(of: "..", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = name.isEmpty || name == "." ? "OverDrafter-download" : name
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OverDrafter-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        ownedDirectory = directory
+        url = directory.appendingPathComponent(safeName, isDirectory: false)
+    }
+
+    func discard() {
+        guard let directory = ownedDirectory else { return }
+        try? FileManager.default.removeItem(at: directory)
+        ownedDirectory = nil
+    }
+
+    deinit { discard() }
+}
+
 struct WorkspaceWebView: UIViewRepresentable {
     let initialURL: URL
     let configuration: AppConfiguration
@@ -57,10 +86,10 @@ struct WorkspaceWebView: UIViewRepresentable {
         private weak var webView: WKWebView?
         private var observations: [NSKeyValueObservation] = []
         private var activeDownloads: [ObjectIdentifier: WKDownload] = [:]
-        private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+        private var downloadDestinations: [ObjectIdentifier: WorkspaceDownload] = [:]
         private weak var exportPicker: UIDocumentPickerViewController?
-        private var activeExportURL: URL?
-        private var pendingExportURLs: [URL] = []
+        private var activeExport: WorkspaceDownload?
+        private var pendingExports: [WorkspaceDownload] = []
 
         init(
             initialURL: URL,
@@ -125,7 +154,7 @@ struct WorkspaceWebView: UIViewRepresentable {
                 download.cancel { _ in }
             }
             for destination in downloadDestinations.values {
-                try? FileManager.default.removeItem(at: destination)
+                destination.discard()
             }
             activeDownloads.removeAll()
             downloadDestinations.removeAll()
@@ -279,20 +308,11 @@ struct WorkspaceWebView: UIViewRepresentable {
             completionHandler: @escaping (URL?) -> Void
         ) {
             let identifier = ObjectIdentifier(download)
-            let safeName = sanitizedFilename(suggestedFilename)
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("OverDrafterDownloads", isDirectory: true)
 
             do {
-                try FileManager.default.createDirectory(
-                    at: directory,
-                    withIntermediateDirectories: true
-                )
-                let destination = directory.appendingPathComponent(
-                    "\(UUID().uuidString)-\(safeName)"
-                )
+                let destination = try WorkspaceDownload(suggestedFilename: suggestedFilename)
                 downloadDestinations[identifier] = destination
-                completionHandler(destination)
+                completionHandler(destination.url)
             } catch {
                 release(download)
                 completionHandler(nil)
@@ -318,7 +338,7 @@ struct WorkspaceWebView: UIViewRepresentable {
         ) {
             let identifier = ObjectIdentifier(download)
             if let destination = downloadDestinations.removeValue(forKey: identifier) {
-                try? FileManager.default.removeItem(at: destination)
+                destination.discard()
             }
             release(download)
             // Resume data is intentionally discarded because downloads are not persisted by the app.
@@ -361,33 +381,33 @@ struct WorkspaceWebView: UIViewRepresentable {
             activeDownloads.removeValue(forKey: ObjectIdentifier(download))
         }
 
-        private func presentExporter(for url: URL) {
-            pendingExportURLs.append(url)
+        private func presentExporter(for item: WorkspaceDownload) {
+            pendingExports.append(item)
             presentNextExporterIfNeeded()
         }
 
         private func presentNextExporterIfNeeded() {
-            guard exportPicker == nil, activeExportURL == nil else {
+            guard exportPicker == nil, activeExport == nil else {
                 return
             }
 
-            guard !pendingExportURLs.isEmpty else {
+            guard !pendingExports.isEmpty else {
                 return
             }
 
-            let url = pendingExportURLs.removeFirst()
+            let item = pendingExports.removeFirst()
             let picker = UIDocumentPickerViewController(
-                forExporting: [url],
+                forExporting: [item.url],
                 asCopy: true
             )
             picker.delegate = self
-            activeExportURL = url
+            activeExport = item
             exportPicker = picker
 
             guard present(picker) else {
                 exportPicker = nil
-                activeExportURL = nil
-                try? FileManager.default.removeItem(at: url)
+                activeExport = nil
+                item.discard()
                 cleanupExportedFiles()
                 pageState.alertMessage = "The downloaded file could not be exported."
                 return
@@ -396,10 +416,8 @@ struct WorkspaceWebView: UIViewRepresentable {
 
         private func finishExport(using picker: UIDocumentPickerViewController) {
             exportPicker = nil
-            if let activeExportURL {
-                try? FileManager.default.removeItem(at: activeExportURL)
-            }
-            activeExportURL = nil
+            activeExport?.discard()
+            activeExport = nil
 
             picker.dismiss(animated: true) { [weak self] in
                 self?.presentNextExporterIfNeeded()
@@ -407,15 +425,13 @@ struct WorkspaceWebView: UIViewRepresentable {
         }
 
         private func cleanupExportedFiles() {
-            if let activeExportURL {
-                try? FileManager.default.removeItem(at: activeExportURL)
-            }
-            activeExportURL = nil
+            activeExport?.discard()
+            activeExport = nil
 
-            for url in pendingExportURLs {
-                try? FileManager.default.removeItem(at: url)
+            for item in pendingExports {
+                item.discard()
             }
-            pendingExportURLs.removeAll()
+            pendingExports.removeAll()
         }
 
         private func blockedLinkMessage(for url: URL) -> String {
@@ -457,16 +473,6 @@ struct WorkspaceWebView: UIViewRepresentable {
             }
 
             return root
-        }
-
-        private func sanitizedFilename(_ filename: String) -> String {
-            let sanitized = filename
-                .replacingOccurrences(of: "/", with: "-")
-                .replacingOccurrences(of: "\\", with: "-")
-                .replacingOccurrences(of: "..", with: "-")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-
-            return sanitized.isEmpty ? "OverDrafter-download" : sanitized
         }
     }
 }

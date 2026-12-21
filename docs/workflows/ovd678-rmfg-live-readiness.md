@@ -1,6 +1,12 @@
 # OVD-678 RMFG live readiness
 
-Last updated: October 12, 2026
+Historical assessment from October 12, 2026
+
+> Fixture now supports the API live stage. The RMFG dispatch files and
+> disabled registry entry exist. Use [the generated readiness record](rmfg-live-readiness.md)
+> and [the evaluation instructions](../../worker/README.md#standalone-live-provider-evaluation)
+> for current setup. The missing-source list below describes the earlier revision.
+> Live evaluation and production admission remain separate decisions.
 
 This workflow describes the RMFG quote path as far as it exists today. It
 follows the shape of `docs/workflows/ovd675-weerg-live-readiness.md`, with one

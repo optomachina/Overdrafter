@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ClientPartRequirementView,
@@ -268,7 +268,9 @@ vi.mock("@/components/quotes/ClientQuoteDecisionPanel", () => ({
     quoteDataMessage,
     emptyState,
     options,
+    previousSelectionUnavailable,
   }: {
+    previousSelectionUnavailable?: boolean;
     title?: string;
     quoteDataStatus?: string;
     quoteDataMessage?: string | null;
@@ -283,6 +285,7 @@ vi.mock("@/components/quotes/ClientQuoteDecisionPanel", () => ({
 
     return (
       <div data-testid="quote-decision-panel">
+        {previousSelectionUnavailable ? <span>Previous choice unavailable</span> : null}
         {title ? <div>{title}</div> : null}
         {quoteDataStatus === "schema_unavailable" ? (
           <>
@@ -1002,7 +1005,7 @@ describe("ClientProject", () => {
     vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
     fetchCadImports.mockResolvedValue([{ id: "import-1", sourceKind: "packgo_zip", status: "running", partsDone: 1, partsTotal: 3, error: null }]);
     renderWithClient("/projects/project-1");
-    expect(await screen.findByText("1 of 3 parts imported.")).toBeInTheDocument();
+    expect(await screen.findByText("Checked 1 of 3 entries.")).toBeInTheDocument();
     expect(fetchCadImports).toHaveBeenCalledWith("job-1");
     vi.unstubAllEnvs();
   });
@@ -1232,6 +1235,58 @@ describe("ClientProject", () => {
       expect(screen.getByText("BRKT-002 sets the schedule at 22 business days.")).toBeInTheDocument();
       expect(screen.getByText("1 part has not been quoted yet.")).toBeInTheDocument();
     });
+  });
+
+  it.each([false, true])("resets to US only on return even when the other project changes scope (%s)", async (switchOther) => {
+    vi.stubEnv("VITE_ENABLE_PROJECT_SOURCING_SCOPE", "1");
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/projects/project-1"]}>
+          <Link to="/projects/project-1">Return to first project</Link>
+          <Link to="/projects/project-2">Next project</Link>
+          <Routes><Route path="/projects/:projectId" element={<ClientProject />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "US-only sourcing" }));
+    expect(screen.getByRole("button", { name: "All sourcing" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Next project" }));
+    expect(await screen.findByRole("button", { name: "US-only sourcing" })).toBeInTheDocument();
+    if (switchOther) {
+      fireEvent.click(screen.getByRole("button", { name: "US-only sourcing" }));
+      expect(screen.getByRole("button", { name: "All sourcing" })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("link", { name: "Return to first project" }));
+    expect(await screen.findByRole("button", { name: "US-only sourcing" })).toBeInTheDocument();
+  });
+
+  it.each(["foreign", "unknown"] as const)("reveals a saved %s choice only in All sourcing without changing it", async (origin) => {
+    vi.stubEnv("VITE_ENABLE_PROJECT_SOURCING_SCOPE", "1");
+    const items = ["domestic", origin].map((_, i) => createProjectSummaryWorkspaceItem({
+      jobId: `job-${i + 1}`, partId: `part-${i + 1}`, partNumber: `PART-${i + 1}`,
+      description: "Bracket", totalPriceUsd: i ? 800 : 1200, leadTimeBusinessDays: i ? 22 : 14, quoteStatus: "received",
+    }));
+    items[0].part!.vendorQuotes[0].offers[0].geographic_origin = "domestic";
+    items[1].part!.vendorQuotes[0].offers[0].geographic_origin = origin;
+    api.fetchJobsByProject.mockResolvedValue(items.map((item) => item.job));
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue(items);
+    renderWithClient("/projects/project-1");
+    const summary = within(await screen.findByRole("region", { name: "Project summary" }));
+    const review = screen.getByRole("button", { name: "Review order" });
+    const us = await screen.findByRole("button", { name: "US-only sourcing" });
+    await waitFor(() => expect(summary.getByText("Visible spend").nextElementSibling).toHaveTextContent("$1,200"));
+    expect(summary.getByText("14 bd")).toBeInTheDocument();
+    expect(review).toBeDisabled();
+    expect(review).toHaveAccessibleDescription(/All sourcing/);
+    fireEvent.click(us);
+    expect(summary.getByText("$2,000")).toBeInTheDocument();
+    expect(summary.getByText("22 bd")).toBeInTheDocument();
+    expect(review).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "All sourcing" }));
+    expect(summary.getByText("Visible spend").nextElementSibling).toHaveTextContent("$1,200");
+    expect(review).toBeDisabled();
+    expect(api.persistClientQuoteSelection).not.toHaveBeenCalled();
+    expect(api.setJobSelectedVendorQuoteOffer).not.toHaveBeenCalled();
   });
 
   it.each(["simulated", "stale"] as const)(
@@ -1503,6 +1558,22 @@ describe("ClientProject", () => {
     } else {
       await waitFor(() => expect(screen.getByRole("button", { name: "Review order" })).toBeEnabled());
     }
+  });
+
+  it("reports an expired saved offer without keeping its spend or review action", async () => {
+    const item = createProjectSummaryWorkspaceItem({
+      jobId: "job-1", partId: "part-1", partNumber: "BRKT-001", description: "Bracket",
+      totalPriceUsd: 100, leadTimeBusinessDays: 7,
+    });
+    item.part!.vendorQuotes[0].offers[0].valid_until = "2001-01-01T00:00:00Z";
+    item.publishedQuoteOptions = [];
+    item.publishedQuoteSelection = null;
+    api.fetchJobsByProject.mockResolvedValue([item.job]);
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
+    renderWithClient("/projects/project-1?part=job-1");
+    expect(await screen.findByText("Previous choice unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review order" })).toBeDisabled();
+    expect(within(screen.getByRole("region", { name: "Project summary" })).getByText("No selections yet")).toBeInTheDocument();
   });
 
   it("keeps valid imported quotes available in the project comparison", async () => {

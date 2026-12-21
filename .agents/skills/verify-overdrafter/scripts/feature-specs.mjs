@@ -25,7 +25,7 @@ const spec = (path, config = DEFAULT_CONFIG) => ({ spec: path, config });
 
 export const FEATURE_SPECS = {
   auth: {
-    fixture: [spec("e2e/client-shell.spec.ts"), spec("e2e/part-reload.spec.ts")],
+    fixture: [spec("e2e/client-shell.spec.ts"), spec("e2e/part-reload.spec.ts"), spec("e2e/journeys/password-recovery.spec.ts")],
     local: [spec("e2e/smoke.spec.ts"), spec("e2e/access-scope.spec.ts")],
   },
   quote: {

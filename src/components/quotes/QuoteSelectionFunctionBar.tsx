@@ -24,14 +24,15 @@ type QuoteSelectionFunctionBarProps = {
 };
 
 function RoundUsaFlagIcon({ className }: { className?: string }) {
+  const clipId = useId();
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden>
       <defs>
-        <clipPath id="quote-selection-usa-flag-circle">
+        <clipPath id={clipId}>
           <circle cx="16" cy="16" r="16" />
         </clipPath>
       </defs>
-      <g clipPath="url(#quote-selection-usa-flag-circle)">
+      <g clipPath={`url(#${clipId})`}>
         <rect width="32" height="32" fill="#fff" />
         <rect y="0" width="32" height="2.46" fill="#b22234" />
         <rect y="4.92" width="32" height="2.46" fill="#b22234" />
@@ -91,6 +92,47 @@ function RoundGlobeIcon({ className }: { className?: string }) {
   );
 }
 
+export function QuoteSourcingToggle({
+  scope,
+  onScopeChange,
+  disabled,
+  domesticAriaLabel = "US-only sourcing",
+  globalAriaLabel = "All sourcing",
+}: Readonly<Pick<QuoteSelectionFunctionBarProps, "scope" | "onScopeChange" | "disabled" | "domesticAriaLabel" | "globalAriaLabel">>) {
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            className={cn(
+              "h-8 w-8 overflow-hidden rounded-full border border-border p-0 [&_svg]:h-full [&_svg]:w-full",
+              scope === "domestic"
+                ? "border-border bg-primary text-primary-foreground hover:bg-accent"
+                : "bg-transparent text-foreground hover:bg-accent",
+            )}
+            aria-label={scope === "domestic" ? domesticAriaLabel : globalAriaLabel}
+            aria-pressed={scope === "domestic"}
+            onClick={() => onScopeChange(scope === "domestic" ? "global" : "domestic")}
+          >
+            {scope === "domestic" ? (
+              <RoundUsaFlagIcon className="h-full w-full" />
+            ) : (
+              <RoundGlobeIcon className="h-full w-full" />
+            )}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="top">
+          {scope === "domestic" ? "US only" : "All sourcing"}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
 export function QuoteSelectionFunctionBar({
   scope,
   requestedByDate,
@@ -120,36 +162,13 @@ export function QuoteSelectionFunctionBar({
     >
       <div className={compact ? "space-y-2" : "space-y-3"}>
         <div className="flex flex-wrap items-center gap-3">
-          <TooltipProvider delayDuration={150}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={disabled}
-                  className={cn(
-                    "h-8 w-8 overflow-hidden rounded-full border border-border p-0 [&_svg]:h-full [&_svg]:w-full",
-                    scope === "domestic"
-                      ? "border-border bg-primary text-primary-foreground hover:bg-accent"
-                      : "bg-transparent text-foreground hover:bg-accent",
-                  )}
-                  aria-label={scope === "domestic" ? domesticAriaLabel : globalAriaLabel}
-                  aria-pressed={scope === "domestic"}
-                  onClick={() => onScopeChange(scope === "domestic" ? "global" : "domestic")}
-                >
-                  {scope === "domestic" ? (
-                    <RoundUsaFlagIcon className="h-full w-full" />
-                  ) : (
-                    <RoundGlobeIcon className="h-full w-full" />
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                {scope === "domestic" ? "US only" : "All sourcing"}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+          <QuoteSourcingToggle
+            scope={scope}
+            onScopeChange={onScopeChange}
+            disabled={disabled}
+            domesticAriaLabel={domesticAriaLabel}
+            globalAriaLabel={globalAriaLabel}
+          />
 
           <div className="ml-auto flex items-center gap-2">
             <TooltipProvider delayDuration={150}>
