@@ -807,6 +807,102 @@ describe("ClientProject", () => {
     });
   });
 
+  function renderQuoteProject() {
+    const item = createProjectSummaryWorkspaceItem({
+      jobId: "job-1", partId: "part-1", partNumber: "BRKT-001", description: "Bracket",
+      totalPriceUsd: 100, leadTimeBusinessDays: 7,
+    });
+    item.part!.vendorQuotes.push(markQuoteAsTrustedLive(createVendorQuoteFixture({
+      resultId: "result-2", offerId: "offer-2", supplier: "Fast supplier",
+      totalPriceUsd: 180, leadTimeBusinessDays: 3,
+    })));
+    api.fetchJobsByProject.mockResolvedValue([item.job]);
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/projects/project-1?part=job-1"]}>
+            <Routes><Route path="/projects/:projectId" element={children} /></Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+    }
+    return renderHook(() => useClientProjectController(), { wrapper: Wrapper });
+  }
+
+  it("orders project saves by part and restores the saved choice when a later save fails", async () => {
+    const first = createDeferredPromise<string>();
+    const second = createDeferredPromise<string>();
+    api.persistClientQuoteSelection.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const { result } = renderQuoteProject();
+    await waitFor(() => expect(result.current.focusedQuoteOptions).toHaveLength(2));
+    const initial = result.current.focusedSelectedOption!;
+    const faster = result.current.focusedQuoteOptions.find(o => o.persistedOfferId === "offer-2")!;
+    act(() => {
+      result.current.handleSelectQuoteOption(initial);
+      result.current.handleSelectQuoteOption(faster);
+    });
+    await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(true));
+    expect(result.current.focusedSelectedOption?.persistedOfferId).toBe("offer-2");
+    expect(result.current.focusedSelectedOption?.quoteUrl).toBeNull();
+    expect(result.current.focusedQuoteOptions.every((option) => option.quoteUrl === null)).toBe(true);
+    expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+    first.resolve("job-1");
+    await waitFor(() => expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(2));
+    expect(result.current.isSavingProjectSelection).toBe(true);
+    second.reject(new Error("Save declined"));
+    await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(false));
+    expect(result.current.focusedSelectedOption?.persistedOfferId).toBe("job-1-offer-1");
+  });
+
+  it.each(["jobs", "workspace"])("withholds handoff after the %s confirmation fails until a read-only retry", async (failed) => {
+    const { result } = renderQuoteProject();
+    await waitFor(() => expect(result.current.focusedSelectedOption?.quoteUrl).toBeTruthy());
+    const query = failed === "jobs" ? api.fetchJobsByProject : api.fetchClientQuoteWorkspaceByJobIds;
+    const saved = query.getMockImplementation()!;
+    query.mockRejectedValue(new Error("Read failed"));
+    act(() => result.current.handleSelectQuoteOption(result.current.focusedSelectedOption!));
+    await waitFor(() => {
+      expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+      expect(result.current.isSavingProjectSelection).toBe(false);
+      expect(result.current.projectSelectionNeedsRefresh).toBe(true);
+    });
+    expect(result.current.focusedSelectedOption).toBeNull();
+    expect(result.current.focusedQuoteOptions.every((option) => option.quoteUrl === null)).toBe(true);
+    query.mockImplementation(saved);
+    await act(async () => {
+      await result.current.projectJobsQuery.refetch();
+      await result.current.projectWorkspaceItemsQuery.refetch();
+    });
+    await waitFor(() => expect(result.current.focusedSelectedOption?.quoteUrl).toBeTruthy());
+    expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks expiry again before writing a queued selection", async () => {
+    const first = createDeferredPromise<string>();
+    api.persistClientQuoteSelection.mockReturnValueOnce(first.promise);
+    const { result } = renderQuoteProject();
+    await waitFor(() => expect(result.current.focusedQuoteOptions).toHaveLength(2));
+    const initial = result.current.focusedSelectedOption!;
+    const faster = result.current.focusedQuoteOptions.find(o => o.persistedOfferId === "offer-2")!;
+    const now = Date.now();
+    act(() => {
+      result.current.handleSelectQuoteOption(initial);
+      result.current.handleSelectQuoteOption({ ...faster, validUntil: new Date(now + 60000).toISOString() });
+    });
+    await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(true));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60001);
+    try {
+      first.resolve("job-1");
+      await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(false));
+      expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+      expect(result.current.focusedSelectedOption?.persistedOfferId).toBe("job-1-offer-1");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each([
     ["1,000/2,000", [1000, 2000]],
     ["10/12.5", null],

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { assertQuoteStillValid, useQuoteSelectionQueue } from "./use-quote-selection-queue";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useAppSession } from "@/hooks/use-app-session";
@@ -610,20 +611,8 @@ export function useClientPartController(
     },
   });
 
-  // Serialize writes to one part. A slower earlier request must never overwrite
-  // the buyer's last choice. Observe the queue across part and quote routes.
-  const selectionKey = ["quote-selection", workspaceAccessScope, canonicalJobId];
-  const selectionScope = JSON.stringify(selectionKey);
-  // Filter by the current route during render, even when navigation did not
-  // change the mutation cache and the observer has not emitted a new result.
-  const selections = useMutationState({
-    filters: { mutationKey: ["quote-selection"], status: "pending" },
-    select: (mutation) => ({
-      scope: mutation.options.scope?.id,
-      key: (mutation.state.variables as ClientQuoteSelectionOption | null)?.key ?? null,
-    }),
-  });
-  const pendingSelection = selections.filter((choice) => choice.scope === selectionScope).at(-1);
+  const { selectionKey, selectionScope, pendingSelection } =
+    useQuoteSelectionQueue(workspaceAccessScope, canonicalJobId);
   const selectOfferMutation = useMutation({
     mutationKey: selectionKey,
     scope: { id: selectionScope },
@@ -642,6 +631,7 @@ export function useClientPartController(
         throw new Error("This quote option is not ready to select yet.");
       }
 
+      assertQuoteStillValid(option);
       return persistClientQuoteSelection({
         jobId: canonicalJobId,
         target: option.selectionTarget ?? {
