@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useAppSession } from "@/hooks/use-app-session";
@@ -612,7 +612,23 @@ export function useClientPartController(
     },
   });
 
+  // Serialize writes to one part. A slower earlier request must never overwrite
+  // the buyer's last choice. Observe the queue across part and quote routes.
+  const selectionKey = ["quote-selection", workspaceAccessScope, canonicalJobId];
+  const selectionScope = JSON.stringify(selectionKey);
+  // Filter by the current route during render, even when navigation did not
+  // change the mutation cache and the observer has not emitted a new result.
+  const selections = useMutationState({
+    filters: { mutationKey: ["quote-selection"], status: "pending" },
+    select: (mutation) => ({
+      scope: mutation.options.scope?.id,
+      key: (mutation.state.variables as ClientQuoteSelectionOption | null)?.key ?? null,
+    }),
+  });
+  const pendingSelection = selections.filter((choice) => choice.scope === selectionScope).at(-1);
   const selectOfferMutation = useMutation({
+    mutationKey: selectionKey,
+    scope: { id: selectionScope },
     mutationFn: (option: ClientQuoteSelectionOption | null) => {
       if (!option) {
         if (partDetail?.publishedQuoteSelection) {
@@ -637,8 +653,13 @@ export function useClientPartController(
       });
     },
     onSuccess: async () => {
-      await invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId });
-      toast.success("Selected quote updated.");
+      await invalidateClientWorkspaceQueries(queryClient, {
+        jobId: canonicalJobId,
+        clientQuoteWorkspaceJobIds: canonicalJobId ? [canonicalJobId] : [],
+      });
+      if (queryClient.isMutating({ mutationKey: selectionKey }) === 1) {
+        toast.success("Selected quote updated.");
+      }
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to update selected quote.");
@@ -1675,20 +1696,12 @@ export function useClientPartController(
     }
   };
 
-  /** `onFailure` lets the caller roll back an optimistic local selection when nothing was persisted. */
-  const handleSelectQuoteOption = (option: ClientQuoteSelectionOption | null, onFailure?: () => void) => {
-    if (option === null) {
-      selectOfferMutation.mutate(null, { onError: onFailure });
-      return;
-    }
-
-    if (!option.persistedOfferId) {
+  const handleSelectQuoteOption = (option: ClientQuoteSelectionOption | null) => {
+    if (option && !option.persistedOfferId) {
       toast.error("This quote option is not ready to select yet.");
-      onFailure?.();
       return;
     }
-
-    selectOfferMutation.mutate(option, { onError: onFailure });
+    selectOfferMutation.mutate(option);
   };
 
   /** Presets and the sourcing toggle reorder or filter the table only; selecting stays an explicit buyer action. */
@@ -2098,6 +2111,10 @@ export function useClientPartController(
     handleApplyQuoteRequestFix,
     handleNeedByFilterChange,
     handleSelectQuoteOption,
+    isSavingQuoteSelection: Boolean(pendingSelection),
+    pendingQuoteOption: pendingSelection
+      ? rankedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
+      : null,
     handleToggleCurrentPartPin,
     handleToggleVendorExclusion,
     handleUnarchivePart,

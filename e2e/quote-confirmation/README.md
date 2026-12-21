@@ -5,6 +5,8 @@ controller, `useQuoteAccess`, dialog, Supabase HTTP RPC client, and strict scope
 result parsers. It does not establish SQL admission, live authentication, a real
 quote, file transfer, provider execution, payment behavior, or release readiness.
 
+The comparison case uses three synthetic offers. Its HTTP fixture holds the first write while the buyer selects a second offer, returns the saved choice on reload, and rejects a replacement. The checked row must agree with the last successful write. The test never follows a supplier link or requests a quote.
+
 ## Isolation and mocked boundaries
 
 - A synthetic authenticated client identity replaces only `useAppSession`.

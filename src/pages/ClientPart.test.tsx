@@ -2390,6 +2390,19 @@ describe("ClientPart", () => {
       queryClient.clear();
     });
 
+    it("invalidates the cached project comparison after replacing a missing choice in Parts", async () => {
+      api.fetchPartDetailByJobId.mockResolvedValue(missingSelectionDetail());
+      api.persistClientQuoteSelection.mockResolvedValueOnce("job-1");
+      const { result, queryClient } = renderPartControllerHook();
+      await waitFor(() => expect(result.current.rankedQuoteOptions.length).toBeGreaterThan(0));
+      const key = ["client-quote-workspace", "buyer-scope", ["job-1", "job-2"]];
+      queryClient.setQueryData(key, []);
+      act(() => result.current.handleSelectQuoteOption(result.current.rankedQuoteOptions[0]));
+      await waitFor(() => expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true));
+      queryClient.clear();
+    });
+
     it("never persists a selection when a preset or the sourcing toggle is applied", async () => {
       api.fetchPartDetailByJobId.mockResolvedValue(missingSelectionDetail());
       const { result, queryClient } = renderPartControllerHook();
@@ -2435,6 +2448,24 @@ describe("ClientPart", () => {
       expect(lastQuoteDecisionPanelProps?.deadline).toEqual({ date: "2026-01-15", state: "expired" });
       // The Need by input stays bound to the customer's filter, not the panel's view deadline.
       expect(screen.getByLabelText("Need by date")).toHaveValue("2026-04-15");
+    });
+
+    it("holds review until the new selection has finished saving", async () => {
+      const button = await findReviewOrderButton("offer-1");
+      fireEvent.click(screen.getByRole("button", { name: "US-only sourcing" }));
+      await waitFor(() => expect(button).toBeEnabled());
+      let finish!: () => void;
+      api.persistClientQuoteSelection.mockReturnValueOnce(new Promise<string>((resolve) => {
+        finish = () => resolve("job-1");
+      }));
+      await act(async () => {
+        const onSelect = lastQuoteDecisionPanelProps?.onSelect as (option: unknown) => void;
+        onSelect(lastQuoteDecisionPanelProps?.firstOption);
+      });
+      await waitFor(() => expect(button).toHaveAccessibleDescription("Saving quote selection…"));
+      expect(button).toBeDisabled();
+      await act(async () => finish());
+      await waitFor(() => expect(button).toBeEnabled());
     });
 
     it("rolls the selection back and keeps the error state when persisting a selection fails", async () => {
@@ -2523,7 +2554,7 @@ describe("ClientPart", () => {
   });
 
   it("renders valid imported quote options without labeling them as live adapter offers", async () => {
-    api.fetchPartDetailByJobId.mockResolvedValue(
+    const importedDetail =
       createPartDetail({
         summary: {
           ...createPartDetail().summary,
@@ -2622,8 +2653,19 @@ describe("ClientPart", () => {
             },
           ],
         },
-      }),
-    );
+      });
+    api.fetchPartDetailByJobId.mockResolvedValue(importedDetail);
+    api.persistClientQuoteSelection.mockImplementationOnce(async ({ target }) => {
+      api.fetchPartDetailByJobId.mockResolvedValue({
+        ...importedDetail,
+        publishedQuoteSelection: {
+          id: "selection-imported", organization_id: "org-1", selected_by: "user-1",
+          package_id: target.packageId, option_id: target.optionId,
+          note: null, created_at: "2026-03-20T18:25:00Z",
+        },
+      });
+      return "job-1";
+    });
 
     renderWithClient("/parts/job-1");
 
@@ -2642,7 +2684,7 @@ describe("ClientPart", () => {
     // The sourcing toggle only filters and reorders; it must not persist a hidden winner.
     expect(api.persistClientQuoteSelection).not.toHaveBeenCalled();
     expect(api.setJobSelectedVendorQuoteOffer).not.toHaveBeenCalled();
-    api.persistClientQuoteSelection.mockClear();
+    const readsBeforeSave = api.fetchPartDetailByJobId.mock.calls.length;
     await act(async () => {
       const onSelect = lastQuoteDecisionPanelProps?.onSelect as
         | ((option: unknown) => void)
@@ -2659,13 +2701,14 @@ describe("ClientPart", () => {
         },
       });
     });
-    expect(lastQuoteDecisionPanelProps?.selectedOption).toMatchObject({
+    await waitFor(() => expect(api.fetchPartDetailByJobId.mock.calls.length).toBeGreaterThan(readsBeforeSave));
+    await waitFor(() => expect(lastQuoteDecisionPanelProps?.selectedOption).toMatchObject({
       key: "published:published-option-imported-2",
       selectionTarget: {
         kind: "published_quote_option",
         optionId: "published-option-imported-2",
       },
-    });
+    }));
     expect(lastQuoteDecisionPanelProps?.activePreset).toBe("balanced_global");
     expect(api.setJobSelectedVendorQuoteOffer).not.toHaveBeenCalledWith(
       "job-1",

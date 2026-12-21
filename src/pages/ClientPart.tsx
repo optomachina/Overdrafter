@@ -103,7 +103,6 @@ import {
   filterQuoteOptionsForScope,
   getPresetMode,
   getPresetScope,
-  type ClientQuoteSelectionOption,
 } from "@/features/quotes/selection";
 import { isOrderReviewEnabled } from "@/lib/order-review-flag";
 import { cn } from "@/lib/utils";
@@ -358,6 +357,8 @@ const ClientPart = () => {
     handleApplyQuoteRequestFix,
     handleNeedByFilterChange,
     handleSelectQuoteOption,
+    isSavingQuoteSelection,
+    pendingQuoteOption,
     handleToggleCurrentPartPin,
     handleToggleVendorExclusion,
     handleUnarchivePart,
@@ -460,7 +461,6 @@ const ClientPart = () => {
   const storageScopeKey = user?.id ?? "anonymous";
   const partDeadline = usePartDeadline(partDetail?.part?.id);
 
-  const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(selectedQuoteOption?.key ?? null);
   // /assemblies/:jobId renders this page under the Assemblies destination.
   const underAssemblies = Boolean(useMatch("/assemblies/:jobId"));
   const location = useLocation();
@@ -534,15 +534,10 @@ const ClientPart = () => {
   }, [searchParams, setSearchParams, focusedPart, focusedLoading]);
 
   const hasPublishedPackage = hasPublishedQuotePackage(partDetail);
-  const validSelectedQuoteOption =
-    rankedQuoteOptions.find((option) => option.isSelectable && option.key === selectedOptionKey) ??
-    selectedQuoteOption;
-  // Keep optimistic highlighting, but review must use the persisted package choice.
-  const reviewQuoteOption = hasPublishedPackage ? selectedQuoteOption : validSelectedQuoteOption;
-
-  useEffect(() => {
-    setSelectedOptionKey(selectedQuoteOption?.key ?? null);
-  }, [selectedQuoteOption?.key]);
+  // Highlight the latest pending choice, then rely on the refreshed server
+  // selection on success or failure. Never review a choice mid-save.
+  const validSelectedQuoteOption = isSavingQuoteSelection ? pendingQuoteOption : selectedQuoteOption;
+  const reviewQuoteOption = isSavingQuoteSelection ? null : selectedQuoteOption;
 
   useEffect(() => {
     setPanelTab(null);
@@ -650,12 +645,6 @@ const ClientPart = () => {
     return handleRequestQuote(input);
   };
 
-  const handleWorkspaceOfferSelect = (option: ClientQuoteSelectionOption | null) => {
-    const persistedKey = selectedQuoteOption?.key ?? null;
-    setSelectedOptionKey(option?.key ?? null);
-    // The mutation's own error toast is the error state; only the local selection needs rolling back.
-    handleSelectQuoteOption(option, () => setSelectedOptionKey(persistedKey));
-  };
   const reviewOrderDisabledForSelection = (hasPublishedPackage || rankedQuoteOptions.length > 0) && !reviewQuoteOption;
 
   const partPresetScope = getPresetScope(activePreset);
@@ -665,9 +654,11 @@ const ClientPart = () => {
   const asMachinedLabel = asMachinedQuoteLabel(partDetail?.part?.approvedRequirement?.finish, rankedQuoteOptions);
   const reviewOrderDisabledForScope = Boolean(reviewQuoteOption) &&
     (scopedOptions.length === 0 || !scopedOptions.some((option) => option.key === reviewQuoteOption?.key));
-  const reviewOrderDisabledReason = reviewOrderDisabledForScope
-    ? "Switch to All sourcing to see your selected quote"
-    : reviewOrderDisabledForSelection ? getQuoteSelectionPrompt(hasPublishedPackage) : undefined;
+  const reviewOrderDisabledReason = isSavingQuoteSelection
+    ? "Saving quote selection…"
+    : reviewOrderDisabledForScope
+      ? "Switch to All sourcing to see your selected quote"
+      : reviewOrderDisabledForSelection ? getQuoteSelectionPrompt(hasPublishedPackage) : undefined;
 
   const applyPartPreset = (mode: "balanced" | "cheapest" | "fastest", scope: "domestic" | "global") => {
     handlePresetSelection(buildScopedPreset(mode, scope));
@@ -1115,7 +1106,7 @@ const ClientPart = () => {
         options={rankedQuoteOptions}
         selectedOption={validSelectedQuoteOption}
         previousSelectionUnavailable={previousQuoteSelectionUnavailable}
-        onSelect={handleWorkspaceOfferSelect}
+        onSelect={handleSelectQuoteOption}
         requestedByDate={quoteViewRequestedByDate}
         quoteDataStatus={quoteDataStatus}
         quoteDataMessage={quoteDataMessage}
@@ -1142,7 +1133,11 @@ const ClientPart = () => {
             status: quote.status,
           })),
         }}
-        headerActions={isOrderReviewEnabled() && reviewOrderDisabledReason ? (
+        headerActions={isSavingQuoteSelection ? (
+          <span role="status" id="review-order-disabled-reason" className="text-sm text-muted-foreground">
+            {reviewOrderDisabledReason}
+          </span>
+        ) : isOrderReviewEnabled() && reviewOrderDisabledReason ? (
           // Review order lives in the page header; its reason stays beside the selection it explains.
           <span id="review-order-disabled-reason" className="text-sm text-muted-foreground">
             {reviewOrderDisabledReason}

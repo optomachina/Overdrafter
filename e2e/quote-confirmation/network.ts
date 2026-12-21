@@ -10,6 +10,7 @@ const cors = { "access-control-allow-origin": ORIGIN };
 /** This ledger models only HTTP responses, NOT real SQL admission or worker execution. */
 export class QuoteBrowserBackend {
   readonly calls: RpcCall[] = [];
+  selection: { id: string; hold?: Promise<void>; reject?: boolean } | null = null;
   readonly forbidden: string[] = [];
   readonly pageErrors: string[] = [];
   readonly committed = new Map<string, Record<string, unknown>>();
@@ -56,6 +57,9 @@ export class QuoteBrowserBackend {
         this.forbidden.push(`off-origin:${url.origin}`);
         return route.abort("blockedbyclient");
       }
+      if (this.selection && request.method() === "GET" && url.pathname === "/synthetic/selection") {
+        return this.json(route, this.selection.id);
+      }
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
         if (request.method() !== "POST") return this.denyUnexpected(route);
         const name = url.pathname.slice("/rest/v1/rpc/".length);
@@ -95,6 +99,17 @@ export class QuoteBrowserBackend {
   }
   private async respond(route: Route, name: string, input: Record<string, unknown>) {
     switch (name) {
+      case "api_set_job_selected_vendor_quote_offer": {
+        const id = input.p_vendor_quote_offer_id;
+        if (!this.selection || input.p_job_id !== ID.job || typeof id !== "string" ||
+            !["economy", "standard", "expedite"].includes(id)) return this.denyUnexpected(route);
+        const hold = this.selection.hold;
+        this.selection.hold = undefined;
+        await hold;
+        if (this.selection.reject) return this.denial(route, "Quote choice was rejected");
+        this.selection.id = id;
+        return this.json(route, ID.job);
+      }
       case "user_can_edit_job":
         if (input.p_job_id !== ID.job) return this.denyUnexpected(route);
         // The signed-in synthetic customer created this job.
