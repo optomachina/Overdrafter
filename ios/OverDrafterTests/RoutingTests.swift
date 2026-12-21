@@ -242,6 +242,97 @@ final class RoutingTests: XCTestCase {
         }
     }
 
+    func testSimultaneousExportsKeepTheSTEPNameAndSeparateBytes() throws {
+        let name = "Bracket + Rev B.step"
+        let first = try WorkspaceDownload(suggestedFilename: name)
+        defer { first.discard() }
+        let second = try WorkspaceDownload(suggestedFilename: name)
+        defer { second.discard() }
+
+        XCTAssertEqual(first.url.lastPathComponent, name)
+        XCTAssertEqual(second.url.lastPathComponent, name)
+        let firstDirectory = first.url.deletingLastPathComponent()
+        let secondDirectory = second.url.deletingLastPathComponent()
+        XCTAssertNotEqual(firstDirectory, secondDirectory)
+        let original = Data("ISO-10303-21;\n/* first */\nEND-ISO-10303-21;".utf8)
+        let replacement = Data("ISO-10303-21;\n/* second */\nEND-ISO-10303-21;".utf8)
+        try original.write(to: first.url, options: .withoutOverwriting)
+        try replacement.write(to: second.url, options: .withoutOverwriting)
+        XCTAssertEqual(try Data(contentsOf: first.url), original)
+        first.discard()
+        first.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: firstDirectory.path))
+        XCTAssertEqual(try Data(contentsOf: second.url), replacement)
+        second.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: secondDirectory.path))
+    }
+
+    func testDownloadNamesCannotEscapeTheOwnedDirectory() throws {
+        for name in ["", ".", "..", "../outside/part.step", "a\\b.step", "a\u{0}b.step"] {
+            let item = try WorkspaceDownload(suggestedFilename: name)
+            defer { item.discard() }
+            let directory = item.url.standardizedFileURL.deletingLastPathComponent()
+            XCTAssertEqual(directory.deletingLastPathComponent().standardizedFileURL.path,
+                           FileManager.default.temporaryDirectory.standardizedFileURL.path)
+            XCTAssertTrue(directory.lastPathComponent.hasPrefix("OverDrafter-"))
+            XCTAssertFalse(item.url.lastPathComponent.contains("\\"))
+            XCTAssertFalse(item.url.lastPathComponent.contains("\u{0}"))
+            try Data("test".utf8).write(to: item.url, options: .withoutOverwriting)
+        }
+    }
+
+    @MainActor
+    func testIndependentWorkspacesObserveSharedStorageChanges() async throws {
+        // A fresh test origin on the real app data store. Never use a session key.
+        var origin = try XCTUnwrap(URLComponents(string: fixtureOrigin))
+        origin.host = "\(UUID().uuidString.lowercased()).workspace.invalid"
+        let shell = AppShellState(configuration: AppConfiguration(
+            baseURL: try XCTUnwrap(origin.url), allowsInsecureLocalhost: false
+        ))
+        let first = shell.workspaceURL(for: .parts)
+        let second = shell.workspaceURL(for: .quotes)
+        XCTAssertNotEqual(first.path, second.path)
+        let writerDelegate = FixtureNavigation(expectedURL: first)
+        let readerDelegate = FixtureNavigation(expectedURL: second)
+        let session = WebWorkspaceSession.shared
+        let writer = WKWebView(frame: .zero, configuration: session.makeConfiguration())
+        let reader = WKWebView(frame: .zero, configuration: session.makeConfiguration())
+        XCTAssertTrue(writer.configuration.websiteDataStore === reader.configuration.websiteDataStore)
+        writer.navigationDelegate = writerDelegate
+        reader.navigationDelegate = readerDelegate
+        defer {
+            writer.stopLoading()
+            reader.stopLoading()
+            XCTAssertTrue(writer.navigationDelegate === writerDelegate)
+            XCTAssertTrue(reader.navigationDelegate === readerDelegate)
+        }
+
+        let document = """
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+            <script>
+              const key = 'ovd-test-workspace';
+              const read = () => localStorage.getItem(key) ?? 'empty';
+              window.addEventListener('storage', event => {
+                if (event.key === key) document.title = read();
+              });
+              document.title = read();
+            </script>
+            """
+        let ready = NSPredicate(format: "title == %@", "empty")
+        let writerLoaded = expectation(for: ready, evaluatedWith: writer)
+        let readerLoaded = expectation(for: ready, evaluatedWith: reader)
+        writer.loadHTMLString(document, baseURL: first)
+        reader.loadHTMLString(document, baseURL: second)
+        await fulfillment(of: [writerLoaded, readerLoaded], timeout: 15)
+        for value in ["first", "empty", "second", "empty"] {
+            let observed = expectation(for: NSPredicate(format: "title == %@", value), evaluatedWith: reader)
+            let script = value == "empty" ? "localStorage.removeItem(key)" : "localStorage.setItem(key, '\(value)')"
+            _ = try await writer.evaluateJavaScript(script + "; true")
+            await fulfillment(of: [observed], timeout: 5)
+            XCTAssertEqual(reader.title, value)
+        }
+    }
+
     @MainActor
     func testWebKitOpensTheEncodedPartAndRevision() async throws {
         let shell = AppShellState(configuration: AppConfiguration(
