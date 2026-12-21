@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { test, expect } from "../test";
 import { revokeFriendsReleaseAccess, seedFriendsReleasePart } from "./friends-release-seed.mjs";
 
@@ -202,7 +202,7 @@ test.describe("friends release golden journey (OVD-1011)", () => {
       return choice;
     });
 
-    await test.step("7. Restore the saved offer and replace it without changing the default filter", async () => {
+    const international = await test.step("7. Restore the saved offer and replace it without changing the default filter", async () => {
       const selected = panel.locator('tr[data-quote-key][aria-selected="true"]');
       const usOnly = panel.getByRole("button", { name: "US-only sourcing" });
       await reloadChoice(page, domestic);
@@ -227,9 +227,85 @@ test.describe("friends release golden journey (OVD-1011)", () => {
       await expect(selected).toHaveAttribute("data-quote-key", `published:${replacement.option_id}`);
       await expect(selected).toContainText("Fixture INTL");
       expect(selectionWrites).toEqual([domestic.option_id, replacement.option_id]);
+      return replacement;
     });
 
-    await test.step("8. No order or checkout controls anywhere visited", async () => {
+    await test.step("8. Hold a US save and replace it before the database answers", async () => {
+      const rpc = "http://127.0.0.1:54321/rest/v1/rpc/api_select_quote_option";
+      const selected = panel.locator('tr[data-quote-key][aria-selected="true"]');
+      const usOnly = panel.getByRole("button", { name: "US-only sourcing" });
+      const saving = panel.getByText("Saving quote selection…", { exact: true });
+      const previous = [domestic.option_id, international.option_id];
+      const timeline: string[] = [];
+      page.on("request", (request) => {
+        if (request.url() === rpc && request.method() === "POST") {
+          timeline.push(`write:${request.postDataJSON().p_option_id}`);
+        }
+      });
+      page.on("response", (response) => {
+        if (response.url() === rpc && response.request().method() === "POST") {
+          timeline.push(`reply:${response.request().postDataJSON().p_option_id}`);
+        }
+      });
+      const received = (optionId: string) => page.waitForResponse((response) =>
+        response.url() === rpc && response.request().method() === "POST" &&
+        response.request().postDataJSON().p_option_id === optionId);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      // Delay only the transport. Both writes still go through the existing
+      // loopback guard and must get a real response from the seeded stack.
+      const delay = async (route: Route) => {
+        if (route.request().method() === "POST") await held;
+        await route.fallback();
+      };
+      await page.route(rpc, delay);
+      try {
+        await rows.filter({ hasText: "Fixture US" }).getByRole("cell").first().click();
+        await expect.poll(() => selectionWrites.slice()).toEqual([...previous, domestic.option_id]);
+        await expect(saving).toBeVisible();
+        await expect(selected).toHaveAttribute("data-quote-key", `published:${domestic.option_id}`);
+        await rows.filter({ hasText: "Fixture INTL" }).press("Enter");
+        await expect(selected).toHaveAttribute("data-quote-key", `published:${international.option_id}`);
+        await expect(saving).toBeVisible();
+        expect(selectionWrites).toEqual([...previous, domestic.option_id]);
+        const responses = Promise.all([received(domestic.option_id), received(international.option_id)]);
+        release();
+        const [first, last] = await responses;
+        expect(timeline).toEqual([
+          `write:${domestic.option_id}`, `reply:${domestic.option_id}`,
+          `write:${international.option_id}`, `reply:${international.option_id}`,
+        ]);
+        expect(first.ok()).toBe(true);
+        expect(last.ok()).toBe(true);
+        expect(first.request().postDataJSON().p_package_id).toBe(domestic.package_id);
+        expect(last.request().postDataJSON().p_package_id).toBe(international.package_id);
+        const firstId = await first.json();
+        const lastId = await last.json();
+        expect(new Set([domestic.id, international.id, firstId, lastId]).size).toBe(4);
+        await expect(saving).toHaveCount(0);
+        await expect(page.getByText("Selected quote updated.", { exact: true })).toBeVisible();
+
+        // The final offer was also selected before this pair. Only a new
+        // selection ID proves this replacement survived the reload.
+        const finalChoice = { ...international, id: lastId };
+        await reloadChoice(page, finalChoice);
+        await expect(usOnly).toHaveAttribute("aria-pressed", "true");
+        await expect(selected).toHaveCount(0);
+        await usOnly.click();
+        await expect(selected).toHaveAttribute("data-quote-key", `published:${international.option_id}`);
+        await reloadChoice(page, finalChoice);
+        await expect(usOnly).toHaveAttribute("aria-pressed", "true");
+        await expect(rows).toHaveCount(1);
+        await expect(rows).toContainText("Fixture US");
+        await expect(selected).toHaveCount(0);
+        expect(selectionWrites).toEqual([...previous, ...previous]);
+      } finally {
+        release();
+        await page.unroute(rpc, delay);
+      }
+    });
+
+    await test.step("9. No order or checkout controls anywhere visited", async () => {
       await noCommerce(page);
       await page.getByRole("button", { name: /open account menu/i }).click();
       await noCommerce(page);
