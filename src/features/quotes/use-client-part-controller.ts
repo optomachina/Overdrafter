@@ -413,11 +413,9 @@ export function useClientPartController(
     ...workspaceDetailQueryOptions,
   });
   const resolvedJobId = partRouteQuery.data?.jobId ?? null;
+  const detailKey = workspaceQueryKeys.partDetail(resolvedJobId ?? "", workspaceAccessScope);
   const partDetailQuery = useQuery({
-    queryKey: workspaceQueryKeys.partDetail(
-      resolvedJobId ?? "",
-      workspaceAccessScope,
-    ),
+    queryKey: detailKey,
     queryFn: () => fetchPartDetailByJobId(resolvedJobId ?? ""),
     enabled: Boolean(user) && Boolean(resolvedJobId),
     retry: false,
@@ -652,17 +650,19 @@ export function useClientPartController(
         },
       });
     },
-    onSuccess: async () => {
+    onSettled: async (_result, error) => {
+      // A lost response can follow a committed write. Read back on both paths.
       await invalidateClientWorkspaceQueries(queryClient, {
         jobId: canonicalJobId,
         clientQuoteWorkspaceJobIds: canonicalJobId ? [canonicalJobId] : [],
       });
-      if (queryClient.isMutating({ mutationKey: selectionKey }) === 1) {
+      const read = queryClient.getQueryState(detailKey);
+      if (error) {
+        toast.error(error.message || "Failed to update selected quote.");
+      } else if (read?.status === "success" && !read.isInvalidated &&
+          queryClient.isMutating({ mutationKey: selectionKey }) === 1) {
         toast.success("Selected quote updated.");
       }
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || "Failed to update selected quote.");
     },
   });
 
@@ -1204,10 +1204,20 @@ export function useClientPartController(
     sourcingCandidates,
     sourcingResult,
   ]);
+  // Invalidation can resolve with old data after a failed or paused refetch.
+  // Hide every handoff, including row links and the expandable source facts.
+  const quoteSelectionNeedsRefresh = partDetailQuery.isRefetchError || partDetailQuery.isPaused ||
+    (partDetailQuery.isFetching && Boolean(queryClient.getQueryState(detailKey)?.isInvalidated));
+  const holdLinks = Boolean(pendingSelection) || quoteSelectionNeedsRefresh;
+  const comparisonOptions = useMemo(
+    () => holdLinks ? rankedQuoteOptions.map((option) => ({ ...option, quoteUrl: null })) : rankedQuoteOptions,
+    [holdLinks, rankedQuoteOptions],
+  );
   const {
-    selectedOption: selectedQuoteOption,
+    selectedOption: storedOption,
     previousSelectionUnavailable: previousQuoteSelectionUnavailable,
-  } = resolveWorkspaceStoredQuoteSelection(rankedQuoteOptions, partDetail);
+  } = resolveWorkspaceStoredQuoteSelection(comparisonOptions, partDetail);
+  const selectedQuoteOption = quoteSelectionNeedsRefresh ? null : storedOption;
   const eligibleQuoteCount = rankedQuoteOptions.filter((option) => option.eligible).length;
   const revisionOptions = useMemo(() => {
     if (!summary) {
@@ -2112,8 +2122,9 @@ export function useClientPartController(
     handleNeedByFilterChange,
     handleSelectQuoteOption,
     isSavingQuoteSelection: Boolean(pendingSelection),
+    quoteSelectionNeedsRefresh,
     pendingQuoteOption: pendingSelection
-      ? rankedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
+      ? comparisonOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
       : null,
     handleToggleCurrentPartPin,
     handleToggleVendorExclusion,
@@ -2146,7 +2157,7 @@ export function useClientPartController(
     quoteDataStatus,
     quoteDiagnostics,
     quoteQuantityInput,
-    rankedQuoteOptions,
+    rankedQuoteOptions: comparisonOptions,
     removeJobMutation,
     requestQuantities,
     requestQuoteMutation,

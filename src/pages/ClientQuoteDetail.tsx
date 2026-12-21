@@ -454,6 +454,10 @@ const ClientQuoteDetail = () => {
         headerActions={
           controller.isSavingQuoteSelection ? (
             <span role="status" className="text-sm text-muted-foreground">Saving quote selection…</span>
+          ) : controller.quoteSelectionNeedsRefresh ? (
+            <Button type="button" variant="outline" onClick={() => void controller.partDetailQuery.refetch()}>
+              Refresh to verify the saved quote.
+            </Button>
           ) : vendorPurchasingLink ? (
             <Button asChild variant="outline" className="rounded-[4px]">
               <a href={vendorPurchasingLink.url} target="_blank" rel="noopener noreferrer">

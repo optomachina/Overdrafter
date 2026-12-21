@@ -358,6 +358,7 @@ const ClientPart = () => {
     handleNeedByFilterChange,
     handleSelectQuoteOption,
     isSavingQuoteSelection,
+    quoteSelectionNeedsRefresh,
     pendingQuoteOption,
     handleToggleCurrentPartPin,
     handleToggleVendorExclusion,
@@ -656,9 +657,11 @@ const ClientPart = () => {
     (scopedOptions.length === 0 || !scopedOptions.some((option) => option.key === reviewQuoteOption?.key));
   const reviewOrderDisabledReason = isSavingQuoteSelection
     ? "Saving quote selection…"
-    : reviewOrderDisabledForScope
-      ? "Switch to All sourcing to see your selected quote"
-      : reviewOrderDisabledForSelection ? getQuoteSelectionPrompt(hasPublishedPackage) : undefined;
+    : quoteSelectionNeedsRefresh
+      ? "Refresh to verify the saved quote."
+      : reviewOrderDisabledForScope
+        ? "Switch to All sourcing to see your selected quote"
+        : reviewOrderDisabledForSelection ? getQuoteSelectionPrompt(hasPublishedPackage) : undefined;
 
   const applyPartPreset = (mode: "balanced" | "cheapest" | "fastest", scope: "domestic" | "global") => {
     handlePresetSelection(buildScopedPreset(mode, scope));
@@ -1133,7 +1136,10 @@ const ClientPart = () => {
             status: quote.status,
           })),
         }}
-        headerActions={isSavingQuoteSelection ? (
+        headerActions={quoteSelectionNeedsRefresh && !isSavingQuoteSelection ? (
+          <Button type="button" variant="outline" id="review-order-disabled-reason"
+            onClick={() => void partDetailQuery.refetch()}>{reviewOrderDisabledReason}</Button>
+        ) : isSavingQuoteSelection ? (
           <span role="status" id="review-order-disabled-reason" className="text-sm text-muted-foreground">
             {reviewOrderDisabledReason}
           </span>

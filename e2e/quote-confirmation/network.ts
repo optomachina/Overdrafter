@@ -10,7 +10,7 @@ const cors = { "access-control-allow-origin": ORIGIN };
 /** This ledger models only HTTP responses, NOT real SQL admission or worker execution. */
 export class QuoteBrowserBackend {
   readonly calls: RpcCall[] = [];
-  selection: { id: string; hold?: Promise<void>; reject?: boolean } | null = null;
+  selection: { id: string; hold?: Promise<void>; reject?: boolean; failRead?: boolean } | null = null;
   readonly forbidden: string[] = [];
   readonly pageErrors: string[] = [];
   readonly committed = new Map<string, Record<string, unknown>>();
@@ -58,6 +58,7 @@ export class QuoteBrowserBackend {
         return route.abort("blockedbyclient");
       }
       if (this.selection && request.method() === "GET" && url.pathname === "/synthetic/selection") {
+        if (this.selection.failRead) return this.json(route, null, 503);
         return this.json(route, this.selection.id);
       }
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
