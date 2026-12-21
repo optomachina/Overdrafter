@@ -332,7 +332,7 @@ function parseLeadTimeField(value: number | string | null | undefined): ParsedNu
     : { value: null, reason: "invalid_lead_time_format" };
 }
 
-function buildExcludedReasonCounts(
+export function buildExcludedReasonCounts(
   excludedOffers: QuoteDiagnostics["excludedOffers"],
 ): QuoteDiagnostics["excludedReasonCounts"] {
   const reasonCounts = new Map<QuotePlotExclusionReason, number>();

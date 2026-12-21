@@ -5,6 +5,7 @@ import metadataFixture from "@/features/quotes/client-part-metadata-projection.f
 import { normalizeClientPartMetadata } from "@/features/quotes/utils";
 import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
 import {
+  buildClientComparisonDiagnostics,
   buildClientQuoteComparisonOptions,
   SERVER_ACCEPTS_NATIVE_DERIVED_STEP,
   setNativeDerivedStepOverrideForTest,
@@ -17,6 +18,7 @@ import type {
   ClientExtractionLifecycle,
   PartAggregate,
   PublishedQuoteOptionRecord,
+  QuoteDiagnostics,
   VendorCapabilityProfileRecord,
 } from "@/features/quotes/types";
 import type { VendorName } from "@/integrations/supabase/types";
@@ -112,12 +114,65 @@ describe("buildClientQuoteComparisonOptions", () => {
     created_at: "2026-03-02T00:00:00Z",
   } satisfies PublishedQuoteOptionRecord;
 
+  const unavailable = {
+    vendorKey: candidate.vendorKey, vendorQuoteResultId: candidate.vendorQuoteResultId,
+    offerId: candidate.persistedOfferId, offerKey: "lane", supplier: candidate.supplier,
+    laneLabel: "Estimator label", reasons: ["missing_unit_price"],
+  } satisfies QuoteDiagnostics["excludedOffers"][number];
+  const raw: QuoteDiagnostics = {
+    rawQuoteRowCount: 2, rawOfferCount: 3, plottableOfferCount: 0, excludedOfferCount: 3,
+    excludedOffers: [
+      unavailable,
+      { ...unavailable, offerId: "another-offer", reasons: ["invalid_lead_time_format"] },
+      { ...unavailable, vendorQuoteResultId: "other-result" },
+    ],
+    excludedReasonCounts: [
+      { reason: "missing_unit_price", count: 2 },
+      { reason: "invalid_lead_time_format", count: 1 },
+    ],
+  };
+
+  it("shows only errors tied to both the published result and offer, under the buyer label", () => {
+    const visible = buildClientComparisonDiagnostics(raw, { publishedQuoteOptions: [publishedOption] });
+    expect(visible.excludedOffers).toEqual([{ ...unavailable, laneLabel: "Lowest Cost" }]);
+    expect(visible.excludedOfferCount).toBe(1);
+    expect(visible.excludedReasonCounts).toEqual([{ reason: "missing_unit_price", count: 1 }]);
+    expect(raw.excludedOffers).toHaveLength(3);
+    expect(raw.excludedOffers[0].laneLabel).toBe("Estimator label");
+  });
+
+  it("keeps ordinary pre-publication diagnostics but hides unmatched or missing package sources", () => {
+    expect(buildClientComparisonDiagnostics(raw, { publishedQuoteOptions: [] })).toBe(raw);
+    for (const item of [
+      { publishedQuoteOptions: [{ ...publishedOption, source_vendor_quote_offer_id: "unrelated" }] },
+      { publishedQuotePackageId: "package" },
+      { publishedQuotePackageId: "other", publishedQuoteOptions: [publishedOption] },
+    ]) {
+      expect(buildClientComparisonDiagnostics(raw, item)).toMatchObject({
+        excludedOffers: [], excludedOfferCount: 0, excludedReasonCounts: [],
+      });
+    }
+  });
+
   it("requires a published selection even when an old pointer matches a package source", () => {
     const options = buildClientQuoteComparisonOptions({ candidates: [candidate], liveOfferKeys: new Set(), publishedOptions: [publishedOption], requestedByDate: null });
     const item = { ...createClientQuoteWorkspaceItemFixture(), publishedQuoteOptions: [publishedOption], publishedQuoteSelection: null };
     item.job.selected_vendor_quote_offer_id = candidate.persistedOfferId;
     expect(resolveWorkspaceStoredQuoteSelection(options, item)).toEqual({ selectedOption: null, previousSelectionUnavailable: false });
     expect(resolveWorkspaceStoredQuoteSelection([], item)).toEqual({ selectedOption: null, previousSelectionUnavailable: false });
+  });
+
+  it("never falls back to live prices or an old choice while the new package has no options", () => {
+    const item = createClientQuoteWorkspaceItemFixture();
+    item.job.selected_vendor_quote_offer_id = candidate.persistedOfferId;
+    item.publishedQuotePackageId = "new-package";
+    expect(resolveWorkspaceStoredQuoteSelection([candidate], item).selectedOption).toBeNull();
+    for (const publishedOptions of [[], [publishedOption]]) {
+      expect(buildClientQuoteComparisonOptions({
+        candidates: [candidate], liveOfferKeys: new Set([candidate.key]), publishedOptions,
+        publishedPackageId: item.publishedQuotePackageId, requestedByDate: null,
+      })).toEqual([]);
+    }
   });
 
   it("keeps the legacy selection before publication", () => {

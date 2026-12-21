@@ -2,6 +2,7 @@ import { addBusinessDays, format, isValid, parseISO, startOfDay } from "date-fns
 import { scoreCapabilityMatch } from "@/features/quotes/scoring";
 import {
   buildClientQuoteSelectionOptions,
+  buildExcludedReasonCounts,
   buildVendorLabelMap,
   resolveStoredQuoteSelection,
   resolveOfferFixedDeliveryDate,
@@ -11,6 +12,7 @@ import type {
   ClientQuoteWorkspaceItem,
   PartAggregate,
   PublishedQuoteOptionRecord,
+  QuoteDiagnostics,
   VendorCapabilityProfileRecord,
 } from "@/features/quotes/types";
 import { getVendorDisplayName } from "@/features/quotes/vendor-colors";
@@ -268,6 +270,7 @@ export function buildClientQuoteComparisonOptions(input: {
   candidates: readonly ClientQuoteSelectionOption[];
   liveOfferKeys: ReadonlySet<string>;
   publishedOptions: readonly PublishedQuoteOptionRecord[];
+  publishedPackageId?: string | null;
   requestedByDate: string | null;
 }): ClientQuoteSelectionOption[] {
   const candidatesByPersistedOfferId = new Map(
@@ -276,6 +279,7 @@ export function buildClientQuoteComparisonOptions(input: {
     ),
   );
   const publishedCandidates = input.publishedOptions.flatMap((publishedOption) => {
+    if (input.publishedPackageId && publishedOption.package_id !== input.publishedPackageId) return [];
     const sourceOfferId = publishedOption.source_vendor_quote_offer_id;
     if (!sourceOfferId) {
       return [];
@@ -314,22 +318,50 @@ export function buildClientQuoteComparisonOptions(input: {
     ];
   });
 
-  if (input.publishedOptions.length > 0) {
+  if (input.publishedPackageId || input.publishedOptions.length > 0) {
     return publishedCandidates;
   }
 
   return input.candidates.filter((candidate) => input.liveOfferKeys.has(candidate.key));
 }
 
-type WorkspaceSelectionState = Pick<
+type WorkspacePublication = Pick<
   ClientQuoteWorkspaceItem,
-  "job" | "publishedQuoteOptions" | "publishedQuoteSelection"
+  "publishedQuotePackageId" | "publishedQuoteOptions" | "publishedQuoteSelection"
 >;
+type WorkspaceSelectionState = Pick<ClientQuoteWorkspaceItem, "job"> & WorkspacePublication;
 
-export function hasPublishedQuotePackage(
-  item: Pick<WorkspaceSelectionState, "publishedQuoteOptions" | "publishedQuoteSelection"> | null | undefined,
-) {
-  return Boolean(item?.publishedQuoteOptions?.length || item?.publishedQuoteSelection);
+export function currentPackageId(item: WorkspacePublication | null | undefined) {
+  return item?.publishedQuotePackageId ?? item?.publishedQuoteSelection?.package_id ?? null;
+}
+
+export function hasPublishedQuotePackage(item: WorkspacePublication | null | undefined) {
+  return Boolean(currentPackageId(item) || item?.publishedQuoteOptions?.length || item?.publishedQuoteSelection);
+}
+
+// Unavailable rows and the counts explaining them belong to the buyer's
+// package too. Keep the raw diagnostics separate for ingestion checks.
+export function buildClientComparisonDiagnostics(
+  diagnostics: QuoteDiagnostics,
+  item: WorkspacePublication | null | undefined,
+): QuoteDiagnostics {
+  if (!hasPublishedQuotePackage(item)) return diagnostics;
+  const packageId = currentPackageId(item);
+
+  const excludedOffers = diagnostics.excludedOffers.flatMap((offer) => {
+    const published = offer.offerId && item?.publishedQuoteOptions?.find((option) =>
+      (!packageId || option.package_id === packageId) &&
+      option.source_vendor_quote_id === offer.vendorQuoteResultId &&
+      option.source_vendor_quote_offer_id === offer.offerId,
+    );
+    return published ? [{ ...offer, laneLabel: published.label }] : [];
+  });
+  return {
+    ...diagnostics,
+    excludedOffers,
+    excludedOfferCount: excludedOffers.length,
+    excludedReasonCounts: buildExcludedReasonCounts(excludedOffers),
+  };
 }
 
 export function getQuoteSelectionPrompt(hasPublishedPackage: boolean) {
@@ -384,6 +416,7 @@ function resolveWorkspaceSelection(
   const options = buildClientQuoteComparisonOptions({
     candidates,
     liveOfferKeys: liveOfferKeysOf(candidates),
+    publishedPackageId: currentPackageId(item),
     publishedOptions,
     requestedByDate,
   });

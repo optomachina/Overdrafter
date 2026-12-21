@@ -1945,6 +1945,26 @@ describe("quotes api helpers", () => {
     expect(supabaseMock.serviceRequestLineItemsEqScope).toHaveBeenCalledWith("scope", "part");
   });
 
+  it("retains the latest package identity while its options and selection are empty", async () => {
+    mockClientQuoteWorkspaceScaffolding([]);
+    supabaseMock.quoteRequestsOrder
+      .mockImplementationOnce(() => supabaseMock.quoteRequestsQuery)
+      .mockResolvedValueOnce({ data: [], error: null });
+    supabaseMock.serviceRequestLineItemsOrder
+      .mockImplementationOnce(() => supabaseMock.serviceRequestLineItemsQuery)
+      .mockResolvedValueOnce({ data: [], error: null });
+    supabaseMock.publishedPackagesOrder.mockResolvedValueOnce({
+      data: [{ id: "new-package", job_id: "job-1", published_at: "2026-03-03T11:00:00Z" }],
+      error: null,
+    });
+    supabaseMock.publishedOptionsOrder.mockResolvedValueOnce({ data: [], error: null });
+    supabaseMock.clientSelectionsOrder.mockResolvedValueOnce({ data: [], error: null });
+    const [item] = await fetchClientQuoteWorkspaceByJobIds(["job-1"]);
+    expect(item).toMatchObject({
+      publishedQuotePackageId: "new-package", publishedQuoteOptions: [], publishedQuoteSelection: null,
+    });
+  });
+
   it("attaches the latest published options and counts only their total-only manual sources", async () => {
     mockClientQuoteWorkspaceScaffolding([{
       id: "quote-1", quote_run_id: "run-latest", organization_id: "org-1", part_id: "part-1",

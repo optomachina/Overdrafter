@@ -546,6 +546,7 @@ export async function fetchClientQuoteWorkspaceByJobIds(
         files: jobFiles,
         summary: summariesByJobId.get(jobId) ?? null,
         part: partWithRelations,
+        publishedQuotePackageId: publishedPackage?.id ?? null,
         publishedQuoteOptions,
         publishedQuoteSelection: publishedPackage
           ? latestPublishedSelectionByPackageId.get(publishedPackage.id) ?? null
@@ -729,6 +730,7 @@ export async function fetchPartDetailByJobId(jobId: string): Promise<PartDetailA
     files: workspaceItem.files,
     summary,
     packages: [],
+    publishedQuotePackageId: workspaceItem.publishedQuotePackageId ?? null,
     publishedQuoteOptions: workspaceItem.publishedQuoteOptions ?? [],
     publishedQuoteSelection: workspaceItem.publishedQuoteSelection ?? null,
     part: workspaceItem.part ?? null,

@@ -111,6 +111,8 @@ import {
 } from "@/features/quotes/selection";
 import { logQuoteFetchDiagnostics } from "@/features/quotes/quote-chart-diagnostics";
 import {
+  currentPackageId,
+  buildClientComparisonDiagnostics,
   buildClientQuoteComparisonOptions,
   buildClientSourcingResult,
   type NativeConversionStatus,
@@ -1132,7 +1134,10 @@ export function useClientPartController(
   );
   const quoteSelectionResult = useExpiringQuoteResults(buildPartQuotes).part;
   const quoteOptions = quoteSelectionResult.options;
-  const quoteDiagnostics = quoteSelectionResult.diagnostics;
+  const quoteDiagnostics = useMemo(
+    () => buildClientComparisonDiagnostics(quoteSelectionResult.diagnostics, partDetail),
+    [quoteSelectionResult.diagnostics, partDetail],
+  );
   const quoteDataStatus: QuoteDataStatus =
     partDetail?.quoteDataStatus === "schema_unavailable"
       ? "schema_unavailable"
@@ -1194,6 +1199,7 @@ export function useClientPartController(
       vendorCapabilityProfilesQuery.isPending,
     ],
   );
+  const packageId = currentPackageId(partDetail);
   const rankedQuoteOptions = useMemo(() => {
     const liveOfferKeys = new Set(
       sourcingResult?.outcome === "live_offers_available"
@@ -1204,10 +1210,12 @@ export function useClientPartController(
     return buildClientQuoteComparisonOptions({
       candidates: sourcingCandidates,
       liveOfferKeys,
+      publishedPackageId: packageId,
       publishedOptions: partDetail?.publishedQuoteOptions ?? [],
       requestedByDate: quoteViewRequestedByDate,
     });
   }, [
+    packageId,
     partDetail?.publishedQuoteOptions,
     quoteViewRequestedByDate,
     sourcingCandidates,
@@ -1295,7 +1303,7 @@ export function useClientPartController(
       quoteDataStatus,
       quoteDataMessage,
       rawQuoteRows: partDetail?.part?.vendorQuotes ?? [],
-      diagnostics: quoteDiagnostics,
+      diagnostics: quoteSelectionResult.diagnostics,
     });
   }, [
     partDetail?.job.organization_id,
@@ -1303,7 +1311,7 @@ export function useClientPartController(
     partDetail?.part?.vendorQuotes,
     quoteDataMessage,
     quoteDataStatus,
-    quoteDiagnostics,
+    quoteSelectionResult.diagnostics,
   ]);
 
   useEffect(() => {

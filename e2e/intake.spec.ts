@@ -660,6 +660,8 @@ test.describe("manual quote persistence", () => {
         await expect(rows).toHaveCount(0);
         await panel.getByRole("button", { name: "Show all sourcing", exact: true }).click();
         await expect(rows).toHaveCount(2);
+        // Disabled rows do not carry a quote key. Count them too.
+        await expect(panel.getByTestId("quote-vendor-table").locator("tbody tr")).toHaveCount(2);
         for (const option of options) {
           const total = `$${option.published_price_usd.toFixed(2)}`;
           const row = panel.locator(`tr[data-quote-key="published:${option.id}"]`);

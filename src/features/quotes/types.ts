@@ -852,6 +852,7 @@ export type PartDetailAggregate = {
   files: JobFileRecord[];
   summary: JobPartSummary | null;
   packages: PublishedQuotePackageRecord[];
+  publishedQuotePackageId?: string | null;
   publishedQuoteOptions?: PublishedQuoteOptionRecord[];
   publishedQuoteSelection?: ClientSelectionRecord | null;
   part: PartAggregate | null;
@@ -902,6 +903,7 @@ export type ClientQuoteWorkspaceItem = {
   files: JobFileRecord[];
   summary: JobPartSummary | null;
   part: PartAggregate | null;
+  publishedQuotePackageId?: string | null;
   publishedQuoteOptions?: PublishedQuoteOptionRecord[];
   publishedQuoteSelection?: ClientSelectionRecord | null;
   quoteDataStatus: QuoteDataStatus;

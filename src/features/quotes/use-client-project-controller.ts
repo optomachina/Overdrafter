@@ -101,6 +101,8 @@ import {
 } from "@/features/quotes/selection";
 import { logQuoteFetchDiagnostics } from "@/features/quotes/quote-chart-diagnostics";
 import {
+  currentPackageId,
+  buildClientComparisonDiagnostics,
   buildClientQuoteComparisonOptions,
   buildClientSourcingResult,
   resolveWorkspaceSelectionIds,
@@ -488,6 +490,7 @@ export function useClientProjectController() {
               options: buildClientQuoteComparisonOptions({
                 candidates: result.options,
                 liveOfferKeys,
+                publishedPackageId: currentPackageId(workspaceItemsByJobId.get(jobId)),
                 publishedOptions:
                   workspaceItemsByJobId.get(jobId)?.publishedQuoteOptions ?? [],
                 requestedByDate:
@@ -615,9 +618,13 @@ export function useClientProjectController() {
   const focusedSourcingResult = focusedJob
     ? sourcingResultsByJobId[focusedJob.id] ?? null
     : null;
-  const focusedQuoteDiagnostics = focusedJob
+  const rawFocusedDiagnostics = focusedJob
     ? quoteDiagnosticsByJobId[focusedJob.id] ?? focusedWorkspaceItem?.quoteDiagnostics ?? EMPTY_QUOTE_DIAGNOSTICS
     : EMPTY_QUOTE_DIAGNOSTICS;
+  const focusedQuoteDiagnostics = useMemo(
+    () => buildClientComparisonDiagnostics(rawFocusedDiagnostics, focusedWorkspaceItem),
+    [rawFocusedDiagnostics, focusedWorkspaceItem],
+  );
   const focusedQuoteDataStatus: QuoteDataStatus =
     focusedWorkspaceItem?.quoteDataStatus === "schema_unavailable"
       ? "schema_unavailable"
@@ -954,12 +961,12 @@ export function useClientProjectController() {
       quoteDataStatus: focusedQuoteDataStatus,
       quoteDataMessage: focusedQuoteDataMessage,
       rawQuoteRows: focusedWorkspaceItem?.part?.vendorQuotes ?? [],
-      diagnostics: focusedQuoteDiagnostics,
+      diagnostics: rawFocusedDiagnostics,
     });
   }, [
     focusedQuoteDataMessage,
     focusedQuoteDataStatus,
-    focusedQuoteDiagnostics,
+    rawFocusedDiagnostics,
     focusedWorkspaceItem?.job.organization_id,
     focusedWorkspaceItem?.part?.id,
     focusedWorkspaceItem?.part?.vendorQuotes,
