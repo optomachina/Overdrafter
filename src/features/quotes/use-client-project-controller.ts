@@ -542,13 +542,9 @@ export function useClientProjectController() {
       ),
     [currentSelectedOfferIdsByJobId, optionsByJobId, projectJobIds, workspaceItemsByJobId],
   );
-  const selectedOptionsByJobId = useMemo(
+  const storedOptionsByJobId = useMemo(
     () => Object.fromEntries(projectJobIds.map((id) => [id, storedSelections[id].selectedOption])),
     [projectJobIds, storedSelections],
-  );
-  const projectSelectionSummary = useMemo(
-    () => summarizeSelectedQuoteOptions(projectJobIds.map((jobId) => selectedOptionsByJobId[jobId])),
-    [projectJobIds, selectedOptionsByJobId],
   );
   const filteredJobs = useMemo(
     () => projectJobs.filter((job) => matchesJobFilter(job.status, activeFilter)),
@@ -583,6 +579,7 @@ export function useClientProjectController() {
   const { selectionKey, selectionScope, pendingSelection, isSavingAny, uncertainChoice, hasUncertainChoice, assertConfirmed, recordUncertainSave } =
     useQuoteSelectionQueue(workspaceAccessScope, focusedJobId);
   const isSavingProjectSelection = isSavingAny(projectJobIds);
+  const uncertainProjectChoice = hasUncertainChoice(projectJobIds);
   // A failed invalidation can leave the old offer cached. Ordinary background
   // refresh failures do not invalidate previously confirmed choices.
   const projectSelectionNeedsRefresh = Boolean(
@@ -591,12 +588,23 @@ export function useClientProjectController() {
     (queryClient.getQueryState(workspaceKey)?.isInvalidated &&
       (projectWorkspaceItemsQuery.isFetching || projectWorkspaceItemsQuery.isPaused || projectWorkspaceItemsQuery.isRefetchError)),
   );
+  // Both project totals and the sourcing filter must start from confirmed
+  // choices. Keep the optimistic highlight local to the focused comparison.
+  const selectedOptionsByJobId = isSavingProjectSelection || uncertainProjectChoice || projectSelectionNeedsRefresh
+    ? Object.fromEntries(projectJobIds.map((id) => [
+        id,
+        projectSelectionNeedsRefresh || isSavingAny([id]) || hasUncertainChoice([id]) ? null : storedOptionsByJobId[id],
+      ]))
+    : storedOptionsByJobId;
+  const projectSelectionSummary = useMemo(
+    () => summarizeSelectedQuoteOptions(projectJobIds.map((jobId) => selectedOptionsByJobId[jobId])),
+    [projectJobIds, selectedOptionsByJobId],
+  );
   const focusedOptions = focusedJob ? optionsByJobId[focusedJob.id] ?? [] : [];
   const focusedQuoteOptions = uncertainChoice || pendingSelection || projectSelectionNeedsRefresh
     ? focusedOptions.map((option) => ({ ...option, quoteUrl: null }))
     : focusedOptions;
-  const storedOption = focusedJob ? selectedOptionsByJobId[focusedJob.id] ?? null : null;
-  const confirmedOption = uncertainChoice || projectSelectionNeedsRefresh ? null : storedOption;
+  const confirmedOption = focusedJob ? selectedOptionsByJobId[focusedJob.id] ?? null : null;
   const focusedSelectedOption = pendingSelection && !uncertainChoice
     ? focusedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
     : confirmedOption;
@@ -1743,7 +1751,7 @@ export function useClientProjectController() {
     focusedRequestedByDate,
     focusedSelectedOption,
     isSavingProjectSelection,
-    uncertainProjectChoice: hasUncertainChoice(projectJobIds),
+    uncertainProjectChoice,
     projectSelectionNeedsRefresh,
     previousSelectionUnavailable,
     focusedSourcingResult,
