@@ -151,6 +151,7 @@ async function openClientSession(
   const restGet = async (pathAndQuery: string): Promise<unknown> => {
     const response = await page.request.get(`${SUPABASE_ORIGIN}/rest/v1/${pathAndQuery}`, {
       headers: await buyerHeaders(),
+      maxRedirects: 0,
     });
     expect(response.status(), `GET /rest/v1/${pathAndQuery}`).toBe(200);
     return response.json();
@@ -572,6 +573,122 @@ test.describe("manual quote persistence", () => {
     await checkManualReload(browser, baseURL, page, suppliers, "Six supplier sample");
   });
 
+  test("the buyer selects one of two published options from Library after six manual quotes", async ({ browser, baseURL, page }) => {
+    const { jobId, runId, saved, offers, unexpected } = await checkManualReload(
+      browser, baseURL, page, suppliers, "Manual buyer publication",
+    );
+    for (const offer of offers) expect(offer).toMatchObject({ unit_price_usd: null });
+    // The button has its fallback label even before readiness is loaded.
+    await expect(page.getByText(/Auto-publication requires a prior published package/)).toBeVisible();
+    const publish = "api_publish_quote_package";
+    let publications = 0;
+    // Only this test can publish, only once, to the exact loopback RPC and the new run.
+    await page.route(`${SUPABASE_ORIGIN}/rest/v1/rpc/${publish}`, async (route) => {
+      const request = route.request();
+      if (rpcCalled(request) !== publish) return route.fallback();
+      const payload = request.postDataJSON();
+      if (++publications !== 1 || payload.p_job_id !== jobId || payload.p_quote_run_id !== runId || payload.p_force !== true) {
+        unexpected.push("unexpected publication");
+        return route.abort();
+      }
+      await route.fulfill({ response: await route.fetch({ maxRedirects: 0 }) });
+    });
+    const [published] = await Promise.all([
+      page.waitForResponse(response => rpcCalled(response.request()) === publish),
+      page.getByRole("button", { name: "Publish with internal approval", exact: true }).click(),
+    ]);
+    expect(published.ok()).toBe(true);
+    const packageId: string = await published.json();
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    expect(packageId).toMatch(uuid);
+    const href = `/client/packages/${packageId}`;
+    await expect(page.getByRole("link", { name: "Open latest client package" })).toHaveAttribute("href", href);
+
+    const buyer = await openClientSession(browser, baseURL, { unexpected });
+    let selections = 0;
+    try {
+      const packages = await buyer.rest(`published_quote_packages?select=id,job_id,quote_run_id&id=eq.${packageId}`);
+      expect(packages).toEqual([{ id: packageId, job_id: jobId, quote_run_id: runId }]);
+      const options = await buyer.rest(`published_quote_options?select=*&package_id=eq.${packageId}`) as
+        { id: string; option_kind: string }[];
+      // Balanced repeats the cheapest result. Track exact supplier offers, not marked-up prices.
+      expect(options).toHaveLength(2);
+      for (const [vendor, kind] of [["rmfg", "lowest_cost"], ["fictiv", "fastest_delivery"]]) {
+        const source = saved.find(item => item.result.vendor === vendor)!;
+        const offer = offers.find(item => item.vendor_quote_result_id === source.result.id)!;
+        expect(offer.id).toMatch(uuid);
+        expect(options.find(option => option.option_kind === kind)).toMatchObject({
+          source_vendor_quote_id: source.result.id, source_vendor_quote_offer_id: offer.id,
+          lead_time_business_days: source.offer.lead_time_business_days,
+        });
+      }
+      const optionId = options.find(option => option.option_kind === "lowest_cost")!.id;
+      expect(optionId).toMatch(uuid);
+      const select = "api_select_quote_option";
+      await buyer.page.route("**/rest/v1/rpc/**", async (route) => {
+        const request = route.request();
+        const rpc = rpcCalled(request);
+        if (rpc && /publish|checkout|order|set_job_selected_vendor_quote_offer/.test(rpc)) {
+          unexpected.push("unexpected buyer action");
+          return route.abort();
+        }
+        if (rpc !== select) return route.fallback();
+        const payload = request.postDataJSON();
+        if (++selections !== 1 || payload.p_package_id !== packageId || payload.p_option_id !== optionId) {
+          unexpected.push("unexpected buyer selection");
+          return route.abort();
+        }
+        await route.fulfill({ response: await route.fetch({ maxRedirects: 0 }) });
+      });
+      // Start from the buyer's own Library. A direct package link bypasses the
+      // comparison, which must accept these published totals without unit prices.
+      const library = buyer.page.getByRole("list", { name: "parts", exact: true });
+      await buyer.page.getByRole("button", { name: "Quoted", exact: true }).click();
+      await library.locator(`a[href="/parts/${jobId}"]`).click();
+      await expect(buyer.page).toHaveURL(`/parts/${jobId}`);
+      const panel = buyer.page.getByRole("region", { name: "Quote information" });
+      const rows = panel.locator("tr[data-quote-key]");
+      const choice = panel.locator(`tr[data-quote-key="published:${optionId}"]`);
+      const showUnknownOrigins = async () => {
+        // Free-text "Domestic" entered by the estimator does not verify US origin.
+        await expect(panel.getByRole("button", { name: "US-only sourcing" })).toHaveAttribute("aria-pressed", "true");
+        await expect(rows).toHaveCount(0);
+        await panel.getByRole("button", { name: "Show all sourcing", exact: true }).click();
+        await expect(rows).toHaveCount(2);
+        for (const option of options) {
+          await expect(panel.locator(`tr[data-quote-key="published:${option.id}"]`)).toBeVisible();
+        }
+      };
+      await showUnknownOrigins();
+      await expect(choice).toContainText("Lowest Cost");
+      const [selected] = await Promise.all([
+        buyer.page.waitForResponse(response => rpcCalled(response.request()) === select),
+        choice.press("Enter"),
+      ]);
+      expect(selected.ok()).toBe(true);
+      const selectionId: string = await selected.json();
+      expect(selectionId).toMatch(uuid);
+      await expect(buyer.page.getByText("Selected quote updated.", { exact: true })).toBeVisible();
+      await buyer.page.reload();
+      await showUnknownOrigins();
+      await expect(choice).toHaveAttribute("aria-selected", "true");
+
+      // The estimator's package link should agree with the buyer's saved choice.
+      await buyer.page.goto(href);
+      const cheapest = buyer.page.getByRole("heading", { name: "Lowest Cost", exact: true }).locator("../../..");
+      await expect(buyer.page.getByRole("heading", { name: "Fastest Delivery", exact: true })).toBeVisible();
+      const receipt = buyer.page.getByRole("heading", { name: "Selection received" });
+      await expect(receipt).toBeVisible();
+      await expect(receipt.locator("../..")).toContainText("Lowest Cost ·");
+      await expect(cheapest.getByRole("button")).toHaveAttribute("aria-pressed", "true");
+      expect(await buyer.rest(`client_selections?select=id,package_id,option_id&package_id=eq.${packageId}`))
+        .toEqual([{ id: selectionId, package_id: packageId, option_id: optionId }]);
+    } finally {
+      await buyer.close();
+    }
+    expect({ publications, selections, unexpected }).toEqual({ publications: 1, selections: 1, unexpected: [] });
+  });
+
   async function checkManualReload(
     browser: Browser, baseURL: string | undefined, page: Page, samples: ReadonlyArray<typeof suppliers[number]>, title: string,
   ) {
@@ -655,6 +772,10 @@ test.describe("manual quote persistence", () => {
     }
     expect(writes).toEqual(samples.map(({ vendor }) => vendor));
     expect(unexpected).toEqual([]);
+    return {
+      jobId, runId: first.result.quote_run_id, saved, unexpected,
+      offers: reads.get(offers) as { id: string; vendor_quote_result_id: string }[],
+    };
   }
 });
 
