@@ -50,3 +50,11 @@ export const fetchPartDetailByJobId = async () => {
   return part;
 };
 export const resolveClientPartDetailRoute = async () => ({ routeId: ID.job, jobId: ID.job, source: "job" });
+
+// Read the same synthetic saved offer even when Review is opened through history.
+export const fetchProject = async () => ({ id: "synthetic", name: "Synthetic project" });
+export const fetchJobsByProject = fetchAccessibleJobs;
+export const fetchClientQuoteWorkspaceByJobIds = async (ids: string[]) => {
+  if (ids.length !== 1 || ids[0] !== ID.job) throw new Error("Unexpected fixture job");
+  return [await fetchPartDetailByJobId()];
+};

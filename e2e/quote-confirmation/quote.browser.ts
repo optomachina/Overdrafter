@@ -470,21 +470,37 @@ test("a lost write response holds later choices and supplier links even after a 
     .map(call => call.input.p_vendor_quote_offer_id);
   const row = (lane: string) => page.getByRole("row").filter({ hasText: lane });
   const links = page.locator('a[href^="https://www.xometry.com/quoting/"]');
-  await page.goto("/e2e/quote-confirmation/index.html?comparison=1");
+  await page.goto("/e2e/quote-confirmation/index.html?comparison=1&reviewHistory=1");
   await page.getByRole("tab", { name: "Quotes" }).first().click();
   await expect(links.first()).toBeAttached();
+  const back = page.getByRole("button", { name: "Previous fixture screen" });
+  const refresh = page.waitForResponse(r => r.url().endsWith("/synthetic/selection") && r.ok());
   try {
     await row("US Standard").press("Enter");
     await expect.poll(writes).toEqual(["standard"]);
     await row("US Expedite").press("Enter");
     await expect(page.locator('tr[aria-selected="true"]')).toContainText("US Expedite");
+    await expect(back).toHaveAttribute("data-pending", "2");
   } finally {
     release();
   }
   await expect(page.locator("output").filter({ hasText: "could not be confirmed" })).toBeVisible();
+  expect(await (await refresh).finished()).toBeNull();
+  await expect(back).toHaveAttribute("data-pending", "0");
+  await row("US Standard").press("Enter");
   await expect(page.getByText("Saving quote selection…")).toHaveCount(0);
   await expect(links).toHaveCount(0);
   await expect(page.locator('tr[data-quote-key][aria-selected="true"]')).toHaveCount(0);
+  for (const route of [`/parts/${ID.job}/review`, "/projects/synthetic/review"]) {
+    const read = page.waitForResponse(r => r.url().endsWith("/synthetic/selection") && r.ok());
+    await back.press("Enter");
+    await expect(back).toHaveAttribute("data-route", route);
+    expect(await (await read).finished()).toBeNull();
+    await expect(page.getByRole("heading", { name: "Review on hold" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Review handoff" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Back to edit" })).toBeEnabled();
+    await expect(links).toHaveCount(0);
+  }
   expect(writes()).toEqual(["standard"]);
   expect(backend.dispatches).toEqual([]);
 });
