@@ -91,6 +91,24 @@ describe("ImportedAssemblyPanel", () => {
       .toBe(`/assemblies/job-1?item=bracket%2B12%2FA%26B${suffix}`);
   });
 
+  it("keeps iPhone mode across both router transitions", async () => {
+    fetchAssembly.mockResolvedValue(assembly(1));
+    fetchParts.mockResolvedValue([]);
+    renderPanel("/assemblies/job-1?app=ios");
+    const openRow = async () => fireEvent.click(await screen.findByText("PART 000"));
+    await openRow();
+    fireEvent.click(screen.getByRole("link", { name: "Open part page" }));
+    expect(await screen.findByRole("region", { name: "Imported part detail" })).toBeTruthy();
+    await openRow();
+    const back = screen.getByRole("link", { name: "Back to assembly" });
+    expect(back.getAttribute("href")).toBe("/assemblies/job-1?app=ios");
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Imported part detail" })).toBeNull());
+    await openRow();
+    expect(screen.getByRole("link", { name: "Open part page" }).getAttribute("href"))
+      .toBe("/assemblies/job-1?item=item-0&app=ios");
+  });
+
   it("closes on Escape from the row and preserves app mode on Back to assembly", async () => {
     fetchAssembly.mockResolvedValue(assembly(2));
     fetchParts.mockResolvedValue([]);

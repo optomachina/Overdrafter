@@ -65,22 +65,23 @@ test.describe("assembly part panel", { tag: "@fixture" }, () => {
     await server.stop();
   });
 
-  test("opening a part and returning keeps the iPhone workspace", async ({ page }) => {
+  test("the iPhone assembly and selected part link to each other in app mode", async ({ page }) => {
     await serveTables(page, buildTables(), []);
     await page.setViewportSize({ width: 390, height: 844 });
-    const assembly = `${server.origin}/assemblies/${sourceJob}`;
-    await page.goto(`${assembly}?fixture=client-uploaded-step&app=ios`);
+    const assembly = `/assemblies/${sourceJob}`;
     const row = page.getByRole("table", { name: "Bill of materials" }).getByText("Synthetic made bracket");
     const panel = page.getByRole("complementary", { name: "Part panel" });
+    const detail = page.getByRole("region", { name: "Imported part detail" });
+
+    // This server needs fixture auth on every screen. Production links must omit it.
+    await page.goto(`${server.origin}${assembly}?app=ios&fixture=client-uploaded-step`);
     await row.click();
-    await panel.getByRole("link", { name: "Open part page" }).click();
-    await expect(page).toHaveURL(`${assembly}?item=synthetic-bracket&app=ios`);
-    await expect(page.getByRole("region", { name: "Imported part detail" })).toBeVisible();
+    const target = `${assembly}?item=synthetic-bracket&app=ios`;
+    await expect(panel.getByRole("link", { name: "Open part page" })).toHaveAttribute("href", target);
+    await page.goto(`${server.origin}${target}&fixture=client-uploaded-step`);
+    await expect(detail).toBeVisible();
     await row.click();
-    await panel.getByRole("link", { name: "Back to assembly" }).click();
-    await expect(page).toHaveURL(`${assembly}?app=ios`);
-    await expect(page.getByRole("region", { name: "Imported part detail" })).toHaveCount(0);
-    await expect(row).toBeVisible();
+    await expect(panel.getByRole("link", { name: "Back to assembly" })).toHaveAttribute("href", `${assembly}?app=ios`);
   });
 
   test("row click opens the panel; Ctrl and Shift select; bulk sets Reference; Review parts steps through", async ({ page }) => {
