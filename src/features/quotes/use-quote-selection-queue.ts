@@ -1,10 +1,28 @@
-import { type QueryClient, useMutationState } from "@tanstack/react-query";
+import { UncertainQuoteSave } from "./api/shared/selection-outcome";
+import { type QueryClient, skipToken, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidateClientWorkspaceQueries } from "./use-client-workspace-data";
 import type { ClientQuoteSelectionOption } from "./selection";
 
 // Projects, Parts and Quotes share the same write order for a buyer and part.
 // Keep the cache subscription broad so changing routes only needs a new render.
 export function useQuoteSelectionQueue(accessScope: string, jobId: string | null | undefined) {
+  const client = useQueryClient();
+  const unknownKey = ["uncertain-quote-saves", accessScope] as const;
+  const { data: unknown = [] } = useQuery<string[]>({
+    queryKey: unknownKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  });
+  // Read the cache again when a queued write starts. Its original render
+  // can predate an older request losing its response.
+  const assertConfirmed = () => {
+    if (jobId && client.getQueryData<string[]>(unknownKey)?.includes(jobId)) throw new UncertainQuoteSave();
+  };
+  const recordUncertainSave = (error: unknown) => {
+    if (jobId && error instanceof UncertainQuoteSave) {
+      client.setQueryData<string[]>(unknownKey, (ids = []) => ids.includes(jobId) ? ids : [...ids, jobId]);
+    }
+  };
   const selectionKey = ["quote-selection", accessScope, jobId] as const;
   const selectionScope = JSON.stringify(selectionKey);
   const selections = useMutationState({
@@ -20,7 +38,11 @@ export function useQuoteSelectionQueue(accessScope: string, jobId: string | null
     latestByScope.size > 0 && jobIds.some((id) =>
       latestByScope.has(JSON.stringify(["quote-selection", accessScope, id])),
     );
-  return { selectionKey, selectionScope, pendingSelection, isSavingAny };
+  return {
+    selectionKey, selectionScope, pendingSelection, isSavingAny, assertConfirmed, recordUncertainSave,
+    uncertainChoice: Boolean(jobId && unknown.includes(jobId)),
+    hasUncertainChoice: (ids: readonly string[]) => unknown.some((id) => ids.includes(id)),
+  };
 }
 
 // An offer may expire while it waits behind a slower write.

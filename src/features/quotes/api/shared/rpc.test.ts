@@ -266,3 +266,60 @@ describe.each(["typed", "untyped"] as const)("%s RPC worker wake", (kind) => {
     expect(invoke).not.toHaveBeenCalled();
   });
 });
+
+describe("selection RPC outcomes", () => {
+  const job = "35000000-0000-4000-8000-000000000011";
+  const select = () => callRpc("api_set_job_selected_vendor_quote_offer", {
+    p_job_id: job, p_vendor_quote_offer_id: null,
+  });
+  const published = () => callRpc("api_select_quote_option", {
+    p_package_id: "package", p_option_id: "option", p_note: null,
+  });
+
+  it.each([["legacy", select], ["published", published]] as const)(
+    "waits for a real %s reply beyond 30 seconds", async (_name, submit) => {
+      const success = { data: job, error: null, count: null, status: 200, statusText: "OK" };
+      const rpc = new Promise<typeof success>((resolve) => {
+        setTimeout(() => resolve(success), 35_000);
+      });
+      vi.spyOn(untypedSupabase, "rpc").mockReturnValueOnce(rpc);
+      const done = vi.fn();
+      const result = submit().then(done, done);
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await result;
+      expect(done).toHaveBeenCalledWith(success);
+    },
+  );
+
+  it.each([0, 408, 502, 503, 504])("holds an ambiguous status %s", async (status) => {
+    vi.spyOn(untypedSupabase, "rpc").mockResolvedValue({
+      data: null, error: { code: "P0001", message: "No response", details: "", hint: "", name: "Error" },
+      count: null, status, statusText: "No response",
+    } as PostgrestSingleResponse<unknown>);
+    await expect(select()).rejects.toThrow("could not be confirmed");
+    await expect(published()).rejects.toThrow("could not be confirmed");
+  });
+
+  it.each([[499, "ERROR"], [429, "12345"], [400, "ERROR"], [403, "P0001"]] as const)(
+    "does not interpret a gateway %i %s as a terminal rejection", async (status, code) => {
+      vi.spyOn(untypedSupabase, "rpc").mockResolvedValue({
+        data: null, error: { code, message: "Unknown", details: "", hint: "", name: "Error" },
+        count: null, status, statusText: "Unknown",
+      } as PostgrestSingleResponse<unknown>);
+      await expect(select()).rejects.toThrow("could not be confirmed");
+    },
+  );
+
+  it("preserves a real SQL rejection and holds wrong jobs and missing responses", async () => {
+    const reject = { data: null, error: { code: "P0001", message: "Quote expired", details: "", hint: "", name: "Error" },
+      count: null, status: 400, statusText: "Bad Request" } as PostgrestSingleResponse<unknown>;
+    vi.spyOn(untypedSupabase, "rpc").mockResolvedValueOnce(reject)
+      .mockResolvedValueOnce({ data: "35000000-0000-4000-8000-000000000099", error: null, count: null, status: 200, statusText: "OK" })
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(published()).resolves.toEqual(reject);
+    await expect(select()).rejects.toThrow("could not be confirmed");
+    await expect(published()).rejects.toThrow("could not be confirmed");
+  });
+});

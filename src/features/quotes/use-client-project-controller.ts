@@ -580,7 +580,7 @@ export function useClientProjectController() {
   }
   const focusedSummary =
     focusedWorkspaceItem?.summary ?? (focusedJob ? summariesByJobId.get(focusedJob.id) ?? null : null);
-  const { selectionKey, selectionScope, pendingSelection, isSavingAny } =
+  const { selectionKey, selectionScope, pendingSelection, isSavingAny, uncertainChoice, hasUncertainChoice, assertConfirmed, recordUncertainSave } =
     useQuoteSelectionQueue(workspaceAccessScope, focusedJobId);
   const isSavingProjectSelection = isSavingAny(projectJobIds);
   // A failed invalidation can leave the old offer cached. Ordinary background
@@ -592,12 +592,12 @@ export function useClientProjectController() {
       (projectWorkspaceItemsQuery.isFetching || projectWorkspaceItemsQuery.isPaused || projectWorkspaceItemsQuery.isRefetchError)),
   );
   const focusedOptions = focusedJob ? optionsByJobId[focusedJob.id] ?? [] : [];
-  const focusedQuoteOptions = pendingSelection || projectSelectionNeedsRefresh
+  const focusedQuoteOptions = uncertainChoice || pendingSelection || projectSelectionNeedsRefresh
     ? focusedOptions.map((option) => ({ ...option, quoteUrl: null }))
     : focusedOptions;
   const storedOption = focusedJob ? selectedOptionsByJobId[focusedJob.id] ?? null : null;
-  const confirmedOption = projectSelectionNeedsRefresh ? null : storedOption;
-  const focusedSelectedOption = pendingSelection
+  const confirmedOption = uncertainChoice || projectSelectionNeedsRefresh ? null : storedOption;
+  const focusedSelectedOption = pendingSelection && !uncertainChoice
     ? focusedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
     : confirmedOption;
   const previousSelectionUnavailable = Boolean(
@@ -1374,11 +1374,13 @@ export function useClientProjectController() {
     scope: { id: selectionScope },
     mutationFn: (option: ClientQuoteSelectionOption) => {
       if (!focusedJobId) throw new Error("Choose a project part first.");
+      assertConfirmed();
       assertQuoteStillValid(option);
       return persistProjectQuoteSelection(focusedJobId, option);
     },
     onSettled: async (_result, error) => {
       if (!focusedJobId) return;
+      recordUncertainSave(error);
       await confirmQuoteSelection(queryClient, workspaceAccessScope, focusedJobId, projectId);
       // Discard any earlier bulk override and use the refreshed saved choice.
       setSelectedOfferOverrides((current) => {
@@ -1391,7 +1393,7 @@ export function useClientProjectController() {
     },
   });
   const handleSelectQuoteOption = (option: ClientQuoteSelectionOption) => {
-    if (focusedJobId && option.isSelectable) selectOfferMutation.mutate(option);
+    if (focusedJobId && !uncertainChoice && option.isSelectable) selectOfferMutation.mutate(option);
   };
 
   const handleRevertBulk = async () => {
@@ -1741,6 +1743,7 @@ export function useClientProjectController() {
     focusedRequestedByDate,
     focusedSelectedOption,
     isSavingProjectSelection,
+    uncertainProjectChoice: hasUncertainChoice(projectJobIds),
     projectSelectionNeedsRefresh,
     previousSelectionUnavailable,
     focusedSourcingResult,

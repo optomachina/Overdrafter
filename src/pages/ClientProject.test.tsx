@@ -1,3 +1,4 @@
+import { UncertainQuoteSave } from "@/features/quotes/api/shared/selection-outcome";
 import { markQuoteAsTrustedLive, createVendorQuoteFixture, createPublishedQuoteOptionsFixture, createOfflineQuoteOptionsClient, expectOfflineQuoteOptionsRecovery } from "@/test-support/project-quote-workspace";
 import "@testing-library/jest-dom/vitest";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -880,6 +881,29 @@ describe("ClientProject", () => {
     });
     await waitFor(() => expect(result.current.focusedSelectedOption?.quoteUrl).toBeTruthy());
     expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not send or highlight a replacement while a lost response is being checked", async () => {
+    const first = createDeferredPromise<string>();
+    api.persistClientQuoteSelection.mockReturnValueOnce(first.promise);
+    const { result } = renderQuoteProject();
+    await waitFor(() => expect(result.current.focusedSelectedOption?.quoteUrl).toBeTruthy());
+    const read = createDeferredPromise<never>();
+    api.fetchClientQuoteWorkspaceByJobIds.mockReturnValueOnce(read.promise);
+    act(() => {
+      result.current.handleSelectQuoteOption(result.current.focusedSelectedOption!);
+      result.current.handleSelectQuoteOption(result.current.focusedQuoteOptions.find(o => o.persistedOfferId === "offer-2")!);
+    });
+    await waitFor(() => expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1));
+    first.reject(new UncertainQuoteSave());
+    await waitFor(() => expect(result.current.uncertainProjectChoice).toBe(true));
+    expect(result.current.isSavingProjectSelection).toBe(true);
+    expect(result.current.focusedSelectedOption).toBeNull();
+    expect(result.current.focusedQuoteOptions.every((option) => option.quoteUrl === null)).toBe(true);
+    read.reject(new Error("Read failed"));
+    await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(false));
+    expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+    expect(result.current.uncertainProjectChoice).toBe(true);
   });
 
   it("checks expiry again before writing a queued selection", async () => {

@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 import type { PostgrestSingleResponse } from "@supabase/supabase-js";
+import { UncertainQuoteSave } from "./selection-outcome";
 import { requestWorkerWake } from "./worker-wake";
 
 type RpcName = keyof Database["public"]["Functions"];
@@ -47,6 +48,27 @@ export function callRpc<Name extends RpcName>(
   const rpcPromise = untypedSupabase.rpc(fn, rpcArgs) as unknown as Promise<
     PostgrestSingleResponse<Database["public"]["Functions"][Name]["Returns"]>
   >;
+  if (fn === "api_set_job_selected_vendor_quote_offer" || fn === "api_select_quote_option") {
+    // A local timeout cannot stop the write on the server. Do not release
+    // the next queued choice while the original request is still pending.
+    return Promise.resolve(rpcPromise).then((reply) => {
+      if (!reply) throw new UncertainQuoteSave();
+      const { status, data, error } = reply;
+      // Accept the documented SQL rejection shapes only. A gateway can
+      // provide its own 4xx JSON body without knowing the transaction result.
+      if (data === null && error && typeof error.message === "string" && error.message.trim() &&
+          ((status === 400 && error.code === "P0001") || (status === 403 && error.code === "42501"))) {
+        return reply;
+      }
+      if (error || status !== 200 || typeof data !== "string" ||
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data)) {
+        throw new UncertainQuoteSave();
+      }
+      if (fn === "api_set_job_selected_vendor_quote_offer" &&
+          data !== (rpcArgs as { p_job_id: string }).p_job_id) throw new UncertainQuoteSave();
+      return reply;
+    }, () => { throw new UncertainQuoteSave(); });
+  }
   return withRpcTimeout(rpcPromise, fn as string).then((response) => {
     if (!response.error) {
       requestWorkerWake(fn);

@@ -612,12 +612,13 @@ export function useClientPartController(
     },
   });
 
-  const { selectionKey, selectionScope, pendingSelection } =
+  const { selectionKey, selectionScope, pendingSelection, uncertainChoice, assertConfirmed, recordUncertainSave } =
     useQuoteSelectionQueue(workspaceAccessScope, canonicalJobId);
   const selectOfferMutation = useMutation({
     mutationKey: selectionKey,
     scope: { id: selectionScope },
     mutationFn: (option: ClientQuoteSelectionOption | null) => {
+      assertConfirmed();
       if (!option) {
         if (partDetail?.publishedQuoteSelection) {
           throw new Error(
@@ -642,7 +643,7 @@ export function useClientPartController(
       });
     },
     onSettled: async (_result, error) => {
-      // A lost response can follow a committed write. Read back on both paths.
+      recordUncertainSave(error);
       await confirmQuoteSelection(queryClient, workspaceAccessScope, canonicalJobId);
       const read = queryClient.getQueryState(detailKey);
       if (error) {
@@ -1215,7 +1216,7 @@ export function useClientPartController(
   // Hide every handoff, including row links and the expandable source facts.
   const quoteSelectionNeedsRefresh = Boolean(queryClient.getQueryState(detailKey)?.isInvalidated) &&
     (partDetailQuery.isRefetchError || partDetailQuery.isPaused || partDetailQuery.isFetching);
-  const holdLinks = Boolean(pendingSelection) || quoteSelectionNeedsRefresh;
+  const holdLinks = uncertainChoice || Boolean(pendingSelection) || quoteSelectionNeedsRefresh;
   const comparisonOptions = useMemo(
     () => holdLinks ? rankedQuoteOptions.map((option) => ({ ...option, quoteUrl: null })) : rankedQuoteOptions,
     [holdLinks, rankedQuoteOptions],
@@ -1224,7 +1225,7 @@ export function useClientPartController(
     selectedOption: storedOption,
     previousSelectionUnavailable: previousQuoteSelectionUnavailable,
   } = resolveWorkspaceStoredQuoteSelection(comparisonOptions, partDetail);
-  const selectedQuoteOption = quoteSelectionNeedsRefresh ? null : storedOption;
+  const selectedQuoteOption = uncertainChoice || quoteSelectionNeedsRefresh ? null : storedOption;
   const eligibleQuoteCount = rankedQuoteOptions.filter((option) => option.eligible).length;
   const revisionOptions = useMemo(() => {
     if (!summary) {
@@ -1718,7 +1719,7 @@ export function useClientPartController(
       toast.error("This quote option is not ready to select yet.");
       return;
     }
-    selectOfferMutation.mutate(option);
+    if (!uncertainChoice) selectOfferMutation.mutate(option);
   };
 
   /** Presets and the sourcing toggle reorder or filter the table only; selecting stays an explicit buyer action. */
@@ -2129,8 +2130,9 @@ export function useClientPartController(
     handleNeedByFilterChange,
     handleSelectQuoteOption,
     isSavingQuoteSelection: Boolean(pendingSelection),
+    uncertainChoice,
     quoteSelectionNeedsRefresh,
-    pendingQuoteOption: pendingSelection
+    pendingQuoteOption: pendingSelection && !uncertainChoice
       ? comparisonOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
       : null,
     handleToggleCurrentPartPin,

@@ -950,6 +950,7 @@ const ClientProject = () => {
     focusedRequestedByDate,
     focusedSelectedOption,
     isSavingProjectSelection,
+    uncertainProjectChoice,
     projectSelectionNeedsRefresh,
     previousSelectionUnavailable,
     focusedVendorPreferences,
@@ -1291,7 +1292,7 @@ const ClientProject = () => {
   const hasHiddenChoices = projectSummaryPanel.hiddenCount > 0;
   const checkingChoice = projectJobsQuery.isFetching || projectWorkspaceItemsQuery.isFetching;
   const pendingMessage = isSavingProjectSelection ? "Saving quote choice…" : "Checking saved quotes…";
-  const holdReview = isSavingProjectSelection || projectSelectionNeedsRefresh;
+  const holdReview = uncertainProjectChoice || isSavingProjectSelection || projectSelectionNeedsRefresh;
   const reviewDisabled = holdReview || hasHiddenChoices || !Object.values(selectedOptionsByJobId).some(Boolean);
 
   if (isAuthInitializing && (!user || !isVerifiedAuth)) {
@@ -1366,7 +1367,12 @@ const ClientProject = () => {
             </p>
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
-              {holdReview ? (
+              {uncertainProjectChoice && (
+                <output id="project-review-order-reason" className="text-sm text-muted-foreground">
+                  A quote change could not be confirmed. Changes and supplier links for that part are paused.
+                </output>
+              )}
+              {holdReview && !uncertainProjectChoice ? (
                 <output id="project-review-order-reason" className="text-sm text-muted-foreground">
                   {isSavingProjectSelection || checkingChoice ? pendingMessage : (
                     <>

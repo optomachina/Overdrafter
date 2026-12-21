@@ -4635,18 +4635,18 @@ describe("quotes api helpers", () => {
   });
 
   it("persists published comparison choices against the published option only", async () => {
-    supabaseMock.rpc.mockResolvedValueOnce({ data: "selection-1", error: null });
+    supabaseMock.rpc.mockResolvedValueOnce({ data: "35000000-0000-4000-8000-000000000012", error: null, status: 200 });
 
     await expect(
       persistClientQuoteSelection({
-        jobId: "job-1",
+        jobId: "35000000-0000-4000-8000-000000000011",
         target: {
           kind: "published_quote_option",
           packageId: "package-1",
           optionId: "option-1",
         },
       }),
-    ).resolves.toBe("selection-1");
+    ).resolves.toBe("35000000-0000-4000-8000-000000000012");
 
     expect(supabaseMock.rpc).toHaveBeenCalledTimes(1);
     expect(supabaseMock.rpc).toHaveBeenCalledWith("api_select_quote_option", {
@@ -4657,18 +4657,18 @@ describe("quotes api helpers", () => {
   });
 
   it("keeps pre-publication comparison choices on the trusted offer path", async () => {
-    supabaseMock.rpc.mockResolvedValueOnce({ data: "job-1", error: null });
+    supabaseMock.rpc.mockResolvedValueOnce({ data: "35000000-0000-4000-8000-000000000011", error: null, status: 200 });
 
     await expect(
       persistClientQuoteSelection({
-        jobId: "job-1",
+        jobId: "35000000-0000-4000-8000-000000000011",
         target: { kind: "vendor_quote_offer", offerId: "offer-1" },
       }),
-    ).resolves.toBe("job-1");
+    ).resolves.toBe("35000000-0000-4000-8000-000000000011");
 
     expect(supabaseMock.rpc).toHaveBeenCalledTimes(1);
     expect(supabaseMock.rpc).toHaveBeenCalledWith("api_set_job_selected_vendor_quote_offer", {
-      p_job_id: "job-1",
+      p_job_id: "35000000-0000-4000-8000-000000000011",
       p_vendor_quote_offer_id: "offer-1",
     });
   });

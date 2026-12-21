@@ -1,3 +1,4 @@
+import { UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
 import { referenceBomGroups } from "@/features/assembly-bom/costed-bom";
 import { useFocusedImportedPart } from "@/features/quotes/use-focused-imported-part";
 import { CadPreviewThumbnail } from "@/components/CadPreviewThumbnail";
@@ -358,6 +359,7 @@ const ClientPart = () => {
     handleNeedByFilterChange,
     handleSelectQuoteOption,
     isSavingQuoteSelection,
+    uncertainChoice,
     quoteSelectionNeedsRefresh,
     pendingQuoteOption,
     handleToggleCurrentPartPin,
@@ -657,7 +659,10 @@ const ClientPart = () => {
     (scopedOptions.length === 0 || !scopedOptions.some((option) => option.key === reviewQuoteOption?.key));
   let reviewOrderDisabledReason: string | undefined;
   let selectionNotice: ReactNode;
-  if (isSavingQuoteSelection) {
+  if (uncertainChoice) {
+    reviewOrderDisabledReason = UNCONFIRMED_CHOICE;
+    selectionNotice = <output id="review-order-disabled-reason">{reviewOrderDisabledReason}</output>;
+  } else if (isSavingQuoteSelection) {
     reviewOrderDisabledReason = "Saving quote selection…";
     selectionNotice = (
       <output id="review-order-disabled-reason" className="text-sm text-muted-foreground">

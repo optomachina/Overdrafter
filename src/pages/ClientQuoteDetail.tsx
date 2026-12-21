@@ -1,3 +1,4 @@
+import { UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowUpRight, Copy, FileText, PlusSquare } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -300,7 +301,9 @@ const ClientQuoteDetail = () => {
     ? resolveVendorPurchasingLink(controller.selectedQuoteOption)
     : null;
   let selectionAction;
-  if (controller.isSavingQuoteSelection) {
+  if (controller.uncertainChoice) {
+    selectionAction = <output>{UNCONFIRMED_CHOICE}</output>;
+  } else if (controller.isSavingQuoteSelection) {
     selectionAction = <output className="text-sm text-muted-foreground">Saving quote selection…</output>;
   } else if (controller.quoteSelectionNeedsRefresh) {
     selectionAction = (

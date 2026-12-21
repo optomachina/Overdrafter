@@ -461,3 +461,30 @@ test("a late reset read cannot replace a newly confirmed quote", async ({ page, 
   expect(backend.calls.filter(call => call.name === "api_reset_client_part_property_overrides")).toHaveLength(1);
   expect(backend.dispatches).toEqual([]);
 });
+
+test("a lost write response holds later choices and supplier links even after a successful read", async ({ page, backend }) => {
+  let release!: () => void;
+  backend.selection = { id: "economy", reject: true, hold: new Promise<void>((resolve) => { release = resolve; }) };
+  backend.failureReply = { status: 504, body: { message: "Gateway timeout" } };
+  const writes = () => backend.calls.filter(call => call.name === "api_set_job_selected_vendor_quote_offer")
+    .map(call => call.input.p_vendor_quote_offer_id);
+  const row = (lane: string) => page.getByRole("row").filter({ hasText: lane });
+  const links = page.locator('a[href^="https://www.xometry.com/quoting/"]');
+  await page.goto("/e2e/quote-confirmation/index.html?comparison=1");
+  await page.getByRole("tab", { name: "Quotes" }).first().click();
+  await expect(links.first()).toBeAttached();
+  try {
+    await row("US Standard").press("Enter");
+    await expect.poll(writes).toEqual(["standard"]);
+    await row("US Expedite").press("Enter");
+    await expect(page.locator('tr[aria-selected="true"]')).toContainText("US Expedite");
+  } finally {
+    release();
+  }
+  await expect(page.locator("output").filter({ hasText: "could not be confirmed" })).toBeVisible();
+  await expect(page.getByText("Saving quote selection…")).toHaveCount(0);
+  await expect(links).toHaveCount(0);
+  await expect(page.locator('tr[data-quote-key][aria-selected="true"]')).toHaveCount(0);
+  expect(writes()).toEqual(["standard"]);
+  expect(backend.dispatches).toEqual([]);
+});
