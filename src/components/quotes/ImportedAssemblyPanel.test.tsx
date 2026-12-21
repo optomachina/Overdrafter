@@ -77,6 +77,38 @@ describe("ImportedAssemblyPanel", () => {
     expect(document.activeElement?.textContent).toContain("PART 001");
   });
 
+  it.each([
+    ["?app=ios&unrelated=1", "&app=ios"],
+    ["?app=other", ""],
+    ["", ""],
+  ])("preserves only iPhone mode in the encoded part link from %s", async (query, suffix) => {
+    const data = assembly(1);
+    fetchAssembly.mockResolvedValue({ ...data, lines: [{ ...data.lines[0], itemId: "bracket+12/A&B" }] });
+    fetchParts.mockResolvedValue([]);
+    renderPanel(`/assemblies/job-1${query}`);
+    fireEvent.click(await screen.findByText("PART 000"));
+    expect(screen.getByRole("link", { name: "Open part page" }).getAttribute("href"))
+      .toBe(`/assemblies/job-1?item=bracket%2B12%2FA%26B${suffix}`);
+  });
+
+  it("keeps iPhone mode across both router transitions", async () => {
+    fetchAssembly.mockResolvedValue(assembly(1));
+    fetchParts.mockResolvedValue([]);
+    renderPanel("/assemblies/job-1?app=ios");
+    const openRow = async () => fireEvent.click(await screen.findByText("PART 000"));
+    await openRow();
+    fireEvent.click(screen.getByRole("link", { name: "Open part page" }));
+    expect(await screen.findByRole("region", { name: "Imported part detail" })).toBeTruthy();
+    await openRow();
+    const back = screen.getByRole("link", { name: "Back to assembly" });
+    expect(back.getAttribute("href")).toBe("/assemblies/job-1?app=ios");
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Imported part detail" })).toBeNull());
+    await openRow();
+    expect(screen.getByRole("link", { name: "Open part page" }).getAttribute("href"))
+      .toBe("/assemblies/job-1?item=item-0&app=ios");
+  });
+
   it("closes on Escape from the row and preserves app mode on Back to assembly", async () => {
     fetchAssembly.mockResolvedValue(assembly(2));
     fetchParts.mockResolvedValue([]);
@@ -180,6 +212,28 @@ describe("ImportedAssemblyPanel", () => {
     renderPanel();
     expect(await screen.findByText(/some files were missing or unreadable/)).toBeTruthy();
     expect(screen.getByText(/imported on its own/)).toBeTruthy();
+  });
+
+  it.each(["partial", "succeeded"] as const)("identifies missing files before the BOM on a %s import", async (status) => {
+    fetchAssembly.mockResolvedValue(assembly(2, { status, missingFiles: ["candidate-8mm.SLDPRT", "clip.SLDPRT"] }));
+    renderPanel();
+    const notice = await screen.findByRole("note", { name: "Missing from this upload" });
+    expect(within(notice).getByText("candidate-8mm.SLDPRT")).toBeTruthy();
+    expect(within(notice).getByText("clip.SLDPRT")).toBeTruthy();
+    expect(notice.textContent).toContain("earlier version");
+    expect(notice.compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("distinguishes the latest package from the earlier BOM", async () => {
+    fetchAssembly.mockResolvedValue(assembly(2, {
+      missingFiles: ["old.SLDPRT"], newerPackage: { missingFiles: ["new.SLDPRT"] },
+    }));
+    renderPanel();
+    const note = await screen.findByRole("note", { name: "Earlier assembly" });
+    expect(note.textContent).toContain("This BOM is from an earlier upload.");
+    expect(within(note).getByRole("list", { name: "Missing from the latest completed import" }).textContent).toBe("new.SLDPRT");
+    expect(within(note).getByRole("list", { name: "Missing from the earlier upload" }).textContent).toBe("old.SLDPRT");
+    expect(screen.getByRole("table")).toBeTruthy();
   });
 
   it("explains an empty bill of materials", async () => {

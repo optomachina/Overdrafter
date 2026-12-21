@@ -655,13 +655,38 @@ const ClientPart = () => {
   const asMachinedLabel = asMachinedQuoteLabel(partDetail?.part?.approvedRequirement?.finish, rankedQuoteOptions);
   const reviewOrderDisabledForScope = Boolean(reviewQuoteOption) &&
     (scopedOptions.length === 0 || !scopedOptions.some((option) => option.key === reviewQuoteOption?.key));
-  const reviewOrderDisabledReason = isSavingQuoteSelection
-    ? "Saving quote selection…"
-    : quoteSelectionNeedsRefresh
-      ? "Refresh to verify the saved quote."
-      : reviewOrderDisabledForScope
-        ? "Switch to All sourcing to see your selected quote"
-        : reviewOrderDisabledForSelection ? getQuoteSelectionPrompt(hasPublishedPackage) : undefined;
+  let reviewOrderDisabledReason: string | undefined;
+  let selectionNotice: ReactNode;
+  if (isSavingQuoteSelection) {
+    reviewOrderDisabledReason = "Saving quote selection…";
+    selectionNotice = (
+      <output id="review-order-disabled-reason" className="text-sm text-muted-foreground">
+        {reviewOrderDisabledReason}
+      </output>
+    );
+  } else if (quoteSelectionNeedsRefresh) {
+    reviewOrderDisabledReason = "Refresh to verify the saved quote.";
+    selectionNotice = (
+      <Button type="button" variant="outline" id="review-order-disabled-reason"
+        onClick={() => void partDetailQuery.refetch()}>{reviewOrderDisabledReason}</Button>
+    );
+  } else {
+    if (reviewOrderDisabledForScope) {
+      reviewOrderDisabledReason = "Switch to All sourcing to see your selected quote";
+    } else if (reviewOrderDisabledForSelection) {
+      reviewOrderDisabledReason = getQuoteSelectionPrompt(hasPublishedPackage);
+    }
+    // Keep the hidden-sourcing hint even when order review is off.
+    const showReview = isOrderReviewEnabled();
+    if (reviewOrderDisabledReason && (showReview || reviewOrderDisabledForScope)) {
+      selectionNotice = (
+        <span id={showReview ? "review-order-disabled-reason" : "selection-scope-hint"}
+          className="text-sm text-muted-foreground">
+          {reviewOrderDisabledReason}
+        </span>
+      );
+    }
+  }
 
   const applyPartPreset = (mode: "balanced" | "cheapest" | "fastest", scope: "domestic" | "global") => {
     handlePresetSelection(buildScopedPreset(mode, scope));
@@ -1136,24 +1161,7 @@ const ClientPart = () => {
             status: quote.status,
           })),
         }}
-        headerActions={quoteSelectionNeedsRefresh && !isSavingQuoteSelection ? (
-          <Button type="button" variant="outline" id="review-order-disabled-reason"
-            onClick={() => void partDetailQuery.refetch()}>{reviewOrderDisabledReason}</Button>
-        ) : isSavingQuoteSelection ? (
-          <span role="status" id="review-order-disabled-reason" className="text-sm text-muted-foreground">
-            {reviewOrderDisabledReason}
-          </span>
-        ) : isOrderReviewEnabled() && reviewOrderDisabledReason ? (
-          // Review order lives in the page header; its reason stays beside the selection it explains.
-          <span id="review-order-disabled-reason" className="text-sm text-muted-foreground">
-            {reviewOrderDisabledReason}
-          </span>
-        ) : !isOrderReviewEnabled() && reviewOrderDisabledForScope ? (
-          // OVD-1011: without the Review order handoff, still say why the saved selection is hidden.
-          <span id="selection-scope-hint" className="text-sm text-muted-foreground">
-            Switch to All sourcing to see your selected quote
-          </span>
-        ) : undefined}
+        headerActions={selectionNotice}
         controls={(deadlineCounts, viewDeadline) => (
           <>
             {needByFilterIsViewOnly && !isQuoteCollectionModeLoading && requestSummaryRequestedByDate ? (

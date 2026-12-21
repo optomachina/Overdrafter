@@ -14,12 +14,6 @@ function launchTestBrowser(options: Parameters<typeof chromium.launch>[0] = {}) 
       ? "chrome" : options.channel,
     executablePath: process.env.OVD_TEST_CHROMIUM_EXECUTABLE_PATH || options.executablePath });
 }
-// Real Chromium launch can exceed the 10s default hook budget on a loaded CI runner.
-beforeAll(async () => {
-  browser = await launchTestBrowser();
-}, 60_000);
-afterAll(async () => { await browser?.close(); });
-afterEach(async () => { await Promise.all(pages.splice(0).map((entry) => entry.close())); });
 // Real-Chromium attempts run on wall-clock time. A stalled hosted runner (CPU steal, GC) can push one
 // observe/decide/fill cycle past the production 5 s attempt deadline or 1 s action timeout, so the attempt
 // cancels itself and the test sees `false`. These tests check bounded-action and redaction behavior, not the
@@ -43,6 +37,14 @@ async function setup(html = '<input type="number" aria-label="Number of parts">'
   return { recover, receipts, mock, mutation, attempt };
 }
 describe("bounded recovery with observed Chromium DOM", { timeout: REAL_BROWSER_TEST_TIMEOUT }, () => {
+  // The comparisons below launch their own browsers. Close this one with its last DOM test.
+  // Real Chromium launch can exceed the 10s default hook budget on a loaded CI runner.
+  beforeAll(async () => {
+    browser = await launchTestBrowser();
+  }, 60_000);
+  afterAll(async () => { await browser?.close(); });
+  afterEach(async () => { await Promise.all(pages.splice(0).map((entry) => entry.close())); });
+
   it("applies only the declared value and stops after two actions", async () => {
     const test = await setup();
     expect(await test.attempt()).toBe(true);

@@ -14,18 +14,20 @@ export function useQuoteSelectionQueue(accessScope: string, jobId: string | null
       key: (mutation.state.variables as ClientQuoteSelectionOption | null)?.key ?? null,
     }),
   });
-  const pendingSelection = selections.filter((choice) => choice.scope === selectionScope).at(-1);
+  const latestByScope = new Map(selections.map((choice) => [choice.scope, choice]));
+  const pendingSelection = latestByScope.get(selectionScope);
   const isSavingAny = (jobIds: readonly string[]) =>
-    selections.length > 0 && jobIds.some((id) => {
-      const scope = JSON.stringify(["quote-selection", accessScope, id]);
-      return selections.some((choice) => choice.scope === scope);
-    });
+    latestByScope.size > 0 && jobIds.some((id) =>
+      latestByScope.has(JSON.stringify(["quote-selection", accessScope, id])),
+    );
   return { selectionKey, selectionScope, pendingSelection, isSavingAny };
 }
 
 // An offer may expire while it waits behind a slower write.
 export function assertQuoteStillValid(option: ClientQuoteSelectionOption) {
-  if (option.validUntil != null && !(Date.parse(option.validUntil) >= Date.now())) {
+  if (option.validUntil == null) return;
+  const expiry = Date.parse(option.validUntil);
+  if (!Number.isFinite(expiry) || expiry < Date.now()) {
     throw new Error("This quote has expired. Choose another quote.");
   }
 }
@@ -42,7 +44,6 @@ export async function confirmQuoteSelection(
   await client.cancelQueries({
     predicate: ({ queryKey: [kind, id, scope], state }) => {
       if (state.fetchStatus === "idle") return false;
-      if (kind === "part-detail") return id === jobId && scope === accessScope;
       if (kind === "client-quote-workspace") {
         return id === accessScope && Array.isArray(scope) && scope.includes(jobId);
       }
@@ -53,6 +54,7 @@ export async function confirmQuoteSelection(
   await invalidateClientWorkspaceQueries(client, {
     jobId,
     projectId,
+    selectionAccessScope: accessScope,
     clientQuoteWorkspaceJobIds: [jobId],
   });
 }

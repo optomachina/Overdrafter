@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PartAggregate } from "@/features/quotes/types";
 import {
   ManualQuoteIntakeCard,
@@ -80,7 +80,7 @@ function makeCompletionTarget(
   };
 }
 
-function renderCard(completionTarget: ManualQuoteCompletionTarget) {
+function renderCard(completionTarget: ManualQuoteCompletionTarget | null) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -100,7 +100,10 @@ function renderCard(completionTarget: ManualQuoteCompletionTarget) {
 }
 
 describe("ManualQuoteIntakeCard exact completion", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   beforeEach(() => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", "");
     vi.clearAllMocks();
     Element.prototype.scrollIntoView = vi.fn();
     vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(
@@ -120,6 +123,208 @@ describe("ManualQuoteIntakeCard exact completion", () => {
     });
     internalReviewApiMock.uploadManualQuoteEvidence.mockResolvedValue([]);
     internalReviewApiMock.removeUnregisteredManualQuoteEvidence.mockResolvedValue(undefined);
+  });
+
+  it("retains the original list without the manual launch flag", async () => {
+    renderCard(null);
+    fireEvent.click(screen.getAllByRole("combobox")[1]);
+    expect(await screen.findByRole("option", { name: "Xometry" })).toBeVisible();
+    expect(screen.getAllByRole("option")).toHaveLength(7);
+    expect(screen.queryByRole("option", { name: /RMFG|Quickparts|OSH Cut/ })).toBeNull();
+  });
+
+  it("adds three launch suppliers without copying a link into a new RMFG quote", async () => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", "1");
+    internalReviewApiMock.recordManualVendorQuote.mockResolvedValue({ createdNewQuoteRun: true });
+    renderCard(null);
+    fireEvent.change(screen.getByLabelText("Vendor quote or purchasing link"), {
+      target: { value: "https://example.com/previous" },
+    });
+    fireEvent.click(screen.getAllByRole("combobox")[1]);
+    for (const name of ["Xometry", "Fictiv", "Quickparts", "SendCutSend", "OSH Cut", "RMFG"]) {
+      expect(await screen.findByRole("option", { name })).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole("option", { name: "RMFG" }));
+    const link = screen.getByLabelText("Vendor quote or purchasing link");
+    expect(link).toBeDisabled();
+    expect(link).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Total price (USD)"), { target: { value: "112.35" } });
+    fireEvent.change(screen.getByPlaceholderText("Q-10459"), { target: { value: "SAMPLE-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(internalReviewApiMock.recordManualVendorQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        vendor: "rmfg", partId: "part-1", quoteUrl: undefined,
+        offers: [expect.objectContaining({ totalPriceUsd: 112.35, quoteRef: "SAMPLE-1" })],
+      }),
+    ));
+  });
+
+  it.each(["RMFG", "OSH Cut"])("saves the picker name on every standalone %s offer", async (name) => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", "1");
+    internalReviewApiMock.recordManualVendorQuote.mockResolvedValue({ createdNewQuoteRun: true });
+    renderCard(null);
+    fireEvent.click(screen.getAllByRole("combobox")[1]);
+    fireEvent.click(await screen.findByRole("option", { name }));
+    vi.mocked(crypto.randomUUID).mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+    fireEvent.click(screen.getByRole("button", { name: "Add lane" }));
+    screen.getAllByPlaceholderText("1250.00").forEach((input, index) => {
+      fireEvent.change(input, { target: { value: String(10 + index) } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(internalReviewApiMock.recordManualVendorQuote).toHaveBeenCalledOnce());
+    expect(internalReviewApiMock.recordManualVendorQuote.mock.calls[0][0].offers).toEqual([
+      expect.objectContaining({ supplier: name, totalPriceUsd: 10 }),
+      expect.objectContaining({ supplier: name, totalPriceUsd: 11 }),
+    ]);
+  });
+
+  it.each(["0", "1"])("keeps an existing RMFG request scoped and omits guest URLs with flag %s", async (flag) => {
+    vi.stubEnv("VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS", flag);
+    renderCard(makeCompletionTarget({ requestedVendors: ["rmfg"] }));
+    expect(screen.getAllByRole("combobox")[1]).toBeDisabled();
+    expect(screen.getByLabelText("Vendor quote or purchasing link")).toBeDisabled();
+    expect(screen.getByText(/Keep temporary project keys/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Verified" } });
+    fireEvent.change(screen.getByLabelText("Total price (USD)"), { target: { value: "14" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    await waitFor(() => expect(adminApiMock.completeAdminManualQuoteRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ vendor: "rmfg", quoteUrl: undefined }),
+    ));
+    expect(adminApiMock.completeAdminManualQuoteRequest.mock.calls[0][0].offers[0]).not.toHaveProperty("supplier");
+  });
+
+  it.each([
+    ["1250.00", "-1"],
+    ["1250.00", "0.001"],
+    ["1250.00", "10000000000"],
+    ["125.00", "-1"],
+    ["125.00", "10.123"],
+    ["125.00", "10000000000"],
+    ["10", "-1"],
+    ["10", "2.5"],
+    ["10", "3651"],
+  ])("checks input %s before uploading evidence for %s", async (placeholder, value) => {
+    const { container } = renderCard(makeCompletionTarget({ requestedVendors: ["rmfg"] }));
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Reviewed" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["quote"], "quote.txt")] },
+    });
+    fireEvent.change(screen.getByPlaceholderText("1250.00"), { target: { value: "10.50" } });
+    const field = screen.getByPlaceholderText(placeholder);
+    fireEvent.change(field, { target: { value } });
+    const invalid = vi.fn();
+    field.addEventListener("invalid", invalid);
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    expect(invalid).toHaveBeenCalled();
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).not.toHaveBeenCalled();
+    expect(adminApiMock.completeAdminManualQuoteRequest).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    await waitFor(() => expect(adminApiMock.completeAdminManualQuoteRequest).toHaveBeenCalledOnce());
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a valid primary offer while correcting a later standalone offer", async () => {
+    vi.mocked(crypto.randomUUID).mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+    internalReviewApiMock.recordManualVendorQuote.mockResolvedValue({ createdNewQuoteRun: true });
+    renderCard(null);
+    fireEvent.change(screen.getByPlaceholderText("1250.00"), { target: { value: "10.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add lane" }));
+    const price = screen.getAllByPlaceholderText("1250.00")[1];
+    fireEvent.change(price, { target: { value: "-2" } });
+    const invalid = vi.fn();
+    price.addEventListener("invalid", invalid);
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    expect(invalid).toHaveBeenCalled();
+    expect(internalReviewApiMock.recordManualVendorQuote).not.toHaveBeenCalled();
+
+    fireEvent.change(price, { target: { value: "9999999999.99" } });
+    fireEvent.change(screen.getAllByLabelText("Lead time (business days)")[1], {
+      target: { value: "3650" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(internalReviewApiMock.recordManualVendorQuote).toHaveBeenCalledWith(
+      expect.objectContaining({ offers: [
+        expect.objectContaining({ totalPriceUsd: 10.5, leadTimeBusinessDays: null, unitPriceUsd: null }),
+        expect.objectContaining({ totalPriceUsd: 9999999999.99, leadTimeBusinessDays: 3650 }),
+      ] }),
+    ));
+  });
+
+  it("rejects a missing run before uploading request evidence", async () => {
+    const { container } = renderCard(makeCompletionTarget({ quoteRunId: null }));
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Reviewed" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["quote"], "quote.txt")] },
+    });
+    fireEvent.change(screen.getByPlaceholderText("1250.00"), { target: { value: "10.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Complete exact request" }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringContaining("active quote run")));
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).not.toHaveBeenCalled();
+    expect(adminApiMock.completeAdminManualQuoteRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { requestId: "request-2" },
+    { quoteRunId: "run-2" },
+  ])("starts a clean draft when request context changes to %j", (next) => {
+    const client = new QueryClient();
+    const card = (target: ManualQuoteCompletionTarget) => (
+      <QueryClientProvider client={client}>
+        <ManualQuoteIntakeCard jobId="job-1" parts={[makePart()]} completionTarget={target} />
+      </QueryClientProvider>
+    );
+    const { rerender, container } = render(card(makeCompletionTarget()));
+    fireEvent.change(screen.getByLabelText("Operator reason"), { target: { value: "Reviewed" } });
+    fireEvent.change(screen.getByLabelText("Total price (USD)"), { target: { value: "25" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["demo"], "old.txt")] },
+    });
+    rerender(card(makeCompletionTarget()));
+    expect(screen.getByText("old.txt")).toBeInTheDocument();
+    rerender(card(makeCompletionTarget(next)));
+    expect(screen.getByLabelText("Operator reason")).toHaveValue("");
+    expect(screen.getByLabelText("Total price (USD)")).toHaveValue(null);
+    expect(screen.queryByText("old.txt")).toBeNull();
+  });
+
+  it("restores a supplier's own draft and locks editing until its save resolves", async () => {
+    let finish!: () => void;
+    internalReviewApiMock.recordManualVendorQuote.mockReturnValueOnce(
+      new Promise((resolve) => { finish = () => resolve({ createdNewQuoteRun: true }); }),
+    );
+    const { container } = renderCard(null);
+    const selectSupplier = async (name: string) => {
+      fireEvent.click(screen.getAllByRole("combobox")[1]);
+      fireEvent.click(await screen.findByRole("option", { name }));
+    };
+    const price = () => screen.getByLabelText("Total price (USD)");
+    const link = () => screen.getByLabelText("Vendor quote or purchasing link");
+    await selectSupplier("Xometry");
+    fireEvent.change(price(), { target: { value: "23" } });
+    fireEvent.change(link(), { target: { value: "https://example.com/demo" } });
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: { files: [new File(["demo"], "quote.txt")] },
+    });
+    await selectSupplier("Fictiv");
+    expect(price()).toHaveValue(null);
+    expect(link()).toHaveValue("");
+    expect(screen.queryByText("quote.txt")).toBeNull();
+    fireEvent.change(price(), { target: { value: "35" } });
+    await selectSupplier("Xometry");
+    expect(price()).toHaveValue(23);
+    expect(link()).toHaveValue("https://example.com/demo");
+    expect(screen.getByText("quote.txt")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Record manual quote" }));
+    await waitFor(() => expect(price()).toBeDisabled());
+    expect(screen.getAllByRole("combobox")[1]).toBeDisabled();
+    finish();
+    await waitFor(() => expect(screen.getAllByRole("combobox")[1]).toBeEnabled());
+    expect(price()).toHaveValue(null);
+    expect(internalReviewApiMock.uploadManualQuoteEvidence).toHaveBeenCalledOnce();
+    await selectSupplier("Fictiv");
+    expect(price()).toHaveValue(35);
   });
 
   it("records eMachineShop through the existing manual completion path", async () => {

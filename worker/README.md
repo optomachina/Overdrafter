@@ -171,7 +171,18 @@ any session, navigation, or selector waits. Xometry and Fictiv have verified
 drawing flows. Generic portal adapters accept CAD only and fail before browser
 launch when a drawing is selected, rather than silently omitting it.
 
-For provider-interacting evaluation vendors, authenticate with the existing
+RMFG uses an existing, separately authorized API key and no browser session.
+Run it alone with one confirmed STEP/STP, no drawing, quantity one and the
+reviewed grade and thickness. The reviewed `provider-portal-approval.v1` must
+specify `rmfg`, `api_key`, only `https://api.rmfg.com`, `quote_only`, and
+`["cad_upload","scrubbed_local_evidence"]`. Bind the canonical CAD path and
+hash, set drawing fields to null and use `[1]`. The descriptor does not encode
+stock. Include stock and command in the owner review. A digest alone does not
+grant permission. The shared supplier switch and dispatch limits still apply.
+Use `--quantities 1` once. The evaluator rejects `--quantity`, inline values
+such as `--quantities=10`, and repeated quantity flags.
+
+For browser-based evaluation vendors, authenticate with the existing
 `auth:xometry`, `auth:fictiv`, or `auth:vendor` command and configure the
 corresponding storage-state/profile variables before running the harness.
 `auth:vendor` saves only the cookies and local storage of the provider's exact
@@ -182,6 +193,7 @@ provider session; its quote-only sheet lane uses `auth:vendor sendcutsend`.
 Example commands:
 
 ```bash
+npm run eval:live-provider -- --vendor rmfg --cad /absolute/path/plate.step --quantities 1 --rmfg-grade 6061-T6 --rmfg-thickness-in 0.125 --approval-file /absolute/path/rmfg-approval.json --approval-file-sha256 <sha256> --confirm-non-export-controlled
 npm run eval:live-provider -- --vendor xometry --cad /absolute/path/part.step --confirm-non-export-controlled
 npm run eval:live-provider -- --vendor fictiv --cad /absolute/path/part.step --drawing /absolute/path/drawing.pdf --confirm-non-export-controlled
 npm run eval:live-provider -- --vendor oshcut,weerg --cad /absolute/path/part.step --quantities 1,5 --oshcut-process laser_cutting --oshcut-material aluminum_6061_t6 --oshcut-geometry flat_sheet --confirm-non-export-controlled

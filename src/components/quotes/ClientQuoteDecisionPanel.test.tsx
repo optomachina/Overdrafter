@@ -302,6 +302,34 @@ describe("ClientQuoteDecisionPanel", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it.each(["Enter", " "])("preserves keyboard activation of row controls for %j", async (key) => {
+    const onSelect = vi.fn();
+    const onExclude = vi.fn();
+    const option = makeClientQuoteOption({ quoteUrl: "https://www.xometry.com/quoting/home/Q-123" });
+
+    render(
+      <ClientQuoteDecisionPanel
+        options={[option]}
+        selectedOption={null}
+        onSelect={onSelect}
+        onToggleVendorExclusion={onExclude}
+        requestedByDate={null}
+      />,
+    );
+
+    const link = await screen.findByRole("link", { name: "Open from Xometry" });
+    const exclude = screen.getByRole("button", { name: "Exclude" });
+    expect(fireEvent.keyDown(exclude, { key })).toBe(true);
+    expect(fireEvent.keyDown(link, { key })).toBe(true);
+    fireEvent.click(exclude);
+    expect(onExclude).toHaveBeenCalledWith(option.vendorKey, true);
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole("row", { name: /Xometry/ }), { key });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(option);
+  });
+
   it("hides unsafe and unsupported vendor quote URLs", async () => {
     const mismatched = makeClientQuoteOption({
       quoteUrl: "https://example.test/quote/1",

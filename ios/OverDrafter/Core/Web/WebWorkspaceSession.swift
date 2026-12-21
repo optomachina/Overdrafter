@@ -16,7 +16,11 @@ final class WebWorkspaceSession {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.applicationNameForUserAgent = "OverDrafter-iOS/\(applicationVersion)"
+        var agent = "OverDrafter-iOS/\(applicationVersion)"
+#if targetEnvironment(simulator) || OVD_COLLECTION_TABS
+        agent += " OverDrafterCollections/1"
+#endif
+        configuration.applicationNameForUserAgent = agent
         return configuration
     }
 

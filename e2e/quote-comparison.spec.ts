@@ -403,6 +403,30 @@ test.describe("client quote comparison decisions", { tag: "@fixture" }, () => {
     await expect(summaryFact(panel, "Expected delivered cost")).toHaveText("≥ $365.00");
   });
 
+  test("Enter on a supplier link does not replace the saved offer", async ({ page, baseURL }) => {
+    await page.context().route("**/*", (route) =>
+      new URL(route.request().url()).origin === new URL(baseURL!).origin ? route.continue() : route.abort(),
+    );
+    const panel = await openComparison(page);
+    const standard = quoteRow(panel, "US Standard");
+    const link = standard.getByRole("link", { name: "Open from Xometry" });
+    await expect(selectedRow(panel)).toContainText("US Economy");
+
+    // Observe the native keyboard click without navigating to a supplier.
+    await link.evaluate((anchor) => {
+      anchor.addEventListener("click", (event) => {
+        event.preventDefault();
+        anchor.setAttribute("data-activated", "yes");
+      });
+    });
+    await link.press("Enter");
+    await expect(selectedRow(panel)).toContainText("US Economy");
+    await expect(link).toHaveAttribute("data-activated", "yes");
+
+    await standard.press("Enter");
+    await expect(selectedRow(panel)).toContainText("US Standard");
+  });
+
   test("(g) opens vendor quote links over https without opener access", async ({ page }) => {
     const panel = await openComparison(page);
 

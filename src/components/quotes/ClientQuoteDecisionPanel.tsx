@@ -498,6 +498,7 @@ function QuoteComparisonRow({
     if (option.isSelectable) onSelect(option);
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLTableRowElement>) => {
+    if (event.target !== event.currentTarget) return;
     if (!option.isSelectable || (event.key !== "Enter" && event.key !== " ")) return;
     event.preventDefault();
     onSelect(option);

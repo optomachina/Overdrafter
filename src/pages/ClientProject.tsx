@@ -15,6 +15,8 @@ import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { ProjectMembersDialog } from "@/components/chat/ProjectMembersDialog";
 import { PromptComposer } from "@/components/chat/PromptComposer";
 import { WorkspaceAccountMenu } from "@/components/chat/WorkspaceAccountMenu";
+import { QuoteSourcingToggle } from "@/components/quotes/QuoteSelectionFunctionBar";
+import { buildScopedPreset, getPresetMode, type QuotePresetScope } from "@/features/quotes/selection";
 import { ClientQuoteDecisionPanel } from "@/components/quotes/ClientQuoteDecisionPanel";
 import { CadImportProgressCard } from "@/components/quotes/CadImportProgressCard";
 import { ClientSourcingResultPanel } from "@/components/quotes/ClientSourcingResultPanel";
@@ -170,6 +172,7 @@ type ProjectSummaryModel = {
   criticalPathLabel: string | null;
   quotedCount: number;
   selectedCount: number;
+  hiddenCount: number;
   totalCount: number;
   unquotedCount: number;
   pendingSelectionCount: number;
@@ -193,17 +196,19 @@ function formatPartCountLabel(count: number, suffix = "part") {
 function buildProjectSummaryStatCards(summary: ProjectSummaryModel) {
   const selectedCountLabel = formatPartCountLabel(summary.selectedCount);
   const totalPartLabel = formatPartCountLabel(summary.totalCount);
+  const emptySpend = summary.hiddenCount ? "No visible selections" : "No selections yet";
+  const emptySchedule = summary.hiddenCount ? "No visible lead times" : "No selected lead times yet";
 
   return [
     {
-      label: "Total spend",
+      label: summary.hiddenCount ? "Visible spend" : "Total spend",
       value: formatCurrencyLabel(summary.totalSpendUsd),
-      caption: summary.selectedCount > 0 ? `${selectedCountLabel} selected` : "No selections yet",
+      caption: summary.selectedCount > 0 ? `${selectedCountLabel} selected` : emptySpend,
     },
     {
-      label: "Critical path",
+      label: summary.hiddenCount ? "Visible critical path" : "Critical path",
       value: summary.criticalPathDays === null ? "—" : `${summary.criticalPathDays} bd`,
-      caption: summary.criticalPathLabel ? `Driven by ${summary.criticalPathLabel}` : "No selected lead times yet",
+      caption: summary.criticalPathLabel ? `Driven by ${summary.criticalPathLabel}` : emptySchedule,
     },
     {
       label: "Quoted",
@@ -211,11 +216,38 @@ function buildProjectSummaryStatCards(summary: ProjectSummaryModel) {
       caption: `${summary.quotedCount} of ${totalPartLabel}`,
     },
     {
-      label: "Selections made",
+      label: summary.hiddenCount ? "Visible selections" : "Selections made",
       value: formatPercentageLabel(summary.selectedPercent),
       caption: `${summary.selectedCount} of ${totalPartLabel}`,
     },
   ];
+}
+
+function projectSelectionStatus(summary: ProjectSummaryModel) {
+  if (summary.hiddenCount > 0) {
+    return {
+      label: `${summary.hiddenCount} hidden`,
+      callout: "Switch to All sourcing to include hidden selections in spend and schedule.",
+    };
+  }
+  if (summary.quotedCount === 0) {
+    return {
+      label: "No quotes to select",
+      callout: "No parts are quoted yet, so there is nothing to select.",
+    };
+  }
+  const pending = summary.pendingSelectionCount;
+  if (pending > 0) {
+    const subject = formatPartCountLabel(pending, "quoted part");
+    return {
+      label: formatPartCountLabel(pending, "pending selection"),
+      callout: `${subject}${pending === 1 ? " still needs" : " still need"} a selected option.`,
+    };
+  }
+  return {
+    label: "All selections made",
+    callout: "A selection has been made for every quoted part.",
+  };
 }
 
 function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: boolean) {
@@ -258,21 +290,12 @@ function buildProjectSummaryBadgeModel(summary: ProjectSummaryModel, isLoading: 
             className: STATUS_TONE.state,
             label: "All parts quoted",
           },
-    selectionCoverage:
-      summary.quotedCount === 0
-        ? {
-            className: "border border-border bg-muted text-muted-foreground",
-            label: "No quotes to select",
-          }
-        : summary.pendingSelectionCount > 0
-        ? {
-            className: STATUS_TONE.state,
-            label: `${formatPartCountLabel(summary.pendingSelectionCount, "pending selection")}`,
-          }
-        : {
-            className: STATUS_TONE.state,
-            label: "All selections made",
-          },
+    selectionCoverage: {
+      className: summary.quotedCount === 0 && summary.hiddenCount === 0
+        ? "border border-border bg-muted text-muted-foreground"
+        : STATUS_TONE.state,
+      label: projectSelectionStatus(summary).label,
+    },
   };
 }
 
@@ -285,19 +308,16 @@ function buildProjectSummaryCallouts(summary: ProjectSummaryModel) {
     summary.unquotedCount > 0
       ? `${formatPartCountLabel(summary.unquotedCount)}${summary.unquotedCount === 1 ? " has" : " have"} not been quoted yet.`
       : "Every part in this project has at least one quote.";
-  const selectionCallout =
-    summary.quotedCount === 0
-      ? "No parts are quoted yet, so there is nothing to select."
-      : summary.pendingSelectionCount > 0
-      ? `${formatPartCountLabel(summary.pendingSelectionCount, "quoted part")}${summary.pendingSelectionCount === 1 ? " still needs" : " still need"} a selected option.`
-      : "A selection has been made for every quoted part.";
+  const emptySchedule = summary.hiddenCount
+    ? "No lead time is available for the visible selections."
+    : "Select at least one quote option to establish the current project critical path.";
 
   return [
     quoteCallout,
-    selectionCallout,
+    projectSelectionStatus(summary).callout,
     summary.criticalPathLabel && summary.criticalPathDays !== null
       ? `${summary.criticalPathLabel} sets the schedule at ${summary.criticalPathDays} business days.`
-      : "Select at least one quote option to establish the current project critical path.",
+      : emptySchedule,
   ];
 }
 
@@ -367,7 +387,7 @@ function ProjectSummarySpendDistribution({ summary }: Readonly<{ summary: Projec
         </div>
       ) : (
         <div className="mt-4 rounded-xl border border-dashed border-border bg-muted p-4 text-sm text-muted-foreground">
-          Select quote options to unlock spend distribution.
+          {summary.hiddenCount ? "No selected quotes are visible in this view." : "Select quote options to unlock spend distribution."}
         </div>
       )}
     </div>
@@ -931,6 +951,7 @@ const ClientProject = () => {
     focusedSelectedOption,
     isSavingProjectSelection,
     projectSelectionNeedsRefresh,
+    previousSelectionUnavailable,
     focusedVendorPreferences,
     focusedVendorPreferencesErrorMessage,
     focusedSourcingResult,
@@ -942,6 +963,16 @@ const ClientProject = () => {
     mobileDrawerOpen,
     setMobileDrawerOpen,
   } = useClientProjectController();
+  const sourcingEnabled = import.meta.env.VITE_ENABLE_PROJECT_SOURCING_SCOPE === "1";
+  const [globalView, setGlobalView] = useState<string | null>(null);
+  const projectKey = JSON.stringify([workspaceAccessScope, projectId]);
+  // The router reuses this page across projects. Forget All sourcing on every departure.
+  if (globalView !== null && globalView !== projectKey) {
+    setGlobalView(null);
+  }
+  const scope = globalView === projectKey ? "global" : "domestic";
+  const changeScope = (next: QuotePresetScope) => setGlobalView(next === "global" ? projectKey : null);
+  const usOnly = sourcingEnabled && scope === "domestic";
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState("");
   const cadPreviewSourcesByJobId = useMemo(() => {
@@ -1068,7 +1099,9 @@ const ClientProject = () => {
       const workspaceItem = workspaceItemsByJobId.get(job.id) ?? null;
       const summary = workspaceItem?.summary ?? summariesByJobId.get(job.id) ?? null;
       const presentation = getClientItemPresentation(job, summary);
-      const selectedOption = selectedOptionsByJobId[job.id] ?? null;
+      const stored = selectedOptionsByJobId[job.id];
+      const hidden = usOnly && stored != null && stored.geographicOrigin !== "domestic";
+      const selectedOption = hidden ? null : stored ?? null;
       const selectedSpendUsd = selectedOption?.totalPriceUsd ?? null;
       const selectedLeadTimeBusinessDays = selectedOption?.leadTimeBusinessDays ?? null;
       const hasSelection = selectedOption !== null;
@@ -1077,6 +1110,7 @@ const ClientProject = () => {
       return {
         jobId: job.id,
         label: presentation.partNumber ?? presentation.title,
+        hidden,
         selectedSpendUsd,
         selectedLeadTimeBusinessDays,
         hasQuotes,
@@ -1114,6 +1148,7 @@ const ClientProject = () => {
 
     return {
       totalSpendUsd,
+      hiddenCount: partRows.filter((row) => row.hidden).length,
       criticalPathDays: criticalPathRow?.selectedLeadTimeBusinessDays ?? null,
       criticalPathLabel: criticalPathRow?.label ?? null,
       quotedCount,
@@ -1130,6 +1165,7 @@ const ClientProject = () => {
   }, [
     optionsByJobId,
     projectJobs,
+    usOnly,
     selectedOptionsByJobId,
     summariesByJobId,
     workspaceItemsByJobId,
@@ -1252,9 +1288,11 @@ const ClientProject = () => {
     quoteRequestViewModelsByJobId,
   ]);
 
+  const hasHiddenChoices = projectSummaryPanel.hiddenCount > 0;
   const checkingChoice = projectJobsQuery.isFetching || projectWorkspaceItemsQuery.isFetching;
+  const pendingMessage = isSavingProjectSelection ? "Saving quote choice…" : "Checking saved quotes…";
   const holdReview = isSavingProjectSelection || projectSelectionNeedsRefresh;
-  const reviewDisabled = holdReview || !Object.values(selectedOptionsByJobId).some(Boolean);
+  const reviewDisabled = holdReview || hasHiddenChoices || !Object.values(selectedOptionsByJobId).some(Boolean);
 
   if (isAuthInitializing && (!user || !isVerifiedAuth)) {
     return <AuthBootstrapScreen message="Restoring your project workspace." />;
@@ -1329,8 +1367,8 @@ const ClientProject = () => {
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {holdReview ? (
-                <div role="status" id="project-review-order-reason" className="text-sm text-muted-foreground">
-                  {isSavingProjectSelection ? "Saving quote choice…" : checkingChoice ? "Checking saved quotes…" : (
+                <output id="project-review-order-reason" className="text-sm text-muted-foreground">
+                  {isSavingProjectSelection || checkingChoice ? pendingMessage : (
                     <>
                       Confirm the saved quote before continuing.
                       <Button
@@ -1344,7 +1382,7 @@ const ClientProject = () => {
                       </Button>
                     </>
                   )}
-                </div>
+                </output>
               ) : null}
               {isOrderReviewEnabled() ? (
                 <>
@@ -1357,7 +1395,7 @@ const ClientProject = () => {
                   </Button>
                   {reviewDisabled && !holdReview ? (
                     <span id="project-review-order-reason" className="text-sm text-muted-foreground">
-                      {getQuoteOptionsReason({
+                      {hasHiddenChoices ? "Switch to All sourcing to review saved choices." : getQuoteOptionsReason({
                         loadFailed: projectJobsQuery.isLoadingError || projectWorkspaceItemsQuery.isLoadingError,
                         loading: areQuoteOptionsLoading(projectJobsQuery, projectWorkspaceItemsQuery),
                         hasPublishedPackage: Array.from(workspaceItemsByJobId.values()).some(hasPublishedQuotePackage),
@@ -1524,6 +1562,15 @@ const ClientProject = () => {
             </div>
           </div>
 
+          {sourcingEnabled ? (
+            <div className="flex items-center gap-2 text-sm">
+              <QuoteSourcingToggle scope={scope} onScopeChange={changeScope} />
+              <span>{usOnly ? "US only" : "All sourcing"}</span>
+              {hasHiddenChoices ? (
+                <output className="text-muted-foreground">Some saved choices are hidden.</output>
+              ) : null}
+            </div>
+          ) : null}
           <ProjectSummaryPanel
             summary={projectSummaryPanel}
             isLoading={areQuoteOptionsLoading(projectJobsQuery, projectWorkspaceItemsQuery)}
@@ -1719,12 +1766,22 @@ const ClientProject = () => {
                     description="Compare the selected project part by the same price-and-working-day decision surface used in Parts and Quotes."
                     options={focusedQuoteOptions}
                     selectedOption={focusedSelectedOption}
+                    previousSelectionUnavailable={previousSelectionUnavailable}
                     onSelect={handleSelectQuoteOption}
                     requestedByDate={focusedRequestedByDate}
                     quoteDataStatus={focusedQuoteDataStatus}
                     quoteDataMessage={focusedQuoteDataMessage}
                     quoteDiagnostics={focusedQuoteDiagnostics}
-                    activePreset={activePreset}
+                    activePreset={sourcingEnabled ? buildScopedPreset(getPresetMode(activePreset), scope) : activePreset}
+                    onScopeChange={sourcingEnabled ? changeScope : undefined}
+                    headerActions={sourcingEnabled ? (
+                      <QuoteSourcingToggle
+                        scope={scope}
+                        onScopeChange={changeScope}
+                        domesticAriaLabel="Comparison sourcing: US only"
+                        globalAriaLabel="Comparison sourcing: All sourcing"
+                      />
+                    ) : undefined}
                     emptyState="No quote options are available for this project part yet."
                   />
                   {focusedSourcingResult && focusedSourcingResult.outcome !== "unsupported_package" ? (

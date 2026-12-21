@@ -1,7 +1,8 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { requestPasswordReset } from "@/features/quotes/api/session-access";
 import { AuthPanel } from "@/components/auth/AuthPanel";
 
 vi.mock("@/hooks/use-app-session", () => ({
@@ -55,6 +56,23 @@ function renderSignUpPanel(path: string) {
 }
 
 describe("AuthPanel app workspace mode", () => {
+  it.each([
+    { path: "/?app=ios&extra=ignored", expected: "ios" },
+    { path: "/", expected: undefined },
+    { path: "/?app=other", expected: undefined },
+  ])("sends only the supported workspace marker for recovery from $path", async ({ path, expected }) => {
+    vi.mocked(requestPasswordReset).mockClear();
+    renderPanel(path);
+    const email = "buyer@example.com";
+    fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: email } });
+    fireEvent.click(screen.getByRole("button", { name: "Send reset link" }));
+
+    expect(await screen.findByText(`Password reset email sent to ${email}.`)).toBeInTheDocument();
+    expect(requestPasswordReset).toHaveBeenCalledTimes(1);
+    expect(requestPasswordReset).toHaveBeenCalledWith(email, expected);
+  });
+
   it("uses email authentication inside the iOS workspace", () => {
     renderPanel("/quotes/ABC234?app=ios");
 

@@ -6,6 +6,8 @@ interface ImportMetaEnv {
   readonly JARVIS_PWA_ENABLED?: string;
   readonly VITE_ENABLE_FIXTURE_MODE?: string;
   readonly VITE_ENABLE_QUOTE_PROVIDER_NOTES?: string;
+  readonly VITE_ENABLE_PROJECT_SOURCING_SCOPE?: string;
+  readonly VITE_ENABLE_MANUAL_LAUNCH_SUPPLIERS?: string;
   readonly VITE_ENABLE_ORDER_REVIEW?: string;
   readonly VITE_ENABLE_CAD_PACKAGE_IMPORT?: string;
   readonly VITE_CONTROLLED_BETA_SINGLE_QUANTITY?: string;
