@@ -643,7 +643,9 @@ test.describe("manual quote persistence", () => {
       // Start from the buyer's own Library. A direct package link bypasses the
       // comparison, which must accept these published totals without unit prices.
       const library = buyer.page.getByRole("list", { name: "parts", exact: true });
-      await buyer.page.getByRole("button", { name: "Quoted", exact: true }).click();
+      const quoted = buyer.page.getByRole("button", { name: "Quoted", exact: true });
+      await quoted.click();
+      await expect(quoted).toHaveAttribute("aria-pressed", "true");
       await library.locator(`a[href="/parts/${jobId}"]`).click();
       await expect(buyer.page).toHaveURL(`/parts/${jobId}`);
       const panel = buyer.page.getByRole("region", { name: "Quote information" });
