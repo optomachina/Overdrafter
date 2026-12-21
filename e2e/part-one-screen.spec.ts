@@ -112,6 +112,36 @@ test.describe("one-screen part and assembly detail", { tag: "@fixture" }, () => 
     }
   }
 
+  for (const [width, height, suffix] of [
+    [390, 844, "&app=ios"],
+    [390, 844, "&app=ios&embed=1"],
+    [320, 670, "&app=ios&embed=1"],
+    [390, 844, ""],
+    [640, 920, ""],
+  ] as const) {
+    test(`keeps part type buttons clear of header actions at ${width} ${suffix || "web"}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openDetail(page, `/parts/fx-job-published?fixture=client-published&debug=1${suffix}`);
+      const group = page.getByRole("group", { name: "Part type", exact: true });
+      await expect(group).toHaveCount(1);
+      await expect(page.getByRole("tabpanel", { name: "Overview" }).getByRole("group", { name: "Part type" })).toBeVisible();
+      await expect(group.getByRole("button", { name: "Custom", exact: true })).toHaveAttribute("aria-pressed", "true");
+      for (const name of ["Custom", "COTS", "Reference"]) {
+        const control = group.getByRole("button", { name, exact: true });
+        await expect(control).toBeInViewport({ ratio: 1 });
+        await control.click({ trial: true });
+        const bounds = await control.boundingBox();
+        expect(Math.min(bounds!.height, bounds!.width)).toBeGreaterThanOrEqual(44);
+      }
+      for (const name of ["More part actions", "Open account menu"]) {
+        await page.getByRole("button", { name, exact: true }).click({ trial: true });
+      }
+      const metrics = await documentMetrics(page);
+      expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight);
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+    });
+  }
+
   test("keeps every pane reachable inside the desktop frame", async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openDetail(page, "/parts/fx-job-comparison?fixture=client-comparison&debug=1");
