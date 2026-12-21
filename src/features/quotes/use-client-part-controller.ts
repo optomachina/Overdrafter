@@ -623,7 +623,8 @@ export function useClientPartController(
       key: (mutation.state.variables as ClientQuoteSelectionOption | null)?.key ?? null,
     }),
   });
-  const pendingSelection = selections.filter((choice) => choice.scope === selectionScope).at(-1);
+  const latestByScope = new Map(selections.map((choice) => [choice.scope, choice]));
+  const pendingSelection = latestByScope.get(selectionScope);
   const selectOfferMutation = useMutation({
     mutationKey: selectionKey,
     scope: { id: selectionScope },
