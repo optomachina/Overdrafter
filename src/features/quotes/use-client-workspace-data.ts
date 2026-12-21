@@ -330,9 +330,9 @@ export async function invalidateClientWorkspaceQueries(
     queryClient.invalidateQueries({ queryKey: ["archived-jobs"] }),
     queryClient.invalidateQueries({ queryKey: ["project"] }),
     queryClient.invalidateQueries({ queryKey: ["project-jobs"] }),
-    queryClient.invalidateQueries(savedDetail
-      ? { queryKey: savedDetail, exact: true }
-      : { queryKey: ["part-detail"] }),
+    savedDetail
+      ? queryClient.invalidateQueries({ queryKey: savedDetail, exact: true })
+      : queryClient.invalidateQueries({ queryKey: ["part-detail"] }),
     // OVD-570 deadline intent can change with a request save, so the comparison reseeds from it.
     queryClient.invalidateQueries({ queryKey: ["part-deadline"] }),
     ...(input.projectId
