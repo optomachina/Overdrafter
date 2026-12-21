@@ -209,7 +209,7 @@ const ClientPackage = () => {
       toast.error(error.message || "Failed to select quote option.");
     },
   });
-  const saving = selectMutation.isPending || Boolean(pendingSelection);
+  const saving = !uncertainChoice && (selectMutation.isPending || Boolean(pendingSelection));
   const changesPaused = !jobId || !isVerifiedAuth || uncertainChoice || saving;
 
   if (isAuthInitializing) {
@@ -322,6 +322,8 @@ const ClientPackage = () => {
           <div className="mt-1">
             {uncertainChoice ? (
               <p className="text-sm font-semibold">Unconfirmed</p>
+            ) : saving ? (
+              <p role="status" className="text-sm font-semibold">Saving quote selection…</p>
             ) : latestSelection ? (
               <div className={`inline-flex items-center gap-1.5 text-sm font-semibold ${STATUS_TONE.text}`}>
                 <CheckCircle2 className="h-4 w-4" />
@@ -367,7 +369,7 @@ const ClientPackage = () => {
                   </div>
                 ) : null}
                 {group.items.map((option) => {
-                  const isSelected = option.id === latestSelection?.option_id;
+                  const isSelected = !saving && option.id === latestSelection?.option_id;
                   return (
                     <Card key={option.id} className={isSelected ? "border-primary bg-muted" : "border-border bg-muted"}>
                       <CardHeader className="flex flex-col items-start justify-between gap-4 sm:flex-row">
@@ -410,7 +412,7 @@ const ClientPackage = () => {
                           ) : (
                             <CheckCircle2 className="mr-2 h-4 w-4" />
                           )}
-                          {getSelectionButtonLabel(isSelected, Boolean(option.source_vendor_quote_offer_id), Boolean(latestSelection))}
+                          {saving ? "Saving…" : getSelectionButtonLabel(isSelected, Boolean(option.source_vendor_quote_offer_id), Boolean(latestSelection))}
                         </Button>
                       </CardContent>
                     </Card>
@@ -440,7 +442,7 @@ const ClientPackage = () => {
 
           {uncertainChoice ? (
             <p role="status" className="text-sm text-foreground">{UNCONFIRMED_CHOICE}</p>
-          ) : latestSelection ? (
+          ) : saving ? null : latestSelection ? (
             <Card className="border-border bg-muted">
               <CardHeader>
                 <CardTitle className={STATUS_TONE.text}>Selection received</CardTitle>

@@ -43,6 +43,19 @@ const renderPackage = (client = new QueryClient({ defaultOptions: { queries: { r
 beforeEach(() => { vi.clearAllMocks(); mocks.selectQuoteOption.mockResolvedValue(undefined); });
 afterEach(cleanup);
 
+function expectSavingSelection() {
+  expect(screen.queryByText("Selection received")).not.toBeInTheDocument();
+  expect(screen.queryByText("Selected")).not.toBeInTheDocument();
+  expect(screen.queryByText("Previous selection note")).not.toBeInTheDocument();
+  expect(screen.getByText("Saving quote selection…")).toBeVisible();
+  const choices = screen.getAllByRole("button", { pressed: false });
+  expect(choices).toHaveLength(2);
+  for (const choice of choices) {
+    expect(choice).toBeDisabled();
+    expect(choice.closest(".border")).not.toHaveClass("border-primary");
+  }
+}
+
 describe("published package selection eligibility", () => {
   it("keeps only the linked option actionable in a mixed package, including keyboard attempts", async () => {
     const mixed = fixture(null);
@@ -68,7 +81,7 @@ describe("published package selection eligibility", () => {
     expect(mocks.selectQuoteOption).not.toHaveBeenCalled();
     fireEvent.click(linked);
     await waitFor(() => expect(mocks.selectQuoteOption).toHaveBeenCalledExactlyOnceWith({ packageId: "package-1", optionId: "option-2", note: "" }));
-    expect(screen.getByText("Previous selection note")).toBeInTheDocument();
+    expect(await screen.findByText("Previous selection note")).toBeInTheDocument();
   });
 
   it("retains source-less quote display and selection history but disables selection with refresh guidance", async () => {
@@ -121,11 +134,20 @@ describe("published package selection eligibility", () => {
       ...initial, selections: [{ ...initial.selections[0], option_id: "option-2", note: "" }],
     });
     await act(async () => { await client.refetchQueries({ queryKey: ["client-package"] }); });
-    const card = screen.getByRole("heading", { name: "New option" }).closest(".border") as HTMLElement;
-    await waitFor(() => expect(within(card).getByRole("button")).toHaveAttribute("aria-pressed", "true"));
-    expect(toast.success).not.toHaveBeenCalled();
-    await act(async () => { finish(); });
+    try {
+      expect(client.getQueryData(["client-package", "package-1", buyer()])).toMatchObject({
+        selections: [{ option_id: "option-2" }],
+      });
+      expectSavingSelection();
+      expect(toast.success).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { finish(); });
+    }
     await waitFor(() => expect(toast.success).toHaveBeenCalledExactlyOnceWith("Quote option selected."));
+    await screen.findByText("Selection received");
+    const card = screen.getByRole("heading", { name: "New option" }).closest(".border") as HTMLElement;
+    expect(within(card).getByRole("button")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("Saving quote selection…")).not.toBeInTheDocument();
   });
 
   it("saves another decision note for the already selected option", async () => {
@@ -244,6 +266,7 @@ describe("published package shared selection hold", () => {
     renderPackage(client);
     const choose = await screen.findByRole("button", { name: "Select another option" });
     const note = screen.getByRole("textbox");
+    const save = screen.getByRole("button", { name: "Save decision note" });
     fireEvent.change(note, { target: { value: "Urgent" } });
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -254,7 +277,8 @@ describe("published package shared selection hold", () => {
     try {
       await waitFor(() => expect(choose).toBeDisabled());
       expect(note).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Save decision note" })).toBeDisabled();
+      expect(save).toBeDisabled();
+      expectSavingSelection();
       fireEvent.click(choose);
       expect(mocks.selectQuoteOption).not.toHaveBeenCalled();
     } finally {
@@ -293,12 +317,18 @@ describe("published package shared selection hold", () => {
       expect(note).toBeDisabled();
       expect(choose).toBeDisabled();
       expect(save).toBeDisabled();
+      expectSavingSelection();
     } finally {
       deny(new Error("Declined"));
     }
     await waitFor(() => expect(choose).toBeEnabled());
     expect(save).toBeEnabled();
+    expect(save).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Selection received")).toBeVisible();
+    expect(screen.getByText("Previous selection note")).toBeVisible();
+    expect(screen.queryByText("Saving quote selection…")).not.toBeInTheDocument();
     expect(note).toBeEnabled();
+    expect(note).toHaveValue("Urgent");
     fireEvent.click(choose);
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Quote option selected."));
     expect(mocks.selectQuoteOption).toHaveBeenCalledTimes(2);
