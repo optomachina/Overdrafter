@@ -1,0 +1,60 @@
+import { type QueryClient, useMutationState } from "@tanstack/react-query";
+import { invalidateClientWorkspaceQueries } from "./use-client-workspace-data";
+import type { ClientQuoteSelectionOption } from "./selection";
+
+// Projects, Parts and Quotes share the same write order for a buyer and part.
+// Keep the cache subscription broad so changing routes only needs a new render.
+export function useQuoteSelectionQueue(accessScope: string, jobId: string | null | undefined) {
+  const selectionKey = ["quote-selection", accessScope, jobId] as const;
+  const selectionScope = JSON.stringify(selectionKey);
+  const selections = useMutationState({
+    filters: { mutationKey: ["quote-selection"], status: "pending" },
+    select: (mutation) => ({
+      scope: mutation.options.scope?.id,
+      key: (mutation.state.variables as ClientQuoteSelectionOption | null)?.key ?? null,
+    }),
+  });
+  const latestByScope = new Map(selections.map((choice) => [choice.scope, choice]));
+  const pendingSelection = latestByScope.get(selectionScope);
+  const isSavingAny = (jobIds: readonly string[]) =>
+    latestByScope.size > 0 && jobIds.some((id) =>
+      latestByScope.has(JSON.stringify(["quote-selection", accessScope, id])),
+    );
+  return { selectionKey, selectionScope, pendingSelection, isSavingAny };
+}
+
+// An offer may expire while it waits behind a slower write.
+export function assertQuoteStillValid(option: ClientQuoteSelectionOption) {
+  if (option.validUntil == null) return;
+  const expiry = Date.parse(option.validUntil);
+  if (!Number.isFinite(expiry) || expiry < Date.now()) {
+    throw new Error("This quote has expired. Choose another quote.");
+  }
+}
+
+// Invalidation alone reuses an outstanding first read when there is no cached
+// data. It may have captured the old choice before the save, even on another
+// route. Cancel those reads before requesting confirmation for this workspace.
+export async function confirmQuoteSelection(
+  client: QueryClient,
+  accessScope: string,
+  jobId: string,
+  projectId?: string,
+) {
+  await client.cancelQueries({
+    predicate: ({ queryKey: [kind, id, scope], state }) => {
+      if (state.fetchStatus === "idle") return false;
+      if (kind === "client-quote-workspace") {
+        return id === accessScope && Array.isArray(scope) && scope.includes(jobId);
+      }
+      // A project can be opening for the first time and its jobs are not yet known.
+      return kind === "project-jobs" && scope === accessScope;
+    },
+  });
+  await invalidateClientWorkspaceQueries(client, {
+    jobId,
+    projectId,
+    selectionAccessScope: accessScope,
+    clientQuoteWorkspaceJobIds: [jobId],
+  });
+}

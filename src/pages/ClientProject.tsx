@@ -929,6 +929,8 @@ const ClientProject = () => {
     focusedQuoteOptions,
     focusedRequestedByDate,
     focusedSelectedOption,
+    isSavingProjectSelection,
+    projectSelectionNeedsRefresh,
     focusedVendorPreferences,
     focusedVendorPreferencesErrorMessage,
     focusedSourcingResult,
@@ -1250,6 +1252,11 @@ const ClientProject = () => {
     quoteRequestViewModelsByJobId,
   ]);
 
+  const checkingChoice = projectJobsQuery.isFetching || projectWorkspaceItemsQuery.isFetching;
+  const pendingMessage = isSavingProjectSelection ? "Saving quote choice…" : "Checking saved quotes…";
+  const holdReview = isSavingProjectSelection || projectSelectionNeedsRefresh;
+  const reviewDisabled = holdReview || !Object.values(selectedOptionsByJobId).some(Boolean);
+
   if (isAuthInitializing && (!user || !isVerifiedAuth)) {
     return <AuthBootstrapScreen message="Restoring your project workspace." />;
   }
@@ -1322,16 +1329,34 @@ const ClientProject = () => {
             </p>
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
+              {holdReview ? (
+                <output id="project-review-order-reason" className="text-sm text-muted-foreground">
+                  {isSavingProjectSelection || checkingChoice ? pendingMessage : (
+                    <>
+                      Confirm the saved quote before continuing.
+                      <Button
+                        variant="link"
+                        onClick={() => {
+                          void projectJobsQuery.refetch();
+                          void projectWorkspaceItemsQuery.refetch();
+                        }}
+                      >
+                        Refresh saved choice
+                      </Button>
+                    </>
+                  )}
+                </output>
+              ) : null}
               {isOrderReviewEnabled() ? (
                 <>
                   <Button
                     onClick={() => navigate(appAwareHref(`/projects/${projectId}/review`))}
-                    disabled={!Object.values(selectedOptionsByJobId).some(Boolean)}
-                    aria-describedby={!Object.values(selectedOptionsByJobId).some(Boolean) ? "project-review-order-reason" : undefined}
+                    disabled={reviewDisabled}
+                    aria-describedby={reviewDisabled ? "project-review-order-reason" : undefined}
                   >
                     Review order
                   </Button>
-                  {!Object.values(selectedOptionsByJobId).some(Boolean) ? (
+                  {reviewDisabled && !holdReview ? (
                     <span id="project-review-order-reason" className="text-sm text-muted-foreground">
                       {getQuoteOptionsReason({
                         loadFailed: projectJobsQuery.isLoadingError || projectWorkspaceItemsQuery.isLoadingError,
@@ -1695,7 +1720,7 @@ const ClientProject = () => {
                     description="Compare the selected project part by the same price-and-working-day decision surface used in Parts and Quotes."
                     options={focusedQuoteOptions}
                     selectedOption={focusedSelectedOption}
-                    onSelect={(option) => handleSelectQuoteOption(focusedJobId, option)}
+                    onSelect={handleSelectQuoteOption}
                     requestedByDate={focusedRequestedByDate}
                     quoteDataStatus={focusedQuoteDataStatus}
                     quoteDataMessage={focusedQuoteDataMessage}

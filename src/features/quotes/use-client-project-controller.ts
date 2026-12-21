@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
+import { assertQuoteStillValid, confirmQuoteSelection, useQuoteSelectionQueue } from "./use-quote-selection-queue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -263,8 +264,9 @@ export function useClientProjectController() {
     enabled: canLoadRemoteProjectData,
     ...workspaceDetailQueryOptions,
   });
+  const jobsKey = workspaceQueryKeys.projectJobs(projectId, workspaceAccessScope);
   const projectJobsQuery = useQuery({
-    queryKey: workspaceQueryKeys.projectJobs(projectId, workspaceAccessScope),
+    queryKey: jobsKey,
     queryFn: () => fetchJobsByProject(projectId),
     enabled: canLoadRemoteProjectData,
     ...workspaceDetailQueryOptions,
@@ -313,11 +315,9 @@ export function useClientProjectController() {
   const projectAssigneeLookupFailed =
     projectAssigneesQuery.isError || projectJobMembershipsQuery.isError;
   const projectJobIds = useMemo(() => stableJobIds(projectJobs.map((job) => job.id)), [projectJobs]);
+  const workspaceKey = workspaceQueryKeys.clientQuoteWorkspace(projectJobIds, workspaceAccessScope);
   const projectWorkspaceItemsQuery = useQuery({
-    queryKey: workspaceQueryKeys.clientQuoteWorkspace(
-      projectJobIds,
-      workspaceAccessScope,
-    ),
+    queryKey: workspaceKey,
     queryFn: () => fetchClientQuoteWorkspaceByJobIds(projectJobIds),
     enabled: Boolean(user) && projectJobIds.length > 0,
     refetchInterval: (query) =>
@@ -573,8 +573,26 @@ export function useClientProjectController() {
   }
   const focusedSummary =
     focusedWorkspaceItem?.summary ?? (focusedJob ? summariesByJobId.get(focusedJob.id) ?? null : null);
-  const focusedSelectedOption = focusedJob ? selectedOptionsByJobId[focusedJob.id] ?? null : null;
-  const focusedQuoteOptions = focusedJob ? optionsByJobId[focusedJob.id] ?? [] : [];
+  const { selectionKey, selectionScope, pendingSelection, isSavingAny } =
+    useQuoteSelectionQueue(workspaceAccessScope, focusedJobId);
+  const isSavingProjectSelection = isSavingAny(projectJobIds);
+  // A failed invalidation can leave the old offer cached. Ordinary background
+  // refresh failures do not invalidate previously confirmed choices.
+  const projectSelectionNeedsRefresh = Boolean(
+    (queryClient.getQueryState(jobsKey)?.isInvalidated &&
+      (projectJobsQuery.isFetching || projectJobsQuery.isPaused || projectJobsQuery.isRefetchError)) ||
+    (queryClient.getQueryState(workspaceKey)?.isInvalidated &&
+      (projectWorkspaceItemsQuery.isFetching || projectWorkspaceItemsQuery.isPaused || projectWorkspaceItemsQuery.isRefetchError)),
+  );
+  const focusedOptions = focusedJob ? optionsByJobId[focusedJob.id] ?? [] : [];
+  const focusedQuoteOptions = pendingSelection || projectSelectionNeedsRefresh
+    ? focusedOptions.map((option) => ({ ...option, quoteUrl: null }))
+    : focusedOptions;
+  const storedOption = focusedJob ? selectedOptionsByJobId[focusedJob.id] ?? null : null;
+  const confirmedOption = projectSelectionNeedsRefresh ? null : storedOption;
+  const focusedSelectedOption = pendingSelection
+    ? focusedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
+    : confirmedOption;
   const focusedSourcingResult = focusedJob
     ? sourcingResultsByJobId[focusedJob.id] ?? null
     : null;
@@ -1341,32 +1359,29 @@ export function useClientProjectController() {
     });
   };
 
-  const handleSelectQuoteOption = async (jobId: string, option: ClientQuoteSelectionOption) => {
-    if (!option.persistedOfferId) {
-      toast.error("This quote option is not ready to select yet.");
-      return;
-    }
-
-    const previousOfferId = currentSelectedOfferIdsByJobId[jobId] ?? null;
-
-    setSelectedOfferOverrides((current) => ({
-      ...current,
-      [jobId]: option.persistedOfferId,
-    }));
-
-    try {
-      await persistProjectQuoteSelection(jobId, option);
-      await invalidateClientWorkspaceQueries(queryClient, {
-        projectId,
-        clientQuoteWorkspaceJobIds: projectJobIds,
+  const selectOfferMutation = useMutation({
+    mutationKey: selectionKey,
+    scope: { id: selectionScope },
+    mutationFn: (option: ClientQuoteSelectionOption) => {
+      if (!focusedJobId) throw new Error("Choose a project part first.");
+      assertQuoteStillValid(option);
+      return persistProjectQuoteSelection(focusedJobId, option);
+    },
+    onSettled: async (_result, error) => {
+      if (!focusedJobId) return;
+      await confirmQuoteSelection(queryClient, workspaceAccessScope, focusedJobId, projectId);
+      // Discard any earlier bulk override and use the refreshed saved choice.
+      setSelectedOfferOverrides((current) => {
+        if (!(focusedJobId in current)) return current;
+        const next = { ...current };
+        delete next[focusedJobId];
+        return next;
       });
-    } catch (error) {
-      setSelectedOfferOverrides((current) => ({
-        ...current,
-        [jobId]: previousOfferId,
-      }));
-      toast.error(error instanceof Error ? error.message : "Failed to update selected quote.");
-    }
+      if (error) toast.error(error.message || "Failed to update selected quote.");
+    },
+  });
+  const handleSelectQuoteOption = (option: ClientQuoteSelectionOption) => {
+    if (focusedJobId && option.isSelectable) selectOfferMutation.mutate(option);
   };
 
   const handleRevertBulk = async () => {
@@ -1715,6 +1730,8 @@ export function useClientProjectController() {
     focusedQuoteQuantityInput,
     focusedRequestedByDate,
     focusedSelectedOption,
+    isSavingProjectSelection,
+    projectSelectionNeedsRefresh,
     focusedSourcingResult,
     focusedSummary,
     focusedVendorPreferences: focusedVendorPreferenceQuery.data ?? null,
