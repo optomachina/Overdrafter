@@ -729,7 +729,8 @@ async function insertSeedData(admin, users, assetFiles, selectOffers) {
       organization_id: ids.organization,
       version: "fixture-2026-03-10",
       markup_percent: 12,
-      currency_minor_unit: 100,
+      // apply_markup rounds up in dollars. One US cent is a $0.01 increment.
+      currency_minor_unit: 0.01,
       is_active: true,
       notes: "Local debugging seed policy.",
       created_at: FIXTURE_TIMESTAMP,

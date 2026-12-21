@@ -610,16 +610,19 @@ test.describe("manual quote persistence", () => {
       const packages = await buyer.rest(`published_quote_packages?select=id,job_id,quote_run_id&id=eq.${packageId}`);
       expect(packages).toEqual([{ id: packageId, job_id: jobId, quote_run_id: runId }]);
       const options = await buyer.rest(`published_quote_options?select=*&package_id=eq.${packageId}`) as
-        { id: string; option_kind: string }[];
-      // Balanced repeats the cheapest result. Track exact supplier offers, not marked-up prices.
+        { id: string; option_kind: string; published_price_usd: number }[];
+      // Balanced repeats the cheapest result. Verify exact source IDs and the seed's 12% markup.
       expect(options).toHaveLength(2);
-      for (const [vendor, kind] of [["rmfg", "lowest_cost"], ["fictiv", "fastest_delivery"]]) {
+      for (const [vendor, kind, price] of [
+        ["rmfg", "lowest_cost", 16.8],
+        ["fictiv", "fastest_delivery", 35],
+      ] as const) {
         const source = saved.find(item => item.result.vendor === vendor)!;
         const offer = offers.find(item => item.vendor_quote_result_id === source.result.id)!;
         expect(offer.id).toMatch(uuid);
         expect(options.find(option => option.option_kind === kind)).toMatchObject({
           source_vendor_quote_id: source.result.id, source_vendor_quote_offer_id: offer.id,
-          lead_time_business_days: source.offer.lead_time_business_days,
+          lead_time_business_days: source.offer.lead_time_business_days, published_price_usd: price,
         });
       }
       const optionId = options.find(option => option.option_kind === "lowest_cost")!.id;
@@ -658,7 +661,13 @@ test.describe("manual quote persistence", () => {
         await panel.getByRole("button", { name: "Show all sourcing", exact: true }).click();
         await expect(rows).toHaveCount(2);
         for (const option of options) {
-          await expect(panel.locator(`tr[data-quote-key="published:${option.id}"]`)).toBeVisible();
+          const total = `$${option.published_price_usd.toFixed(2)}`;
+          const row = panel.locator(`tr[data-quote-key="published:${option.id}"]`);
+          await expect(row).toBeVisible();
+          await expect(row).toContainText(`≥ ${total}`);
+          const point = panel.locator(`[data-quote-point="published:${option.id}"]`);
+          await expect(point).toBeVisible();
+          await expect(point.locator("title")).toContainText(`Expected delivered cost at least ${total}`);
         }
       };
       await showUnknownOrigins();
@@ -681,7 +690,7 @@ test.describe("manual quote persistence", () => {
       await expect(buyer.page.getByRole("heading", { name: "Fastest Delivery", exact: true })).toBeVisible();
       const receipt = buyer.page.getByRole("heading", { name: "Selection received" });
       await expect(receipt).toBeVisible();
-      await expect(receipt.locator("../..")).toContainText("Lowest Cost ·");
+      await expect(receipt.locator("../..")).toContainText("Lowest Cost · $16.80");
       await expect(cheapest.getByRole("button")).toHaveAttribute("aria-pressed", "true");
       expect(await buyer.rest(`client_selections?select=id,package_id,option_id&package_id=eq.${packageId}`))
         .toEqual([{ id: selectionId, package_id: packageId, option_id: optionId }]);
