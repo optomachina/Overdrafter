@@ -86,6 +86,7 @@ function resolveCurrentCadPreview(
 }
 
 function resolveQuoteWorkspaceHealth(input: {
+  publishedOptions: PublishedQuoteOptionRecord[];
   quoteDataStatus: QuoteDataStatus;
   quoteDataMessage: string | null;
   vendorQuotes: VendorQuoteAggregate[];
@@ -104,6 +105,7 @@ function resolveQuoteWorkspaceHealth(input: {
 
   const { diagnostics } = buildClientQuoteSelectionResult({
     vendorQuotes: input.vendorQuotes,
+    publishedOptions: input.publishedOptions,
   });
   const quoteDataStatus =
     diagnostics.rawQuoteRowCount > 0 &&
@@ -528,7 +530,11 @@ export async function fetchClientQuoteWorkspaceByJobIds(
           ),
         }
       : null;
+    const publishedQuoteOptions = publishedPackage
+      ? publishedOptionsByPackageId.get(publishedPackage.id) ?? []
+      : [];
     const quoteWorkspaceHealth = resolveQuoteWorkspaceHealth({
+      publishedOptions: publishedQuoteOptions,
       quoteDataStatus: quoteWorkspace.quoteDataStatus,
       quoteDataMessage: quoteWorkspace.quoteDataMessage,
       vendorQuotes: partWithRelations?.vendorQuotes ?? quoteWorkspace.vendorQuotes,
@@ -540,9 +546,7 @@ export async function fetchClientQuoteWorkspaceByJobIds(
         files: jobFiles,
         summary: summariesByJobId.get(jobId) ?? null,
         part: partWithRelations,
-        publishedQuoteOptions: publishedPackage
-          ? publishedOptionsByPackageId.get(publishedPackage.id) ?? []
-          : [],
+        publishedQuoteOptions,
         publishedQuoteSelection: publishedPackage
           ? latestPublishedSelectionByPackageId.get(publishedPackage.id) ?? null
           : null,

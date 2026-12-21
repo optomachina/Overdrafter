@@ -87,7 +87,7 @@ function buildServiceRequestLineItemRecord(overrides: Record<string, unknown> = 
   };
 }
 
-function mockClientQuoteWorkspaceScaffolding() {
+function mockClientQuoteWorkspaceScaffolding(vendorQuotes: unknown[] = []) {
   supabaseMock.jobsIs.mockResolvedValueOnce({
     data: [buildClientWorkspaceJobRecord()],
     error: null,
@@ -123,7 +123,7 @@ function mockClientQuoteWorkspaceScaffolding() {
             jobId: "job-1",
             latestQuoteRun: null,
             selectedOffer: null,
-            vendorQuotes: [],
+            vendorQuotes,
           },
         ],
         error: null,
@@ -1945,8 +1945,17 @@ describe("quotes api helpers", () => {
     expect(supabaseMock.serviceRequestLineItemsEqScope).toHaveBeenCalledWith("scope", "part");
   });
 
-  it("attaches options from the latest published package to the client workspace", async () => {
-    mockClientQuoteWorkspaceScaffolding();
+  it("attaches the latest published options and counts only their total-only manual sources", async () => {
+    mockClientQuoteWorkspaceScaffolding([{
+      id: "quote-1", quote_run_id: "run-latest", organization_id: "org-1", part_id: "part-1",
+      vendor: "rmfg", status: "official_quote_received", requested_quantity: 1,
+      created_at: "2026-03-03T10:00:00Z", updated_at: "2026-03-03T10:00:00Z",
+      raw_payload: { source: "manual-quote-intake" }, artifacts: [],
+      offers: ["offer-1", "unpublished"].map((id) => ({
+        id, vendor_quote_result_id: "quote-1", unit_price_usd: null, total_price_usd: 500,
+        lead_time_business_days: 12,
+      })),
+    }]);
     supabaseMock.quoteRequestsOrder
       .mockImplementationOnce(() => supabaseMock.quoteRequestsQuery)
       .mockResolvedValueOnce({ data: [], error: null });
@@ -2019,6 +2028,13 @@ describe("quotes api helpers", () => {
 
     const [workspaceItem] = await fetchClientQuoteWorkspaceByJobIds(["job-1"]);
 
+    expect(workspaceItem).toMatchObject({
+      quoteDataStatus: "available",
+      quoteDiagnostics: {
+        plottableOfferCount: 1,
+        excludedOffers: [{ offerId: "unpublished", reasons: ["missing_unit_price"] }],
+      },
+    });
     expect(supabaseMock.publishedOptionsIn).toHaveBeenCalledWith("package_id", ["package-latest"]);
     expect(workspaceItem?.publishedQuoteOptions).toEqual([
       expect.objectContaining({

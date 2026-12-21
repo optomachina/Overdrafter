@@ -374,12 +374,13 @@ function resolveWorkspaceSelection(
 ) {
   const requestedByDate = item.summary?.requestedByDate ?? item.job.requested_by_date ?? null;
   const vendorQuotes = item.part?.vendorQuotes ?? [];
+  const publishedOptions = item.publishedQuoteOptions ?? [];
   const candidates = buildClientQuoteSelectionOptions({
     vendorQuotes,
+    publishedOptions,
     requestedByDate,
     vendorLabels: buildVendorLabelMap(vendorQuotes.map((quote) => quote.vendor)),
   });
-  const publishedOptions = item.publishedQuoteOptions ?? [];
   const options = buildClientQuoteComparisonOptions({
     candidates,
     liveOfferKeys: liveOfferKeysOf(candidates),

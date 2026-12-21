@@ -1117,6 +1117,7 @@ export function useClientPartController(
       part: partDetail?.part
         ? buildClientQuoteSelectionResult({
             vendorQuotes: partDetail.part.vendorQuotes,
+            publishedOptions: partDetail.publishedQuoteOptions,
             now,
             requestedByDate: quoteViewRequestedByDate,
             excludedVendorKeys,
@@ -1127,7 +1128,7 @@ export function useClientPartController(
             diagnostics: partDetail?.quoteDiagnostics ?? EMPTY_QUOTE_DIAGNOSTICS,
           },
     }),
-    [excludedVendorKeys, partDetail?.part, partDetail?.quoteDiagnostics, quoteViewRequestedByDate, vendorLabelMap],
+    [excludedVendorKeys, partDetail?.part, partDetail?.publishedQuoteOptions, partDetail?.quoteDiagnostics, quoteViewRequestedByDate, vendorLabelMap],
   );
   const quoteSelectionResult = useExpiringQuoteResults(buildPartQuotes).part;
   const quoteOptions = quoteSelectionResult.options;

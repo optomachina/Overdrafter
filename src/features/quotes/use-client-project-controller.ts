@@ -400,6 +400,7 @@ export function useClientProjectController() {
           );
           const selectionResult = buildClientQuoteSelectionResult({
             vendorQuotes: workspaceItem.part.vendorQuotes,
+            publishedOptions: workspaceItem.publishedQuoteOptions,
             now,
             requestedByDate,
             excludedVendorKeys: excludedVendorKeysByJobId[jobId] ?? [],

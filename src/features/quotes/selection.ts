@@ -1,6 +1,7 @@
 import { addBusinessDays, format, isValid, parse, parseISO, startOfDay } from "date-fns";
 import type { VendorName, VendorStatus, Json } from "@/integrations/supabase/types";
 import type {
+  PublishedQuoteOptionRecord,
   QuoteDiagnostics,
   QuotePlotExclusionReason,
   VendorQuoteAggregate,
@@ -98,6 +99,7 @@ export type ClientQuoteSelectionResult = {
 };
 
 type NormalizedOfferInput = {
+  publishedOptions?: readonly PublishedQuoteOptionRecord[];
   quote: VendorQuoteAggregate;
   requestedByDate: string | null;
   excludedVendorKeys: Set<VendorName>;
@@ -579,6 +581,33 @@ function isPresetCandidate(option: ClientQuoteSelectionOption, preset: QuotePres
   return true;
 }
 
+// Manual intake accepts a total without a unit price. Recover that source only for
+// the matching publication. The comparison still projects each option’s published
+// price, never this intermediate supplier amount. Do not change the stored offer.
+function manualUnitPrice(
+  { quote, publishedOptions }: NormalizedOfferInput,
+  offer: VendorQuoteAggregate["offers"][number] | undefined,
+  total: number | null,
+): number | null {
+  const payload = quote.raw_payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+      (payload.source !== "manual-quote-intake" && payload.source !== "manual-quote-admin-inbox") ||
+      !offer?.id || offer.vendor_quote_result_id !== quote.id || offer.unit_price_usd !== null ||
+      total === null || total <= 0 || !Number.isSafeInteger(quote.requested_quantity) || quote.requested_quantity <= 0) {
+    return null;
+  }
+
+  const linked = publishedOptions?.filter((option) => option.source_vendor_quote_offer_id === offer.id);
+  if (!linked?.length || !linked.every((option) =>
+    option.source_vendor_quote_id === quote.id &&
+    option.requested_quantity === quote.requested_quantity &&
+    Number.isFinite(option.published_price_usd) && option.published_price_usd > 0
+  )) {
+    return null;
+  }
+  return total / quote.requested_quantity;
+}
+
 function buildOptionRecords(input: NormalizedOfferInput): QuoteOptionBuildResult {
   const { quote, requestedByDate, excludedVendorKeys, vendorLabels, now } = input;
   const rawOfferRecords = quote.offers.length > 0 ? quote.offers : null;
@@ -619,15 +648,16 @@ function buildOptionRecords(input: NormalizedOfferInput): QuoteOptionBuildResult
 
   importedOffers.forEach((offer) => {
     const reasons: QuotePlotExclusionReason[] = [];
-    const unitPrice = parseCurrencyField(
-      offer.unitPriceUsd,
-      "missing_unit_price",
-      "invalid_unit_price_format",
-    );
+    const rawOfferRecord = rawOfferRecords?.find((record) => record.id === offer.id);
     const totalPrice = parseCurrencyField(
       offer.totalPriceUsd,
       "missing_total_price",
       "invalid_total_price_format",
+    );
+    const unitPrice = parseCurrencyField(
+      offer.unitPriceUsd ?? manualUnitPrice(input, rawOfferRecord, totalPrice.value),
+      "missing_unit_price",
+      "invalid_unit_price_format",
     );
     const leadTime = parseLeadTimeField(offer.leadTimeBusinessDays);
 
@@ -660,7 +690,6 @@ function buildOptionRecords(input: NormalizedOfferInput): QuoteOptionBuildResult
       return;
     }
 
-    const rawOfferRecord = rawOfferRecords?.find((record) => record.id === offer.id);
     const rawPayload = rawOfferRecord?.raw_payload ?? quote.raw_payload;
     const resolvedDeliveryDate = resolveOfferDeliveryDate({
       shipReceiveBy: offer.shipReceiveBy,
@@ -747,6 +776,7 @@ export function buildVendorLabelMap(vendorKeys: readonly VendorName[]): Map<Vend
 }
 
 export function buildClientQuoteSelectionResult(input: {
+  publishedOptions?: readonly PublishedQuoteOptionRecord[];
   vendorQuotes: VendorQuoteAggregate[];
   requestedByDate?: string | null;
   excludedVendorKeys?: readonly VendorName[];
@@ -761,6 +791,7 @@ export function buildClientQuoteSelectionResult(input: {
   const results = input.vendorQuotes.map((quote) =>
     buildOptionRecords({
       quote,
+      publishedOptions: input.publishedOptions,
       requestedByDate: input.requestedByDate ?? null,
       excludedVendorKeys,
       vendorLabels,
@@ -785,6 +816,7 @@ export function buildClientQuoteSelectionResult(input: {
 }
 
 export function buildClientQuoteSelectionOptions(input: {
+  publishedOptions?: readonly PublishedQuoteOptionRecord[];
   vendorQuotes: VendorQuoteAggregate[];
   requestedByDate?: string | null;
   excludedVendorKeys?: readonly VendorName[];
