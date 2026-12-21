@@ -389,9 +389,8 @@ describe("ClientHome auth flow", () => {
     expect(screen.getByText("Restoring your workspace.")).toBeInTheDocument();
 
     pendingSession.resolve({ data: { session: null }, error: null });
-    await waitFor(() => {
-      expectGuestLandingVisible();
-    });
+    await screen.findByTestId("anonymous-quote-chart");
+    expectGuestLandingVisible();
   });
 
   it("renders the guest workspace once startup auth restoration resolves to anonymous", async () => {
@@ -404,9 +403,8 @@ describe("ClientHome auth flow", () => {
 
     renderClientHome();
 
-    await waitFor(() => {
-      expectGuestLandingVisible();
-    });
+    await screen.findByTestId("anonymous-quote-chart");
+    expectGuestLandingVisible();
     expect(screen.queryByText("Restoring your workspace.")).not.toBeInTheDocument();
   });
 
