@@ -65,6 +65,24 @@ test.describe("assembly part panel", { tag: "@fixture" }, () => {
     await server.stop();
   });
 
+  test("opening a part and returning keeps the iPhone workspace", async ({ page }) => {
+    await serveTables(page, buildTables(), []);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const assembly = `${server.origin}/assemblies/${sourceJob}`;
+    await page.goto(`${assembly}?fixture=client-uploaded-step&app=ios`);
+    const row = page.getByRole("table", { name: "Bill of materials" }).getByText("Synthetic made bracket");
+    const panel = page.getByRole("complementary", { name: "Part panel" });
+    await row.click();
+    await panel.getByRole("link", { name: "Open part page" }).click();
+    await expect(page).toHaveURL(`${assembly}?item=synthetic-bracket&app=ios`);
+    await expect(page.getByRole("region", { name: "Imported part detail" })).toBeVisible();
+    await row.click();
+    await panel.getByRole("link", { name: "Back to assembly" }).click();
+    await expect(page).toHaveURL(`${assembly}?app=ios`);
+    await expect(page.getByRole("region", { name: "Imported part detail" })).toHaveCount(0);
+    await expect(row).toBeVisible();
+  });
+
   test("row click opens the panel; Ctrl and Shift select; bulk sets Reference; Review parts steps through", async ({ page }) => {
     test.setTimeout(120_000);
     const tables = buildTables();
