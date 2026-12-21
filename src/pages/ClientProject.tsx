@@ -1252,6 +1252,7 @@ const ClientProject = () => {
     quoteRequestViewModelsByJobId,
   ]);
 
+  const checkingChoice = projectJobsQuery.isFetching || projectWorkspaceItemsQuery.isFetching;
   const holdReview = isSavingProjectSelection || projectSelectionNeedsRefresh;
   const reviewDisabled = holdReview || !Object.values(selectedOptionsByJobId).some(Boolean);
 
@@ -1329,12 +1330,11 @@ const ClientProject = () => {
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {holdReview ? (
                 <div role="status" id="project-review-order-reason" className="text-sm text-muted-foreground">
-                  {isSavingProjectSelection ? "Saving quote choice…" : (
+                  {isSavingProjectSelection ? "Saving quote choice…" : checkingChoice ? "Checking saved quotes…" : (
                     <>
                       Confirm the saved quote before continuing.
                       <Button
                         variant="link"
-                        disabled={projectJobsQuery.isFetching || projectWorkspaceItemsQuery.isFetching}
                         onClick={() => {
                           void projectJobsQuery.refetch();
                           void projectWorkspaceItemsQuery.refetch();

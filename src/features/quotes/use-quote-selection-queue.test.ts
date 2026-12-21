@@ -1,0 +1,33 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { expect, it, vi } from "vitest";
+import { confirmQuoteSelection } from "./use-quote-selection-queue";
+import { workspaceQueryKeys } from "./workspace-navigation";
+
+it.each([
+  { route: "part", key: workspaceQueryKeys.partDetail("job", "buyer") },
+  { route: "project", key: workspaceQueryKeys.projectJobs("project", "buyer") },
+  { route: "workspace", key: workspaceQueryKeys.clientQuoteWorkspace(["job", "other"], "buyer") },
+])("replaces the outstanding first $route read after a selection on another screen", async ({ key }) => {
+  const client = new QueryClient();
+  let release!: (value: string) => void;
+  const before = new Promise<string>((resolve) => { release = resolve; });
+  const request = vi.fn().mockReturnValueOnce(before).mockResolvedValue("new");
+  const observer = new QueryObserver(client, { queryKey: key, queryFn: request });
+  const unsubscribe = observer.subscribe(() => {});
+  const other = workspaceQueryKeys.partDetail("job", "different-buyer");
+  const prefetch = client.prefetchQuery({ queryKey: other, queryFn: () => before });
+  try {
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(key)).toBeUndefined();
+    const confirmation = confirmQuoteSelection(client, "buyer", "job");
+    release("old");
+    await Promise.all([confirmation, prefetch]);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(key)).toBe("new");
+    expect(client.getQueryData(other)).toBe("old");
+  } finally {
+    release("old");
+    unsubscribe();
+    client.clear();
+  }
+});

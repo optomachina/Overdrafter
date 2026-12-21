@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { assertQuoteStillValid, useQuoteSelectionQueue } from "./use-quote-selection-queue";
+import { assertQuoteStillValid, confirmQuoteSelection, useQuoteSelectionQueue } from "./use-quote-selection-queue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -642,10 +642,7 @@ export function useClientPartController(
     },
     onSettled: async (_result, error) => {
       // A lost response can follow a committed write. Read back on both paths.
-      await invalidateClientWorkspaceQueries(queryClient, {
-        jobId: canonicalJobId,
-        clientQuoteWorkspaceJobIds: canonicalJobId ? [canonicalJobId] : [],
-      });
+      await confirmQuoteSelection(queryClient, workspaceAccessScope, canonicalJobId);
       const read = queryClient.getQueryState(detailKey);
       if (error) {
         toast.error(error.message || "Failed to update selected quote.");

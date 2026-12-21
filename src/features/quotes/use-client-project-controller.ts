@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
-import { assertQuoteStillValid, useQuoteSelectionQueue } from "./use-quote-selection-queue";
+import { assertQuoteStillValid, confirmQuoteSelection, useQuoteSelectionQueue } from "./use-quote-selection-queue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -1368,11 +1368,7 @@ export function useClientProjectController() {
     },
     onSettled: async (_result, error) => {
       if (!focusedJobId) return;
-      await invalidateClientWorkspaceQueries(queryClient, {
-        jobId: focusedJobId,
-        projectId,
-        clientQuoteWorkspaceJobIds: projectJobIds,
-      });
+      await confirmQuoteSelection(queryClient, workspaceAccessScope, focusedJobId, projectId);
       // Discard any earlier bulk override and use the refreshed saved choice.
       setSelectedOfferOverrides((current) => {
         if (!(focusedJobId in current)) return current;
