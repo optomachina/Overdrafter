@@ -269,6 +269,7 @@ vi.mock("@/components/quotes/ClientQuoteDecisionPanel", () => ({
     quoteDataMessage,
     emptyState,
     options,
+    onSelect,
     previousSelectionUnavailable,
   }: {
     previousSelectionUnavailable?: boolean;
@@ -276,7 +277,8 @@ vi.mock("@/components/quotes/ClientQuoteDecisionPanel", () => ({
     quoteDataStatus?: string;
     quoteDataMessage?: string | null;
     emptyState?: string;
-    options?: Array<{ vendorLabel?: string }>;
+    options?: Array<{ vendorLabel?: string; persistedOfferId?: string }>;
+    onSelect: (option: unknown) => void;
   }) => {
     const deadlinePrefix = "No quotes meet the due date.";
     const deadlineDetail =
@@ -299,7 +301,11 @@ vi.mock("@/components/quotes/ClientQuoteDecisionPanel", () => ({
             {quoteDataMessage ? <div>{quoteDataMessage}</div> : null}
           </>
         ) : options && options.length > 0 ? (
-          options.map((option, index) => <div key={`${option.vendorLabel}-${index}`}>{option.vendorLabel}</div>)
+          options.map((option, index) => (
+            <button type="button" key={index} aria-label={`Select ${option.persistedOfferId}`} onClick={() => onSelect(option)}>
+              {option.vendorLabel}
+            </button>
+          ))
         ) : deadlineDetail ? (
           <>
             <div>No quotes meet the due date</div>
@@ -848,6 +854,7 @@ describe("ClientProject", () => {
       result.current.handleSelectQuoteOption(faster);
     });
     await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(true));
+    expect(result.current.projectSelectionSummary.selectedCount).toBe(0);
     expect(result.current.focusedSelectedOption?.persistedOfferId).toBe("offer-2");
     expect(result.current.focusedSelectedOption?.quoteUrl).toBeNull();
     expect(result.current.focusedQuoteOptions.every((option) => option.quoteUrl === null)).toBe(true);
@@ -858,6 +865,7 @@ describe("ClientProject", () => {
     second.reject(new Error("Save declined"));
     await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(false));
     expect(result.current.focusedSelectedOption?.persistedOfferId).toBe("job-1-offer-1");
+    expect(result.current.projectSelectionSummary.selectedCount).toBe(1);
   });
 
   it.each(["jobs", "workspace"])("withholds handoff after the %s confirmation fails until a read-only retry", async (failed) => {
@@ -873,6 +881,7 @@ describe("ClientProject", () => {
       expect(result.current.projectSelectionNeedsRefresh).toBe(true);
     });
     expect(result.current.focusedSelectedOption).toBeNull();
+    expect(result.current.projectSelectionSummary.selectedCount).toBe(0);
     expect(result.current.focusedQuoteOptions.every((option) => option.quoteUrl === null)).toBe(true);
     query.mockImplementation(saved);
     await act(async () => {
@@ -880,6 +889,7 @@ describe("ClientProject", () => {
       await result.current.projectWorkspaceItemsQuery.refetch();
     });
     await waitFor(() => expect(result.current.focusedSelectedOption?.quoteUrl).toBeTruthy());
+    expect(result.current.projectSelectionSummary.selectedCount).toBe(1);
     expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
   });
 
@@ -1282,6 +1292,48 @@ describe("ClientProject", () => {
     }
     fireEvent.click(screen.getByRole("link", { name: "Return to first project" }));
     expect(await screen.findByRole("button", { name: "US-only sourcing" })).toBeInTheDocument();
+  });
+
+  it("excludes pending and unconfirmed choices from project totals across sourcing changes", async () => {
+    vi.stubEnv("VITE_ENABLE_PROJECT_SOURCING_SCOPE", "1");
+    const items = ["domestic", "foreign"].map((_, i) => createProjectSummaryWorkspaceItem({
+      jobId: `job-${i + 1}`, partId: `part-${i + 1}`, partNumber: `PART-${i + 1}`,
+      description: "Bracket", totalPriceUsd: i ? 800 : 1200, leadTimeBusinessDays: i ? 22 : 14, quoteStatus: "received",
+    }));
+    items[0].part!.vendorQuotes[0].offers[0].geographic_origin = "domestic";
+    items[1].part!.vendorQuotes[0].offers[0].geographic_origin = "foreign";
+    items[1].part!.vendorQuotes.push(markQuoteAsTrustedLive(createVendorQuoteFixture({
+      resultId: "faster", offerId: "replacement", supplier: "Fast supplier", totalPriceUsd: 900, leadTimeBusinessDays: 8,
+    })));
+    api.fetchJobsByProject.mockResolvedValue(items.map((item) => item.job));
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue(items);
+    const save = createDeferredPromise<string>();
+    api.persistClientQuoteSelection.mockReturnValueOnce(save.promise);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(buildProjectTree("/projects/project-1?part=job-2", client));
+    const summary = within(await screen.findByRole("region", { name: "Project summary" }));
+    fireEvent.click(await screen.findByRole("button", { name: "US-only sourcing" }));
+    expect(await summary.findByText("$2,000")).toBeInTheDocument();
+    expect(summary.getByText("22 bd")).toBeInTheDocument();
+    const checkConfirmed = () => {
+      expect(summary.getByText("Total spend").nextElementSibling).toHaveTextContent("$1,200");
+      expect(summary.getByText("14 bd")).toBeInTheDocument();
+      expect(summary.getByText("1 pending selection")).toBeInTheDocument();
+      expect(summary.queryByText("All selections made")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Review order" })).toBeDisabled();
+    };
+    fireEvent.click(await screen.findByRole("button", { name: "Select replacement" }));
+    await screen.findByText("Saving quote choice…");
+    checkConfirmed();
+    save.reject(new UncertainQuoteSave());
+    await screen.findByText(/A quote change could not be confirmed/);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    checkConfirmed();
+    for (const name of ["All sourcing", "US-only sourcing"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      checkConfirmed();
+    }
+    expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
   });
 
   it.each(["foreign", "unknown"] as const)("reveals a saved %s choice only in All sourcing without changing it", async (origin) => {
