@@ -24,18 +24,18 @@ import {
   resolveWorkspaceQuoteSelection,
 } from "@/features/quotes/sourcing-result";
 import { formatCurrency, formatLeadTime } from "@/features/quotes/utils";
-import { useAppSession } from "@/hooks/use-app-session";
+import { useReviewSession } from "@/features/quotes/use-review-session";
 import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagnostics";
 
 const ClientPartReview = () => {
   const { jobId = "" } = useParams();
   const navigate = useNavigate();
-  const { user, isAuthInitializing } = useAppSession();
+  const { user, isAuthInitializing, accessScope, reviewHold } = useReviewSession();
   const [handoffState, setHandoffState] = useState(createDefaultProcurementHandoffState);
   const { requestCount, headingRef, requestReveal } = useRevealOnRequest();
 
   const workspaceQuery = useQuery({
-    queryKey: ["part-review", jobId],
+    queryKey: ["part-review", jobId, accessScope],
     queryFn: async () => {
       const [item] = await fetchClientQuoteWorkspaceByJobIds([jobId]);
       return item ?? null;
@@ -75,10 +75,20 @@ const ClientPartReview = () => {
     ? getClientItemPresentation(workspaceQuery.data.job, workspaceQuery.data.summary).title
     : null;
 
+  const hold = reviewHold([jobId]);
   return (
     <QuoteIntelligenceShell title={partName ?? "Review"} titleAsHeading={false}>
       <div className="flex w-full max-w-[960px] flex-col gap-6">
-        {workspaceQuery.isLoading ? (
+        {hold ? (
+          <section className="space-y-4 rounded-[26px] border border-border bg-ws-card p-6">
+            <h1 className="text-lg font-semibold">Review on hold</h1>
+            <output className="block text-sm text-muted-foreground">{hold}</output>
+            <Button type="button" variant="outline" onClick={() => navigate(`/parts/${jobId}`)}>
+              <MoveLeft className="mr-2 h-4 w-4" />
+              Back to edit
+            </Button>
+          </section>
+        ) : workspaceQuery.isLoading ? (
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>

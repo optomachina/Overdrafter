@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import ClientPartReview from "./ClientPartReview";
 import ClientProjectReview from "./ClientProjectReview";
 
@@ -209,6 +210,33 @@ describe("client review pages", () => {
   });
 
   for (const scope of ["part", "project"] as const) {
+    it.each([
+      ["user-1", "job-1", true],
+      ["user-1", "job-2", false],
+      ["user-2", "job-1", false],
+    ] as const)(`${scope} review respects an uncertain choice for %s on %s`, async (userId, heldJob, held) => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(["uncertain-quote-saves", createWorkspaceAccessScope({ userId })], [heldJob]);
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[scope === "part" ? "/parts/job-1/review" : "/projects/project-1/review"]}>
+            <Routes><Route path={scope === "part" ? "/parts/:jobId/review" : "/projects/:projectId/review"}
+              element={scope === "part" ? <ClientPartReview /> : <ClientProjectReview />} /></Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      if (held) {
+        await screen.findByText(/last quote change could not be confirmed/i);
+        expect(screen.getByRole("button", { name: /back to edit/i })).toBeEnabled();
+        expect(screen.queryByRole("button", { name: /review handoff/i })).not.toBeInTheDocument();
+        expect(screen.queryByText("Xometry")).not.toBeInTheDocument();
+        expect(screen.queryByText(/\$100\.00/)).not.toBeInTheDocument();
+      } else {
+        const button = await screen.findByRole("button", { name: /review handoff/i });
+        await waitFor(() => expect(button).toBeEnabled());
+      }
+    });
+
     it.each([false, true])(`${scope} review scrolls and focuses the release check on every request (reduced motion: %s)`, async (reducedMotion) => {
       const matchMedia = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: reducedMotion } as MediaQueryList);
       renderWithClient(

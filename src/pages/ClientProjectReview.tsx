@@ -35,22 +35,22 @@ import {
   resolveWorkspaceQuoteSelection,
 } from "@/features/quotes/sourcing-result";
 import { formatCurrency, formatLeadTime } from "@/features/quotes/utils";
-import { useAppSession } from "@/hooks/use-app-session";
+import { useReviewSession } from "@/features/quotes/use-review-session";
 import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagnostics";
 
 const ClientProjectReview = () => {
   const { projectId = "" } = useParams();
   const navigate = useNavigate();
-  const { user, isAuthInitializing } = useAppSession();
+  const { user, isAuthInitializing, accessScope, reviewHold } = useReviewSession();
   const [handoffState, setHandoffState] = useState(createDefaultProcurementHandoffState);
   const { requestCount, headingRef, requestReveal } = useRevealOnRequest();
   const projectQuery = useQuery({
-    queryKey: ["review-project", projectId],
+    queryKey: ["review-project", projectId, accessScope],
     queryFn: () => fetchProject(projectId),
     enabled: Boolean(user),
   });
   const projectJobsQuery = useQuery({
-    queryKey: ["review-project-jobs", projectId],
+    queryKey: ["review-project-jobs", projectId, accessScope],
     queryFn: () => fetchJobsByProject(projectId),
     enabled: Boolean(user),
   });
@@ -58,7 +58,7 @@ const ClientProjectReview = () => {
   const projectJobs = useMemo(() => projectJobsQuery.data ?? [], [projectJobsQuery.data]);
 
   const workspaceQuery = useQuery({
-    queryKey: ["project-review-workspace", projectJobs.map((job) => job.id)],
+    queryKey: ["project-review-workspace", projectJobs.map((job) => job.id), accessScope],
     queryFn: () => fetchClientQuoteWorkspaceByJobIds(projectJobs.map((job) => job.id)),
     enabled: Boolean(user) && projectJobs.length > 0,
   });
@@ -119,10 +119,20 @@ const ClientProjectReview = () => {
     return <Navigate to="/?auth=signin" replace />;
   }
 
+  const hold = reviewHold(projectJobs.map((job) => job.id));
   return (
     <QuoteIntelligenceShell title={projectQuery.data?.name ?? "Review"} titleAsHeading={false}>
       <div className="flex w-full max-w-[1100px] flex-col gap-6">
-        {areQuoteOptionsLoading(projectJobsQuery, workspaceQuery) ? (
+        {hold ? (
+          <section className="space-y-4 rounded-[26px] border border-border bg-ws-card p-6">
+            <h1 className="text-lg font-semibold">Review on hold</h1>
+            <output className="block text-sm text-muted-foreground">{hold}</output>
+            <Button type="button" variant="outline" onClick={() => navigate(`/projects/${projectId}`)}>
+              <MoveLeft className="mr-2 h-4 w-4" />
+              Back to edit
+            </Button>
+          </section>
+        ) : areQuoteOptionsLoading(projectJobsQuery, workspaceQuery) ? (
           <div className="flex min-h-[320px] items-center justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             <output className="ml-2 text-sm text-muted-foreground">Loading quote options…</output>
