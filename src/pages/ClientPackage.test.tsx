@@ -1,9 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UncertainQuoteSave, UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
+import { useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
+import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import ClientPackage from "./ClientPackage";
 import { toast } from "sonner";
 
@@ -13,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/features/quotes/api/workspace-access", () => mocks);
 vi.mock("@/features/quotes/api/session-access", () => ({ resendSignupConfirmation: vi.fn() }));
-vi.mock("@/hooks/use-app-session", () => ({ useAppSession: () => ({ user: { id: "client", email: "client@example.test" }, isVerifiedAuth: true, isAuthInitializing: false, signOut: vi.fn() }) }));
+vi.mock("@/hooks/use-app-session", () => ({ useAppSession: () => ({ activeMembership: { organizationId: "org", role: "client" }, user: { id: "client", email: "client@example.test" }, isVerifiedAuth: true, isAuthInitializing: false, signOut: vi.fn() }) }));
 vi.mock("@/components/app/AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth: {} } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -27,7 +30,7 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 
 const fixture = (source: string | null) => ({
   package: { id: "package-1", published_at: "2026-10-01T12:00:00Z", client_summary: "Published package" },
-  job: { title: "Bracket", requested_quote_quantities: [10], requested_service_kinds: [] },
+  job: { id: "job", title: "Bracket", requested_quote_quantities: [10], requested_service_kinds: [] },
   options: [{ id: "option-1", source_vendor_quote_offer_id: source, label: "Historical option", option_kind: "lowest_cost", requested_quantity: 10, published_price_usd: 120, lead_time_business_days: 5, comparison_summary: "Published quote details", valid_until: null }],
   selections: [{ option_id: "option-1", created_at: "2026-10-01T13:00:00Z", note: "Previous selection note" }],
 });
@@ -174,5 +177,130 @@ describe("published package selection eligibility", () => {
     expect(screen.queryByText(/needs a refreshed quote/)).not.toBeInTheDocument();
     fireEvent.click(button);
     await waitFor(() => expect(mocks.selectQuoteOption).toHaveBeenCalledWith({ packageId: "package-1", optionId: "option-1", note: "" }));
+  });
+});
+
+const buyer = (userId = "client", organizationId = "org") =>
+  createWorkspaceAccessScope({ userId, organizationId, role: "client" });
+const observeSharedChoice = (client: QueryClient, scope = buyer(), job = "job") => renderHook(
+  () => useQuoteSelectionQueue(scope, job),
+  { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> },
+).result;
+
+describe("published package shared selection hold", () => {
+  beforeEach(() => {
+    const mixed = fixture("offer-1");
+    mixed.options.push({ ...mixed.options[0], id: "option-2", label: "Fastest", source_vendor_quote_offer_id: "offer-2" });
+    mocks.fetchClientPackage.mockResolvedValue(mixed);
+  });
+
+  it.each(["Select another option", "Save decision note"])("blocks further changes after a lost reply to %s", async (label) => {
+    const client = new QueryClient();
+    const shared = observeSharedChoice(client);
+    mocks.selectQuoteOption.mockRejectedValueOnce(new UncertainQuoteSave());
+    const page = renderPackage(client);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Urgent" } });
+    const staleMutation = mocks.selectionMutation!;
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(UNCONFIRMED_CHOICE));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    await waitFor(() => expect(shared.current.uncertainChoice).toBe(true));
+    await expect(Promise.resolve().then(() => staleMutation({ optionId: "option-2", noteOnly: false })))
+      .rejects.toThrow(UNCONFIRMED_CHOICE);
+    page.unmount();
+    renderPackage(client);
+    await screen.findByText(UNCONFIRMED_CHOICE);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(screen.queryByText("Selection received")).not.toBeInTheDocument();
+    expect(screen.queryByText("Previous selection note")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    const choices = screen.getAllByRole("button", { pressed: false });
+    expect(choices).toHaveLength(2);
+    for (const button of choices) {
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    expect(mocks.selectQuoteOption).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares a hold only with the same buyer, organization and job", async () => {
+    const client = new QueryClient();
+    for (const [scope, job] of [[buyer("other"), "job"], [buyer("client", "other"), "job"], [buyer(), "other"]]) {
+      const other = observeSharedChoice(client, scope, job);
+      act(() => other.current.recordUncertainSave(new UncertainQuoteSave()));
+    }
+    const shared = observeSharedChoice(client);
+    renderPackage(client);
+    expect(await screen.findByRole("button", { name: "Select another option" })).toBeEnabled();
+    act(() => shared.current.recordUncertainSave(new UncertainQuoteSave()));
+    expect(await screen.findByText(UNCONFIRMED_CHOICE)).toBeVisible();
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(mocks.selectQuoteOption).not.toHaveBeenCalled();
+  });
+
+  it("disables the package while a choice from another screen is pending", async () => {
+    const client = new QueryClient();
+    const shared = observeSharedChoice(client);
+    renderPackage(client);
+    const choose = await screen.findByRole("button", { name: "Select another option" });
+    const note = screen.getByRole("textbox");
+    fireEvent.change(note, { target: { value: "Urgent" } });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const saving = client.getMutationCache().build(client, {
+      mutationKey: shared.current.selectionKey, scope: { id: shared.current.selectionScope },
+      mutationFn: () => pending,
+    }).execute(undefined);
+    try {
+      await waitFor(() => expect(choose).toBeDisabled());
+      expect(note).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save decision note" })).toBeDisabled();
+      fireEvent.click(choose);
+      expect(mocks.selectQuoteOption).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => { release(); await saving; });
+    }
+    await waitFor(() => expect(choose).toBeEnabled());
+  });
+
+  it("drops the prior receipt when the replacement saves but its follow-up read fails", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderPackage(client);
+    const choose = await screen.findByRole("button", { name: "Select another option" });
+    expect(screen.getByText("Selection received")).toBeVisible();
+    mocks.fetchClientPackage.mockRejectedValueOnce(new Error("Cannot confirm selection"));
+    fireEvent.click(choose);
+    const queryKey = ["client-package", "package-1", buyer()];
+    await waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("error"));
+    expect(client.getQueryData(queryKey)).toBeUndefined();
+    await waitFor(() => expect(screen.queryByText("Selection received")).not.toBeInTheDocument());
+    expect(mocks.fetchClientPackage).toHaveBeenCalledTimes(2);
+  });
+
+  it("pauses both controls during the save and permits a retry on a confirmed denial", async () => {
+    let deny!: (error: Error) => void;
+    mocks.selectQuoteOption.mockReturnValueOnce(new Promise((_, reject) => { deny = reject; }));
+    const client = new QueryClient();
+    const shared = observeSharedChoice(client);
+    renderPackage(client);
+    const note = await screen.findByRole("textbox");
+    fireEvent.change(note, { target: { value: "Urgent" } });
+    const save = screen.getByRole("button", { name: "Save decision note" });
+    const choose = screen.getByRole("button", { name: "Select another option" });
+    fireEvent.click(save);
+    try {
+      await waitFor(() => expect(shared.current.pendingSelection).toBeDefined());
+      expect(note).toBeDisabled();
+      expect(choose).toBeDisabled();
+      expect(save).toBeDisabled();
+    } finally {
+      deny(new Error("Declined"));
+    }
+    await waitFor(() => expect(choose).toBeEnabled());
+    expect(save).toBeEnabled();
+    expect(note).toBeEnabled();
+    fireEvent.click(choose);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Quote option selected."));
+    expect(mocks.selectQuoteOption).toHaveBeenCalledTimes(2);
   });
 });
