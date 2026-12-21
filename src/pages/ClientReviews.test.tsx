@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import ClientPartReview from "./ClientPartReview";
@@ -46,6 +46,11 @@ vi.mock("@/components/quote-intelligence/QuoteIntelligenceShell", () => ({
     </div>
   ),
 }));
+
+function EditorLocation() {
+  const { pathname, search } = useLocation();
+  return <output>{pathname}{search}</output>;
+}
 
 function renderWithClient(component: React.ReactNode, initialEntry: string) {
   const queryClient = new QueryClient({
@@ -210,6 +215,28 @@ describe("client review pages", () => {
   });
 
   for (const scope of ["part", "project"] as const) {
+    it.each([true, false])(`${scope} Back to edit preserves iPhone mode only (hold: %s)`, async (held) => {
+      const editor = scope === "part" ? "/parts/job-1" : "/projects/project-1";
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      if (held) {
+        client.setQueryData(["uncertain-quote-saves", createWorkspaceAccessScope({ userId: "user-1" })], ["job-1"]);
+      }
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[`${editor}/review?app=ios&other=discard`]}>
+            <Routes>
+              <Route path={scope === "part" ? "/parts/:jobId/review" : "/projects/:projectId/review"}
+                element={scope === "part" ? <ClientPartReview /> : <ClientProjectReview />} />
+              <Route path={editor} element={<EditorLocation />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      if (held) await screen.findByText(/last quote change could not be confirmed/i);
+      fireEvent.click(await screen.findByRole("button", { name: /back to edit/i }));
+      expect(screen.getByText(`${editor}?app=ios`)).toBeInTheDocument();
+    });
+
     it.each([
       ["user-1", "job-1", true],
       ["user-1", "job-2", false],

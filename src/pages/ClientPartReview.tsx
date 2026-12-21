@@ -30,7 +30,7 @@ import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagno
 const ClientPartReview = () => {
   const { jobId = "" } = useParams();
   const navigate = useNavigate();
-  const { user, isAuthInitializing, accessScope, reviewHold } = useReviewSession();
+  const { user, isAuthInitializing, accessScope, appAwareHref, reviewHold } = useReviewSession();
   const [handoffState, setHandoffState] = useState(createDefaultProcurementHandoffState);
   const { requestCount, headingRef, requestReveal } = useRevealOnRequest();
 
@@ -83,7 +83,7 @@ const ClientPartReview = () => {
           <section className="space-y-4 rounded-[26px] border border-border bg-ws-card p-6">
             <h1 className="text-lg font-semibold">Review on hold</h1>
             <output className="block text-sm text-muted-foreground">{hold}</output>
-            <Button type="button" variant="outline" onClick={() => navigate(`/parts/${jobId}`)}>
+            <Button type="button" variant="outline" onClick={() => navigate(appAwareHref(`/parts/${jobId}`))}>
               <MoveLeft className="mr-2 h-4 w-4" />
               Back to edit
             </Button>
@@ -121,7 +121,7 @@ const ClientPartReview = () => {
                   type="button"
                   variant="outline"
                   className="rounded-full border-border bg-transparent text-foreground hover:bg-accent"
-                  onClick={() => navigate(`/parts/${jobId}`)}
+                  onClick={() => navigate(appAwareHref(`/parts/${jobId}`))}
                 >
                   <MoveLeft className="mr-2 h-4 w-4" />
                   Back to edit

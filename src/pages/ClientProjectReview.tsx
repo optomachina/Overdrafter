@@ -41,7 +41,7 @@ import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagno
 const ClientProjectReview = () => {
   const { projectId = "" } = useParams();
   const navigate = useNavigate();
-  const { user, isAuthInitializing, accessScope, reviewHold } = useReviewSession();
+  const { user, isAuthInitializing, accessScope, appAwareHref, reviewHold } = useReviewSession();
   const [handoffState, setHandoffState] = useState(createDefaultProcurementHandoffState);
   const { requestCount, headingRef, requestReveal } = useRevealOnRequest();
   const projectQuery = useQuery({
@@ -127,7 +127,7 @@ const ClientProjectReview = () => {
           <section className="space-y-4 rounded-[26px] border border-border bg-ws-card p-6">
             <h1 className="text-lg font-semibold">Review on hold</h1>
             <output className="block text-sm text-muted-foreground">{hold}</output>
-            <Button type="button" variant="outline" onClick={() => navigate(`/projects/${projectId}`)}>
+            <Button type="button" variant="outline" onClick={() => navigate(appAwareHref(`/projects/${projectId}`))}>
               <MoveLeft className="mr-2 h-4 w-4" />
               Back to edit
             </Button>
@@ -155,7 +155,7 @@ const ClientProjectReview = () => {
                   type="button"
                   variant="outline"
                   className="rounded-full border-border bg-transparent text-foreground hover:bg-accent"
-                  onClick={() => navigate(`/projects/${projectId}`)}
+                  onClick={() => navigate(appAwareHref(`/projects/${projectId}`))}
                 >
                   <MoveLeft className="mr-2 h-4 w-4" />
                   Back to edit

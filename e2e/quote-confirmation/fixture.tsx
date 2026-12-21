@@ -11,13 +11,13 @@ import { ID } from "./data";
 import "../../src/index.css";
 
 const historyTrial = new URLSearchParams(location.search).has("reviewHistory");
-const routes = historyTrial ? ["/projects/synthetic/review", `/parts/${ID.job}/review`] : [];
+const routes = historyTrial ? ["/projects/synthetic/review?app=ios", `/parts/${ID.job}/review?app=ios`] : [];
 function PreviousScreen() {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const writes = useIsMutating({ mutationKey: ["quote-selection"] });
   return (
-    <button type="button" data-route={pathname} data-pending={writes} onClick={() => navigate(-1)}>
+    <button type="button" data-route={pathname + search} data-pending={writes} onClick={() => navigate(-1)}>
       Previous fixture screen
     </button>
   );
@@ -31,6 +31,7 @@ createRoot(document.getElementById("root")!).render(
         <Routes>
           <Route path="/parts/:jobId" element={<ClientPart />} />
           <Route path="/parts/:jobId/review" element={<ClientPartReview />} />
+          <Route path="/projects/:projectId" element={<h1>Project editor fixture</h1>} />
           <Route path="/projects/:projectId/review" element={<ClientProjectReview />} />
         </Routes>
       </MemoryRouter>

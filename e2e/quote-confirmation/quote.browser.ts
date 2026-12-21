@@ -494,12 +494,17 @@ test("a lost write response holds later choices and supplier links even after a 
   for (const route of [`/parts/${ID.job}/review`, "/projects/synthetic/review"]) {
     const read = page.waitForResponse(r => r.url().endsWith("/synthetic/selection") && r.ok());
     await back.press("Enter");
-    await expect(back).toHaveAttribute("data-route", route);
+    await expect(back).toHaveAttribute("data-route", route + "?app=ios");
     expect(await (await read).finished()).toBeNull();
     await expect(page.getByRole("heading", { name: "Review on hold" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Review handoff" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Back to edit" })).toBeEnabled();
     await expect(links).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to edit" }).click();
+    await expect(back).toHaveAttribute("data-route", route.slice(0, -"/review".length) + "?app=ios");
+    if (route.startsWith("/parts/")) {
+      await back.press("Enter");
+      await expect(back).toHaveAttribute("data-route", route + "?app=ios");
+    }
   }
   expect(writes()).toEqual(["standard"]);
   expect(backend.dispatches).toEqual([]);
