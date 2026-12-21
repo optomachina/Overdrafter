@@ -8,7 +8,7 @@ import {
   useClientWorkspaceData,
   useWarmClientWorkspaceNavigation,
 } from "@/features/quotes/use-client-workspace-data";
-import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
+import { createWorkspaceAccessScope, workspaceQueryKeys } from "@/features/quotes/workspace-navigation";
 
 const USER_ONE_SCOPE = createWorkspaceAccessScope({
   userId: "user-1",
@@ -471,6 +471,30 @@ describe("useClientWorkspaceData", () => {
 });
 
 describe("invalidateClientWorkspaceQueries", () => {
+  it("discards an inactive pre-save read without invalidating a different buyer or part", async () => {
+    const client = new QueryClient();
+    const saved = workspaceQueryKeys.partDetail("job-1", USER_ONE_SCOPE);
+    const unrelated = [
+      workspaceQueryKeys.partDetail("job-2", USER_ONE_SCOPE),
+      workspaceQueryKeys.partDetail("job-1", "another-workspace"),
+    ];
+    for (const key of unrelated) client.setQueryData(key, "confirmed");
+    let release!: (value: string) => void;
+    const oldRead = new Promise<string>((resolve) => { release = resolve; });
+    const pending = client.prefetchQuery({ queryKey: saved, queryFn: () => oldRead });
+    await invalidateClientWorkspaceQueries(client, {
+      jobId: "job-1",
+      selectionAccessScope: USER_ONE_SCOPE,
+      clientQuoteWorkspaceJobIds: ["job-1"],
+    });
+    release("stale");
+    await pending;
+    expect(client.getQueryData(saved)).toBeUndefined();
+    expect(client.getQueryState(saved)?.isInvalidated).toBe(true);
+    for (const key of unrelated) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    client.clear();
+  });
+
   it("includes project membership and invite keys when requested", async () => {
     const queryClient = new QueryClient();
     const invalidateSpy = vi

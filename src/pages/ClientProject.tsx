@@ -1253,6 +1253,7 @@ const ClientProject = () => {
   ]);
 
   const checkingChoice = projectJobsQuery.isFetching || projectWorkspaceItemsQuery.isFetching;
+  const pendingMessage = isSavingProjectSelection ? "Saving quote choice…" : "Checking saved quotes…";
   const holdReview = isSavingProjectSelection || projectSelectionNeedsRefresh;
   const reviewDisabled = holdReview || !Object.values(selectedOptionsByJobId).some(Boolean);
 
@@ -1329,8 +1330,8 @@ const ClientProject = () => {
 
             <div className="mt-4 flex flex-wrap items-center gap-2">
               {holdReview ? (
-                <div role="status" id="project-review-order-reason" className="text-sm text-muted-foreground">
-                  {isSavingProjectSelection ? "Saving quote choice…" : checkingChoice ? "Checking saved quotes…" : (
+                <output id="project-review-order-reason" className="text-sm text-muted-foreground">
+                  {isSavingProjectSelection || checkingChoice ? pendingMessage : (
                     <>
                       Confirm the saved quote before continuing.
                       <Button
@@ -1344,7 +1345,7 @@ const ClientProject = () => {
                       </Button>
                     </>
                   )}
-                </div>
+                </output>
               ) : null}
               {isOrderReviewEnabled() ? (
                 <>

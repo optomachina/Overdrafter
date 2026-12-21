@@ -1193,8 +1193,8 @@ export function useClientPartController(
   ]);
   // Invalidation can resolve with old data after a failed or paused refetch.
   // Hide every handoff, including row links and the expandable source facts.
-  const quoteSelectionNeedsRefresh = partDetailQuery.isRefetchError || partDetailQuery.isPaused ||
-    (partDetailQuery.isFetching && Boolean(queryClient.getQueryState(detailKey)?.isInvalidated));
+  const quoteSelectionNeedsRefresh = Boolean(queryClient.getQueryState(detailKey)?.isInvalidated) &&
+    (partDetailQuery.isRefetchError || partDetailQuery.isPaused || partDetailQuery.isFetching);
   const holdLinks = Boolean(pendingSelection) || quoteSelectionNeedsRefresh;
   const comparisonOptions = useMemo(
     () => holdLinks ? rankedQuoteOptions.map((option) => ({ ...option, quoteUrl: null })) : rankedQuoteOptions,

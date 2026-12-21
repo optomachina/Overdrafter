@@ -589,9 +589,10 @@ export function useClientProjectController() {
     ? focusedOptions.map((option) => ({ ...option, quoteUrl: null }))
     : focusedOptions;
   const storedOption = focusedJob ? selectedOptionsByJobId[focusedJob.id] ?? null : null;
+  const confirmedOption = projectSelectionNeedsRefresh ? null : storedOption;
   const focusedSelectedOption = pendingSelection
     ? focusedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
-    : projectSelectionNeedsRefresh ? null : storedOption;
+    : confirmedOption;
   const focusedSourcingResult = focusedJob
     ? sourcingResultsByJobId[focusedJob.id] ?? null
     : null;

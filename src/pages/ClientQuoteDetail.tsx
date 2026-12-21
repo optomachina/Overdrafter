@@ -299,6 +299,31 @@ const ClientQuoteDetail = () => {
   const vendorPurchasingLink = !controller.isSavingQuoteSelection && controller.selectedQuoteOption
     ? resolveVendorPurchasingLink(controller.selectedQuoteOption)
     : null;
+  let selectionAction;
+  if (controller.isSavingQuoteSelection) {
+    selectionAction = <output className="text-sm text-muted-foreground">Saving quote selection…</output>;
+  } else if (controller.quoteSelectionNeedsRefresh) {
+    selectionAction = (
+      <Button type="button" variant="outline" onClick={() => void controller.partDetailQuery.refetch()}>
+        Refresh to verify the saved quote.
+      </Button>
+    );
+  } else if (vendorPurchasingLink) {
+    selectionAction = (
+      <Button asChild variant="outline" className="rounded-[4px]">
+        <a href={vendorPurchasingLink.url} target="_blank" rel="noopener noreferrer">
+          Open selected vendor quote
+          <ArrowUpRight className="ml-2 h-4 w-4" />
+        </a>
+      </Button>
+    );
+  } else {
+    selectionAction = (
+      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+        Vendor purchasing link unavailable
+      </span>
+    );
+  }
   const requestedAt =
     partDetail.latestQuoteRequest?.created_at ??
     partDetail.latestQuoteRun?.created_at ??
@@ -451,26 +476,7 @@ const ClientQuoteDetail = () => {
         onPresetSelect={controller.handlePresetSelection}
         onToggleVendorExclusion={controller.handleToggleVendorExclusion}
         emptyState="No published supplier response is available yet. The request status above shows the current collection state."
-        headerActions={
-          controller.isSavingQuoteSelection ? (
-            <span role="status" className="text-sm text-muted-foreground">Saving quote selection…</span>
-          ) : controller.quoteSelectionNeedsRefresh ? (
-            <Button type="button" variant="outline" onClick={() => void controller.partDetailQuery.refetch()}>
-              Refresh to verify the saved quote.
-            </Button>
-          ) : vendorPurchasingLink ? (
-            <Button asChild variant="outline" className="rounded-[4px]">
-              <a href={vendorPurchasingLink.url} target="_blank" rel="noopener noreferrer">
-                Open selected vendor quote
-                <ArrowUpRight className="ml-2 h-4 w-4" />
-              </a>
-            </Button>
-          ) : (
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-              Vendor purchasing link unavailable
-            </span>
-          )
-        }
+        headerActions={selectionAction}
       />
 
       <AlertDialog open={showCancelConfirmation} onOpenChange={setShowCancelConfirmation}>
