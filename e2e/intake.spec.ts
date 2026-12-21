@@ -658,6 +658,41 @@ test.describe("manual quote persistence", () => {
   }
 });
 
+async function followImportedPartOnPhone(page: Page, bom: Locator, assemblyUrl: string) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(assemblyUrl);
+  const part = "baseline-5mm";
+  const row = bom.getByRole("row").filter({ hasText: part });
+  const partCell = row.getByRole("cell").filter({ hasText: part });
+  const panel = bom.getByRole("complementary", { name: "Part panel" });
+  const detail = bom.getByRole("region", { name: "Imported part detail" });
+  const heading = detail.getByRole("heading", { name: part, exact: true });
+
+  // Follow both real links in the same buyer session. A new navigation to a
+  // constructed item URL would mask any loss of the app marker on click.
+  await partCell.click();
+  await panel.getByRole("link", { name: "Open part page" }).click();
+  await expect(heading).toBeVisible();
+  const itemUrl = new URL(page.url());
+  expect(itemUrl.searchParams.getAll("item")).toEqual([expect.stringMatching(/^[a-f0-9-]{36}$/)]);
+  itemUrl.searchParams.delete("item");
+  expect(itemUrl.href).toBe(assemblyUrl);
+
+  const selectedUrl = page.url();
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await expect(page).toHaveURL(selectedUrl);
+  await expect(detail.getByText("Used in synthetic-assembly", { exact: true })).toBeVisible();
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await partCell.click();
+  await panel.getByRole("link", { name: "Back to assembly" }).click();
+  await expect(page).toHaveURL(assemblyUrl);
+  await expect(panel).toHaveCount(0);
+  await expect(detail).toHaveCount(0);
+  await expect(bom.locator("tbody tr")).toHaveCount(2);
+  await expect(partCell).toBeVisible();
+}
+
 // Only the authenticated CI job owns a disposable stack. Local runs exercise
 // the denial instead of reading local credentials or starting a package task.
 if (process.env.GITHUB_ACTIONS !== "true") {
@@ -701,6 +736,7 @@ if (process.env.GITHUB_ACTIONS !== "true") {
         for (const name of ["baseline-5mm", "candidate-8mm"]) {
           await expect(bom.getByRole("row").filter({ hasText: name })).toBeVisible();
         }
+        await followImportedPartOnPhone(page, bom, `${server.origin}/assemblies/${jobId}?app=ios`);
         expect(await session.rest(query)).toEqual(saved);
       } finally {
         await session.close();
