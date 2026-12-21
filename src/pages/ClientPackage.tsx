@@ -16,6 +16,9 @@ import { EmailVerificationPrompt } from "@/components/EmailVerificationPrompt";
 import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { useAppSession } from "@/hooks/use-app-session";
 import { resendSignupConfirmation } from "@/features/quotes/api/session-access";
+import { UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
+import { confirmQuoteSelection, useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
+import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import { fetchClientPackage, selectQuoteOption } from "@/features/quotes/api/workspace-access";
 import {
   collectRequestedQuantities,
@@ -40,23 +43,29 @@ const ClientPackage = () => {
   const params = useParams();
   const packageId = params.packageId ?? "";
   const queryClient = useQueryClient();
-  const { user, isVerifiedAuth, signOut, isAuthInitializing } = useAppSession();
-  const [selectionNote, setSelectionNote] = useState("");
+  const { user, activeMembership, isVerifiedAuth, signOut, isAuthInitializing } = useAppSession();
+  const accessScope = createWorkspaceAccessScope({
+    userId: user?.id,
+    organizationId: activeMembership?.organizationId,
+    role: activeMembership?.role,
+  });
+  const [draft, setDraft] = useState<{ packageId: string; accessScope: string; text: string } | null>(null);
+  const selectionNote = draft?.packageId === packageId && draft.accessScope === accessScope ? draft.text : "";
   const [isRefreshingVerification, setIsRefreshingVerification] = useState(false);
   const [isResendingVerification, setIsResendingVerification] = useState(false);
   const [activeRequestedQuantity, setActiveRequestedQuantity] =
     useState<RequestedQuantityFilterValue | null>(null);
 
   const packageQuery = useQuery({
-    queryKey: ["client-package", packageId],
+    queryKey: ["client-package", packageId, accessScope],
     queryFn: () => fetchClientPackage(packageId),
     enabled: Boolean(packageId && user),
   });
 
-  const latestSelection = useMemo(
-    () => packageQuery.data?.selections[0] ?? null,
-    [packageQuery.data],
-  );
+  const jobId = packageQuery.data?.job.id;
+  const { selectionKey, selectionScope, pendingSelection, uncertainChoice, assertConfirmed, recordUncertainSave } =
+    useQuoteSelectionQueue(accessScope, jobId);
+  const latestSelection = uncertainChoice ? null : packageQuery.data?.selections[0] ?? null;
   const selectedOption = useMemo(
     () =>
       latestSelection
@@ -173,9 +182,12 @@ const ClientPackage = () => {
   };
 
   const selectMutation = useMutation({
+    mutationKey: selectionKey,
+    scope: { id: selectionScope },
     mutationFn: ({ optionId }: { optionId: string; noteOnly: boolean }) => {
+      assertConfirmed();
       const option = packageQuery.data?.options.find((candidate) => candidate.id === optionId);
-      if (!option?.source_vendor_quote_offer_id) {
+      if (!jobId || !option?.source_vendor_quote_offer_id) {
         throw new Error(refreshedQuoteMessage);
       }
 
@@ -187,16 +199,18 @@ const ClientPackage = () => {
     },
     onSuccess: async (_data, variables) => {
       toast.success(variables.noteOnly ? "Decision note saved." : "Quote option selected.");
-      await queryClient.invalidateQueries({ queryKey: ["client-package", packageId] });
       await Promise.all([
-        "packages", "client-part-summaries", "part-review", "project-review-workspace",
-        "part-detail", "client-quote-workspace",
-      ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+        queryClient.invalidateQueries({ queryKey: ["packages"] }),
+        jobId && confirmQuoteSelection(queryClient, accessScope, jobId),
+      ]);
     },
     onError: (error: Error) => {
+      recordUncertainSave(error);
       toast.error(error.message || "Failed to select quote option.");
     },
   });
+  const saving = selectMutation.isPending || Boolean(pendingSelection);
+  const changesPaused = !jobId || !isVerifiedAuth || uncertainChoice || saving;
 
   if (isAuthInitializing) {
     return <AuthBootstrapScreen message="Restoring your package session." />;
@@ -306,7 +320,9 @@ const ClientPackage = () => {
         <div className="bg-ws-inset px-4 py-3">
           <p className="text-[10px] uppercase tracking-widest text-foreground">Status</p>
           <div className="mt-1">
-            {latestSelection ? (
+            {uncertainChoice ? (
+              <p className="text-sm font-semibold">Unconfirmed</p>
+            ) : latestSelection ? (
               <div className={`inline-flex items-center gap-1.5 text-sm font-semibold ${STATUS_TONE.text}`}>
                 <CheckCircle2 className="h-4 w-4" />
                 Selected
@@ -384,12 +400,12 @@ const ClientPackage = () => {
                         <Button
                           className="w-full rounded-full"
                           onClick={() => selectMutation.mutate({ optionId: option.id, noteOnly: isSelected })}
-                          disabled={!option.source_vendor_quote_offer_id || !isVerifiedAuth || selectMutation.isPending ||
+                          disabled={!option.source_vendor_quote_offer_id || changesPaused ||
                             (isSelected && (!selectionNote.trim() || selectionNote.trim() === (latestSelection?.note ?? "").trim()))}
                           aria-pressed={isSelected}
                           aria-describedby={!option.source_vendor_quote_offer_id ? `quote-refresh-${option.id}` : undefined}
                         >
-                          {selectMutation.isPending ? (
+                          {saving ? (
                             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                           ) : (
                             <CheckCircle2 className="mr-2 h-4 w-4" />
@@ -414,15 +430,17 @@ const ClientPackage = () => {
               <Textarea
                 aria-label="Decision notes"
                 value={selectionNote}
-                onChange={(event) => setSelectionNote(event.target.value)}
-                disabled={!isVerifiedAuth}
+                onChange={(event) => setDraft({ packageId, accessScope, text: event.target.value })}
+                disabled={changesPaused}
                 className="min-h-32 border-border bg-muted"
                 placeholder="Optional delivery, commercial, or approval notes for this selection."
               />
             </CardContent>
           </Card>
 
-          {latestSelection ? (
+          {uncertainChoice ? (
+            <p role="status" className="text-sm text-foreground">{UNCONFIRMED_CHOICE}</p>
+          ) : latestSelection ? (
             <Card className="border-border bg-muted">
               <CardHeader>
                 <CardTitle className={STATUS_TONE.text}>Selection received</CardTitle>
