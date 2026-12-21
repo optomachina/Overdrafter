@@ -42,7 +42,10 @@ type ImportedAssemblyPanelProps = {
  */
 export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetail, showPreview, reviewRequest = 0, reviewedItems, onReviewed, onReviewHandled }: ImportedAssemblyPanelProps) {
   const location = useLocation();
-  const focusedItemId = new URLSearchParams(location.search).get("item");
+  const search = new URLSearchParams(location.search);
+  const focusedItemId = search.get("item");
+  const appMode = search.get("app") === "ios" ? "ios" : null;
+  const assemblyPath = `/assemblies/${encodeURIComponent(jobId)}`;
   const focusRef = useRef<HTMLElement>(null);
   const enabled = isCadPackageImportEnabled() && Boolean(jobId);
   const [expanded, setExpanded] = useState(false);
@@ -287,8 +290,8 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
         {current.itemId ? <PartSourcingControl target={{ itemId: current.itemId }} value={current.partType ?? (current.purchased ? "cots" : "custom")} onSuccess={() => markReviewed([current.itemId!])} className="mt-3" /> : null}
         {/placeholder/i.test(current.name) && current.partType !== "reference" && current.itemId ? <Button type="button" variant="outline" size="sm" className="mt-2" disabled={bulkPending} onClick={() => void updateSelected("reference", new Set([current.key]))}>Suggested: Reference · Accept</Button> : null}
         <p className="mt-2 text-xs text-muted-foreground">{current.partType === "reference" ? "Reference: for fit only; excluded from BOM and quotes." : current.purchased ? "COTS: purchased and included on the BOM; excluded from machining quotes." : "Custom: made to drawing, included on the BOM and quoted."}</p>
-        {current.itemId ? <p className="mt-3 text-xs"><Link className="underline underline-offset-2" to={`/assemblies/${encodeURIComponent(jobId)}?item=${encodeURIComponent(current.itemId)}`} onClick={() => setOpenKey(null)}>Open part page</Link></p> : null}
-        <p className="mt-2 text-xs"><Link className="underline underline-offset-2" to={buildAppAwareHref(`/assemblies/${encodeURIComponent(jobId)}`, new URLSearchParams(location.search).get("app") === "ios" ? "ios" : null)} onClick={closePanel}>Back to assembly</Link></p>
+        {current.itemId ? <p className="mt-3 text-xs"><Link className="underline underline-offset-2" to={buildAppAwareHref(`${assemblyPath}?item=${encodeURIComponent(current.itemId)}`, appMode)} onClick={() => setOpenKey(null)}>Open part page</Link></p> : null}
+        <p className="mt-2 text-xs"><Link className="underline underline-offset-2" to={buildAppAwareHref(assemblyPath, appMode)} onClick={closePanel}>Back to assembly</Link></p>
         <div className="mt-4 flex items-center gap-3 text-sm"><Button type="button" variant="outline" size="sm" disabled={currentIndex === 0} onClick={() => openLine(data.lines[currentIndex - 1].key)}>Previous part</Button><span>{currentIndex + 1} of {data.lines.length}</span><Button type="button" variant="outline" size="sm" disabled={currentIndex === data.lines.length - 1} onClick={() => openLine(data.lines[currentIndex + 1].key)}>Next part</Button></div>
       </aside> : null}
       {data.warnings.length > 0 ? (
