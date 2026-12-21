@@ -2450,6 +2450,43 @@ describe("ClientPart", () => {
       expect(screen.getByLabelText("Need by date")).toHaveValue("2026-04-15");
     });
 
+    it("keeps a confirmed quote when a slower property reset read finishes last", async () => {
+      const stamp = new Date().toISOString();
+      const before = createLiveOfferPartDetail(stamp, null);
+      const saved = createLiveOfferPartDetail(stamp, "offer-1");
+      const resetRead = createDeferredPromise<typeof before>();
+      let held = false;
+      api.fetchPartDetailByJobId.mockResolvedValue(before);
+      const { queryClient } = renderWithClient("/parts/job-1");
+      await screen.findByText("Xometry · Standard");
+      fireEvent.click(screen.getByRole("button", { name: "US-only sourcing" }));
+      const review = screen.getByRole("button", { name: "Review order" });
+      expect(review).toBeDisabled();
+      api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+        api.fetchPartDetailByJobId.mockImplementation(async () => {
+          if (queryClient.isFetching({ queryKey: ["part-detail"] }) > 0) return before;
+          held = true;
+          return resetRead.promise;
+        });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+      await waitFor(() => expect(held).toBe(true));
+      api.persistClientQuoteSelection.mockImplementationOnce(async () => {
+        api.fetchPartDetailByJobId.mockResolvedValue(saved);
+        return "job-1";
+      });
+      await act(async () => {
+        const select = lastQuoteDecisionPanelProps?.onSelect as (option: unknown) => void;
+        select(lastQuoteDecisionPanelProps?.firstOption);
+      });
+      await waitFor(() => expect(review).toBeEnabled());
+      expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+      await act(async () => resetRead.resolve(before));
+      await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+      expect(review).toBeEnabled();
+      expect(lastQuoteDecisionPanelProps?.selectedOption).toMatchObject({ persistedOfferId: "offer-1" });
+    });
+
     it("holds review until the new selection has finished saving", async () => {
       const button = await findReviewOrderButton("offer-1");
       fireEvent.click(screen.getByRole("button", { name: "US-only sourcing" }));
@@ -5159,6 +5196,39 @@ describe("ClientPart", () => {
         expect.objectContaining({ description: "Extracted bracket description" }),
       );
     });
+  });
+
+  it("keeps reset editing locked when a later refresh still has the old override", async () => {
+    const base = createPartDetail();
+    const withDescription = (description: string) => createPartDetail({
+      part: {
+        ...base.part,
+        clientRequirement: { ...base.part.clientRequirement, description },
+      },
+    });
+    api.fetchPartDetailByJobId.mockResolvedValue(withDescription("Old override"));
+    const { queryClient } = renderWithClient("/parts/job-1");
+    await screen.findByDisplayValue("Old override");
+    const read = createDeferredPromise<ReturnType<typeof createPartDetail>>();
+    let waiting = false;
+    api.resetClientPartPropertyOverrides.mockImplementationOnce(async () => {
+      api.fetchPartDetailByJobId.mockImplementation(async () => {
+        if (queryClient.isFetching({ queryKey: ["part-detail"] })) throw new Error("Read failed");
+        waiting = true;
+        return read.promise;
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reset description" }));
+    await waitFor(() => expect(waiting).toBe(true));
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["part-detail"] });
+      read.resolve(withDescription("Extracted value"));
+    });
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/reload this page before saving/i);
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(api.updateClientPartRequest).not.toHaveBeenCalled();
   });
 
   it("blocks saving when reset succeeds but refreshing the request fails (OVD-1155)", async () => {

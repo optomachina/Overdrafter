@@ -11,6 +11,7 @@ const cors = { "access-control-allow-origin": ORIGIN };
 export class QuoteBrowserBackend {
   readonly calls: RpcCall[] = [];
   selection: { id: string; hold?: Promise<void>; reject?: boolean; failRead?: boolean } | null = null;
+  reset: { done: boolean; captured: string | null; hold: Promise<void> } | null = null;
   readonly forbidden: string[] = [];
   readonly pageErrors: string[] = [];
   readonly committed = new Map<string, Record<string, unknown>>();
@@ -57,8 +58,18 @@ export class QuoteBrowserBackend {
         this.forbidden.push(`off-origin:${url.origin}`);
         return route.abort("blockedbyclient");
       }
+      if (this.reset && this.selection && request.method() === "GET" && url.pathname === "/synthetic/reset-snapshot") {
+        if (!this.reset.done || this.reset.captured !== null) return this.denyUnexpected(route);
+        const id = this.selection.id;
+        this.reset.captured = id;
+        await this.reset.hold;
+        return this.json(route, { id, description: "Extracted bracket" });
+      }
       if (this.selection && request.method() === "GET" && url.pathname === "/synthetic/selection") {
         if (this.selection.failRead) return this.json(route, null, 503);
+        if (this.reset) return this.json(route, {
+          id: this.selection.id, description: this.reset.done ? "Extracted bracket" : "Old override",
+        });
         return this.json(route, this.selection.id);
       }
       if (url.pathname.startsWith("/rest/v1/rpc/")) {
@@ -100,6 +111,14 @@ export class QuoteBrowserBackend {
   }
   private async respond(route: Route, name: string, input: Record<string, unknown>) {
     switch (name) {
+      case "api_reset_client_part_property_overrides": {
+        if (!this.reset || this.reset.done || input.p_job_id !== ID.job || Object.keys(input).length !== 2 ||
+          !Array.isArray(input.p_fields) || input.p_fields.length !== 1 || input.p_fields[0] !== "description") {
+          return this.denyUnexpected(route);
+        }
+        this.reset.done = true;
+        return this.json(route, ID.job);
+      }
       case "api_set_job_selected_vendor_quote_offer": {
         const id = input.p_vendor_quote_offer_id;
         if (!this.selection || input.p_job_id !== ID.job || typeof id !== "string" ||

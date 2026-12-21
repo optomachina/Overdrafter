@@ -425,3 +425,39 @@ test("a failed confirmation read holds supplier links until the buyer refreshes"
   expect(backend.calls.filter(call => call.name === "api_set_job_selected_vendor_quote_offer")).toHaveLength(1);
   expect(backend.dispatches).toEqual([]);
 });
+
+test("a late reset read cannot replace a newly confirmed quote", async ({ page, backend }) => {
+  let release!: () => void;
+  backend.selection = { id: "economy" };
+  backend.reset = { done: false, captured: null, hold: new Promise<void>(resolve => { release = resolve; }) };
+  const selected = page.locator('tr[data-quote-key][aria-selected="true"]');
+  const save = page.getByRole("button", { name: "Save request details", exact: true });
+  const description = page.locator("#client-request-description");
+  const links = page.locator('a[href^="https://www.xometry.com/quoting/"]');
+  const writes = () => backend.calls.filter(call => call.name === "api_set_job_selected_vendor_quote_offer")
+    .map(call => call.input.p_vendor_quote_offer_id);
+  await page.goto("/e2e/quote-confirmation/index.html?comparison=1&reset=1");
+  await page.getByRole("tab", { name: "Quotes" }).first().click();
+  await expect(selected).toContainText("US Economy");
+  await expect(description).toHaveValue("Old override");
+  try {
+    await page.getByRole("button", { name: "Reset to extracted: Extracted bracket", exact: true }).click();
+    await expect.poll(() => backend.reset?.captured).toBe("economy");
+    await expect(save).toBeDisabled();
+    await page.getByRole("row").filter({ hasText: "US Standard" }).press("Enter");
+    await expect.poll(writes).toEqual(["standard"]);
+    await expect(page.getByText("Selected quote updated.", { exact: true })).toBeVisible();
+    await expect(selected).toContainText("US Standard");
+    await expect(links.first()).toBeAttached();
+  } finally {
+    release();
+  }
+  await expect(page.getByText("Field reset to extracted value.", { exact: true })).toBeVisible();
+  await expect(description).toHaveValue("Extracted bracket");
+  await expect(save).toBeEnabled();
+  await expect(selected).toContainText("US Standard");
+  expect(backend.selection.id).toBe("standard");
+  expect(writes()).toEqual(["standard"]);
+  expect(backend.calls.filter(call => call.name === "api_reset_client_part_property_overrides")).toHaveLength(1);
+  expect(backend.dispatches).toEqual([]);
+});

@@ -709,6 +709,8 @@ export function useClientPartController(
           await invalidateClientWorkspaceQueries(queryClient, { jobId: input.jobId });
 
           // Invalidation can swallow refetch errors and leave the old cached override behind.
+          const resetKey = workspaceQueryKeys.partDetail(input.jobId, workspaceAccessScope);
+          const stateBeforeRead = queryClient.getQueryState(resetKey);
           const refreshedDetail = await fetchPartDetailByJobId(input.jobId);
           if (!isCurrentPart()) return;
           const refreshedDraft = buildRequestDraftFromPartDetail(
@@ -716,7 +718,21 @@ export function useClientPartController(
             input.jobId,
           );
           if (!refreshedDraft) throw new Error("Reset succeeded, but request details could not be refreshed. Reload this page before saving.");
-          queryClient.setQueryData(workspaceQueryKeys.partDetail(input.jobId, workspaceAccessScope), refreshedDetail);
+          // This direct read runs outside the query cache. A quote can be saved
+          // while it waits. Preserve any newer confirmation or invalidation.
+          if (queryClient.getQueryState(resetKey) === stateBeforeRead) {
+            queryClient.setQueryData(resetKey, refreshedDetail);
+          } else {
+            // Saving again would restore an old override if a concurrent
+            // refresh failed and the cache still contains the old field.
+            const cachedDraft = buildRequestDraftFromPartDetail(
+              queryClient.getQueryData<PartDetailAggregate>(resetKey),
+              input.jobId,
+            );
+            if (!cachedDraft || input.fields.some((field) => cachedDraft[field] !== refreshedDraft[field])) {
+              throw new Error("Reset fields could not be verified.");
+            }
+          }
           setResetRefreshRequiredJobs((current) => {
             const next = new Set(current);
             next.delete(input.jobId);
