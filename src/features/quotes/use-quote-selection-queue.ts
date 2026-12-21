@@ -44,7 +44,6 @@ export async function confirmQuoteSelection(
   await client.cancelQueries({
     predicate: ({ queryKey: [kind, id, scope], state }) => {
       if (state.fetchStatus === "idle") return false;
-      if (kind === "part-detail") return id === jobId && scope === accessScope;
       if (kind === "client-quote-workspace") {
         return id === accessScope && Array.isArray(scope) && scope.includes(jobId);
       }
@@ -55,6 +54,7 @@ export async function confirmQuoteSelection(
   await invalidateClientWorkspaceQueries(client, {
     jobId,
     projectId,
+    selectionAccessScope: accessScope,
     clientQuoteWorkspaceJobIds: [jobId],
   });
 }
