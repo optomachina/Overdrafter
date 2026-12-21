@@ -4,6 +4,9 @@ import { confirmQuoteSelection } from "./use-quote-selection-queue";
 import { workspaceQueryKeys } from "./workspace-navigation";
 
 it.each([
+  { route: "part review", key: ["part-review", "job", "buyer"] },
+  { route: "project review", key: ["project-review-workspace", ["other", "job"], "buyer"] },
+  { route: "published package", key: ["client-package", "package", "buyer"] },
   { route: "part", key: workspaceQueryKeys.partDetail("job", "buyer") },
   { route: "project", key: workspaceQueryKeys.projectJobs("project", "buyer") },
   { route: "workspace", key: workspaceQueryKeys.clientQuoteWorkspace(["job", "other"], "buyer") },
@@ -27,6 +30,30 @@ it.each([
     expect(client.getQueryData(other)).toBe("old");
   } finally {
     release("old");
+    unsubscribe();
+    client.clear();
+  }
+});
+
+it("clears the old review if confirmation fails and preserves unrelated jobs and buyers", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = ["part-review", "job", "buyer"];
+  const others = [
+    ["client-package", "package", "another-buyer"],
+    ["project-review-workspace", ["other"], "buyer"],
+    ["part-review", "another-job", "buyer"],
+  ];
+  for (const entry of [key, ...others]) client.setQueryData(entry, "old");
+  const observer = new QueryObserver(client, {
+    queryKey: key, staleTime: Infinity, queryFn: async () => { throw new Error("offline"); },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await confirmQuoteSelection(client, "buyer", "job");
+    expect(client.getQueryData(key)).toBeUndefined();
+    expect(client.getQueryState(key)?.status).toBe("error");
+    for (const other of others) expect(client.getQueryData(other)).toBe("old");
+  } finally {
     unsubscribe();
     client.clear();
   }

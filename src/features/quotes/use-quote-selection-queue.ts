@@ -63,6 +63,19 @@ export async function confirmQuoteSelection(
   jobId: string,
   projectId?: string,
 ) {
+  // A review opened through history must not reuse the old receipt if the
+  // post-save read fails. Reset cancels first reads and drops any old data.
+  const refreshReceipts = client.resetQueries({
+    predicate: ({ queryKey: [kind, id, scope], state }) => {
+      if (scope !== accessScope) return false;
+      if (kind === "part-review") return id === jobId;
+      if (kind === "project-review-workspace") return Array.isArray(id) && id.includes(jobId);
+      if (kind !== "client-package") return false;
+      // A first package read has no known job yet.
+      const packageJob = (state.data as { job?: { id?: string } } | undefined)?.job?.id;
+      return !packageJob || packageJob === jobId;
+    },
+  });
   await client.cancelQueries({
     predicate: ({ queryKey: [kind, id, scope], state }) => {
       if (state.fetchStatus === "idle") return false;
@@ -73,10 +86,10 @@ export async function confirmQuoteSelection(
       return kind === "project-jobs" && scope === accessScope;
     },
   });
-  await invalidateClientWorkspaceQueries(client, {
+  await Promise.all([refreshReceipts, invalidateClientWorkspaceQueries(client, {
     jobId,
     projectId,
     selectionAccessScope: accessScope,
     clientQuoteWorkspaceJobIds: [jobId],
-  });
+  })]);
 }
