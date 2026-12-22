@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { buildActivityLogEntries, groupClientActivityEventsByJobId } from "@/features/quotes/activity-log";
@@ -553,7 +553,10 @@ export function useClientProjectController() {
   );
   const focusedWorkspaceItem = focusedJob ? workspaceItemsByJobId.get(focusedJob.id) ?? null : null;
   const focusedVendorPreferenceQuery = useQuery({
-    queryKey: ["job-vendor-preferences", focusedJobId],
+    queryKey: [
+      "job-vendor-preferences", focusedJobId, workspaceAccessScope, projectId,
+      focusedJob?.project_id, focusedJob?.organization_id,
+    ],
     queryFn: async () => {
       if (!focusedJobId) {
         throw new Error("Select a part before loading vendor preferences.");
@@ -561,15 +564,28 @@ export function useClientProjectController() {
 
       return fetchJobVendorPreferenceContext(focusedJobId);
     },
-    enabled: Boolean(focusedJobId),
+    enabled: Boolean(focusedJob),
     ...workspaceDetailQueryOptions,
   });
+  // The RPC returns the job's primary project, which can differ from this membership.
+  const preferences = focusedVendorPreferenceQuery.data;
+  const verifiedPart = focusedJob !== null && preferences?.jobId === focusedJob.id
+    && preferences.organizationId === focusedJob.organization_id;
+  const verifiedProject = verifiedPart && projectId !== "" && focusedJob.project_id === projectId
+    && preferences.projectId === projectId;
+  const focusedVendorPreferences = verifiedPart ? {
+    availableVendors: preferences.availableVendors,
+    jobVendorPreferences: preferences.jobVendorPreferences,
+    projectVendorPreferences: verifiedProject ? preferences.projectVendorPreferences : null,
+  } : null;
   let focusedVendorPreferencesErrorMessage: string | null = null;
   if (focusedVendorPreferenceQuery.error) {
     focusedVendorPreferencesErrorMessage = getUserFacingErrorMessage(
       focusedVendorPreferenceQuery.error,
       "Failed to load vendor preference controls.",
     );
+  } else if (preferences && !verifiedPart) {
+    focusedVendorPreferencesErrorMessage = "Could not verify supplier preferences for this part. Reload to try again.";
   }
   const focusedSummary =
     focusedWorkspaceItem?.summary ?? (focusedJob ? summariesByJobId.get(focusedJob.id) ?? null : null);
@@ -787,33 +803,58 @@ export function useClientProjectController() {
       toast.error(error.message || "Failed to update line item.");
     },
   });
+  type PreferenceEdit = {
+    jobId: string;
+    projectId: string;
+    access: typeof workspaceAccessScope;
+    includedVendors: VendorName[];
+    excludedVendors: VendorName[];
+  };
+  const checkPreferenceEdit = (edit: PreferenceEdit, scope: "project" | "job") => {
+    if (!onlineManager.isOnline()) throw new Error("Reconnect before changing supplier preferences.");
+    if (!verifiedPart || edit.jobId !== focusedJob.id || edit.access !== workspaceAccessScope
+      || edit.projectId !== projectId || (scope === "project" && !verifiedProject)
+      || focusedVendorPreferenceQuery.isError || focusedVendorPreferenceQuery.isFetching) {
+      throw new Error("Supplier preferences changed. Reload the part and try again.");
+    }
+  };
+  const refreshPreferences = async (queryKey: string[]) => {
+    // Inactive views can still finish a pre-save read and overwrite the invalidation.
+    await queryClient.cancelQueries({ queryKey });
+    await queryClient.invalidateQueries({ queryKey });
+  };
   const saveProjectVendorPreferencesMutation = useMutation({
-    mutationFn: (input: { jobId: string; includedVendors: VendorName[]; excludedVendors: VendorName[] }) =>
-      setProjectVendorPreferences({
-        projectId,
+    // Run the offline check immediately. Never queue a whole-list replacement for a later session.
+    networkMode: "always",
+    retry: false,
+    mutationFn: (input: PreferenceEdit) => {
+      checkPreferenceEdit(input, "project");
+      return setProjectVendorPreferences({
+        projectId: input.projectId,
         includedVendors: input.includedVendors,
         excludedVendors: input.excludedVendors,
-      }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["job-vendor-preferences"],
       });
+    },
+    onSuccess: async () => {
+      await refreshPreferences(["job-vendor-preferences"]);
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to save project vendor preferences.");
     },
   });
   const saveJobVendorPreferencesMutation = useMutation({
-    mutationFn: (input: { jobId: string; includedVendors: VendorName[]; excludedVendors: VendorName[] }) =>
-      setJobVendorPreferences({
+    networkMode: "always",
+    retry: false,
+    mutationFn: (input: PreferenceEdit) => {
+      checkPreferenceEdit(input, "job");
+      return setJobVendorPreferences({
         jobId: input.jobId,
         includedVendors: input.includedVendors,
         excludedVendors: input.excludedVendors,
-      }),
-    onSuccess: async (_result, variables) => {
-      await queryClient.invalidateQueries({
-        queryKey: ["job-vendor-preferences", variables.jobId],
       });
+    },
+    onSuccess: async (_result, variables) => {
+      await refreshPreferences(["job-vendor-preferences", variables.jobId]);
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to save part vendor preferences.");
@@ -1661,7 +1702,7 @@ export function useClientProjectController() {
     includedVendors: VendorName[];
     excludedVendors: VendorName[];
   }) => {
-    await saveProjectVendorPreferencesMutation.mutateAsync(input);
+    await saveProjectVendorPreferencesMutation.mutateAsync({ ...input, projectId, access: workspaceAccessScope });
   };
 
   const handleSetJobVendorPreferences = async (input: {
@@ -1669,7 +1710,7 @@ export function useClientProjectController() {
     includedVendors: VendorName[];
     excludedVendors: VendorName[];
   }) => {
-    await saveJobVendorPreferencesMutation.mutateAsync(input);
+    await saveJobVendorPreferencesMutation.mutateAsync({ ...input, projectId, access: workspaceAccessScope });
   };
 
   const handleCancelQuoteRequest = async (requestId: string) => {
@@ -1717,7 +1758,7 @@ export function useClientProjectController() {
     focusedSelectedOption,
     focusedSourcingResult,
     focusedSummary,
-    focusedVendorPreferences: focusedVendorPreferenceQuery.data ?? null,
+    focusedVendorPreferences,
     focusedVendorPreferencesErrorMessage,
     focusedWorkspaceItem,
     handleClearFocusedJob,
