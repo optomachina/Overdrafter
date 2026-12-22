@@ -249,8 +249,6 @@ function WorkingDaysQuoteComparisonChart({
   options,
   selectedKey,
   hoveredKey,
-  partId = null,
-  organizationId = null,
   diagnosticsEnabled = true,
   colorMode = "monochrome",
   onSelect,
@@ -278,22 +276,8 @@ function WorkingDaysQuoteComparisonChart({
       return;
     }
 
-    logQuoteChartPointDiagnostics({
-      partId,
-      organizationId,
-      options,
-      points: points.map((point) => ({
-        key: point.key,
-        vendorKey: point.vendorKey,
-        x: point.x,
-        y: point.y,
-        leadTimeDays: point.leadTimeDays,
-        totalPrice: point.totalPrice,
-        disabled: point.disabled,
-        isNaZone: point.isNaZone,
-      })),
-    });
-  }, [diagnosticsEnabled, options, organizationId, partId, points]);
+    logQuoteChartPointDiagnostics({ pointCount: points.length, optionCount: options.length });
+  }, [diagnosticsEnabled, options.length, points.length]);
 
   return (
     <ChartContainer
@@ -667,8 +651,6 @@ function DeliveredQuoteComparisonChart({
   onDeadlineChange,
   selectedKey,
   hoveredKey,
-  partId = null,
-  organizationId = null,
   diagnosticsEnabled = true,
   onSelect,
   onHover,
@@ -730,20 +712,8 @@ function DeliveredQuoteComparisonChart({
     if (!diagnosticsEnabled) {
       return;
     }
-    logQuoteChartPointDiagnostics({
-      partId,
-      organizationId,
-      options,
-      points: points.map((point) => ({
-        key: point.key,
-        vendorKey: point.row.option.vendorKey,
-        x: point.x,
-        y: point.y,
-        exact: !point.hollow,
-        deadlineStatus: point.deadlineStatus,
-      })),
-    });
-  }, [diagnosticsEnabled, options, organizationId, partId, points]);
+    logQuoteChartPointDiagnostics({ pointCount: points.length, optionCount: options.length });
+  }, [diagnosticsEnabled, options.length, points.length]);
 
   return (
     <div className="relative">

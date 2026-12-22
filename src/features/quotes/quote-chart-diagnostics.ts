@@ -1,9 +1,4 @@
-import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
-import type {
-  QuoteDataStatus,
-  QuoteDiagnostics,
-  VendorQuoteAggregate,
-} from "@/features/quotes/types";
+import type { QuoteDataStatus, QuoteDiagnostics } from "@/features/quotes/types";
 
 const QUOTE_CHART_DEBUG_STORAGE_KEY = "overdrafter.quoteChartDebug";
 
@@ -24,51 +19,36 @@ function isQuoteChartDebugEnabled(): boolean {
 }
 
 export function logQuoteFetchDiagnostics(input: {
-  partId: string | null;
-  organizationId: string | null;
   quoteDataStatus: QuoteDataStatus;
-  quoteDataMessage: string | null;
-  rawQuoteRows: VendorQuoteAggregate[];
-  diagnostics: QuoteDiagnostics;
+  diagnostics: Pick<QuoteDiagnostics,
+    "rawQuoteRowCount" | "rawOfferCount" | "plottableOfferCount" | "excludedOfferCount"
+  >;
 }): void {
   if (!isQuoteChartDebugEnabled()) {
     return;
   }
 
+  // Full diagnostics can include supplier details. Keep this projection explicit.
   console.groupCollapsed("[quote-chart] fetch");
   console.log({
-    partId: input.partId,
-    organizationId: input.organizationId,
     quoteDataStatus: input.quoteDataStatus,
-    quoteDataMessage: input.quoteDataMessage,
-    rawQuoteRows: input.rawQuoteRows,
     rawQuoteRowCount: input.diagnostics.rawQuoteRowCount,
     rawOfferCount: input.diagnostics.rawOfferCount,
     plottableOfferCount: input.diagnostics.plottableOfferCount,
     excludedOfferCount: input.diagnostics.excludedOfferCount,
-    excludedOffers: input.diagnostics.excludedOffers,
-    excludedReasonCounts: input.diagnostics.excludedReasonCounts,
   });
   console.groupEnd();
 }
 
 export function logQuoteChartPointDiagnostics(input: {
-  partId: string | null;
-  organizationId: string | null;
-  points: Array<Record<string, unknown>>;
-  options: readonly ClientQuoteSelectionOption[];
+  pointCount: number;
+  optionCount: number;
 }): void {
   if (!isQuoteChartDebugEnabled()) {
     return;
   }
 
   console.groupCollapsed("[quote-chart] render");
-  console.log({
-    partId: input.partId,
-    organizationId: input.organizationId,
-    pointCount: input.points.length,
-    points: input.points,
-    optionCount: input.options.length,
-  });
+  console.log({ pointCount: input.pointCount, optionCount: input.optionCount });
   console.groupEnd();
 }

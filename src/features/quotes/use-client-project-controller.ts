@@ -956,21 +956,10 @@ export function useClientProjectController() {
 
   useEffect(() => {
     logQuoteFetchDiagnostics({
-      partId: focusedWorkspaceItem?.part?.id ?? null,
-      organizationId: focusedWorkspaceItem?.job.organization_id ?? null,
       quoteDataStatus: focusedQuoteDataStatus,
-      quoteDataMessage: focusedQuoteDataMessage,
-      rawQuoteRows: focusedWorkspaceItem?.part?.vendorQuotes ?? [],
       diagnostics: rawFocusedDiagnostics,
     });
-  }, [
-    focusedQuoteDataMessage,
-    focusedQuoteDataStatus,
-    rawFocusedDiagnostics,
-    focusedWorkspaceItem?.job.organization_id,
-    focusedWorkspaceItem?.part?.id,
-    focusedWorkspaceItem?.part?.vendorQuotes,
-  ]);
+  }, [focusedQuoteDataStatus, rawFocusedDiagnostics]);
 
   useEffect(() => {
     if (filteredJobs.length === 0) {

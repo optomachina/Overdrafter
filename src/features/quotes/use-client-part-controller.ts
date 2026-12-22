@@ -1298,21 +1298,10 @@ export function useClientPartController(
 
   useEffect(() => {
     logQuoteFetchDiagnostics({
-      partId: partDetail?.part?.id ?? null,
-      organizationId: partDetail?.job.organization_id ?? null,
       quoteDataStatus,
-      quoteDataMessage,
-      rawQuoteRows: partDetail?.part?.vendorQuotes ?? [],
       diagnostics: quoteSelectionResult.diagnostics,
     });
-  }, [
-    partDetail?.job.organization_id,
-    partDetail?.part?.id,
-    partDetail?.part?.vendorQuotes,
-    quoteDataMessage,
-    quoteDataStatus,
-    quoteSelectionResult.diagnostics,
-  ]);
+  }, [quoteDataStatus, quoteSelectionResult.diagnostics]);
 
   useEffect(() => {
     setExcludedVendorKeys(readExcludedVendorKeys(canonicalJobId));
