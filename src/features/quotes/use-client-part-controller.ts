@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { assertQuoteStillValid, confirmQuoteSelection, useQuoteSelectionQueue } from "./use-quote-selection-queue";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  assertQuoteStillValid, confirmQuoteSelection, type ExpectedReceipt, publishedReceiptKey, useQuoteSelectionQueue,
+} from "./use-quote-selection-queue";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useExpiringQuoteResults } from "./use-expiring-quote-results";
 import { toast } from "sonner";
@@ -180,6 +182,14 @@ type ResetFieldMutationInput = {
   requestId: number;
   draftSnapshot: ClientPartRequestUpdateInput | null;
 };
+
+function matchesReceipt(expected: ExpectedReceipt, detail: PartDetailAggregate | null | undefined) {
+  const selection = detail?.publishedQuoteSelection;
+  return selection?.id === expected.id &&
+    selection.package_id === expected.package_id &&
+    selection.option_id === expected.option_id &&
+    currentPackageId(detail) === expected.package_id;
+}
 
 function getWorkspacePollingInterval(data: PartDetailAggregate | undefined): number | false {
   if (!data) {
@@ -616,6 +626,25 @@ export function useClientPartController(
 
   const { selectionKey, selectionScope, pendingSelection, uncertainChoice, assertConfirmed, recordUncertainSave } =
     useQuoteSelectionQueue(workspaceAccessScope, canonicalJobId);
+  // A successful read can still carry an older receipt, even for the same
+  // option. Keep a read-only retry available across Part and Quote navigation.
+  const receiptKey = useMemo(
+    () => publishedReceiptKey(workspaceAccessScope, canonicalJobId),
+    [workspaceAccessScope, canonicalJobId],
+  );
+  const { data: expectedReceipt } = useQuery<ExpectedReceipt | null>({
+    queryKey: receiptKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  });
+  const receiptMismatch = Boolean(expectedReceipt && !matchesReceipt(expectedReceipt, partDetail));
+  useEffect(() => {
+    if (!expectedReceipt || receiptMismatch) return;
+    queryClient.setQueryData<ExpectedReceipt | null>(receiptKey, (current) =>
+      current?.id === expectedReceipt.id ? null : current,
+    );
+  }, [expectedReceipt, queryClient, receiptKey, receiptMismatch]);
+
   const selectOfferMutation = useMutation({
     mutationKey: selectionKey,
     scope: { id: selectionScope },
@@ -644,13 +673,19 @@ export function useClientPartController(
         },
       });
     },
-    onSettled: async (_result, error) => {
+    onSettled: async (result, error, option) => {
       recordUncertainSave(error);
+      const target = option?.selectionTarget;
+      const receipt = !error && result && target?.kind === "published_quote_option"
+        ? { id: result, package_id: target.packageId, option_id: target.optionId }
+        : null;
+      if (!error) queryClient.setQueryData(receiptKey, receipt);
       await confirmQuoteSelection(queryClient, workspaceAccessScope, canonicalJobId);
-      const read = queryClient.getQueryState(detailKey);
+      const read = queryClient.getQueryState<PartDetailAggregate>(detailKey);
       if (error) {
         toast.error(error.message || "Failed to update selected quote.");
       } else if (read?.status === "success" && !read.isInvalidated &&
+          (!receipt || matchesReceipt(receipt, read.data)) &&
           queryClient.isMutating({ mutationKey: selectionKey }) === 1) {
         toast.success("Selected quote updated.");
       }
@@ -1223,8 +1258,10 @@ export function useClientPartController(
   ]);
   // Invalidation can resolve with old data after a failed or paused refetch.
   // Hide every handoff, including row links and the expandable source facts.
-  const quoteSelectionNeedsRefresh = Boolean(queryClient.getQueryState(detailKey)?.isInvalidated) &&
-    (partDetailQuery.isRefetchError || partDetailQuery.isPaused || partDetailQuery.isFetching);
+  const quoteSelectionNeedsRefresh = receiptMismatch || (
+    Boolean(queryClient.getQueryState(detailKey)?.isInvalidated) &&
+    (partDetailQuery.isRefetchError || partDetailQuery.isPaused || partDetailQuery.isFetching)
+  );
   const holdLinks = uncertainChoice || Boolean(pendingSelection) || quoteSelectionNeedsRefresh;
   const comparisonOptions = useMemo(
     () => holdLinks ? rankedQuoteOptions.map((option) => ({ ...option, quoteUrl: null })) : rankedQuoteOptions,

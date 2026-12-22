@@ -2,6 +2,25 @@ import { UncertainQuoteSave } from "./api/shared/selection-outcome";
 import { type QueryClient, skipToken, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidateClientWorkspaceQueries } from "./use-client-workspace-data";
 import type { ClientQuoteSelectionOption } from "./selection";
+import type { ClientSelectionRecord } from "./types";
+
+export type ExpectedReceipt = Pick<ClientSelectionRecord, "id" | "package_id" | "option_id">;
+
+export const publishedReceiptKey = (scope: string, jobId: string) =>
+  ["unverified-published-receipt", scope, jobId] as const;
+
+// A successful replacement or note only supersedes a pending receipt
+// for the same publication. An older package can still accept a note.
+export function supersedePendingReceipt(
+  client: QueryClient,
+  scope: string,
+  jobId: string,
+  receipt: ExpectedReceipt,
+) {
+  client.setQueryData<ExpectedReceipt | null>(publishedReceiptKey(scope, jobId), (current) =>
+    current?.package_id === receipt.package_id ? receipt : undefined,
+  );
+}
 
 // Projects, Parts and Quotes share the same write order for a buyer and part.
 // Keep the cache subscription broad so changing routes only needs a new render.

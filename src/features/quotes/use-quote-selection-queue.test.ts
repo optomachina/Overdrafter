@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
-import { confirmQuoteSelection } from "./use-quote-selection-queue";
+import { confirmQuoteSelection, publishedReceiptKey, supersedePendingReceipt } from "./use-quote-selection-queue";
 import { workspaceQueryKeys } from "./workspace-navigation";
 
 it.each([
@@ -57,4 +57,21 @@ it("clears the old review if confirmation fails and preserves unrelated jobs and
     unsubscribe();
     client.clear();
   }
+});
+
+it("only supersedes an outstanding receipt for this job and buyer", () => {
+  const client = new QueryClient();
+  const key = publishedReceiptKey("buyer", "job");
+  const previous = { id: "one", package_id: "package", option_id: "choice" };
+  const replacement = { ...previous, id: "two", option_id: "other" };
+  supersedePendingReceipt(client, "buyer", "job", previous);
+  expect(client.getQueryData(key)).toBeUndefined();
+  client.setQueryData(key, previous);
+  supersedePendingReceipt(client, "other", "job", replacement);
+  supersedePendingReceipt(client, "buyer", "other", replacement);
+  supersedePendingReceipt(client, "buyer", "job", { ...replacement, package_id: "earlier" });
+  expect(client.getQueryData(key)).toEqual(previous);
+  supersedePendingReceipt(client, "buyer", "job", replacement);
+  expect(client.getQueryData(key)).toEqual(replacement);
+  client.clear();
 });

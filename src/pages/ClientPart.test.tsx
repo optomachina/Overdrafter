@@ -2611,7 +2611,9 @@ describe("ClientPart", () => {
     });
   });
 
-  it("renders valid imported quote options without labeling them as live adapter offers", async () => {
+  it.each([
+    "confirmed", "missing", "previous receipt", "wrong package", "wrong option",
+  ])("shows imported quotes without live labels and verifies the published receipt (%s)", async (scenario) => {
     const importedDetail =
       createPartDetail({
         summary: {
@@ -2713,16 +2715,23 @@ describe("ClientPart", () => {
         },
       });
     api.fetchPartDetailByJobId.mockResolvedValue(importedDetail);
-    api.persistClientQuoteSelection.mockImplementationOnce(async ({ target }) => {
+    const receipt = {
+      id: "selection-imported", organization_id: "org-1", selected_by: "user-1",
+      package_id: "published-package-imported-1", option_id: "published-option-imported-2",
+      note: null, created_at: "2026-03-20T18:25:00Z",
+    };
+    const confirmed = { ...importedDetail, publishedQuoteSelection: receipt };
+    api.persistClientQuoteSelection.mockImplementationOnce(async () => {
       api.fetchPartDetailByJobId.mockResolvedValue({
         ...importedDetail,
-        publishedQuoteSelection: {
-          id: "selection-imported", organization_id: "org-1", selected_by: "user-1",
-          package_id: target.packageId, option_id: target.optionId,
-          note: null, created_at: "2026-03-20T18:25:00Z",
+        publishedQuoteSelection: scenario === "missing" ? null : {
+          ...receipt,
+          ...(scenario === "previous receipt" && { id: "older" }),
+          ...(scenario === "wrong package" && { package_id: "other" }),
+          ...(scenario === "wrong option" && { option_id: "published-option-imported-1" }),
         },
       });
-      return "job-1";
+      return receipt.id;
     });
 
     renderWithClient("/parts/job-1");
@@ -2760,6 +2769,17 @@ describe("ClientPart", () => {
       });
     });
     await waitFor(() => expect(api.fetchPartDetailByJobId.mock.calls.length).toBeGreaterThan(readsBeforeSave));
+    if (scenario === "confirmed") {
+      await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Selected quote updated."));
+    } else {
+      const refresh = await screen.findByRole("button", { name: "Refresh to verify the saved quote." });
+      expect(toastMock.success).not.toHaveBeenCalledWith("Selected quote updated.");
+      expect(lastQuoteDecisionPanelProps?.selectedOption).toBeNull();
+      api.fetchPartDetailByJobId.mockResolvedValue(confirmed);
+      fireEvent.click(refresh);
+      await waitFor(() => expect(refresh).not.toBeInTheDocument());
+      expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+    }
     await waitFor(() => expect(lastQuoteDecisionPanelProps?.selectedOption).toMatchObject({
       key: "published:published-option-imported-2",
       selectionTarget: {

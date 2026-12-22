@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UncertainQuoteSave, UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
-import { useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
+import { publishedReceiptKey, useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
 import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import ClientPackage from "./ClientPackage";
 import { toast } from "sonner";
@@ -152,7 +152,11 @@ describe("published package selection eligibility", () => {
 
   it("saves another decision note for the already selected option", async () => {
     mocks.fetchClientPackage.mockResolvedValue(fixture("offer-1"));
-    renderPackage();
+    const client = new QueryClient();
+    const key = publishedReceiptKey(buyer(), "job");
+    client.setQueryData(key, { id: "earlier", package_id: "package-1", option_id: "option-1" });
+    mocks.selectQuoteOption.mockResolvedValueOnce("new-receipt");
+    renderPackage(client);
     const save = await screen.findByRole("button", { name: "Save decision note" });
     expect(save).toBeDisabled();
     expect(save).toHaveAttribute("aria-pressed", "true");
@@ -163,6 +167,7 @@ describe("published package selection eligibility", () => {
       packageId: "package-1", optionId: "option-1", note: "Ship to dock B",
     }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Decision note saved."));
+    expect(client.getQueryData(key)).toEqual({ id: "new-receipt", package_id: "package-1", option_id: "option-1" });
   });
 
   it.each(["", "   ", "Previous selection note", "  Previous selection note  "])(

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quotes/cad-package-import";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
 import { useExpiringQuoteResults } from "./use-expiring-quote-results";
-import { assertQuoteStillValid, confirmQuoteSelection, useQuoteSelectionQueue } from "./use-quote-selection-queue";
+import {
+  assertQuoteStillValid, confirmQuoteSelection, supersedePendingReceipt, useQuoteSelectionQueue,
+} from "./use-quote-selection-queue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -1383,9 +1385,15 @@ export function useClientProjectController() {
       assertQuoteStillValid(option);
       return persistProjectQuoteSelection(focusedJobId, option);
     },
-    onSettled: async (_result, error) => {
+    onSettled: async (result, error, option) => {
       if (!focusedJobId) return;
       recordUncertainSave(error);
+      const target = option.selectionTarget;
+      if (!error && result && target?.kind === "published_quote_option") {
+        supersedePendingReceipt(queryClient, workspaceAccessScope, focusedJobId, {
+          id: result, package_id: target.packageId, option_id: target.optionId,
+        });
+      }
       await confirmQuoteSelection(queryClient, workspaceAccessScope, focusedJobId, projectId);
       // Discard any earlier bulk override and use the refreshed saved choice.
       setSelectedOfferOverrides((current) => {

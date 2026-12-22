@@ -17,7 +17,7 @@ import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { useAppSession } from "@/hooks/use-app-session";
 import { resendSignupConfirmation } from "@/features/quotes/api/session-access";
 import { UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
-import { confirmQuoteSelection, useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
+import { confirmQuoteSelection, supersedePendingReceipt, useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
 import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import { fetchClientPackage, selectQuoteOption } from "@/features/quotes/api/workspace-access";
 import {
@@ -197,7 +197,12 @@ const ClientPackage = () => {
         note: selectionNote.trim(),
       });
     },
-    onSuccess: async (_data, variables) => {
+    onSuccess: async (result, variables) => {
+      if (jobId && result) {
+        supersedePendingReceipt(queryClient, accessScope, jobId, {
+          id: result, package_id: packageId, option_id: variables.optionId,
+        });
+      }
       toast.success(variables.noteOnly ? "Decision note saved." : "Quote option selected.");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["packages"] }),
