@@ -6,16 +6,17 @@ export type HistoryVersion = Row<"item_versions"> & { revision: Row<"item_revisi
 export type ItemHistory = { item: Row<"items">; versions: HistoryVersion[] };
 export type BomLine = Row<"assembly_bom_lines"> & { child: Pick<Row<"item_versions">, "item_id" | "version_number" | "state">; item: Pick<Row<"items">, "display_name" | "part_number"> };
 
-export async function fetchItemHistoryByJobFile(jobFileId: string): Promise<ItemHistory | null> {
-  const match = await supabase.from("item_versions").select("item_id").eq("job_file_id", jobFileId).order("version_number", { ascending: false }).limit(1).maybeSingle();
-  if (match.error) throw match.error;
-  // Drawing-only selections also need to resolve their associated item.
-  let itemId = match.data?.item_id;
-  if (!itemId) {
-    const drawing = await supabase.from("item_versions").select("item_id").eq("drawing_file_id", jobFileId).order("version_number", { ascending: false }).limit(1).maybeSingle();
-    if (drawing.error) throw drawing.error;
-    itemId = drawing.data?.item_id;
+export async function fetchItemHistoryByJobFile(jobFileId: string, expectedItemId?: string): Promise<ItemHistory | null> {
+  // Version numbers are local to one item. Several components may share the same source file.
+  async function associatedItem(column: "job_file_id" | "drawing_file_id") {
+    let query = supabase.from("item_versions").select("item_id").eq(column, jobFileId);
+    if (expectedItemId !== undefined) query = query.eq("item_id", expectedItemId);
+    const match = await query.order("version_number", { ascending: false }).limit(1).maybeSingle();
+    if (match.error) throw match.error;
+    return match.data?.item_id;
   }
+
+  const itemId = await associatedItem("job_file_id") ?? await associatedItem("drawing_file_id");
   if (!itemId) return null;
   const [itemResult, versionsResult, revisionsResult] = await Promise.all([
     supabase.from("items").select("*").eq("id", itemId).single(),

@@ -8,9 +8,16 @@ import { useBomLines, useItemHistory } from "./use-item-history";
 import { shortDate, stateLabel } from "./format";
 import { VersionCompareDialog } from "./VersionCompareDialog";
 
-export function VersionHistoryPanel({ jobFileId, className }: Readonly<{ jobFileId: string | null; className?: string }>) {
-  const history = useItemHistory(jobFileId);
-  const [selection, setSelection] = useState<{ fileId: string | null; ids: string[] }>({ fileId: jobFileId, ids: [] });
+type HistoryProps = Readonly<{ jobFileId: string | null; itemId?: string; className?: string }>;
+
+export function VersionHistoryPanel(props: HistoryProps) {
+  // Switching components must also dismiss comparisons and unconfirmed version actions.
+  return <FileHistory key={JSON.stringify([props.jobFileId, props.itemId])} {...props} />;
+}
+
+function FileHistory({ jobFileId, itemId, className }: HistoryProps) {
+  const history = useItemHistory(jobFileId, itemId);
+  const [ids, setIds] = useState<string[]>([]);
   const writable = useWritable(history.data?.versions[0]);
   const actions = useVersionActions();
   const [releaseId, setReleaseId] = useState<string | null>(null);
@@ -21,11 +28,10 @@ export function VersionHistoryPanel({ jobFileId, className }: Readonly<{ jobFile
   const bom = useBomLines(releaseId ? [releaseId] : [], Boolean(releaseTarget && isAssembly));
   const unreleased = (bom.data ?? []).filter((line) => line.child.state !== "released");
   const [open, setOpen] = useState(false);
-  const ids = selection.fileId === jobFileId ? selection.ids : [];
   const selected = (history.data?.versions ?? []).filter((version) => ids.includes(version.id));
   function toggle(id: string) {
     const next = ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id];
-    setSelection({ fileId: jobFileId, ids: next });
+    setIds(next);
   }
   return <section className={cn("rounded-[26px] border border-border bg-ws-card p-5", className)}>
     <div className="flex items-center justify-between gap-3"><h2 className="text-sm font-semibold">Version history</h2><Button type="button" variant="outline" size="sm" disabled={selected.length !== 2} onClick={() => setOpen(true)}>Compare</Button></div>
