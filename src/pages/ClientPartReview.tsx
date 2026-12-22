@@ -24,7 +24,9 @@ import {
   hasPublishedQuotePackage,
   resolveWorkspaceQuoteSelection,
 } from "@/features/quotes/sourcing-result";
-import { formatCurrency, formatLeadTime } from "@/features/quotes/utils";
+import { QuoteReviewTiming } from "@/components/quotes/QuoteReviewTiming";
+import { createReviewProjection } from "@/features/quotes/delivered-comparison";
+import { formatCurrency } from "@/features/quotes/utils";
 import { useReviewSession } from "@/features/quotes/use-review-session";
 import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagnostics";
 
@@ -32,6 +34,7 @@ const ClientPartReview = () => {
   const { jobId = "" } = useParams();
   const navigate = useNavigate();
   const { user, isAuthInitializing, accessScope, appAwareHref, reviewHold } = useReviewSession();
+  const [projection] = useState(createReviewProjection);
   const [handoffState, setHandoffState] = useState(createDefaultProcurementHandoffState);
   const { requestCount, headingRef, requestReveal } = useRevealOnRequest();
 
@@ -167,9 +170,7 @@ const ClientPartReview = () => {
                               : "Unknown"}
                         </Badge>
                       </div>
-                      <p className="mt-4 text-sm text-muted-foreground">
-                        {selectedOption.resolvedDeliveryDate ?? formatLeadTime(selectedOption.leadTimeBusinessDays)}
-                      </p>
+                      <QuoteReviewTiming option={selectedOption} projection={projection} />
                     </div>
                   ) : (
                     <p className="mt-4 text-sm text-muted-foreground">
@@ -184,11 +185,11 @@ const ClientPartReview = () => {
                     <p className="mt-2 text-2xl font-semibold text-foreground">
                       {selectedOption ? formatCurrency(selectedOption.totalPriceUsd) : "No quote selected"}
                     </p>
-                    <p className="mt-3 text-sm text-muted-foreground">
-                      {selectedOption
-                        ? selectedOption.resolvedDeliveryDate ?? formatLeadTime(selectedOption.leadTimeBusinessDays)
-                        : "Select a quote on the part page to review pricing and delivery timing here."}
-                    </p>
+                    {!selectedOption && (
+                      <p className="mt-3 text-sm text-muted-foreground">
+                        Select a quote on the part page to review pricing and delivery timing here.
+                      </p>
+                    )}
                   </div>
 
                   <div className="rounded-2xl border border-border bg-muted px-4 py-4">

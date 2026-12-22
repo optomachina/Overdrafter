@@ -42,6 +42,7 @@ import {
   formatCivilDate,
   formatUnknownCostComponents,
   getDeadlineStatus,
+  resolveDefaultTimeZone,
   resolveQuoteRequestCompletion,
   sortDeliveredComparisonRows,
   type DeadlineStatus,
@@ -1084,14 +1085,6 @@ function describeTableOrder(mode: DeliveredComparisonMode, deadline: string | nu
 
 function presetTableMode(preset: QuotePreset | null): DeliveredComparisonMode {
   return getPresetMode(preset) === "fastest" ? "fastest" : "cheapest";
-}
-
-function resolveDefaultTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
 }
 
 /**

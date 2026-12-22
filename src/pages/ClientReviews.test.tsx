@@ -1,7 +1,7 @@
 import { supersedePendingReceipt } from "@/features/quotes/use-quote-selection-queue";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -387,16 +387,51 @@ describe("client review pages", () => {
       expect(heading).toHaveFocus();
     });
 
+    it(`${scope} review separates estimated shipping from unquoted transit`, async ({ onTestFinished }) => {
+      // Friday at noon in the same local zone the comparison uses.
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 2, 13, 12) });
+      onTestFinished(() => { vi.useRealTimers(); });
+      const [item] = await api.fetchClientQuoteWorkspaceByJobIds();
+      const offer = item.part.vendorQuotes[0].offers[0];
+      Object.assign(offer, { ship_receive_by: null, due_date: null, lead_time_business_days: 1 });
+      api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
+      openReview(new QueryClient({ defaultOptions: { queries: { retry: false } } }), scope);
+      expect(await screen.findByText("Xometry")).toBeInTheDocument();
+      expect(screen.getByText("Est. ship date Mon, Mar 16, 2026")).toBeInTheDocument();
+      expect(screen.getByText("Lead time 1 business day · Transit not quoted")).toBeInTheDocument();
+      expect(screen.queryByText(/Quoted delivery|Est\. delivery/)).not.toBeInTheDocument();
+    });
+
+    it.each([["2001-01-03", 0], [null, null]] as const)(
+      `${scope} review does not invent a delivery date for %s and %s lead days`,
+      async (date, days) => {
+        const [item] = await api.fetchClientQuoteWorkspaceByJobIds();
+        Object.assign(item.part.vendorQuotes[0].offers[0], {
+          ship_receive_by: date, due_date: null, lead_time_business_days: days,
+        });
+        api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
+        openReview(new QueryClient({ defaultOptions: { queries: { retry: false } } }), scope);
+        expect(await screen.findByText("Xometry")).toBeInTheDocument();
+        expect(screen.getByText("Arrival unknown")).toBeInTheDocument();
+        expect(screen.queryByText(/2001-01-03|Est\. ship date|Quoted delivery/)).not.toBeInTheDocument();
+        if (days === 0) {
+          expect(screen.getByText("Lead time 0 business days")).toBeInTheDocument();
+        } else {
+          expect(screen.queryByText(/business days?/)).not.toBeInTheDocument();
+        }
+      },
+    );
+
     for (const oldPointer of ["offer-1", null]) {
       it(`${scope} review uses the published selection and marked-up price with legacy pointer ${oldPointer}`, async () => {
         const [item] = await api.fetchClientQuoteWorkspaceByJobIds();
         item.job.selected_vendor_quote_offer_id = oldPointer;
         const quote = item.part.vendorQuotes[0];
-        item.part.vendorQuotes.push({ ...quote, id: "quote-2", vendor: "protolabs", offers: [{ ...quote.offers[0], id: "offer-2", vendor_quote_result_id: "quote-2", supplier: "P Supplier", total_price_usd: 125 }] });
+        item.part.vendorQuotes.push({ ...quote, id: "quote-2", vendor: "protolabs", offers: [{ ...quote.offers[0], id: "offer-2", vendor_quote_result_id: "quote-2", supplier: "P Supplier", total_price_usd: 125, ship_receive_by: "2099-04-10" }] });
         item.publishedQuoteOptions = ["A", "B"].map((suffix, index) => ({
           id: `option-${suffix}`, package_id: "package-1", requested_quantity: 10,
           source_vendor_quote_offer_id: `offer-${index + 1}`, published_price_usd: index ? 150 : 100,
-          label: index ? "Fastest delivery" : "Lowest cost", lead_time_business_days: 7,
+          label: index ? "Fastest delivery" : "Lowest cost", lead_time_business_days: index ? 3 : 7,
           created_at: "2026-03-01T00:00:00Z",
         }));
         item.publishedQuoteSelection = { option_id: "option-B" };
@@ -406,6 +441,10 @@ describe("client review pages", () => {
           scope === "part" ? "/parts/job-1/review" : "/projects/project-1/review",
         );
         expect(await screen.findByText("Protolabs")).toBeInTheDocument();
+        expect(screen.getByText("Quoted delivery Fri, Apr 10, 2099")).toBeInTheDocument();
+        expect(screen.getByText("Lead time 3 business days")).toBeInTheDocument();
+        expect(screen.queryByText(/7 business days/)).not.toBeInTheDocument();
+        expect(screen.queryByText("2099-04-10")).not.toBeInTheDocument();
         expect(screen.getAllByText(/\$150\.00/).length).toBeGreaterThan(0);
         expect(screen.queryByText(/\$100\.00|\$125\.00/)).not.toBeInTheDocument();
         expect(screen.queryByText(/No current quote is selected|No quote selected/)).not.toBeInTheDocument();
@@ -517,7 +556,10 @@ describe("client review pages", () => {
     });
 
     expect(screen.getAllByText("Bracket RFQ").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("$100.00")).toBeInTheDocument();
+    const total = screen.getByText("Selected total").parentElement!;
+    const line = screen.getByText("Xometry").parentElement!;
+    expect(within(total).getByText("$100.00")).toBeInTheDocument();
+    expect(within(line).getByText("$100.00")).toBeInTheDocument();
     expect(screen.getByText("Procurement handoff")).toBeInTheDocument();
     expect(
       screen.getByText(/captures shipping, billing, and PO context for OverDrafter follow-up/i),

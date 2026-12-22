@@ -80,6 +80,18 @@ export function formatCivilDate(value: IsoCalendarDate): string {
   }).format(new Date(day * DAY_MS));
 }
 
+export function resolveDefaultTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+export function createReviewProjection() {
+  return { now: new Date(), timeZone: resolveDefaultTimeZone() };
+}
+
 export function buildDeliveredComparisonModel(
   options: readonly ClientQuoteSelectionOption[],
   input: { now: Date; timeZone: string },

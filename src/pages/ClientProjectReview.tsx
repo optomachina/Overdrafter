@@ -35,7 +35,9 @@ import {
   hasPublishedQuotePackage,
   resolveWorkspaceQuoteSelection,
 } from "@/features/quotes/sourcing-result";
-import { formatCurrency, formatLeadTime } from "@/features/quotes/utils";
+import { QuoteReviewTiming } from "@/components/quotes/QuoteReviewTiming";
+import { createReviewProjection } from "@/features/quotes/delivered-comparison";
+import { formatCurrency } from "@/features/quotes/utils";
 import { useReviewSession } from "@/features/quotes/use-review-session";
 import { recordWorkspaceSessionDiagnostic } from "@/lib/workspace-session-diagnostics";
 
@@ -43,6 +45,7 @@ const ClientProjectReview = () => {
   const { projectId = "" } = useParams();
   const navigate = useNavigate();
   const { user, isAuthInitializing, accessScope, appAwareHref, reviewHold } = useReviewSession();
+  const [projection] = useState(createReviewProjection);
   const [handoffState, setHandoffState] = useState(createDefaultProcurementHandoffState);
   const { requestCount, headingRef, requestReveal } = useRevealOnRequest();
   const projectQuery = useQuery({
@@ -251,9 +254,9 @@ const ClientProjectReview = () => {
                           <div className="text-left lg:text-right">
                             <p className="text-sm font-semibold text-foreground">{selectedOption.vendorLabel}</p>
                             <p className="mt-1 text-sm text-muted-foreground">
-                              {formatCurrency(selectedOption.totalPriceUsd)} ·{" "}
-                              {selectedOption.resolvedDeliveryDate ?? formatLeadTime(selectedOption.leadTimeBusinessDays)}
+                              {formatCurrency(selectedOption.totalPriceUsd)}
                             </p>
+                            <QuoteReviewTiming option={selectedOption} projection={projection} />
                             <div className="mt-2 flex flex-wrap gap-2 lg:justify-end">
                               <Badge className="border border-border bg-accent text-foreground">
                                 {selectedOption.domesticStatus === "domestic"
