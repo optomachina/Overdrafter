@@ -7,12 +7,18 @@ import map from "../../e2e/journeys/control-map.json";
 
 type Entry = { id: string; route: string; fixture: string; selector: string; action: string; outcome: string; assertion: string; file: string };
 
+const CONTROL_ATTRIBUTE = "data-control-id";
+
 function check(entries: Entry[], sources: Record<string, string>): string[] {
   const errors: string[] = [];
   const ids = new Set<string>();
   const controls = new Set<string>();
   const assertions = new Map<string, Set<string>>();
+  const assertionFiles = new Set(entries.map((entry) => entry.file));
   for (const [file, text] of Object.entries(sources)) {
+    // Attribute matching below uses getText(), an exact source slice. A file
+    // without that spelling can only contribute a mapped journey assertion.
+    if (!assertionFiles.has(file) && !text.includes(CONTROL_ATTRIBUTE)) continue;
     const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
     const containsSkip = (node: ts.Node): boolean =>
       (ts.isCallExpression(node) && /^(?:test|it)\.(?:skip|fixme)$/.test(node.expression.getText(tree))) ||
@@ -50,7 +56,7 @@ function check(entries: Entry[], sources: Record<string, string>): string[] {
           assertions.get(file)!.add(node.arguments[0].text);
         }
       }
-      if (file.startsWith("src/") && ts.isJsxAttribute(node) && node.name.getText(tree) === "data-control-id" && node.initializer) {
+      if (file.startsWith("src/") && ts.isJsxAttribute(node) && node.name.getText(tree) === CONTROL_ATTRIBUTE && node.initializer) {
         function literals(n: ts.Node) {
           if (ts.isStringLiteral(n)) controls.add(n.text);
           else if (ts.isConditionalExpression(n)) { literals(n.whenTrue); literals(n.whenFalse); }
@@ -88,6 +94,34 @@ describe("control map", () => {
   const control = '<button data-control-id="example" />';
   it("rejects unmapped controls", () => expect(check([], { "src/a.tsx": control })).toContain("unmapped control: example"));
   it("rejects missing assertions", () => expect(check([entry], { "src/a.tsx": control })).toContain("missing assertion: example"));
+  it("checks each mapped assertion file even when it contains no control attributes", () => {
+    const second = { ...entry, id: "other", selector: "[data-control-id=other]", file: "src/other.test.ts" };
+    const assertion = 'test("works", { tag: "@fixture" }, () => {})';
+    const sources = {
+      "src/view.tsx": '<button data-control-id={active ? "example" : "other"} />',
+      "src/unlisted.test.ts": assertion,
+      [entry.file]: assertion,
+    };
+    expect(check([entry, second], { ...sources, [second.file]: assertion })).toEqual([]);
+    expect(check([entry, second], sources)).toEqual(["missing assertion: other"]);
+    const skipped = assertion.replace("test(", "test.skip(");
+    expect(check([entry, second], { ...sources, [second.file]: skipped })).toEqual(["missing assertion: other"]);
+  });
+  it("still finds new and unsupported control IDs outside mapped journeys", () => {
+    const file = "src/mixed.tsx";
+    const errors = check([{ ...entry, file }], {
+      [file]: `${control}; test("works", { tag: "@fixture" }, () => {})`,
+      "src/extra.tsx": `<button
+        data-control-id={active ? "unlisted" : dynamicId} />`,
+    });
+    expect(errors).toEqual(["unsupported control id in src/extra.tsx", "unmapped control: unlisted"]);
+  });
+  it("does not accept an attribute in a comment as a real control", () => {
+    expect(check([entry], {
+      "src/comment.tsx": `// ${control}`,
+      [entry.file]: 'test("works", { tag: "@fixture" }, () => {})',
+    })).toEqual(["missing control: example"]);
+  });
   it("allows titled skipped siblings without skipping the mapped assertion", () => {
     for (const api of ["test", "it"]) for (const modifier of ["skip", "fixme"]) {
       for (const sibling of [`${api}.${modifier}("other", () => {})`, `${api}.${modifier}("other", { tag: "@fixture" }, () => {})`]) {
