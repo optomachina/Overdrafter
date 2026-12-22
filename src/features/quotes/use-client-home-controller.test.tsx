@@ -417,50 +417,62 @@ describe("useClientHomeController membership recovery", () => {
         },
       ],
     });
-    const sessionResponses = [
-      {
-        user: null,
-        memberships: [],
-        isVerifiedAuth: false,
-        authState: "anonymous" as const,
-      },
-      createSessionData({ memberships: [] }),
-      recoveredSession,
-    ];
-    fetchAppSessionDataMock.mockImplementation(async () => {
-      return sessionResponses.shift() ?? recoveredSession;
+    const empty = createSessionData({ memberships: [] });
+    const recovery = deferredPromise<AppSessionData>();
+    const readRecovery = vi.fn(() => recovery.promise);
+    getSessionMock.mockResolvedValue({ data: { session: null }, error: null });
+    fetchAppSessionDataMock.mockResolvedValueOnce({
+      user: null, memberships: [], isVerifiedAuth: false, authState: "anonymous",
+    }).mockResolvedValue(empty);
+    createSelfServiceOrganizationMock.mockImplementationOnce(async () => {
+      // The bootstrap error invalidates the session once. Leave that read empty
+      // so the controller enters its recovery loop, then hold the next read.
+      fetchAppSessionDataMock.mockResolvedValueOnce(empty).mockImplementation(readRecovery);
+      throw new Error("Your account already has an organization membership.");
     });
-    createSelfServiceOrganizationMock.mockRejectedValueOnce(
-      new Error("Your account already has an organization membership."),
-    );
 
     const { result, unmount } = renderHook(() => useClientHomeController(), {
       wrapper: createWrapper(),
     });
-
+    await waitFor(() => {
+      expect(result.current.user).toBeNull();
+      expect(result.current.isAuthInitializing).toBe(false);
+    });
+    getSessionMock.mockResolvedValue({ data: { session: {
+      user: { ...recoveredSession.user, email_confirmed_at: "2026-03-11T00:00:00.000Z" },
+    } }, error: null });
     emitSignedInAuthEvent();
 
-    await waitFor(() => {
-      expect(["provisioning", "ready"]).toContain(result.current.workspaceReadiness.status);
+    await waitFor(() => expect(readRecovery).toHaveBeenCalled());
+    expect(result.current.workspaceReadiness.status).toBe("provisioning");
+    const uploadState: { status: string; organizationId?: string }[] = [];
+    createJobsFromUploadFilesMock.mockImplementationOnce(async () => {
+      uploadState.push({
+        status: result.current.workspaceReadiness.status,
+        organizationId: result.current.activeMembership?.organizationId,
+      });
+      return { projectId: null, jobIds: ["job-1"] };
     });
-
+    const file = new File(["solid"], "part.step");
+    const clear = vi.fn();
     const submitPromise = result.current.handleComposerSubmit({
       prompt: "Upload these parts",
-      files: [new File(["solid"], "part.step")],
-      clear: vi.fn(),
+      files: [file],
+      clear,
     });
+    await act(async () => { await Promise.resolve(); });
+    expect(createJobsFromUploadFilesMock).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
 
-    await waitFor(() => {
-      expect(createJobsFromUploadFilesMock).toHaveBeenCalledTimes(1);
-    });
-
+    await act(async () => recovery.resolve(recoveredSession));
+    await waitFor(() => expect(result.current.workspaceReadiness.status).toBe("ready"));
     await submitPromise;
-
-    await waitFor(() => {
-      expect(result.current.workspaceReadiness.status).toBe("ready");
-    });
-
+    expect(result.current.activeMembership?.organizationId).toBe("org-1");
+    expect(createSelfServiceOrganizationMock).toHaveBeenCalledTimes(1);
     expect(createJobsFromUploadFilesMock).toHaveBeenCalledTimes(1);
+    expect(uploadState).toEqual([{ status: "ready", organizationId: "org-1" }]);
+    expect(createJobsFromUploadFilesMock).toHaveBeenCalledWith(expect.objectContaining({ files: [file] }));
+    expect(clear).toHaveBeenCalledTimes(1);
     unmount();
   });
 
