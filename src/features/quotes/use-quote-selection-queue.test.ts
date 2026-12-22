@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
-import { confirmQuoteSelection, packageReceiptKey, publishedReceiptKey, supersedePendingReceipt } from "./use-quote-selection-queue";
+import { confirmQuoteSelection, packageReceiptKey, projectReceiptsKey, publishedReceiptKey, supersedePendingReceipt } from "./use-quote-selection-queue";
 import { workspaceQueryKeys } from "./workspace-navigation";
 
 it.each([
@@ -66,6 +66,9 @@ it("only supersedes an outstanding receipt for this job and buyer", () => {
   const replacement = { ...previous, id: "two", option_id: "other" };
   supersedePendingReceipt(client, "buyer", "job", previous);
   expect(client.getQueryData(key)).toBeUndefined();
+  const projectKey = projectReceiptsKey("buyer");
+  expect(client.getQueryData(projectKey)).toBeUndefined();
+  client.setQueryData(projectKey, { job: previous });
   const packageKey = packageReceiptKey("buyer", "package");
   expect(client.getQueryData(packageKey)).toBeUndefined();
   const note = { ...previous, jobId: "job", note: "Old note" };
@@ -75,9 +78,11 @@ it("only supersedes an outstanding receipt for this job and buyer", () => {
   supersedePendingReceipt(client, "buyer", "other", replacement);
   supersedePendingReceipt(client, "buyer", "job", { ...replacement, package_id: "earlier" });
   expect(client.getQueryData(key)).toEqual(previous);
+  expect(client.getQueryData(projectKey)).toEqual({ job: previous });
   expect(client.getQueryData(packageKey)).toEqual(note);
   supersedePendingReceipt(client, "buyer", "job", replacement);
   expect(client.getQueryData(key)).toEqual(replacement);
+  expect(client.getQueryData(projectKey)).toEqual({ job: replacement });
   expect(client.getQueryData(packageKey)).toEqual({ ...replacement, jobId: "job", note: "" });
   client.clear();
 });

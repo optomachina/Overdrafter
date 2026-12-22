@@ -841,6 +841,95 @@ describe("ClientProject", () => {
     return renderHook(() => useClientProjectController(), { wrapper: Wrapper });
   }
 
+  it.each(["missing", "old id", "other package", "other option", "changed publication"])(
+    "keeps only confirmed project choices after switching parts during a save (%s)", async (reason) => {
+      const [first, second] = [1, 2].map((i) => createProjectSummaryWorkspaceItem({
+        jobId: `job-${i}`, partId: `part-${i}`, partNumber: `PART-${i}`, description: "Bracket",
+        totalPriceUsd: 100 * i, leadTimeBusinessDays: i === 1 ? 7 : 4,
+      }));
+      first.publishedQuoteOptions = [{
+        ...createPublishedQuoteOptionsFixture()[0],
+        source_vendor_quote_id: "job-1-result-1", source_vendor_quote_offer_id: "job-1-offer-1",
+      }];
+      first.publishedQuotePackageId = "package-1";
+      const receipt = {
+        id: "new", package_id: "package-1", option_id: "option-A", organization_id: "org-1",
+        selected_by: "client", created_at: new Date().toISOString(), note: null,
+      };
+      first.publishedQuoteSelection = { ...receipt, id: "old" };
+      const save = createDeferredPromise<string>();
+      api.persistClientQuoteSelection.mockReturnValueOnce(save.promise);
+      api.fetchJobsByProject.mockResolvedValue([first.job, second.job]);
+      api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([first, second]);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const open = (project: string) => renderHook(() => useClientProjectController(), {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={[`/projects/${project}?part=job-1`]}>
+              <Routes><Route path="/projects/:projectId" element={children} /></Routes>
+            </MemoryRouter>
+          </QueryClientProvider>
+        ),
+      });
+      let page = open("project-1");
+      let { result } = page;
+      await waitFor(() => expect(result.current.focusedSelectedOption?.key).toBe("published:option-A"));
+      expect(result.current.focusedQuoteOptions[0].quoteUrl).toBeTruthy();
+      act(() => result.current.handleSelectQuoteOption(result.current.focusedSelectedOption!));
+      await waitFor(() => expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1));
+      act(() => result.current.handleOpenJobDrawer("job-2"));
+      const stale = { ...first };
+      if (reason === "missing") stale.publishedQuoteSelection = null;
+      if (reason === "other package") stale.publishedQuoteSelection = { ...receipt, package_id: "other" };
+      if (reason === "other option") stale.publishedQuoteSelection = { ...receipt, option_id: "other" };
+      if (reason === "changed publication") {
+        stale.publishedQuoteSelection = receipt;
+        stale.publishedQuotePackageId = "package-2";
+      }
+      api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([stale, second]);
+      await act(async () => { save.resolve(receipt.id); });
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      await waitFor(() => expect(result.current.isSavingProjectSelection).toBe(false));
+      expect(result.current.projectSelectionNeedsRefresh).toBe(true);
+      expect(result.current.selectedOptionsByJobId["job-1"]).toBeNull();
+      expect(result.current.focusedSelectedOption?.persistedOfferId).toBe("job-2-offer-1");
+      expect(result.current.focusedQuoteOptions[0].quoteUrl).toBeTruthy();
+      act(() => result.current.handleOpenJobDrawer("job-1"));
+      expect(result.current.focusedSelectedOption).toBeNull();
+      expect(result.current.focusedQuoteOptions.every((o) => !o.quoteUrl)).toBe(true);
+      await act(async () => { await result.current.projectWorkspaceItemsQuery.refetch(); });
+      expect(result.current.projectSelectionNeedsRefresh).toBe(true);
+      if (reason === "old id") {
+        // Another project shares this job but reads a different set of jobs.
+        // Its exact receipt cannot validate this project's stale cached copy.
+        page.unmount();
+        api.fetchJobsByProject.mockResolvedValue([first.job]);
+        api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([{ ...first, publishedQuoteSelection: receipt }]);
+        page = open("project-2");
+        await waitFor(() => expect(page.result.current.focusedSelectedOption?.key).toBe("published:option-A"));
+        expect(page.result.current.projectSelectionNeedsRefresh).toBe(false);
+        page.unmount();
+        api.fetchJobsByProject.mockResolvedValue([first.job, second.job]);
+        api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([stale, second]);
+        page = open("project-1");
+        result = page.result;
+        await waitFor(() => expect(result.current.projectWorkspaceItemsQuery.isSuccess).toBe(true));
+        expect(result.current.projectSelectionNeedsRefresh).toBe(true);
+        expect(result.current.focusedSelectedOption).toBeNull();
+        expect(result.current.focusedQuoteOptions[0].quoteUrl).toBeNull();
+      }
+      api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([{ ...first, publishedQuoteSelection: receipt }, second]);
+      await act(async () => { await result.current.projectWorkspaceItemsQuery.refetch(); });
+      await waitFor(() => expect(result.current.projectSelectionNeedsRefresh).toBe(false));
+      expect(result.current.focusedSelectedOption?.key).toBe("published:option-A");
+      expect(result.current.focusedQuoteOptions[0].quoteUrl).toBeTruthy();
+      await waitFor(() => expect(client.getQueriesData({
+        queryKey: ["unverified-project-receipts"],
+      }).map(([, data]) => data)).toEqual([{}]));
+      expect(api.persistClientQuoteSelection).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("orders project saves by part and restores the saved choice when a later save fails", async () => {
     const first = createDeferredPromise<string>();
     const second = createDeferredPromise<string>();

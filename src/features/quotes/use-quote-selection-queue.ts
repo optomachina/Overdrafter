@@ -2,12 +2,25 @@ import { UncertainQuoteSave } from "./api/shared/selection-outcome";
 import { type QueryClient, skipToken, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invalidateClientWorkspaceQueries } from "./use-client-workspace-data";
 import type { ClientQuoteSelectionOption } from "./selection";
-import type { ClientSelectionRecord } from "./types";
+import { currentPackageId } from "./sourcing-result";
+import type { ClientSelectionRecord, ClientQuoteWorkspaceItem, PartDetailAggregate } from "./types";
 
 export type ExpectedReceipt = Pick<ClientSelectionRecord, "id" | "package_id" | "option_id">;
 
 export const publishedReceiptKey = (scope: string, jobId: string) =>
   ["unverified-published-receipt", scope, jobId] as const;
+
+// Project and Part load different snapshots. Verifying one must not release the other.
+export type ProjectReceipts = Record<string, ExpectedReceipt>;
+export const projectReceiptsKey = (scope: string) => ["unverified-project-receipts", scope] as const;
+
+export function matchesReceipt(expected: ExpectedReceipt, detail: PartDetailAggregate | ClientQuoteWorkspaceItem | null | undefined) {
+  const selection = detail?.publishedQuoteSelection;
+  return selection?.id === expected.id &&
+    selection.package_id === expected.package_id &&
+    selection.option_id === expected.option_id &&
+    currentPackageId(detail) === expected.package_id;
+}
 
 // The package can include an edited decision note and has its own read.
 export type PackageReceipt = ExpectedReceipt & { jobId: string; note: string };
@@ -24,6 +37,9 @@ export function supersedePendingReceipt(
 ) {
   client.setQueryData<ExpectedReceipt | null>(publishedReceiptKey(scope, jobId), (current) =>
     current?.package_id === receipt.package_id ? receipt : undefined,
+  );
+  client.setQueryData<ProjectReceipts>(projectReceiptsKey(scope), (current) =>
+    current?.[jobId]?.package_id === receipt.package_id ? { ...current, [jobId]: receipt } : undefined,
   );
   client.setQueryData<PackageReceipt | null>(packageReceiptKey(scope, receipt.package_id), (current) =>
     current?.jobId === jobId ? { ...receipt, jobId, note: "" } : undefined,

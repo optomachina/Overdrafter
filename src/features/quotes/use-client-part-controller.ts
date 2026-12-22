@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  assertQuoteStillValid, confirmQuoteSelection, type ExpectedReceipt, publishedReceiptKey, supersedePendingReceipt, useQuoteSelectionQueue,
+  assertQuoteStillValid, confirmQuoteSelection, type ExpectedReceipt, matchesReceipt, publishedReceiptKey, supersedePendingReceipt, useQuoteSelectionQueue,
 } from "./use-quote-selection-queue";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -182,14 +182,6 @@ type ResetFieldMutationInput = {
   requestId: number;
   draftSnapshot: ClientPartRequestUpdateInput | null;
 };
-
-function matchesReceipt(expected: ExpectedReceipt, detail: PartDetailAggregate | null | undefined) {
-  const selection = detail?.publishedQuoteSelection;
-  return selection?.id === expected.id &&
-    selection.package_id === expected.package_id &&
-    selection.option_id === expected.option_id &&
-    currentPackageId(detail) === expected.package_id;
-}
 
 function getWorkspacePollingInterval(data: PartDetailAggregate | undefined): number | false {
   if (!data) {

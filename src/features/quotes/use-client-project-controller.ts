@@ -3,9 +3,10 @@ import { classifyComposerFiles, isCadPackageImportEnabled } from "@/features/quo
 import { getUserFacingErrorMessage } from "@/lib/error-message";
 import { useExpiringQuoteResults } from "./use-expiring-quote-results";
 import {
-  assertQuoteStillValid, confirmQuoteSelection, supersedePendingReceipt, useQuoteSelectionQueue,
+  assertQuoteStillValid, confirmQuoteSelection, matchesReceipt, type ProjectReceipts, projectReceiptsKey,
+  supersedePendingReceipt, useQuoteSelectionQueue,
 } from "./use-quote-selection-queue";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { buildActivityLogEntries, groupClientActivityEventsByJobId } from "@/features/quotes/activity-log";
@@ -588,18 +589,54 @@ export function useClientProjectController() {
   const uncertainProjectChoice = hasUncertainChoice(projectJobIds);
   // A failed invalidation can leave the old offer cached. Ordinary background
   // refresh failures do not invalidate previously confirmed choices.
-  const projectSelectionNeedsRefresh = Boolean(
+  const readUnconfirmed = Boolean(
     (queryClient.getQueryState(jobsKey)?.isInvalidated &&
       (projectJobsQuery.isFetching || projectJobsQuery.isPaused || projectJobsQuery.isRefetchError)) ||
     (queryClient.getQueryState(workspaceKey)?.isInvalidated &&
       (projectWorkspaceItemsQuery.isFetching || projectWorkspaceItemsQuery.isPaused || projectWorkspaceItemsQuery.isRefetchError)),
   );
+  // The buyer can switch rows while a save is in flight. Track each job,
+  // including those outside the currently focused comparison.
+  const receiptsKey = useMemo(() => projectReceiptsKey(workspaceAccessScope), [workspaceAccessScope]);
+  const { data: receipts } = useQuery<ProjectReceipts>({
+    queryKey: receiptsKey, queryFn: skipToken, gcTime: Infinity,
+  });
+  const mismatched = useMemo(() => new Set(projectJobIds.filter((id) => {
+    const expected = receipts?.[id];
+    return expected && (readUnconfirmed || !matchesReceipt(expected, workspaceItemsByJobId.get(id)));
+  })), [projectJobIds, receipts, readUnconfirmed, workspaceItemsByJobId]);
+  useEffect(() => {
+    if (!receipts || !Object.keys(receipts).length) return;
+    // The same job may appear in several cached job sets. A fresh read in
+    // one project cannot verify another project's old or in-flight snapshot.
+    const snapshots = queryClient.getQueryCache().findAll({
+      queryKey: ["client-quote-workspace", workspaceAccessScope],
+    });
+    const verified = projectJobIds.filter((id) => receipts[id] && !mismatched.has(id) &&
+      snapshots.every(({ queryKey, state }) => {
+        if (!Array.isArray(queryKey[2]) || !queryKey[2].includes(id)) return true;
+        const items = state.data as ClientQuoteWorkspaceItem[] | undefined;
+        return state.fetchStatus === "idle" && (!items ||
+          matchesReceipt(receipts[id], items.find((item) => item.job.id === id)));
+      }));
+    if (!verified.length) return;
+    queryClient.setQueryData<ProjectReceipts>(receiptsKey, (current) => {
+      if (!current) return;
+      const next = { ...current };
+      for (const id of verified) {
+        if (current[id]?.id === receipts[id].id) delete next[id];
+      }
+      return next;
+    });
+  }, [mismatched, projectJobIds, queryClient, receipts, receiptsKey, workspaceAccessScope]);
+  const projectSelectionNeedsRefresh = readUnconfirmed || mismatched.size > 0;
+  const focusedNeedsRefresh = readUnconfirmed || Boolean(focusedJobId && mismatched.has(focusedJobId));
   // Both project totals and the sourcing filter must start from confirmed
   // choices. Keep the optimistic highlight local to the focused comparison.
   const selectedOptionsByJobId = isSavingProjectSelection || uncertainProjectChoice || projectSelectionNeedsRefresh
     ? Object.fromEntries(projectJobIds.map((id) => [
         id,
-        projectSelectionNeedsRefresh || isSavingAny([id]) || hasUncertainChoice([id]) ? null : storedOptionsByJobId[id],
+        readUnconfirmed || mismatched.has(id) || isSavingAny([id]) || hasUncertainChoice([id]) ? null : storedOptionsByJobId[id],
       ]))
     : storedOptionsByJobId;
   const projectSelectionSummary = useMemo(
@@ -607,7 +644,7 @@ export function useClientProjectController() {
     [projectJobIds, selectedOptionsByJobId],
   );
   const focusedOptions = focusedJob ? optionsByJobId[focusedJob.id] ?? [] : [];
-  const focusedQuoteOptions = uncertainChoice || pendingSelection || projectSelectionNeedsRefresh
+  const focusedQuoteOptions = uncertainChoice || pendingSelection || focusedNeedsRefresh
     ? focusedOptions.map((option) => ({ ...option, quoteUrl: null }))
     : focusedOptions;
   const confirmedOption = focusedJob ? selectedOptionsByJobId[focusedJob.id] ?? null : null;
@@ -615,7 +652,7 @@ export function useClientProjectController() {
     ? focusedQuoteOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
     : confirmedOption;
   const previousSelectionUnavailable = Boolean(
-    !pendingSelection && !projectSelectionNeedsRefresh && focusedJob && storedSelections[focusedJob.id]?.previousSelectionUnavailable,
+    !pendingSelection && !focusedNeedsRefresh && focusedJob && storedSelections[focusedJob.id]?.previousSelectionUnavailable,
   );
   const focusedSourcingResult = focusedJob
     ? sourcingResultsByJobId[focusedJob.id] ?? null
@@ -1390,9 +1427,9 @@ export function useClientProjectController() {
       recordUncertainSave(error);
       const target = option.selectionTarget;
       if (!error && result && target?.kind === "published_quote_option") {
-        supersedePendingReceipt(queryClient, workspaceAccessScope, focusedJobId, {
-          id: result, package_id: target.packageId, option_id: target.optionId,
-        });
+        const receipt = { id: result, package_id: target.packageId, option_id: target.optionId };
+        supersedePendingReceipt(queryClient, workspaceAccessScope, focusedJobId, receipt);
+        queryClient.setQueryData<ProjectReceipts>(receiptsKey, (current) => ({ ...current, [focusedJobId]: receipt }));
       }
       await confirmQuoteSelection(queryClient, workspaceAccessScope, focusedJobId, projectId);
       // Discard any earlier bulk override and use the refreshed saved choice.
