@@ -2,10 +2,10 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UncertainQuoteSave, UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
-import { publishedReceiptKey, useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
+import { packageReceiptKey, publishedReceiptKey, useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
 import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import ClientPackage from "./ClientPackage";
 import { toast } from "sonner";
@@ -32,7 +32,7 @@ const fixture = (source: string | null) => ({
   package: { id: "package-1", published_at: "2026-10-01T12:00:00Z", client_summary: "Published package" },
   job: { id: "job", title: "Bracket", requested_quote_quantities: [10], requested_service_kinds: [] },
   options: [{ id: "option-1", source_vendor_quote_offer_id: source, label: "Historical option", option_kind: "lowest_cost", requested_quantity: 10, published_price_usd: 120, lead_time_business_days: 5, comparison_summary: "Published quote details", valid_until: null }],
-  selections: [{ option_id: "option-1", created_at: "2026-10-01T13:00:00Z", note: "Previous selection note" }],
+  selections: [{ id: "old", package_id: "package-1", option_id: "option-1", created_at: "2026-10-01T13:00:00Z", note: "Previous selection note" }],
 });
 const renderPackage = (client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) => render(
   <QueryClientProvider client={client}>
@@ -40,7 +40,7 @@ const renderPackage = (client = new QueryClient({ defaultOptions: { queries: { r
   </QueryClientProvider>,
 );
 
-beforeEach(() => { vi.clearAllMocks(); mocks.selectQuoteOption.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); mocks.selectQuoteOption.mockResolvedValue("new-receipt"); });
 afterEach(cleanup);
 
 function expectSavingSelection() {
@@ -79,9 +79,13 @@ describe("published package selection eligibility", () => {
     fireEvent.click(retired);
     await expect(Promise.resolve().then(() => mocks.selectionMutation!({ optionId: "option-1", noteOnly: false }))).rejects.toThrow(/refreshed quote/);
     expect(mocks.selectQuoteOption).not.toHaveBeenCalled();
+    mocks.fetchClientPackage.mockResolvedValue({
+      ...mixed, selections: [{ ...mixed.selections[0], id: "new-receipt", option_id: "option-2", note: "" }],
+    });
     fireEvent.click(linked);
     await waitFor(() => expect(mocks.selectQuoteOption).toHaveBeenCalledExactlyOnceWith({ packageId: "package-1", optionId: "option-2", note: "" }));
-    expect(await screen.findByText("Previous selection note")).toBeInTheDocument();
+    expect(await screen.findByText("No note was provided with the selection.")).toBeInTheDocument();
+    expect(screen.queryByText("Previous selection note")).not.toBeInTheDocument();
   });
 
   it("retains source-less quote display and selection history but disables selection with refresh guidance", async () => {
@@ -123,7 +127,7 @@ describe("published package selection eligibility", () => {
     initial.options.push({ ...initial.options[0], id: "option-2", label: "New option", source_vendor_quote_offer_id: "offer-2" });
     mocks.fetchClientPackage.mockResolvedValue(initial);
     let finish!: () => void;
-    mocks.selectQuoteOption.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    mocks.selectQuoteOption.mockReturnValueOnce(new Promise<string>((resolve) => { finish = () => resolve("new-receipt"); }));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderPackage(client);
     fireEvent.click(await screen.findByRole("button", { name: "Select another option" }));
@@ -131,7 +135,7 @@ describe("published package selection eligibility", () => {
       packageId: "package-1", optionId: "option-2", note: "",
     }));
     mocks.fetchClientPackage.mockResolvedValue({
-      ...initial, selections: [{ ...initial.selections[0], option_id: "option-2", note: "" }],
+      ...initial, selections: [{ ...initial.selections[0], id: "new-receipt", option_id: "option-2", note: "" }],
     });
     await act(async () => { await client.refetchQueries({ queryKey: ["client-package"] }); });
     try {
@@ -162,6 +166,9 @@ describe("published package selection eligibility", () => {
     expect(save).toHaveAttribute("aria-pressed", "true");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "  Ship to dock B  " } });
     expect(save).toBeEnabled();
+    const confirmed = fixture("offer-1");
+    Object.assign(confirmed.selections[0], { id: "new-receipt", note: "Ship to dock B" });
+    mocks.fetchClientPackage.mockResolvedValue(confirmed);
     fireEvent.click(save);
     await waitFor(() => expect(mocks.selectQuoteOption).toHaveBeenCalledExactlyOnceWith({
       packageId: "package-1", optionId: "option-1", note: "Ship to dock B",
@@ -292,6 +299,81 @@ describe("published package shared selection hold", () => {
     await waitFor(() => expect(choose).toBeEnabled());
   });
 
+  it("keeps the receipt on its original package when switching to a cached publication for the same job", async () => {
+    const client = new QueryClient();
+    const other = fixture("offer-3");
+    other.package.id = "package-2";
+    other.options[0].label = "Second publication";
+    other.options[0].id = "option-3";
+    Object.assign(other.selections[0], { package_id: "package-2", option_id: "option-3", note: "Second note" });
+    client.setQueryData(["client-package", "package-2", buyer()], other);
+    let finish!: (value: string) => void;
+    mocks.selectQuoteOption.mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve; }));
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/package/package-1"]}>
+          <Link to="/package/package-2">Next publication</Link>
+          <Routes><Route path="/package/:packageId" element={<ClientPackage />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Select another option" }));
+    await waitFor(() => expect(mocks.selectQuoteOption).toHaveBeenCalledTimes(1));
+    mocks.fetchClientPackage.mockResolvedValue(other);
+    fireEvent.click(screen.getByText("Next publication"));
+    await screen.findByText("Second publication");
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    await act(async () => { finish("new-receipt"); });
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    expect(client.getQueryData(packageReceiptKey(buyer(), "package-1"))).toMatchObject({
+      id: "new-receipt", package_id: "package-1", option_id: "option-2",
+    });
+    expect(client.getQueryData(packageReceiptKey(buyer(), "package-2"))).toBeUndefined();
+    expect(await screen.findByText("Second note")).toBeVisible();
+    expect(screen.getByRole("textbox")).toBeEnabled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing", "old id", "other package", "other option", "wrong note", "history only"])(
+    "waits for the newest package receipt before confirming a note (%s)", async (reason) => {
+      const client = new QueryClient();
+      const page = renderPackage(client);
+      const draft = await screen.findByRole("textbox");
+      fireEvent.change(draft, { target: { value: "  Dock B  " } });
+      const stale = fixture("offer-1");
+      const current = { ...stale.selections[0], id: "new-receipt", note: "Dock B" };
+      const confirmed = { ...stale, selections: [current] };
+      if (reason === "missing") stale.selections = [];
+      if (reason === "old id") stale.selections = [{ ...current, id: "old" }];
+      if (reason === "other package") stale.selections = [{ ...current, package_id: "other" }];
+      if (reason === "other option") stale.selections = [{ ...current, option_id: "other" }];
+      if (reason === "wrong note") stale.selections = [{ ...current, note: "different" }];
+      if (reason === "history only") stale.selections.push(current);
+      mocks.fetchClientPackage.mockResolvedValue(stale);
+      fireEvent.click(screen.getByRole("button", { name: "Save decision note" }));
+      await waitFor(() => expect(mocks.fetchClientPackage).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(screen.queryByText("Selection received")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { pressed: true })).not.toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toBeDisabled();
+      expect(screen.getByRole("textbox")).toHaveValue("  Dock B  ");
+      expect(screen.getByRole("button", { pressed: false })).toBeDisabled();
+      page.unmount();
+      renderPackage(client);
+      const verify = await screen.findByRole("button", { name: "Refresh to verify the saved quote" });
+      await waitFor(() => expect(verify).toBeEnabled());
+      mocks.fetchClientPackage.mockResolvedValue(confirmed);
+      fireEvent.click(verify);
+      expect(await screen.findByText("Selection received")).toBeInTheDocument();
+      expect(screen.getByText("Dock B", { selector: "p" })).toBeVisible();
+      expect(screen.getByRole("button", { pressed: true })).toBeInTheDocument();
+      expect(mocks.selectQuoteOption).toHaveBeenCalledExactlyOnceWith({
+        packageId: "package-1", optionId: "option-1", note: "Dock B",
+      });
+    },
+  );
+
   it("drops the prior receipt when the replacement saves but its follow-up read fails", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderPackage(client);
@@ -304,6 +386,14 @@ describe("published package shared selection hold", () => {
     expect(client.getQueryData(queryKey)).toBeUndefined();
     await waitFor(() => expect(screen.queryByText("Selection received")).not.toBeInTheDocument());
     expect(mocks.fetchClientPackage).toHaveBeenCalledTimes(2);
+    expect(toast.success).not.toHaveBeenCalled();
+    const data = fixture("offer-2");
+    data.options[0].id = "option-2";
+    Object.assign(data.selections[0], { id: "new-receipt", option_id: "option-2", note: "" });
+    mocks.fetchClientPackage.mockResolvedValue(data);
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh to verify the saved quote" }));
+    expect(await screen.findByText("Selection received")).toBeVisible();
+    expect(mocks.selectQuoteOption).toHaveBeenCalledTimes(1);
   });
 
   it("pauses both controls during the save and permits a retry on a confirmed denial", async () => {
@@ -334,6 +424,10 @@ describe("published package shared selection hold", () => {
     expect(screen.queryByText("Saving quote selection…")).not.toBeInTheDocument();
     expect(note).toBeEnabled();
     expect(note).toHaveValue("Urgent");
+    const retry = fixture("offer-1");
+    retry.options.push({ ...retry.options[0], id: "option-2", label: "Fastest" });
+    Object.assign(retry.selections[0], { id: "new-receipt", option_id: "option-2", note: "Urgent" });
+    mocks.fetchClientPackage.mockResolvedValue(retry);
     fireEvent.click(choose);
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Quote option selected."));
     expect(mocks.selectQuoteOption).toHaveBeenCalledTimes(2);

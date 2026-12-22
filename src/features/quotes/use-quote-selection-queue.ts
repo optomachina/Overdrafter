@@ -9,6 +9,11 @@ export type ExpectedReceipt = Pick<ClientSelectionRecord, "id" | "package_id" | 
 export const publishedReceiptKey = (scope: string, jobId: string) =>
   ["unverified-published-receipt", scope, jobId] as const;
 
+// The package can include an edited decision note and has its own read.
+export type PackageReceipt = ExpectedReceipt & { jobId: string; note: string };
+export const packageReceiptKey = (scope: string, packageId: string) =>
+  ["unverified-package-receipt", scope, packageId] as const;
+
 // A successful replacement or note only supersedes a pending receipt
 // for the same publication. An older package can still accept a note.
 export function supersedePendingReceipt(
@@ -19,6 +24,9 @@ export function supersedePendingReceipt(
 ) {
   client.setQueryData<ExpectedReceipt | null>(publishedReceiptKey(scope, jobId), (current) =>
     current?.package_id === receipt.package_id ? receipt : undefined,
+  );
+  client.setQueryData<PackageReceipt | null>(packageReceiptKey(scope, receipt.package_id), (current) =>
+    current?.jobId === jobId ? { ...receipt, jobId, note: "" } : undefined,
   );
 }
 

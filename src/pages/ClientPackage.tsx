@@ -2,7 +2,7 @@ import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useEffect, useMemo, useState } from "react";
 import { getUserFacingErrorMessage } from "@/lib/error-message";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app/AppShell";
@@ -17,7 +17,10 @@ import { AuthBootstrapScreen } from "@/components/auth/AuthBootstrapScreen";
 import { useAppSession } from "@/hooks/use-app-session";
 import { resendSignupConfirmation } from "@/features/quotes/api/session-access";
 import { UNCONFIRMED_CHOICE } from "@/features/quotes/api/shared/selection-outcome";
-import { confirmQuoteSelection, supersedePendingReceipt, useQuoteSelectionQueue } from "@/features/quotes/use-quote-selection-queue";
+import type { ClientPackageAggregate } from "@/features/quotes/types";
+import {
+  confirmQuoteSelection, type PackageReceipt, packageReceiptKey, supersedePendingReceipt, useQuoteSelectionQueue,
+} from "@/features/quotes/use-quote-selection-queue";
 import { createWorkspaceAccessScope } from "@/features/quotes/workspace-navigation";
 import { fetchClientPackage, selectQuoteOption } from "@/features/quotes/api/workspace-access";
 import {
@@ -38,6 +41,13 @@ function getSelectionButtonLabel(isSelected: boolean, hasSourceOffer: boolean, h
   return hasSelection ? "Select another option" : "Select this option";
 }
 
+function matchesReceipt(expected: PackageReceipt, data?: ClientPackageAggregate) {
+  const latest = data?.selections[0];
+  return data?.job.id === expected.jobId && data.package.id === expected.package_id &&
+    latest?.id === expected.id && latest.package_id === expected.package_id &&
+    latest.option_id === expected.option_id && (latest.note ?? "") === expected.note;
+}
+
 const ClientPackage = () => {
   const navigate = useNavigate();
   const params = useParams();
@@ -56,8 +66,9 @@ const ClientPackage = () => {
   const [activeRequestedQuantity, setActiveRequestedQuantity] =
     useState<RequestedQuantityFilterValue | null>(null);
 
+  const packageKey = ["client-package", packageId, accessScope] as const;
   const packageQuery = useQuery({
-    queryKey: ["client-package", packageId, accessScope],
+    queryKey: packageKey,
     queryFn: () => fetchClientPackage(packageId),
     enabled: Boolean(packageId && user),
   });
@@ -65,7 +76,19 @@ const ClientPackage = () => {
   const jobId = packageQuery.data?.job.id;
   const { selectionKey, selectionScope, pendingSelection, uncertainChoice, assertConfirmed, recordUncertainSave } =
     useQuoteSelectionQueue(accessScope, jobId);
-  const latestSelection = uncertainChoice ? null : packageQuery.data?.selections[0] ?? null;
+  const receiptKey = useMemo(() => packageReceiptKey(accessScope, packageId), [accessScope, packageId]);
+  const { data: expected } = useQuery<PackageReceipt | null>({
+    queryKey: receiptKey, queryFn: skipToken, gcTime: Infinity,
+  });
+  const needsVerification = Boolean(expected && (!packageQuery.isSuccess || packageQuery.fetchStatus !== "idle" ||
+    !matchesReceipt(expected, packageQuery.data)));
+  useEffect(() => {
+    if (!expected || needsVerification) return;
+    queryClient.setQueryData<PackageReceipt | null>(receiptKey, (current) =>
+      current?.id === expected.id ? null : current,
+    );
+  }, [expected, needsVerification, queryClient, receiptKey]);
+  const latestSelection = uncertainChoice || needsVerification ? null : packageQuery.data?.selections[0] ?? null;
   const selectedOption = useMemo(
     () =>
       latestSelection
@@ -182,10 +205,12 @@ const ClientPackage = () => {
   };
 
   const selectMutation = useMutation({
-    mutationKey: selectionKey,
+    // A cached publication for this job must not replace a pending save's callbacks.
+    mutationKey: [...selectionKey, packageId],
     scope: { id: selectionScope },
-    mutationFn: ({ optionId }: { optionId: string; noteOnly: boolean }) => {
+    mutationFn: ({ optionId, note }: { optionId: string; noteOnly: boolean; note: string }) => {
       assertConfirmed();
+      if (queryClient.getQueryData(receiptKey)) throw new Error("Refresh to verify the saved quote.");
       const option = packageQuery.data?.options.find((candidate) => candidate.id === optionId);
       if (!jobId || !option?.source_vendor_quote_offer_id) {
         throw new Error(refreshedQuoteMessage);
@@ -194,20 +219,24 @@ const ClientPackage = () => {
       return selectQuoteOption({
         packageId,
         optionId,
-        note: selectionNote.trim(),
+        note,
       });
     },
     onSuccess: async (result, variables) => {
-      if (jobId && result) {
-        supersedePendingReceipt(queryClient, accessScope, jobId, {
-          id: result, package_id: packageId, option_id: variables.optionId,
-        });
-      }
-      toast.success(variables.noteOnly ? "Decision note saved." : "Quote option selected.");
+      if (!jobId || !result) return;
+      const receipt = { id: result, package_id: packageId, option_id: variables.optionId };
+      const saved = { ...receipt, jobId, note: variables.note };
+      supersedePendingReceipt(queryClient, accessScope, jobId, receipt);
+      queryClient.setQueryData(receiptKey, saved);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["packages"] }),
-        jobId && confirmQuoteSelection(queryClient, accessScope, jobId),
+        confirmQuoteSelection(queryClient, accessScope, jobId),
       ]);
+      const read = queryClient.getQueryState<ClientPackageAggregate>(packageKey);
+      if (read?.status === "success" && !read.isInvalidated && read.fetchStatus === "idle" &&
+          matchesReceipt(saved, read.data) && queryClient.isMutating({ mutationKey: selectionKey }) === 1) {
+        toast.success(variables.noteOnly ? "Decision note saved." : "Quote option selected.");
+      }
     },
     onError: (error: Error) => {
       recordUncertainSave(error);
@@ -215,7 +244,12 @@ const ClientPackage = () => {
     },
   });
   const saving = !uncertainChoice && (selectMutation.isPending || Boolean(pendingSelection));
-  const changesPaused = !jobId || !isVerifiedAuth || uncertainChoice || saving;
+  const changesPaused = !jobId || !isVerifiedAuth || uncertainChoice || saving || needsVerification;
+  const verifyButton = needsVerification && !uncertainChoice && !saving ? (
+    <Button variant="outline" disabled={packageQuery.isFetching} onClick={() => void packageQuery.refetch()}>
+      Refresh to verify the saved quote
+    </Button>
+  ) : null;
 
   if (isAuthInitializing) {
     return <AuthBootstrapScreen message="Restoring your package session." />;
@@ -249,6 +283,7 @@ const ClientPackage = () => {
         <Card className="border-destructive/30 bg-destructive/10">
           <CardContent className="p-6 text-sm text-destructive">
             {getUserFacingErrorMessage(packageQuery.error, "Unknown error")}
+            {verifyButton}
           </CardContent>
         </Card>
       </AppShell>
@@ -329,6 +364,8 @@ const ClientPackage = () => {
               <p className="text-sm font-semibold">Unconfirmed</p>
             ) : saving ? (
               <p role="status" className="text-sm font-semibold">Saving quote selection…</p>
+            ) : needsVerification ? (
+              <p role="status" className="text-sm font-semibold">Waiting for confirmation</p>
             ) : latestSelection ? (
               <div className={`inline-flex items-center gap-1.5 text-sm font-semibold ${STATUS_TONE.text}`}>
                 <CheckCircle2 className="h-4 w-4" />
@@ -406,7 +443,7 @@ const ClientPackage = () => {
                         ) : null}
                         <Button
                           className="w-full rounded-full"
-                          onClick={() => selectMutation.mutate({ optionId: option.id, noteOnly: isSelected })}
+                          onClick={() => selectMutation.mutate({ optionId: option.id, noteOnly: isSelected, note: selectionNote.trim() })}
                           disabled={!option.source_vendor_quote_offer_id || changesPaused ||
                             (isSelected && (!selectionNote.trim() || selectionNote.trim() === (latestSelection?.note ?? "").trim()))}
                           aria-pressed={isSelected}
@@ -447,7 +484,7 @@ const ClientPackage = () => {
 
           {uncertainChoice ? (
             <p role="status" className="text-sm text-foreground">{UNCONFIRMED_CHOICE}</p>
-          ) : saving ? null : latestSelection ? (
+          ) : saving ? null : needsVerification ? verifyButton : latestSelection ? (
             <Card className="border-border bg-muted">
               <CardHeader>
                 <CardTitle className={STATUS_TONE.text}>Selection received</CardTitle>

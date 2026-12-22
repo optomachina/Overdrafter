@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  assertQuoteStillValid, confirmQuoteSelection, type ExpectedReceipt, publishedReceiptKey, useQuoteSelectionQueue,
+  assertQuoteStillValid, confirmQuoteSelection, type ExpectedReceipt, publishedReceiptKey, supersedePendingReceipt, useQuoteSelectionQueue,
 } from "./use-quote-selection-queue";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -679,6 +679,7 @@ export function useClientPartController(
       const receipt = !error && result && target?.kind === "published_quote_option"
         ? { id: result, package_id: target.packageId, option_id: target.optionId }
         : null;
+      if (receipt) supersedePendingReceipt(queryClient, workspaceAccessScope, canonicalJobId, receipt);
       if (!error) queryClient.setQueryData(receiptKey, receipt);
       await confirmQuoteSelection(queryClient, workspaceAccessScope, canonicalJobId);
       const read = queryClient.getQueryState<PartDetailAggregate>(detailKey);
