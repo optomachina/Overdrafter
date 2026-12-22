@@ -34,7 +34,8 @@ import {
 import { buildQuoteRequestViewModel } from "@/features/quotes/quote-request";
 import { useClientHomeController } from "@/features/quotes/use-client-home-controller";
 import { useClientPartController } from "@/features/quotes/use-client-part-controller";
-import { resolveVendorPurchasingLink } from "@/features/quotes/vendor-purchasing-links";
+import { useQuoteLinkExpiry } from "@/features/quotes/use-quote-link-expiry";
+import { guardQuoteLink, resolveVendorPurchasingLink } from "@/features/quotes/vendor-purchasing-links";
 import { cn } from "@/lib/utils";
 
 function formatDate(value: string | null | undefined): string {
@@ -126,6 +127,7 @@ const ClientQuoteDetail = () => {
     redirectUnauthenticated: false,
     warmNavigation: false,
   });
+  useQuoteLinkExpiry(controller.selectedQuoteOption ? [controller.selectedQuoteOption] : []);
   const [customerReference, setCustomerReference] = useState("");
 
   useEffect(() => {
@@ -314,7 +316,15 @@ const ClientQuoteDetail = () => {
   } else if (vendorPurchasingLink) {
     selectionAction = (
       <Button asChild variant="outline" className="rounded-[4px]">
-        <a href={vendorPurchasingLink.url} target="_blank" rel="noopener noreferrer">
+        <a
+          href={vendorPurchasingLink.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={guardQuoteLink(controller.selectedQuoteOption)}
+          onAuxClick={guardQuoteLink(controller.selectedQuoteOption)}
+          onContextMenu={guardQuoteLink(controller.selectedQuoteOption)}
+          onDragStart={guardQuoteLink(controller.selectedQuoteOption)}
+        >
           Open selected vendor quote
           <ArrowUpRight className="ml-2 h-4 w-4" />
         </a>

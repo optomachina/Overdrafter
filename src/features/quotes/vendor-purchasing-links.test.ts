@@ -1,13 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
-import { resolveVendorPurchasingLink } from "@/features/quotes/vendor-purchasing-links";
+import { guardQuoteLink, resolveVendorPurchasingLink } from "@/features/quotes/vendor-purchasing-links";
 
 function makeLinkInput(
   overrides: Partial<
-    Pick<ClientQuoteSelectionOption, "quoteUrl" | "vendorKey" | "vendorLabel">
+    Pick<ClientQuoteSelectionOption, "quoteUrl" | "vendorKey" | "vendorLabel" | "validUntil" | "invalidatedAt" | "isSelectable">
   > = {},
 ) {
   return {
+    isSelectable: true,
     vendorKey: "xometry" as const,
     vendorLabel: "Xometry",
     quoteUrl: "https://www.xometry.com/quoting/home/Q-123",
@@ -29,7 +30,28 @@ describe("resolveVendorPurchasingLink", () => {
     });
   });
 
+  it("checks expiry again on activation if the browser timer was delayed", () => {
+    const expires = Date.UTC(2027, 0, 1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(expires);
+    try {
+      const activate = guardQuoteLink(makeLinkInput({ validUntil: new Date(expires).toISOString() }));
+      const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      activate(event);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      clock.mockReturnValue(expires + 1);
+      activate(event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(event.stopPropagation).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each([
+    ["a disabled offer", makeLinkInput({ isSelectable: false })],
+    ["a withdrawn offer", makeLinkInput({ invalidatedAt: "2025-01-01T00:00:00Z" })],
+    ["an expired offer", makeLinkInput({ validUntil: "2000-01-01T00:00:00Z" })],
+    ["a malformed expiry", makeLinkInput({ validUntil: "not a timestamp" })],
     ["an unsupported vendor", makeLinkInput({ vendorKey: "partsbadger" })],
     ["a mismatched vendor domain", makeLinkInput({ quoteUrl: "https://example.com/quote/1" })],
     ["an insecure URL", makeLinkInput({ quoteUrl: "http://www.xometry.com/quote/1" })],

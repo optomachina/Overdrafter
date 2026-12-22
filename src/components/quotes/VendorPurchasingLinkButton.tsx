@@ -1,11 +1,10 @@
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
-import { resolveVendorPurchasingLink } from "@/features/quotes/vendor-purchasing-links";
+import { guardQuoteLink, type PurchasingLinkOption, resolveVendorPurchasingLink } from "@/features/quotes/vendor-purchasing-links";
 import { cn } from "@/lib/utils";
 
 type VendorPurchasingLinkButtonProps = {
-  option: Pick<ClientQuoteSelectionOption, "quoteUrl" | "vendorKey" | "vendorLabel">;
+  option: PurchasingLinkOption;
   label?: string;
   className?: string;
 };
@@ -35,7 +34,10 @@ export function VendorPurchasingLinkButton({
         rel="noopener noreferrer"
         aria-label={`${label} from ${purchasingLink.vendorLabel}`}
         title={`Opens on ${purchasingLink.vendorLabel}. Vendor sign-in or guest access may be required.`}
-        onClick={(event) => event.stopPropagation()}
+        onClick={guardQuoteLink(option)}
+        onAuxClick={guardQuoteLink(option)}
+        onContextMenu={guardQuoteLink(option)}
+        onDragStart={guardQuoteLink(option)}
       >
         {label}
         <ArrowUpRight className="ml-1.5 h-3.5 w-3.5" />

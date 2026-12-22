@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
@@ -271,6 +271,36 @@ describe("ClientQuoteDecisionPanel", () => {
 
     expect(screen.getByText("4/15/2026")).toBeInTheDocument();
     expect(screen.getAllByText("4/30/2026")).not.toHaveLength(0);
+  });
+
+  it("keeps disabled comparisons visible without offering a purchasing link", () => {
+    const option = makeClientQuoteOption({
+      isSelectable: false, eligible: false, quoteUrl: "https://www.xometry.com/quoting/home/Q-123",
+    });
+    render(<ClientQuoteDecisionPanel options={[option]} selectedOption={null} onSelect={vi.fn()} requestedByDate={null} />);
+    expect(screen.getByRole("row", { name: /Xometry/ })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("link", { name: /from Xometry/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/vendor-issued guest link/i)).not.toBeInTheDocument();
+  });
+
+  it("removes a purchasing link just after the inclusive expiry while the panel stays open", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.UTC(2026, 3, 1);
+      vi.setSystemTime(now);
+      const option = makeClientQuoteOption({
+        validUntil: new Date(now + 1000).toISOString(), quoteUrl: "https://www.xometry.com/quoting/home/Q-123",
+      });
+      render(<ClientQuoteDecisionPanel options={[option]} selectedOption={null} onSelect={vi.fn()} requestedByDate={null} />);
+      act(() => vi.advanceTimersByTime(1000));
+      const link = screen.getByRole("link", { name: "Open from Xometry" });
+      expect(link).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(1));
+      expect(link).not.toBeInTheDocument();
+      expect(screen.queryByText(/vendor-issued guest link/i)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a supported vendor purchasing link without selecting the row", async () => {

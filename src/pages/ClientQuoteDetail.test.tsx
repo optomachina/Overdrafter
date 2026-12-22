@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PropsWithChildren, ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -223,6 +223,29 @@ describe("ClientQuoteDetail", () => {
     expect(screen.getByRole("heading", { name: "COL-100 · Rev B" })).toBeInTheDocument();
     expect(screen.getByText("Supplier response comparison")).toBeInTheDocument();
     expect(screen.getByText(/OverDrafter login and workspace access required/i)).toBeInTheDocument();
+  });
+
+  it("blocks activation of a selected link that expired while the tab was suspended", () => {
+    const expiry = Date.UTC(2027, 0, 1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(expiry - 500);
+    try {
+      mocks.useClientPartController.mockReturnValue({
+        ...createPartState(),
+        selectedQuoteOption: {
+          vendorKey: "xometry", vendorLabel: "Xometry", isSelectable: true,
+          validUntil: new Date(expiry).toISOString(), quoteUrl: "https://www.xometry.com/quoting/home/Q-123",
+        },
+      });
+      renderQuote("ABC234");
+      const link = screen.getByRole("link", { name: "Open selected vendor quote" });
+      expect(fireEvent.contextMenu(link)).toBe(true);
+      clock.mockReturnValue(expiry + 1);
+      for (const type of ["click", "auxclick", "contextmenu", "dragstart"]) {
+        expect(fireEvent(link, new MouseEvent(type, { bubbles: true, cancelable: true }))).toBe(false);
+      }
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("shows the selected offer's commercial validity date", () => {

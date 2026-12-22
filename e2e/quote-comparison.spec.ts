@@ -383,6 +383,7 @@ test.describe("client quote comparison decisions", { tag: "@fixture" }, () => {
     const lapsed = quoteRow(panel, "Lapsed Standard");
     await expect(lapsed).toContainText("Needs review before selection");
     await expect(lapsed).toHaveAttribute("aria-disabled", "true");
+    await expect(lapsed.getByRole("link")).toHaveCount(0);
     await (await findChartPoint(chart, "$350.00")).click();
     await expect(lapsed).toHaveAttribute("aria-selected", "false");
     await expect(selectedRow(panel)).toContainText("US Standard");

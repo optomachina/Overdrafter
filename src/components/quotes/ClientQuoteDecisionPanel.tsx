@@ -65,6 +65,7 @@ import {
 import { getVendorColor } from "@/features/quotes/vendor-colors";
 import type { QuoteDataStatus, QuoteDiagnostics } from "@/features/quotes/types";
 import { formatCurrency } from "@/features/quotes/utils";
+import { useQuoteLinkExpiry } from "@/features/quotes/use-quote-link-expiry";
 import { resolveVendorPurchasingLink } from "@/features/quotes/vendor-purchasing-links";
 import { cn } from "@/lib/utils";
 
@@ -1153,6 +1154,7 @@ export function ClientQuoteDecisionPanel({
     () => filterQuoteOptionsForScope(options, sourcingScope),
     [options, sourcingScope],
   );
+  useQuoteLinkExpiry(visibleOptions);
   const visibleSelectedOption = selectedOption && visibleOptions.some((option) => option.key === selectedOption.key)
     ? selectedOption
     : null;

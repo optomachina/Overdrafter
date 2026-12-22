@@ -1,6 +1,11 @@
 import type { ClientQuoteSelectionOption } from "@/features/quotes/selection";
 import { PROVIDER_CATALOG } from "@/features/quotes/generated/provider-catalog";
 
+export type PurchasingLinkOption = Pick<
+  ClientQuoteSelectionOption,
+  "quoteUrl" | "vendorKey" | "vendorLabel" | "isSelectable" | "validUntil" | "invalidatedAt"
+>;
+
 export type VendorPurchasingLink = {
   url: string;
   vendorLabel: string;
@@ -15,8 +20,14 @@ function isDomainOrSubdomain(hostname: string, allowedDomain: string): boolean {
  * documented purchasing-share workflow and a matching HTTPS domain.
  */
 export function resolveVendorPurchasingLink(
-  option: Pick<ClientQuoteSelectionOption, "quoteUrl" | "vendorKey" | "vendorLabel">,
+  option: PurchasingLinkOption,
 ): VendorPurchasingLink | null {
+  if (!option.isSelectable || option.invalidatedAt) return null;
+  if (option.validUntil != null) {
+    const expires = Date.parse(option.validUntil);
+    if (!Number.isFinite(expires) || expires < Date.now()) return null;
+  }
+
   const allowedDomains = PROVIDER_CATALOG[option.vendorKey]?.purchasingDomains;
   const candidate = option.quoteUrl?.trim();
 
@@ -47,4 +58,12 @@ export function resolveVendorPurchasingLink(
   } catch {
     return null;
   }
+}
+
+// A suspended tab can resume with a stale anchor before its expiry timer fires.
+export function guardQuoteLink(option: PurchasingLinkOption | null) {
+  return (event: { preventDefault(): void; stopPropagation(): void }) => {
+    event.stopPropagation();
+    if (!option || !resolveVendorPurchasingLink(option)) event.preventDefault();
+  };
 }
