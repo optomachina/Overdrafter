@@ -903,6 +903,7 @@ export type ClientQuoteWorkspaceItem = {
   files: JobFileRecord[];
   summary: JobPartSummary | null;
   part: PartAggregate | null;
+  previousPublishedQuotePackageIds?: string[];
   publishedQuotePackageId?: string | null;
   publishedQuoteOptions?: PublishedQuoteOptionRecord[];
   publishedQuoteSelection?: ClientSelectionRecord | null;

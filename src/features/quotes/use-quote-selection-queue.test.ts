@@ -86,3 +86,17 @@ it("only supersedes an outstanding receipt for this job and buyer", () => {
   expect(client.getQueryData(packageKey)).toEqual({ ...replacement, jobId: "job", note: "" });
   client.clear();
 });
+
+it("retains an acknowledged choice until the buyer first visits Review", () => {
+  vi.useFakeTimers();
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: 300_000 } } });
+  try {
+    const receipt = { id: "saved", package_id: "package", option_id: "choice" };
+    supersedePendingReceipt(client, "buyer", "job", receipt);
+    vi.advanceTimersByTime(600_000);
+    expect(client.getQueryData(["review-receipts", "buyer"])).toEqual({ job: { package: receipt } });
+  } finally {
+    client.clear();
+    vi.useRealTimers();
+  }
+});

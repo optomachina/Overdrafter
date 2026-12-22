@@ -358,6 +358,15 @@ export async function fetchClientQuoteWorkspaceByJobIds(
   const files = ensureData(filesResult.data, filesResult.error) as JobFileRecord[];
   const parts = ensureData(partsResult.data, partsResult.error) as PartRecord[];
   const latestPackageByJobId = latestPublishedPackageByJobId(publishedPackages);
+  const previousPackages = new Map<string, string[]>();
+  for (const pkg of publishedPackages) {
+    const latest = latestPackageByJobId.get(pkg.job_id);
+    if (latest && pkg.id !== latest.id && Date.parse(pkg.published_at) < Date.parse(latest.published_at)) {
+      const ids = previousPackages.get(pkg.job_id) ?? [];
+      ids.push(pkg.id);
+      previousPackages.set(pkg.job_id, ids);
+    }
+  }
   const publishedPackageIds = [...latestPackageByJobId.values()].map((pkg) => pkg.id);
   const previewPartIds = [...new Set([...parts.map((part) => part.id), ...metadataRows.map((item) => item.partId)])];
   const [publishedOptionsResult, publishedSelectionsResult, previewResult, cadPreviewResult] = await Promise.all([
@@ -547,6 +556,7 @@ export async function fetchClientQuoteWorkspaceByJobIds(
         summary: summariesByJobId.get(jobId) ?? null,
         part: partWithRelations,
         publishedQuotePackageId: publishedPackage?.id ?? null,
+        previousPublishedQuotePackageIds: previousPackages.get(jobId) ?? [],
         publishedQuoteOptions,
         publishedQuoteSelection: publishedPackage
           ? latestPublishedSelectionByPackageId.get(publishedPackage.id) ?? null

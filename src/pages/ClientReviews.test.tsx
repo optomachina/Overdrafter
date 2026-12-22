@@ -1,3 +1,4 @@
+import { supersedePendingReceipt } from "@/features/quotes/use-quote-selection-queue";
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -214,7 +215,107 @@ describe("client review pages", () => {
     ]);
   });
 
+  const openReview = (client: QueryClient, view: "part" | "project") => render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[view === "part" ? "/parts/job-1/review" : "/projects/project-1/review"]}>
+        <Routes><Route path={view === "part" ? "/parts/:jobId/review" : "/projects/:projectId/review"}
+          element={view === "part" ? <ClientPartReview /> : <ClientProjectReview />} /></Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
   for (const scope of ["part", "project"] as const) {
+    it.each(["old id", "other option", "other publication", "missing row", "read failed"])(
+      `${scope} review waits for the acknowledged receipt (%s)`, async (reason) => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const [item] = await api.fetchClientQuoteWorkspaceByJobIds();
+        const [job] = await api.fetchJobsByProject();
+        const access = createWorkspaceAccessScope({ userId: "user-1" });
+        const receipt = { id: "new", package_id: "package-1", option_id: "option-A" };
+        supersedePendingReceipt(client, access, job.id, receipt);
+        item.publishedQuoteOptions = [{
+          id: "option-A", package_id: "package-1", requested_quantity: 10, source_vendor_quote_offer_id: "offer-1",
+          published_price_usd: 150, label: "Lowest cost", lead_time_business_days: 7, created_at: "2026-03-01T00:00:00Z",
+        }];
+        item.publishedQuotePackageId = "package-1";
+        item.publishedQuoteSelection = receipt;
+        const stale = { ...item, publishedQuoteSelection: { ...receipt, id: "old" } };
+        if (reason === "other option") stale.publishedQuoteSelection = { ...receipt, option_id: "other" };
+        if (reason === "other publication") Object.assign(stale, { publishedQuotePackageId: "other", publishedQuoteSelection: receipt });
+        const other = { ...item, job: { ...job, id: "job-2" }, publishedQuoteSelection: null, publishedQuoteOptions: [], publishedQuotePackageId: null };
+        if (scope === "project") api.fetchJobsByProject.mockResolvedValue([job, other.job]);
+        const rest = scope === "project" ? [other] : [];
+        const staleRows = reason === "missing row" ? rest : [stale, ...rest];
+        api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue(staleRows);
+        if (reason === "read failed") api.fetchClientQuoteWorkspaceByJobIds.mockRejectedValueOnce(new Error("Read failed"));
+        const page = openReview(client, scope);
+        const refresh = () => screen.findByRole("button", { name: "Refresh saved choice" });
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expect(screen.queryByRole("button", { name: "Review handoff" })).not.toBeInTheDocument();
+        expect(screen.queryByText("Xometry")).not.toBeInTheDocument();
+        expect(screen.queryByText(/\$150\.00/)).not.toBeInTheDocument();
+        fireEvent.click(await refresh());
+        await waitFor(() => expect(client.isFetching()).toBe(0));
+        expect(screen.getByText("Review on hold")).toBeVisible();
+        api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([item]);
+        fireEvent.click(await refresh());
+        expect(await screen.findByRole("button", { name: "Review handoff" })).toBeEnabled();
+        expect(screen.getAllByText(/\$150\.00/).length).toBeGreaterThan(0);
+        if (reason === "old id") {
+          page.unmount();
+          api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([stale]);
+          openReview(client, scope === "part" ? "project" : "part");
+          expect(await refresh()).toBeVisible();
+          expect(screen.queryByRole("button", { name: "Review handoff" })).not.toBeInTheDocument();
+        }
+      },
+    );
+
+    it.each(["package", "another buyer", "another org", "another job", "historical note", "newer edit", "older response", "new package"])(
+      `${scope} review isolates the expected receipt for %s`, async (reason) => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const [item] = await api.fetchClientQuoteWorkspaceByJobIds();
+        const access = createWorkspaceAccessScope({ userId: "user-1" });
+        const current = { id: "current", package_id: "package-1", option_id: "option-A" };
+        item.publishedQuoteOptions = [{
+          id: "option-A", package_id: "package-1", requested_quantity: 10, source_vendor_quote_offer_id: "offer-1",
+          published_price_usd: 150, label: "Lowest cost", lead_time_business_days: 7, created_at: "2026-03-01T00:00:00Z",
+        }];
+        item.publishedQuotePackageId = current.package_id;
+        item.publishedQuoteSelection = current;
+        const previous = { ...current, id: "previous" };
+        if (reason === "older response") {
+          supersedePendingReceipt(client, access, "job-1", { ...current, package_id: "newer" });
+        } else if (reason === "new package") {
+          item.previousPublishedQuotePackageIds = ["older"];
+          supersedePendingReceipt(client, access, "job-1", { ...previous, package_id: "older" });
+          supersedePendingReceipt(client, access, "job-1", current);
+        } else if (reason === "historical note") {
+          item.previousPublishedQuotePackageIds = ["older"];
+          supersedePendingReceipt(client, access, "job-1", current);
+          supersedePendingReceipt(client, access, "job-1", { ...previous, package_id: "older" });
+        } else if (reason === "newer edit") {
+          supersedePendingReceipt(client, access, "job-1", previous);
+          supersedePendingReceipt(client, access, "job-1", current);
+        } else {
+          const savedScope = createWorkspaceAccessScope({
+            userId: reason === "another buyer" ? "other" : "user-1",
+            organizationId: reason === "another org" ? "other" : null,
+          });
+          supersedePendingReceipt(client, savedScope, reason === "another job" ? "other" : "job-1", previous);
+        }
+        openReview(client, scope);
+        if (reason === "package" || reason === "older response") {
+          await waitFor(() => expect(client.isFetching()).toBe(0));
+          expect(await screen.findByRole("button", { name: "Refresh saved choice" })).toBeEnabled();
+          expect(screen.queryByRole("button", { name: "Review handoff" })).not.toBeInTheDocument();
+        } else {
+          await waitFor(() => expect(screen.getByRole("button", { name: "Review handoff" })).toBeEnabled());
+          expect(screen.getAllByText(/\$150\.00/).length).toBeGreaterThan(0);
+        }
+      },
+    );
+
     it.each([true, false])(`${scope} Back to edit preserves iPhone mode only (hold: %s)`, async (held) => {
       const editor = scope === "part" ? "/parts/job-1" : "/projects/project-1";
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

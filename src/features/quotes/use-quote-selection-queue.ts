@@ -27,6 +27,35 @@ export type PackageReceipt = ExpectedReceipt & { jobId: string; note: string };
 export const packageReceiptKey = (scope: string, packageId: string) =>
   ["unverified-package-receipt", scope, packageId] as const;
 
+// Review reads use independent caches. Remember only acknowledged identities
+// for this buyer's running session so browser Back cannot revive an older choice.
+type ReviewReceipts = Record<string, Record<string, ExpectedReceipt>>;
+const reviewReceiptsKey = (scope: string) => ["review-receipts", scope] as const;
+
+export function useReviewReceiptMismatch(
+  scope: string,
+  jobIds: string[],
+  rows: ClientQuoteWorkspaceItem[] | undefined,
+) {
+  const { data: receipts } = useQuery<ReviewReceipts>({
+    queryKey: reviewReceiptsKey(scope), queryFn: skipToken, gcTime: Infinity,
+  });
+  if (!receipts) return false;
+  const items = new Map(rows?.map((item) => [item.job.id, item]));
+  return jobIds.some((jobId) => {
+    const saved = receipts[jobId];
+    if (!saved) return false;
+    const item = items.get(jobId);
+    // A note can be saved on a historical package. Ignore its receipt only
+    // when this same job's read proves that a newer publication exists.
+    return Object.values(saved).some((receipt) =>
+      receipt.package_id === currentPackageId(item)
+        ? !matchesReceipt(receipt, item)
+        : !item?.previousPublishedQuotePackageIds?.includes(receipt.package_id),
+    );
+  });
+}
+
 // A successful replacement or note only supersedes a pending receipt
 // for the same publication. An older package can still accept a note.
 export function supersedePendingReceipt(
@@ -35,6 +64,12 @@ export function supersedePendingReceipt(
   jobId: string,
   receipt: ExpectedReceipt,
 ) {
+  // A first write may precede the Review query observer by more than five minutes.
+  client.setQueryDefaults(["review-receipts"], { gcTime: Infinity });
+  client.setQueryData<ReviewReceipts>(reviewReceiptsKey(scope), (current) => ({
+    ...current,
+    [jobId]: { ...current?.[jobId], [receipt.package_id]: receipt },
+  }));
   client.setQueryData<ExpectedReceipt | null>(publishedReceiptKey(scope, jobId), (current) =>
     current?.package_id === receipt.package_id ? receipt : undefined,
   );

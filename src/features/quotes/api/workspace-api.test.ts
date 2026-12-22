@@ -213,6 +213,22 @@ describe("client workspace request fan-out (OVD-1033 P2-11)", () => {
     expect(countRpc("api_list_client_quote_workspace")).toBe(1);
   });
 
+  it("identifies only provably older publications for this job without a second package read", async () => {
+    const row = (id: string, published_at: string, job_id = "job-1") => ({ id, job_id, published_at });
+    const latest = "2026-03-01T00:00:00Z";
+    const earlier = "2026-02-01T00:00:00Z";
+    recorder.state.respond = (request) => request.kind === "from" && request.table === "published_quote_packages"
+      ? { data: [row("current", latest), row("tie", latest), row("old", earlier),
+          row("other", earlier, "job-2"), row("no-date", "")], error: null }
+      : respond(request);
+    const rows = await fetchClientQuoteWorkspaceByJobIds(["job-1", "job-2"]);
+    expect(rows.find((item) => item.job.id === "job-1")).toMatchObject({
+      publishedQuotePackageId: "current", previousPublishedQuotePackageIds: ["old"],
+    });
+    expect(rows.find((item) => item.job.id === "job-2")?.previousPublishedQuotePackageIds).toEqual([]);
+    expect(countTable("published_quote_packages")).toBe(1);
+  });
+
   it("reads parts, job files, jobs and published packages once each per workspace fetch", async () => {
     await fetchClientQuoteWorkspaceByJobIds(JOB_IDS);
 

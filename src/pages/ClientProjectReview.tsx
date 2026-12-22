@@ -1,3 +1,4 @@
+import { useReviewReceiptMismatch } from "@/features/quotes/use-quote-selection-queue";
 import { useRevealOnRequest } from "@/hooks/use-reveal-on-request";
 import { STATUS_TONE } from "@/components/quotes/status-tone";
 import { useMemo, useState } from "react";
@@ -103,6 +104,9 @@ const ClientProjectReview = () => {
   });
   const handoffSummary = useMemo(() => summarizeProcurementHandoff(handoffState), [handoffState]);
 
+  const reviewIds = projectJobs.map((job) => job.id);
+  const mismatch = useReviewReceiptMismatch(accessScope, reviewIds, workspaceQuery.data);
+
   if (isAuthInitializing) {
     return <AuthBootstrapScreen message="Restoring your review session." />;
   }
@@ -119,7 +123,8 @@ const ClientProjectReview = () => {
     return <Navigate to="/?auth=signin" replace />;
   }
 
-  const hold = reviewHold(projectJobs.map((job) => job.id));
+  const pending = reviewHold(reviewIds);
+  const hold = pending ?? (mismatch ? "Confirm the saved quote before continuing." : null);
   return (
     <QuoteIntelligenceShell title={projectQuery.data?.name ?? "Review"} titleAsHeading={false}>
       <div className="flex w-full max-w-[1100px] flex-col gap-6">
@@ -127,6 +132,11 @@ const ClientProjectReview = () => {
           <section className="space-y-4 rounded-[26px] border border-border bg-ws-card p-6">
             <h1 className="text-lg font-semibold">Review on hold</h1>
             <output className="block text-sm text-muted-foreground">{hold}</output>
+            {!pending && mismatch ? (
+              <Button type="button" disabled={workspaceQuery.isFetching} onClick={() => void workspaceQuery.refetch()}>
+                Refresh saved choice
+              </Button>
+            ) : null}
             <Button type="button" variant="outline" onClick={() => navigate(appAwareHref(`/projects/${projectId}`))}>
               <MoveLeft className="mr-2 h-4 w-4" />
               Back to edit
