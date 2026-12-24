@@ -1646,6 +1646,74 @@ describe("ClientProject", () => {
     });
   });
 
+  it.each([
+    ["project-2", "project-2"],
+    ["project-1", "project-2"],
+    ["project-2", "project-1"],
+    [null, null],
+  ])("protects project defaults when the part belongs to %s and preferences report %s", async (primary, source) => {
+    const item = createWorkspaceItemFixture();
+    const job = { ...item.job, organization_id: "org-1", project_id: primary };
+    api.fetchJobsByProject.mockResolvedValue([job]);
+    api.fetchClientQuoteWorkspaceByJobIds.mockResolvedValue([{ ...item, job, projectIds: ["project-1", "project-2"] }]);
+    api.fetchJobVendorPreferenceContext.mockResolvedValue({
+      jobId: "job-1", organizationId: "org-1", projectId: source, availableVendors: ["xometry", "fictiv"],
+      projectVendorPreferences: { includedVendors: ["xometry"], excludedVendors: [], updatedAt: null },
+      jobVendorPreferences: { includedVendors: [], excludedVendors: ["fictiv"], updatedAt: null },
+    });
+    renderWithClient("/projects/project-1");
+    fireEvent.click(await screen.findByText("BRKT-001"));
+    const reset = await screen.findByRole("button", { name: "Part Fictiv default" });
+    expect(screen.queryAllByRole("button", { name: /^Project (Xometry|Fictiv) / })).toHaveLength(0);
+    expect(screen.queryByText("Project defaults")).not.toBeInTheDocument();
+    expect(screen.getByText(/in its primary project/i)).toBeVisible();
+    fireEvent.click(reset);
+    await waitFor(() => expect(api.setJobVendorPreferences).toHaveBeenCalledWith({
+      jobId: "job-1", includedVendors: [], excludedVendors: [],
+    }));
+    expect(api.setProjectVendorPreferences).not.toHaveBeenCalled();
+  });
+
+  it.each(["jobId", "organizationId"])("withholds both supplier editors for mismatched %s", async (key) => {
+    api.fetchJobVendorPreferenceContext.mockResolvedValue({
+      jobId: "job-1", organizationId: "org-1", projectId: "project-1", [key]: "another",
+      availableVendors: ["xometry"],
+      projectVendorPreferences: { includedVendors: ["xometry"], excludedVendors: [], updatedAt: null },
+      jobVendorPreferences: { includedVendors: [], excludedVendors: [], updatedAt: null },
+    });
+    renderWithClient("/projects/project-1");
+    fireEvent.click(await screen.findByText("BRKT-001"));
+    expect(await screen.findByText(/could not verify supplier preferences/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^(Project|Part) Xometry/ })).not.toBeInTheDocument();
+    expect(api.setProjectVendorPreferences).not.toHaveBeenCalled();
+    expect(api.setJobVendorPreferences).not.toHaveBeenCalled();
+  });
+
+  it("does not queue a supplier replacement while offline for replay after navigation", async () => {
+    renderWithClient("/projects/project-1");
+    fireEvent.click(await screen.findByText("BRKT-001"));
+    const pin = await screen.findByRole("button", { name: "Project Xometry pin" });
+    onlineManager.setOnline(false);
+    fireEvent.click(pin);
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith(expect.stringMatching(/reconnect/i)));
+    await act(async () => { onlineManager.setOnline(true); });
+    expect(api.setProjectVendorPreferences).not.toHaveBeenCalled();
+  });
+
+  it.each(["Part", "Project"])("discards late supplier reads from another view after a %s save", async (scope) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 45_000 } } });
+    const oldKey = ["job-vendor-preferences", "job-1", "other-view"];
+    const delayed = createDeferredPromise<string>();
+    const oldRead = client.prefetchQuery({ queryKey: oldKey, queryFn: () => delayed.promise });
+    render(buildProjectTree("/projects/project-1", client));
+    fireEvent.click(await screen.findByText("BRKT-001"));
+    fireEvent.click(await screen.findByRole("button", { name: scope + " Fictiv pin" }));
+    await waitFor(() => expect(api.fetchJobVendorPreferenceContext).toHaveBeenCalledTimes(2));
+    delayed.resolve("outdated");
+    await oldRead;
+    expect(await client.fetchQuery({ queryKey: oldKey, queryFn: async () => "confirmed" })).toBe("confirmed");
+  });
+
   it("navigates to the part workspace from the inspector CTA", async () => {
     renderWithClient("/projects/project-1");
 

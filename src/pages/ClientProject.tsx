@@ -603,7 +603,7 @@ type VendorPreferencePanelProps = Readonly<{
   isSavingVendorPreferences: boolean;
   isVendorPreferenceLoading: boolean;
   jobVendorPreferences: VendorPreferenceState;
-  projectVendorPreferences: VendorPreferenceState;
+  projectVendorPreferences: VendorPreferenceState | null;
   onUpdateVendorPreferences: (input: {
     scope: VendorPreferenceScope;
     vendor: VendorName;
@@ -634,15 +634,21 @@ function VendorPreferencePanel({
 
   return (
     <div className="space-y-4">
-      <VendorPreferenceScopeCard
-        availableVendors={availableVendors}
-        ariaPrefix="Project"
-        heading="Project defaults"
-        isSavingVendorPreferences={isSavingVendorPreferences}
-        preferences={projectVendorPreferences}
-        scope="project"
-        onUpdateVendorPreferences={onUpdateVendorPreferences}
-      />
+      {projectVendorPreferences ? (
+        <VendorPreferenceScopeCard
+          availableVendors={availableVendors}
+          ariaPrefix="Project"
+          heading="Project defaults"
+          isSavingVendorPreferences={isSavingVendorPreferences}
+          preferences={projectVendorPreferences}
+          scope="project"
+          onUpdateVendorPreferences={onUpdateVendorPreferences}
+        />
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          To edit project defaults, open a part in its primary project. Changes below apply to this part across projects.
+        </p>
+      )}
       <VendorPreferenceScopeCard
         availableVendors={availableVendors}
         ariaPrefix="Part"
@@ -670,11 +676,7 @@ function ProjectInspectorContent({
   onOpenPartWorkspace,
 }: ProjectInspectorContentProps) {
   const availableVendors = focusedVendorPreferences?.availableVendors ?? [];
-  const projectVendorPreferences = focusedVendorPreferences?.projectVendorPreferences ?? {
-    includedVendors: [] as VendorName[],
-    excludedVendors: [] as VendorName[],
-    updatedAt: null,
-  };
+  const projectVendorPreferences = focusedVendorPreferences?.projectVendorPreferences ?? null;
   const jobVendorPreferences = focusedVendorPreferences?.jobVendorPreferences ?? {
     includedVendors: [] as VendorName[],
     excludedVendors: [] as VendorName[],
@@ -692,6 +694,7 @@ function ProjectInspectorContent({
 
     try {
       if (input.scope === "project") {
+        if (!projectVendorPreferences) return;
         const nextState = applyVendorPreferenceSelection({
           vendor: input.vendor,
           nextSelection: input.selection,
