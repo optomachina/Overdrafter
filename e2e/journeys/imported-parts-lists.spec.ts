@@ -13,6 +13,23 @@ test.describe("imported parts in workspace lists", { tag: "@fixture" }, () => {
     await server.stop();
   });
 
+  test("keeps missing package members visible on desktop and mobile after reload", async ({ page }) => {
+    test.setTimeout(90_000);
+    const report = { missing: [{ file: "subfolder/bracket.SLDPRT", kind: "part", list_only: true }] };
+    const fixture = { ...tables, cad_imports: tables.cad_imports.map((row) => ({ ...row, report })) };
+    await serveTables(page, () => fixture);
+    await page.goto(`${server.origin}/assemblies/${sourceJob}?fixture=client-quoted`);
+    const assembly = page.getByRole("region", { name: "Imported assembly", exact: true });
+    const notice = assembly.getByRole("note", { name: "Missing from this upload" });
+    await expect(notice).toContainText("bracket.SLDPRT");
+    await expect(notice).not.toContainText("subfolder");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText("earlier version");
+    await expect(assembly.getByRole("table")).toBeVisible();
+  });
+
   test("opens an imported assembly and its made/purchased children from the main lists", async ({ page }) => {
     test.setTimeout(90_000);
     await serveTables(page, () => tables);

@@ -906,7 +906,7 @@ describe("ClientProject", () => {
     vi.stubEnv("VITE_ENABLE_CAD_PACKAGE_IMPORT", "1");
     fetchCadImports.mockResolvedValue([{ id: "import-1", sourceKind: "packgo_zip", status: "running", partsDone: 1, partsTotal: 3, error: null }]);
     renderWithClient("/projects/project-1");
-    expect(await screen.findByText("1 of 3 parts imported.")).toBeInTheDocument();
+    expect(await screen.findByText("Checked 1 of 3 entries.")).toBeInTheDocument();
     expect(fetchCadImports).toHaveBeenCalledWith("job-1");
     vi.unstubAllEnvs();
   });
