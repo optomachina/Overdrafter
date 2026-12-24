@@ -155,7 +155,14 @@ node scripts/configure-xometry-worker-egress.mjs
 
 The worker update explicitly preserves `WORKER_MODE=live`,
 `WORKER_LIVE_ADAPTERS=xometry`, trace capture off, scale-to-zero, max instances
-one, and concurrency one. The Job update pins the bounded no-upload command,
+one, and the current capacity mode. That mode is either always-on CPU with
+concurrency one, or request-based CPU with concurrency four when the service
+container sets `WORKER_DRAIN_ON_REQUEST=on` exactly, as a literal value and
+not from a secret. Any other pairing fails
+closed. The verifier admits the drain-mode pairing on the same condition. The
+synthetic full-Service contract derives drain mode from the same literal flag
+in the validated container environment; because that contract is closed, it
+rejects a present flag that is duplicated, secret-sourced or not exactly `on`. The Job update pins the bounded no-upload command,
 replaces its environment with the Camoufox snapshot allowlist, clears secret
 bindings, and preserves one task, parallelism one, zero retries, and the worker
 service account. Resolve the existing snapshot identifiers in a protected

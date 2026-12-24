@@ -135,7 +135,13 @@ Environment checks (Blaine runs, read only):
 
 - [ ] Deployed worker env shows `WORKER_LIVE_ADAPTERS=xometry` exactly. No other
       value, no extra adapters, no trailing entries.
-- [ ] `npm run verify:xometry-egress` from the repository root passes.
+- [ ] `npm run verify:xometry-egress` from the repository root passes. The
+      worker check accepts one of two capacity settings. The strict always-on
+      settings are concurrency 1 with CPU throttling off. The drain-mode
+      settings are concurrency 4 with CPU throttling on, and they pass only when
+      the service container sets `WORKER_DRAIN_ON_REQUEST=on` exactly, as a
+      literal value and not from a secret. Every
+      other egress check is the same in both modes.
 - [ ] Service and Job image digests match each other and the OVD-419 promoted digest.
 - [ ] Profile snapshot object generation and age recorded. Name the session
       owner. If the snapshot is older than the age Blaine sets for the window,
