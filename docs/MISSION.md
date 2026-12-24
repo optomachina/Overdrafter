@@ -10,6 +10,10 @@ Where this document describes the current product, it is checked against the
 repository and Linear as of December 4, 2026; the December 7 additions are
 checked as of that day. Where it describes the future, it says so.
 
+How the product is organized around this record (navigation, projects and the
+Library) is proposed separately in `docs/project-model.md`; its Library slice
+is adopted in `docs/DESIGN.md`, and the rest is not adopted.
+
 ## Mission, in one line
 
 From requirement to factory-ready part, in one record.
