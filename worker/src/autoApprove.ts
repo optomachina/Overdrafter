@@ -2,13 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type AutoApproveResult = {
   approvedCount: number;
-  /**
-   * This part has no approved requirements because a field needs human review
-   * (for example title-block fields while DRAWING_EXTRACTION_TITLE_BLOCK_APPROVAL
-   * is off). The extraction stays needs_review. The job is NOT moved to
-   * needs_spec_review here: the RPC runs while this task is still 'running', so
-   * the job stays 'extracting' (OVD-1095). This is a held outcome, not a failure.
-   */
+  /** A missing requirement or an unresolved drawing is a review hold, not a failed task. */
   reviewHold: boolean;
 };
 
@@ -34,11 +28,16 @@ export async function autoApproveJobRequirements(
     throw new Error(`Auto-approval returned an invalid approved requirement count for job ${jobId}.`);
   }
 
-  const { data: approvedPart, error: approvedPartError } = await supabase
-    .from("approved_part_requirements")
-    .select("id")
+  // A buyer can save requirements before extraction. Read both one-to-one
+  // relations in a single snapshot, even when a sibling supplied the count.
+  const { data: part, error: approvedPartError } = await supabase
+    .from("parts")
+    .select("approved_part_requirements(id),drawing_extractions(status)")
     .eq("organization_id", organizationId)
-    .eq("part_id", partId)
+    .eq("job_id", jobId)
+    .eq("id", partId)
+    .eq("approved_part_requirements.organization_id", organizationId)
+    .eq("drawing_extractions.organization_id", organizationId)
     .limit(1)
     .maybeSingle();
 
@@ -46,5 +45,11 @@ export async function autoApproveJobRequirements(
     throw approvedPartError;
   }
 
-  return { approvedCount, reviewHold: !approvedPart };
+  const state = part as {
+    approved_part_requirements: { id: string } | null;
+    drawing_extractions: { status: string } | null;
+  } | null;
+  const reviewHold = !state?.approved_part_requirements?.id ||
+    (state.drawing_extractions !== null && state.drawing_extractions?.status !== "approved");
+  return { approvedCount, reviewHold };
 }
