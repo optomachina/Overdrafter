@@ -238,6 +238,27 @@ describe("ClientQuoteDetail", () => {
     expect(screen.getByText("Sep 10, 2026")).toBeInTheDocument();
   });
 
+  it("hides the previous supplier handoff while its replacement is saving", () => {
+    const pendingQuoteOption = { key: "option-2", validUntil: "2026-09-15T23:59:59.999Z" };
+    mocks.useClientPartController.mockReturnValue({
+      ...createPartState(),
+      pendingQuoteOption,
+      selectedQuoteOption: {
+        vendorKey: "xometry", quoteUrl: "https://www.xometry.com/quoting/home/Q-123",
+        isSelectable: true, eligible: true,
+      },
+      isSavingQuoteSelection: true,
+    });
+
+    renderQuote("ABC234");
+    expect(screen.getByText("Saving quote selection…")).toBeVisible();
+    expect(screen.getByText("Sep 15, 2026")).toBeVisible();
+    expect(mocks.decisionPanelProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedOption: pendingQuoteOption }),
+    );
+    expect(screen.queryByRole("link", { name: /Open selected vendor quote/ })).not.toBeInTheDocument();
+  });
+
   it("does not hand off a substitute offer when the stored choice is gone", () => {
     const remainingOffer = {
       key: "option-2",

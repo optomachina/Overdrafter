@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useAppSession } from "@/hooks/use-app-session";
@@ -413,11 +413,9 @@ export function useClientPartController(
     ...workspaceDetailQueryOptions,
   });
   const resolvedJobId = partRouteQuery.data?.jobId ?? null;
+  const detailKey = workspaceQueryKeys.partDetail(resolvedJobId ?? "", workspaceAccessScope);
   const partDetailQuery = useQuery({
-    queryKey: workspaceQueryKeys.partDetail(
-      resolvedJobId ?? "",
-      workspaceAccessScope,
-    ),
+    queryKey: detailKey,
     queryFn: () => fetchPartDetailByJobId(resolvedJobId ?? ""),
     enabled: Boolean(user) && Boolean(resolvedJobId),
     retry: false,
@@ -612,7 +610,24 @@ export function useClientPartController(
     },
   });
 
+  // Serialize writes to one part. A slower earlier request must never overwrite
+  // the buyer's last choice. Observe the queue across part and quote routes.
+  const selectionKey = ["quote-selection", workspaceAccessScope, canonicalJobId];
+  const selectionScope = JSON.stringify(selectionKey);
+  // Filter by the current route during render, even when navigation did not
+  // change the mutation cache and the observer has not emitted a new result.
+  const selections = useMutationState({
+    filters: { mutationKey: ["quote-selection"], status: "pending" },
+    select: (mutation) => ({
+      scope: mutation.options.scope?.id,
+      key: (mutation.state.variables as ClientQuoteSelectionOption | null)?.key ?? null,
+    }),
+  });
+  const latestByScope = new Map(selections.map((choice) => [choice.scope, choice]));
+  const pendingSelection = latestByScope.get(selectionScope);
   const selectOfferMutation = useMutation({
+    mutationKey: selectionKey,
+    scope: { id: selectionScope },
     mutationFn: (option: ClientQuoteSelectionOption | null) => {
       if (!option) {
         if (partDetail?.publishedQuoteSelection) {
@@ -636,12 +651,20 @@ export function useClientPartController(
         },
       });
     },
-    onSuccess: async () => {
-      await invalidateClientWorkspaceQueries(queryClient, { jobId: canonicalJobId });
-      toast.success("Selected quote updated.");
-    },
-    onError: (error: Error) => {
-      toast.error(error.message || "Failed to update selected quote.");
+    onSettled: async (_result, error) => {
+      // A lost response can follow a committed write. Read back on both paths.
+      await invalidateClientWorkspaceQueries(queryClient, {
+        jobId: canonicalJobId,
+        selectionAccessScope: workspaceAccessScope,
+        clientQuoteWorkspaceJobIds: canonicalJobId ? [canonicalJobId] : [],
+      });
+      const read = queryClient.getQueryState(detailKey);
+      if (error) {
+        toast.error(error.message || "Failed to update selected quote.");
+      } else if (read?.status === "success" && !read.isInvalidated &&
+          queryClient.isMutating({ mutationKey: selectionKey }) === 1) {
+        toast.success("Selected quote updated.");
+      }
     },
   });
 
@@ -1183,10 +1206,20 @@ export function useClientPartController(
     sourcingCandidates,
     sourcingResult,
   ]);
+  // Invalidation can resolve with old data after a failed or paused refetch.
+  // Hide every handoff, including row links and the expandable source facts.
+  const quoteSelectionNeedsRefresh = Boolean(queryClient.getQueryState(detailKey)?.isInvalidated) &&
+    (partDetailQuery.isRefetchError || partDetailQuery.isPaused || partDetailQuery.isFetching);
+  const holdLinks = Boolean(pendingSelection) || quoteSelectionNeedsRefresh;
+  const comparisonOptions = useMemo(
+    () => holdLinks ? rankedQuoteOptions.map((option) => ({ ...option, quoteUrl: null })) : rankedQuoteOptions,
+    [holdLinks, rankedQuoteOptions],
+  );
   const {
-    selectedOption: selectedQuoteOption,
+    selectedOption: storedOption,
     previousSelectionUnavailable: previousQuoteSelectionUnavailable,
-  } = resolveWorkspaceStoredQuoteSelection(rankedQuoteOptions, partDetail);
+  } = resolveWorkspaceStoredQuoteSelection(comparisonOptions, partDetail);
+  const selectedQuoteOption = quoteSelectionNeedsRefresh ? null : storedOption;
   const eligibleQuoteCount = rankedQuoteOptions.filter((option) => option.eligible).length;
   const revisionOptions = useMemo(() => {
     if (!summary) {
@@ -1675,20 +1708,12 @@ export function useClientPartController(
     }
   };
 
-  /** `onFailure` lets the caller roll back an optimistic local selection when nothing was persisted. */
-  const handleSelectQuoteOption = (option: ClientQuoteSelectionOption | null, onFailure?: () => void) => {
-    if (option === null) {
-      selectOfferMutation.mutate(null, { onError: onFailure });
-      return;
-    }
-
-    if (!option.persistedOfferId) {
+  const handleSelectQuoteOption = (option: ClientQuoteSelectionOption | null) => {
+    if (option && !option.persistedOfferId) {
       toast.error("This quote option is not ready to select yet.");
-      onFailure?.();
       return;
     }
-
-    selectOfferMutation.mutate(option, { onError: onFailure });
+    selectOfferMutation.mutate(option);
   };
 
   /** Presets and the sourcing toggle reorder or filter the table only; selecting stays an explicit buyer action. */
@@ -2098,6 +2123,11 @@ export function useClientPartController(
     handleApplyQuoteRequestFix,
     handleNeedByFilterChange,
     handleSelectQuoteOption,
+    isSavingQuoteSelection: Boolean(pendingSelection),
+    quoteSelectionNeedsRefresh,
+    pendingQuoteOption: pendingSelection
+      ? comparisonOptions.find((option) => option.isSelectable && option.key === pendingSelection.key) ?? null
+      : null,
     handleToggleCurrentPartPin,
     handleToggleVendorExclusion,
     handleUnarchivePart,
@@ -2129,7 +2159,7 @@ export function useClientPartController(
     quoteDataStatus,
     quoteDiagnostics,
     quoteQuantityInput,
-    rankedQuoteOptions,
+    rankedQuoteOptions: comparisonOptions,
     removeJobMutation,
     requestQuantities,
     requestQuoteMutation,

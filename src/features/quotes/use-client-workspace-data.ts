@@ -299,6 +299,7 @@ type InvalidateWorkspaceQueriesInput = {
   projectId?: string | null;
   jobId?: string | null;
   clientQuoteWorkspaceJobIds?: string[];
+  selectionAccessScope?: WorkspaceAccessScope;
   includeProjectMemberships?: boolean;
   includeProjectInvites?: boolean;
 };
@@ -308,6 +309,14 @@ export async function invalidateClientWorkspaceQueries(
   input: InvalidateWorkspaceQueriesInput = {},
 ): Promise<void> {
   const jobIds = input.clientQuoteWorkspaceJobIds ? stableJobIds(input.clientQuoteWorkspaceJobIds) : [];
+  const savedDetail = input.jobId && input.selectionAccessScope
+    ? workspaceQueryKeys.partDetail(input.jobId, input.selectionAccessScope)
+    : null;
+  if (savedDetail) {
+    // An inactive pre-save read could otherwise repopulate the cache after
+    // invalidation and reopen the old supplier link on the next visit.
+    await queryClient.cancelQueries({ queryKey: savedDetail, exact: true });
+  }
 
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ["client-jobs"] }),
@@ -321,7 +330,9 @@ export async function invalidateClientWorkspaceQueries(
     queryClient.invalidateQueries({ queryKey: ["archived-jobs"] }),
     queryClient.invalidateQueries({ queryKey: ["project"] }),
     queryClient.invalidateQueries({ queryKey: ["project-jobs"] }),
-    queryClient.invalidateQueries({ queryKey: ["part-detail"] }),
+    savedDetail
+      ? queryClient.invalidateQueries({ queryKey: savedDetail, exact: true })
+      : queryClient.invalidateQueries({ queryKey: ["part-detail"] }),
     // OVD-570 deadline intent can change with a request save, so the comparison reseeds from it.
     queryClient.invalidateQueries({ queryKey: ["part-deadline"] }),
     ...(input.projectId
@@ -343,7 +354,7 @@ export async function invalidateClientWorkspaceQueries(
             : []),
         ]
       : []),
-    ...(input.jobId
+    ...(input.jobId && !savedDetail
       ? [
           queryClient.invalidateQueries({
             queryKey: ["part-detail", input.jobId],

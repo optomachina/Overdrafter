@@ -293,9 +293,37 @@ const ClientQuoteDetail = () => {
     latestQuoteRequest: partDetail.latestQuoteRequest,
     latestQuoteRun: partDetail.latestQuoteRun,
   });
-  const vendorPurchasingLink = controller.selectedQuoteOption
+  const displayedOption = controller.isSavingQuoteSelection
+    ? controller.pendingQuoteOption
+    : controller.selectedQuoteOption;
+  const vendorPurchasingLink = !controller.isSavingQuoteSelection && controller.selectedQuoteOption
     ? resolveVendorPurchasingLink(controller.selectedQuoteOption)
     : null;
+  let selectionAction;
+  if (controller.isSavingQuoteSelection) {
+    selectionAction = <output className="text-sm text-muted-foreground">Saving quote selection…</output>;
+  } else if (controller.quoteSelectionNeedsRefresh) {
+    selectionAction = (
+      <Button type="button" variant="outline" onClick={() => void controller.partDetailQuery.refetch()}>
+        Refresh to verify the saved quote.
+      </Button>
+    );
+  } else if (vendorPurchasingLink) {
+    selectionAction = (
+      <Button asChild variant="outline" className="rounded-[4px]">
+        <a href={vendorPurchasingLink.url} target="_blank" rel="noopener noreferrer">
+          Open selected vendor quote
+          <ArrowUpRight className="ml-2 h-4 w-4" />
+        </a>
+      </Button>
+    );
+  } else {
+    selectionAction = (
+      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
+        Vendor purchasing link unavailable
+      </span>
+    );
+  }
   const requestedAt =
     partDetail.latestQuoteRequest?.created_at ??
     partDetail.latestQuoteRun?.created_at ??
@@ -419,11 +447,11 @@ const ClientQuoteDetail = () => {
           <QuoteFact
             label="Valid through"
             value={
-              controller.selectedQuoteOption?.validUntil
-                ? formatDate(controller.selectedQuoteOption.validUntil)
+              displayedOption?.validUntil
+                ? formatDate(displayedOption.validUntil)
                 : "Not provided by source"
             }
-            unavailable={!controller.selectedQuoteOption?.validUntil}
+            unavailable={!displayedOption?.validUntil}
           />
           <QuoteFact label="Supplier response time" value="Not available in current records" unavailable />
           <QuoteFact label="Link access" value="OverDrafter login and workspace access required" />
@@ -435,7 +463,7 @@ const ClientQuoteDetail = () => {
         title="Supplier responses"
         description="Delivered date runs left to right. Expected delivered cost runs bottom to top. Supplier identities remain private to this buyer workspace."
         options={controller.rankedQuoteOptions}
-        selectedOption={controller.selectedQuoteOption}
+        selectedOption={displayedOption}
         previousSelectionUnavailable={controller.previousQuoteSelectionUnavailable}
         onSelect={controller.handleSelectQuoteOption}
         requestedByDate={controller.requestSummaryRequestedByDate}
@@ -448,20 +476,7 @@ const ClientQuoteDetail = () => {
         onPresetSelect={controller.handlePresetSelection}
         onToggleVendorExclusion={controller.handleToggleVendorExclusion}
         emptyState="No published supplier response is available yet. The request status above shows the current collection state."
-        headerActions={
-          vendorPurchasingLink ? (
-            <Button asChild variant="outline" className="rounded-[4px]">
-              <a href={vendorPurchasingLink.url} target="_blank" rel="noopener noreferrer">
-                Open selected vendor quote
-                <ArrowUpRight className="ml-2 h-4 w-4" />
-              </a>
-            </Button>
-          ) : (
-            <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">
-              Vendor purchasing link unavailable
-            </span>
-          )
-        }
+        headerActions={selectionAction}
       />
 
       <AlertDialog open={showCancelConfirmation} onOpenChange={setShowCancelConfirmation}>

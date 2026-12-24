@@ -359,3 +359,69 @@ test("a finished part is quoted as machined in one click, then asks for the one 
   await expect(dialog(page).getByText("Quote request queued", { exact: true })).toBeVisible();
   expect(backend.dispatches[0].input).toEqual(expectedPayload(backend.dispatches[0].input.p_approval_reference));
 });
+
+test("rapid quote choices persist in order and a rejected replacement restores the saved choice", async ({ page, backend }) => {
+  test.setTimeout(90_000);
+  let release!: () => void;
+  backend.selection = { id: "economy", hold: new Promise<void>((resolve) => { release = resolve; }) };
+  const writes = () => backend.calls.filter(call => call.name === "api_set_job_selected_vendor_quote_offer")
+    .map(call => call.input.p_vendor_quote_offer_id);
+  const row = (lane: string) => page.getByRole("row").filter({ hasText: lane });
+  const selected = page.locator('tr[data-quote-key][aria-selected="true"]');
+  const saving = page.getByText("Saving quote selection…", { exact: true });
+  const showQuotes = () => page.getByRole("tab", { name: "Quotes" }).first().click();
+  await page.goto("/e2e/quote-confirmation/index.html?comparison=1");
+  await showQuotes();
+  await expect(selected).toContainText("US Economy");
+  const supplierLinks = page.locator('a[href^="https://www.xometry.com/quoting/"]');
+  await expect(supplierLinks.first()).toBeAttached();
+  try {
+    await row("US Standard").press("Enter");
+    await expect(saving).toBeVisible();
+    await expect(supplierLinks).toHaveCount(0);
+    await expect.poll(writes).toEqual(["standard"]);
+    await row("US Expedite").getByRole("cell").first().click();
+    await expect(selected).toContainText("US Expedite");
+    expect(writes()).toEqual(["standard"]);
+  } finally {
+    release();
+  }
+  await expect(saving).toHaveCount(0);
+  expect(writes()).toEqual(["standard", "expedite"]);
+  expect(backend.selection.id).toBe("expedite");
+  await expect(supplierLinks.first()).toBeAttached();
+  await page.reload();
+  await showQuotes();
+  await expect(selected).toContainText("US Expedite");
+  backend.selection.reject = true;
+  await row("US Standard").press("Enter");
+  await expect.poll(writes).toEqual(["standard", "expedite", "standard"]);
+  await expect(saving).toHaveCount(0);
+  await expect(page.getByText("Quote choice was rejected", { exact: true })).toBeVisible();
+  await expect(selected).toContainText("US Expedite");
+  expect(backend.selection.id).toBe("expedite");
+  expect(backend.dispatches).toEqual([]);
+});
+
+test("a failed confirmation read holds supplier links until the buyer refreshes", async ({ page, backend }) => {
+  backend.selection = { id: "economy" };
+  await page.goto("/e2e/quote-confirmation/index.html?comparison=1");
+  await page.getByRole("tab", { name: "Quotes" }).first().click();
+  const selected = page.locator('tr[data-quote-key][aria-selected="true"]');
+  const links = page.locator('a[href^="https://www.xometry.com/quoting/"]');
+  await expect(selected).toContainText("US Economy");
+  await expect(links.first()).toBeAttached();
+  backend.selection.failRead = true;
+  await page.getByRole("row").filter({ hasText: "US Standard" }).press("Enter");
+  const refresh = page.getByRole("button", { name: "Refresh to verify the saved quote." });
+  await expect(refresh).toBeVisible();
+  expect(backend.selection.id).toBe("standard");
+  await expect(selected).toHaveCount(0);
+  await expect(links).toHaveCount(0);
+  backend.selection.failRead = false;
+  await refresh.click();
+  await expect(selected).toContainText("US Standard");
+  await expect(links.first()).toBeAttached();
+  expect(backend.calls.filter(call => call.name === "api_set_job_selected_vendor_quote_offer")).toHaveLength(1);
+  expect(backend.dispatches).toEqual([]);
+});
