@@ -15,7 +15,7 @@ vi.mock("@/components/CadModelThumbnail", () => ({ CadModelThumbnail: ({ source 
 
 const fetchParts = vi.hoisted(() => vi.fn());
 vi.mock("@/features/quotes/api/imported-part-collection-api", () => ({ fetchImportedPartCollection: fetchParts }));
-vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({ VersionHistoryPanel: ({ jobFileId }: { jobFileId: string }) => <section aria-label="Version history">{jobFileId}</section> }));
+vi.mock("@/features/pdm-history/VersionHistoryPanel", () => ({ VersionHistoryPanel: ({ jobFileId, itemId }: { jobFileId: string; itemId: string }) => <section data-item={itemId} aria-label="Version history">{jobFileId}</section> }));
 
 const fetchAssembly = vi.hoisted(() => vi.fn());
 const flag = vi.hoisted(() => ({ enabled: true }));
@@ -220,6 +220,7 @@ describe("focused imported part detail", () => {
     expect(screen.getByRole("heading", { name: "PART 030" })).toBeTruthy();
     expect(screen.getByRole("row", { selected: true }).textContent).toContain("PART 030");
     expect(screen.getByRole("region", { name: "Version history" }).textContent).toContain("synthetic-cad-file");
+    expect(screen.getByRole("region", { name: "Version history" }).dataset.item).toBe("selected-part");
     expect(document.activeElement).toBe(detail);
   });
 

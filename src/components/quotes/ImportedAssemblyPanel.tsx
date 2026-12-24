@@ -215,7 +215,7 @@ export function ImportedAssemblyPanel({ jobId, files = [], className, focusDetai
           </div>
           {showPreview && (partFile ? <ClientCadPreviewPanel key={partFile.id} cadFile={partFile} className="mt-3" />
             : part.preview ? <div className="mt-3 h-24 w-24"><CadPreviewThumbnail asset={part.preview} fallbackSource={null} /></div> : null)}
-          {part.jobFileId ? <VersionHistoryPanel jobFileId={part.jobFileId} className="mt-3" /> : null}
+          {part.jobFileId ? <VersionHistoryPanel itemId={part.itemId} jobFileId={part.jobFileId} className="mt-3" /> : null}
         </> : focused.isLoading && !showPreview ? null : <p className="text-xs text-muted-foreground">{focused.isLoading ? "Loading imported part…" : "This imported part could not be loaded. The assembly bill of materials is below."}</p>}
       </section> : null}
       <p className="text-sm font-medium">{data.name}</p>

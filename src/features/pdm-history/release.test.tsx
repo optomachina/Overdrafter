@@ -40,6 +40,23 @@ describe("release actions", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Version released."));
     expect(api.canEditVersion).toHaveBeenCalledWith(history.versions[0]);
   });
+  it("drops a pending confirmation and comparison when switching items on a shared file", async () => {
+    const client = new QueryClient();
+    const panel = (itemId: string) => (
+      <QueryClientProvider client={client}>
+        <VersionHistoryPanel jobFileId="shared" itemId={itemId} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel("left"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select version 4" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select version 3" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Mark obsolete" }))[0]);
+    expect(screen.getByRole("dialog")).toBeVisible();
+    rerender(panel("right"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Compare" })).toBeDisabled();
+    expect(useItemHistory).toHaveBeenLastCalledWith("shared", "right");
+  });
   it("hides actions when not writable", async () => {
     vi.mocked(api.canEditVersion).mockResolvedValue(false);
     show();
