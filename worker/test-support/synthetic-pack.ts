@@ -1,0 +1,97 @@
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { createClient } from "@supabase/supabase-js";
+import { buildZip } from "./zipBuilder.js";
+import { parseCadImportPayload, runCadPackageImport } from "../src/cad-import/package-import.js";
+import { createSupabaseCadImportPorts } from "../src/cad-import/supabase-ports.js";
+
+const origin = "http://127.0.0.1:54321";
+const onlyLocal: typeof fetch = (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.origin !== origin) throw new Error("The CAD fixture only accepts local requests");
+  return fetch(input, { ...init, redirect: "error" });
+};
+
+// Use only the disposable stack the authenticated CI job started and seeded.
+// Never fall back to an ambient service key or print the status command output.
+function localStack() {
+  if (process.env.GITHUB_ACTIONS !== "true" || process.env.GITHUB_WORKFLOW !== "CI") {
+    throw new Error("The package handler test requires the isolated CI stack");
+  }
+  // The pinned setup-cli action extracts the binary in a fresh tool-cache
+  // directory. Never execute a project-local binary or search the inherited PATH.
+  const temp = "/home/runner/work/_temp";
+  if (process.env.RUNNER_TEMP !== temp) throw new Error("Expected the hosted Linux runner");
+  const binaries = readdirSync(temp, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^[a-f0-9-]{36}$/.test(entry.name))
+    .map((entry) => temp + "/" + entry.name + "/supabase")
+    .filter((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile());
+  if (binaries.length !== 1) throw new Error("Expected one CI-installed Supabase CLI");
+  const result = spawnSync(binaries[0], ["status", "-o", "json"], {
+    encoding: "utf8", timeout: 15_000, env: { ...process.env, PATH: "/usr/bin:/bin" },
+  });
+  if (result.status !== 0) throw new Error("Local stack is unavailable");
+  let config;
+  try {
+    config = JSON.parse(result.stdout);
+  } catch {
+    throw new Error("Invalid local stack status");
+  }
+  if (config?.API_URL !== origin || !config.ANON_KEY || !config.SERVICE_ROLE_KEY) {
+    throw new Error("Expected the disposable loopback stack");
+  }
+  const db = createClient(origin, config.SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: { fetch: onlyLocal },
+  });
+  return { db, publishable: String(config.ANON_KEY) };
+}
+
+export function syntheticPack() {
+  const { db, publishable } = localStack();
+  const inputs = ["synthetic-assembly.SLDASM", "parts/baseline-5mm.SLDPRT", "parts/candidate-8mm.SLDPRT"];
+  const buffer = Buffer.from(buildZip(inputs.map((name) => ({
+    name: "Drive/" + name,
+    data: readFileSync(new URL("../../server/engineering/fixtures/candidate/" + name, import.meta.url)),
+  }))));
+  const file = { name: "drive-" + randomUUID() + ".zip", mimeType: "application/zip", buffer };
+  return {
+    file,
+    serverFlags: {
+      VITE_ENABLE_CAD_PACKAGE_IMPORT: "1",
+      VITE_ENABLE_FIXTURE_MODE: "0",
+      VITE_ENABLE_ENGINEERING_WORKBENCH: "0",
+      VITE_SUPABASE_URL: origin,
+      VITE_SUPABASE_PUBLISHABLE_KEY: publishable,
+    },
+    async handle(importId: string, organizationId: string) {
+      const ports = createSupabaseCadImportPorts(db, { fetch: onlyLocal });
+      const record = await ports.loadImport(importId);
+      if (record?.organizationId !== organizationId || record.sourceKind !== "packgo_zip" ||
+          record.attempt !== 1 || record.status !== "queued" || record.source.originalName !== file.name ||
+          record.source.sizeBytes !== buffer.length) throw new Error("Unexpected package record");
+
+      const task = await db.from("work_queue").select("payload")
+        .eq("organization_id", organizationId).eq("job_id", record.jobId)
+        .eq("task_type", "cad_package_import").eq("status", "queued")
+        .eq("payload->>cad_import_id", importId).single();
+      if (task.error) throw new Error("Expected one queued package task");
+      const payload = parseCadImportPayload(task.data.payload);
+      if (payload.importId !== importId || payload.attempt !== 1) throw new Error("Wrong package task");
+
+      // Keep the real clearance check ahead of storage access. Check the bytes
+      // before parsing or writing any member. Do not start a queue consumer.
+      const result = await runCadPackageImport({
+        ...ports,
+        async download(bucket, path, size) {
+          if (bucket !== record.source.bucket || path !== record.source.path) throw new Error("Source changed");
+          const bytes = await ports.download(bucket, path, size);
+          if (!buffer.equals(bytes)) throw new Error("The uploaded ZIP differs from the fixture");
+          return bytes;
+        },
+      }, payload);
+      return { result, jobId: record.jobId };
+    },
+  };
+}
